@@ -502,9 +502,8 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 			t.Fatalf("the first restore: %v", err)
 		}
 		_, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
-		if err == nil || !strings.Contains(err.Error(), manifest.Streams[0].Name) {
-			t.Fatalf("a restore over a stream the broker holds = %v, want a refusal naming %s",
-				err, manifest.Streams[0].Name)
+		if err == nil || !slices.ContainsFunc(manifest.Streams, func(a backup.StreamArtifact) bool { return strings.Contains(err.Error(), a.Name) }) {
+			t.Fatalf("a restore over streams the broker holds = %v, want a refusal naming one", err)
 		}
 	})
 

@@ -20,6 +20,37 @@ type Restored struct {
 	// Last is what it ended at once the restore had written its last, 0 where that is State's.
 	Last    uint64
 	Readers []RestoredReader
+	// Owed is the messages that a reader hadn't confirmed: of a stream that drops what all have confirmed.
+	Owed []Owed
+	// Unlisted is whether nobody knows them, as in a backup that nats-server 2.14 wrote, which has its files and doesn't list its messages.
+	Unlisted bool
+}
+
+// Owed is so many messages that were stored within expiryMargin, from Stored on. NEITHER ONE BY ONE, as a mailbox may hold millions, nor as one
+// number, since the stream's age limit takes the oldest.
+type Owed struct {
+	Stored   time.Time
+	Messages uint64
+}
+
+// OwedToo is owed with one more, stored then, which the stream has behind them.
+func OwedToo(owed []Owed, stored time.Time) []Owed {
+	if n := len(owed); n > 0 && stored.Sub(owed[n-1].Stored) < expiryMargin {
+		owed[n-1].Messages++
+		return owed
+	}
+	return append(owed, Owed{Stored: stored, Messages: 1})
+}
+
+// Unlisted names each of the streams in whose readers may lack some of what they are owed though every copy is whole, as the backup doesn't
+// list it.
+func Unlisted(in []Restored) (names []string) {
+	for _, r := range in {
+		if r.Unlisted {
+			names = append(names, r.Stream)
+		}
+	}
+	return names
 }
 
 // RestoredReader is a consumer that came with a stream: how far it had got, and how many servers keep that.
@@ -30,23 +61,31 @@ type RestoredReader struct {
 	Copies           int
 	// Ends is whether it is over once nobody has read through it for a while.
 	Ends bool
+	// Owed is the messages that it hadn't confirmed itself ([Restored.Owed]).
+	Owed []Owed
 }
 
-// restoredLook is how long one look waits for the servers' answers: a round trip and a count, on machines whose disks are busy
-// with the restore. Whoever asks looks again.
-const restoredLook = 2 * time.Second
+// askedAgain is how long whoever is silent has before the servers are asked again, each time twice as long: a question can get lost, and a
+// server that is busy answers late, whom more questions don't make faster.
+const askedAgain = 2 * time.Second
 
-// ShortOfRestored names each of the streams in that fewer than copies servers hold as it was restored, nil once none is left.
+// lookedAgain is how long after the last server's answer all are asked again, where what they said isn't enough yet.
+const lookedAgain = 100 * time.Millisecond
+
+// ShortOfRestored names each of the streams in that fewer than copies of the cluster's servers hold as it was restored, nil once none is
+// left. servers is how many there are.
 //
 // BY EACH SERVER'S OWN COUNT, asked for now over system: the question that a running member asks the others ([asked]), with the readers.
 // A stream's leader calls a follower current that has the log's entry and none of the messages: it knows better only once the
 // follower's request for them has come, and the first one can be sent before the leader listens (nats-server v2.15.4, raft.go Peers,
 // jetstream_cluster.go checkClusterInfo and monitorStream, which sends the snapshot first). ONE THAT DOESN'T ANSWER HOLDS NOTHING,
 // whatever it said before: each look has answers of its own.
-func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies int) (short []string, err error) {
-	err = eachHolding(ctx, system, func(said map[peerID]holding) bool {
+//
+// ONE THAT IS SLOW IS WAITED FOR, for as long as ctx lasts, and only then is it silent: it says where thousands of readers are.
+func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies, servers int) (short []string, err error) {
+	err = eachHolding(ctx, system, servers, func(said map[peerID]holding) bool {
 		short = shortOf(in, said, copies)
-		return len(short) == 0
+		return len(short) == 0 || len(said) >= servers
 	})
 	if err != nil {
 		return nil, err
@@ -54,10 +93,10 @@ func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copi
 	return short, nil // Who didn't answer holds nothing.
 }
 
-// Without names each server that says itself, asked for now over system, that it holds nothing of the stream, and stops asking once
-// that many do. ONE THAT DOESN'T ANSWER ISN'T NAMED: it may be one that hasn't heard of the stream's deletion.
+// Without names each server that says itself, asked over system from now on, that it holds nothing of the stream: once so many as servers
+// do, or as ctx ends, by the last word of each. ONE THAT DOESN'T ANSWER ISN'T NAMED: it may be one that hasn't heard of the stream's deletion.
 func Without(ctx context.Context, system *nats.Conn, stream string, servers int) (names []string, err error) {
-	err = eachHolding(ctx, system, func(said map[peerID]holding) bool {
+	err = eachHolding(ctx, system, servers, func(said map[peerID]holding) bool {
 		names = names[:0]
 		for _, is := range said {
 			if _, holds := is.readers[stream]; !holds {
@@ -73,34 +112,43 @@ func Without(ctx context.Context, system *nats.Conn, stream string, servers int)
 	return names, nil
 }
 
-// eachHolding asks every server what it holds, with its readers, until enough answered or restoredLook is over. enough is asked after each
-// answer, and before the first.
-func eachHolding(ctx context.Context, system *nats.Conn, enough func(said map[peerID]holding) bool) error {
-	ctx, cancel := context.WithTimeout(ctx, restoredLook)
-	defer cancel()
+// eachHolding asks every one of so many servers what it holds, with its readers, until enough is content with the last word of each, or
+// ctx ends. enough is asked after each answer, and before the first.
+func eachHolding(ctx context.Context, system *nats.Conn, servers int, enough func(said map[peerID]holding) bool) error {
 	inbox := system.NewInbox()
-	answers, err := system.SubscribeSync(inbox)
+	answers := make(chan *nats.Msg, 64)
+	sub, err := system.ChanSubscribe(inbox, answers)
 	if err != nil {
 		return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
 	}
-	defer func() { _ = answers.Unsubscribe() }()
+	defer func() { _ = sub.Unsubscribe() }()
 	question := asked
 	question.Consumer = true
-	if err = askServer(system, countsAsked, everyServer, inbox, question); err != nil {
-		return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
-	}
-	said := map[peerID]holding{}
-	for !enough(said) {
-		m, err := answers.NextMsgWithContext(ctx)
-		switch {
-		case ctx.Err() != nil:
+	said, since := map[peerID]holding{}, map[peerID]bool{} // since is who answered since the last question.
+	again := time.NewTimer(0)
+	defer again.Stop()
+	for term := askedAgain; !enough(said); {
+		select {
+		case <-ctx.Done():
 			return nil
-		case err != nil:
-			return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
-		}
-		var resp server.ServerAPIJszResponse
-		if json.Unmarshal(m.Data, &resp) == nil && resp.Server != nil && resp.Data != nil && !resp.Data.Disabled {
-			said[idOf(resp.Server.Name)] = holdingIn(resp.Data, resp.Server.Name)
+		case <-again.C:
+			if err = askServer(system, countsAsked, everyServer, inbox, question); err != nil {
+				return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
+			}
+			again.Reset(term)
+			clear(since)
+			term *= 2
+		case m := <-answers:
+			var resp server.ServerAPIJszResponse
+			if json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Data == nil || resp.Data.Disabled {
+				continue
+			}
+			from := idOf(resp.Server.Name)
+			said[from], since[from] = holdingIn(resp.Data, resp.Server.Name), true
+			if len(since) >= servers {
+				term = askedAgain
+				again.Reset(lookedAgain)
+			}
 		}
 	}
 	return nil
@@ -111,10 +159,11 @@ type holding struct {
 	server  string
 	copies  map[string]streamCopy
 	readers map[string]map[string]*server.ConsumerInfo
+	meta    *server.MetaClusterInfo // The group that keeps the cluster's list of streams, as this server knows it.
 }
 
 func holdingIn(info *server.JSInfo, name string) holding {
-	is := holding{server: name, readers: map[string]map[string]*server.ConsumerInfo{}}
+	is := holding{server: name, meta: info.Meta, readers: map[string]map[string]*server.ConsumerInfo{}}
 	is.copies, _ = copiesIn(info, name)
 	for _, account := range info.AccountDetails {
 		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {
@@ -168,15 +217,20 @@ func (r Restored) wholeOn(said map[peerID]holding) int {
 // lackedBy is whether c holds less of r than a copy may that nobody but the restore has written since. A LATER WRITE EXCUSES NOTHING: it
 // adds a message, and replaces at most the one before it under its key. WHAT MAY BE GONE:
 //   - at the beginning, what was old enough for the stream's age limit;
-//   - of a mailbox, what one of its readers had been given: each server drops by itself what all have acknowledged.
+//   - of a mailbox, what nobody is owed: each server drops by itself what all have acknowledged, and a backup can hold some of it still.
+//     Where that doesn't list its messages, whatever lies below the furthest reader.
+//
+// WHOSE MESSAGES ARE MISSING it can't tell, where a copy hasn't dropped all that it may: each reader's own leader does ([Restored.readOn]).
 func (r Restored) lackedBy(c streamCopy) bool {
 	was := r.State
 	if c.last < max(was.LastSeq, r.Last) {
 		return true
 	}
+	if c.dropsOnAcks && !r.Unlisted && len(r.Readers) > 0 {
+		return c.msgs < c.stillOwed(r.Owed)
+	}
 	may := uint64(0)
-	expired := func(stored time.Time) bool { return c.keepsFor > 0 && c.at.Sub(stored) >= c.keepsFor-expiryMargin }
-	if expired(was.FirstTime) && c.first > was.FirstSeq && (c.msgs > 0 || expired(was.LastTime)) {
+	if c.agedOut(was.FirstTime) && c.first > was.FirstSeq && (c.msgs > 0 || c.agedOut(was.LastTime)) {
 		may += c.first - was.FirstSeq
 	}
 	if c.dropsOnAcks {
@@ -193,24 +247,45 @@ func (r Restored) lackedBy(c streamCopy) bool {
 	return was.Msgs > c.msgs && was.Msgs-c.msgs > may
 }
 
-// readOn is whether each reader of r is on as many servers as keep it, where it was. NEITHER BEHIND NOR AHEAD: nobody reads during a
+// agedOut is whether the stream's age limit may have taken what was stored then from c.
+func (c streamCopy) agedOut(stored time.Time) bool {
+	return c.keepsFor > 0 && c.at.Sub(stored) >= c.keepsFor-expiryMargin
+}
+
+// stillOwed is how many of the messages owed c has to have.
+func (c streamCopy) stillOwed(owed []Owed) (n uint64) {
+	for _, some := range owed {
+		if !c.agedOut(some.Stored) {
+			n += some.Messages
+		}
+	}
+	return n
+}
+
+// readOn is whether each reader of r is on as many servers as keep it, where it was, AND STILL TO BE GIVEN ALL THAT IT IS OWED: a reader
+// that was deleted takes its messages along, and one that is made anew in its place stands right and has nothing to read. Its leader
+// counts them, by its own copy, and copies are alike ([Restored.wholeOn]). NEITHER BEHIND NOR AHEAD: nobody reads during a
 // restore, and a copy from before it that is ahead would pass over messages once it leads. Only the age limit moves one, up to the first
 // message that is left. One that was given nothing counts from zero where it isn't led. One that ends by itself may be over everywhere.
 func (r Restored) readOn(said map[peerID]holding) bool {
 	return !slices.ContainsFunc(r.Readers, func(reader RestoredReader) bool {
 		there, far := 0, 0
+		has := len(reader.Owed) == 0
 		for _, is := range said {
 			at := is.readers[r.Stream][reader.Name]
 			if at == nil {
 				continue
 			}
 			there++
+			if at.Cluster == nil || at.Cluster.Leader == is.server {
+				has = has || at.NumPending+uint64(at.NumAckPending) >= is.copies[r.Stream].stillOwed(reader.Owed)
+			}
 			gone := max(is.copies[r.Stream].first, 1) - 1
 			behind := at.AckFloor.Stream < reader.Acked || reader.Given && at.Delivered.Stream < reader.Delivered
 			if !behind && at.AckFloor.Stream <= max(reader.Acked, gone) && at.Delivered.Stream <= max(reader.Delivered, gone) {
 				far++
 			}
 		}
-		return far < reader.Copies && (there > 0 || !reader.Ends)
+		return !has || far < reader.Copies && (there > 0 || !reader.Ends)
 	})
 }

@@ -14,12 +14,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/klauspost/compress/s2"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats-server/v2/server/archive"
 	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -34,70 +36,144 @@ type reader struct {
 	config           server.ConsumerConfig
 	acked, delivered server.SequencePair
 	out              []uint64 // what it was given and hasn't confirmed, by the stream's sequences
+	owed             []shortcopy.Owed
 }
 
-// readersIn is every consumer that the snapshot a holds, by its name.
+// snapshotted is what a snapshot says of a stream's consumers, and which messages they are owed.
+type snapshotted struct {
+	readers  map[string]reader
+	owed     []shortcopy.Owed
+	unlisted bool // whether owed isn't known: an older server's snapshot has its files instead of its messages
+}
+
+// readersIn is every consumer that the snapshot a holds, by its name, and of a stream that keeps its messages by them, what each is owed.
 //
 // FROM THE SNAPSHOT, BEFORE IT IS SENT. The broker can have lost one by the time that it answers the restore, with its count and its
 // place ([lostReaders]), so nothing that it says afterwards can be held against the backup.
 //
 // Both of nats-server's forms: its own archive, consumers first, since 2.15 (stream_backup.go), and the tar that a 2.14 writes, which a
 // backup of an external broker can be, with the consumers behind the messages (filestore.go streamSnapshot).
-func readersIn(ctx context.Context, dir string, a StreamArtifact) (map[string]reader, error) {
+func readersIn(ctx context.Context, dir string, a StreamArtifact, keeps server.RetentionPolicy) (is snapshotted, err error) {
 	file, _, err := openIn(dir, a.File)
 	if err != nil {
-		return nil, err
+		return is, err
 	}
 	defer func() { _ = file.Close() }()
 	content := s2.NewReader(file)
 	begins := make([]byte, len(archive.MagicBytes))
 	if _, err = io.ReadFull(content, begins); err == nil {
-		read := tarredReaders
+		all := io.MultiReader(bytes.NewReader(begins), content)
 		if string(begins) == archive.MagicBytes {
-			read = archivedReaders
+			is, err = archivedReaders(all, keeps)
+		} else {
+			is.unlisted = keeps != server.LimitsPolicy
+			is.readers, err = tarredReaders(all)
 		}
-		var readers map[string]reader
-		if readers, err = read(io.MultiReader(bytes.NewReader(begins), content)); err == nil {
-			return readers, nil
+		if err == nil {
+			return is, nil
 		}
 	}
 	if changed := verifyFile(ctx, dir, a.File, a.Bytes, a.SHA256); changed != nil {
-		return nil, fmt.Errorf("restore: %s's snapshot: %w", a.Name, changed)
+		return is, fmt.Errorf("restore: %s's snapshot: %w", a.Name, changed)
 	}
-	return nil, fmt.Errorf("restore: read which consumers %s's snapshot holds: %w", a.Name, err)
+	return is, fmt.Errorf("restore: read which consumers %s's snapshot holds: %w", a.Name, err)
 }
 
 // archivedReaders reads them where they stand first, behind the stream's state, which has their number.
-func archivedReaders(from io.Reader) (map[string]reader, error) {
+func archivedReaders(from io.Reader, keeps server.RetentionPolicy) (is snapshotted, err error) {
 	entries := archive.NewReader(from)
 	if _, err := entries.Next(); err != nil {
-		return nil, err
+		return is, err
 	}
 	var state server.StreamState
 	if err := json.NewDecoder(entries).Decode(&state); err != nil {
-		return nil, fmt.Errorf("the stream's state: %w", err)
+		return is, fmt.Errorf("the stream's state: %w", err)
 	}
 	readers := map[string]reader{}
 	for range state.Consumers {
 		entry, err := entries.Next()
 		if err != nil {
-			return nil, err
+			return is, err
 		}
-		var is server.SnapshotConsumerState
-		if err = json.NewDecoder(entries).Decode(&is); err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name, err)
+		var was server.SnapshotConsumerState
+		if err = json.NewDecoder(entries).Decode(&was); err != nil {
+			return is, fmt.Errorf("%s: %w", entry.Name, err)
 		}
 		name, found := strings.CutPrefix(entry.Name, "consumers/")
-		if !found || is.ConsumerConfig == nil || is.ConsumerState == nil {
-			return nil, fmt.Errorf("%q isn't a consumer with where it stands", entry.Name)
+		if !found || was.ConsumerConfig == nil || was.ConsumerState == nil {
+			return is, fmt.Errorf("%q isn't a consumer with where it stands", entry.Name)
 		}
-		one := reader{config: *is.ConsumerConfig, acked: is.AckFloor, delivered: is.Delivered}
-		for seq := range is.Pending {
+		one := reader{config: *was.ConsumerConfig, acked: was.AckFloor, delivered: was.Delivered}
+		for seq := range was.Pending {
 			one.out = append(one.out, seq)
 		}
+		slices.Sort(one.out)
 		readers[name] = one
 	}
-	return readers, nil
+	is.readers = readers
+	if keeps != server.LimitsPolicy {
+		is.owed, err = owedIn(entries, readers, keeps)
+	}
+	return is, err
+}
+
+// owedIn reads the messages that entries goes on with, adds to each of readers what it is owed, and answers what anybody is.
+//
+// WHAT EACH HAS CONFIRMED ITSELF counts, never how far another one is: that one's messages are others. A message may be there that all have
+// confirmed, since the server deletes it a little later. A reader that ends by itself is owed nothing, as its messages go with it.
+func owedIn(entries *archive.Reader, readers map[string]reader, keeps server.RetentionPolicy) (owed []shortcopy.Owed, err error) {
+	reading := map[string][]string{} // who reads a subject
+	for {
+		message, err := entries.Next()
+		if err != nil {
+			return nil, fmt.Errorf("its messages: %w", err)
+		}
+		if message.Name == "" && message.Sequence == 0 {
+			return owed, nil // The mark behind the last one.
+		}
+		who, known := reading[message.Name]
+		if !known {
+			for name, one := range readers {
+				if one.reads(message.Name) {
+					who = append(who, name)
+				}
+			}
+			reading[message.Name] = who
+		}
+		stored := time.Unix(0, message.Timestamp)
+		lacks, confirmed := false, false
+		for _, name := range who {
+			one := readers[name]
+			switch {
+			case one.confirmed(message.Sequence):
+				confirmed = true
+			case !one.over() && one.config.InactiveThreshold == 0:
+				one.owed, lacks = shortcopy.OwedToo(one.owed, stored), true
+				readers[name] = one
+			}
+		}
+		if lacks || keeps == server.WorkQueuePolicy && !confirmed { // One of those goes once somebody has it, and not for want of a reader.
+			owed = shortcopy.OwedToo(owed, stored)
+		}
+	}
+}
+
+// reads is whether r is given what is sent to subject.
+func (r reader) reads(subject string) bool {
+	filters := r.config.FilterSubjects
+	if r.config.FilterSubject != "" {
+		filters = []string{r.config.FilterSubject}
+	}
+	return len(filters) == 0 || slices.ContainsFunc(filters, func(filter string) bool { return server.SubjectMatchesFilter(subject, filter) })
+}
+
+// confirmed is whether r had confirmed the message at seq: all up to its floor, and above that what it was given and isn't out.
+func (r reader) confirmed(seq uint64) bool {
+	if seq > r.acked.Stream && seq <= r.delivered.Stream {
+		_, out := slices.BinarySearch(r.out, seq)
+		return !out
+	}
+	return seq <= r.acked.Stream
 }
 
 // tarredReaders reads them from the files of a server's store: obs/<name>/meta.inf is what a consumer is, and o.dat where it stands.
@@ -199,7 +275,7 @@ func (r reader) at(is *jetstream.ConsumerInfo, first uint64) bool {
 func wanted(readers map[string]reader, copies int) (all []shortcopy.RestoredReader) {
 	for name, is := range readers {
 		all = append(all, shortcopy.RestoredReader{Name: name, Acked: is.acked.Stream, Delivered: is.delivered.Stream, Given: is.delivered.Consumer > 0,
-			Copies: is.copies(copies), Ends: is.config.InactiveThreshold > 0})
+			Copies: is.copies(copies), Ends: is.config.InactiveThreshold > 0, Owed: is.owed})
 	}
 	slices.SortFunc(all, func(a, b shortcopy.RestoredReader) int { return strings.Compare(a.Name, b.Name) })
 	return all
@@ -217,14 +293,27 @@ func (r reader) copies(ofStream int) int {
 	return ofStream
 }
 
-// restoreConsumersWait is how long a restored stream's consumers may take to be there, asked for restoreTakenStep apart: they
-// took 60 to 400 ms on three servers on one computer, and nats-server asks for one again every five seconds that isn't there yet
-// (requestConsumerAssignment, v2.15.4), so this is six tries of its own.
+// restoreConsumersWait is how long the consumers of a restored stream may take from one that turns up to the next, and the first from the
+// question on: nats-server asks for one again every five seconds that isn't there yet (requestConsumerAssignment, v2.15.4), so this is six
+// tries of its own. FROM THE LAST ONE ON, as a cluster assigns them one after the other: two thousand take longer than this together.
 const restoreConsumersWait = 30 * time.Second
 
-// restoreLook is how long the first question for a consumer waits for its answer, and each one after a silence twice as long. The first is
-// often asked before its servers know it, when nobody answers: that one ends soon, and on a busy broker a later one waits long enough.
-const restoreLook = 250 * time.Millisecond
+// restoreLook is how long the first question for a consumer waits for its answer, and the next one twice as long where nobody turned up and
+// somebody was silent, up to restoreLookMost. The first is often asked before its servers know it, when nobody answers: that one ends soon,
+// and on a busy broker a later one waits long enough. ONE THAT WAS ASKED TOO EARLY IS NEVER ANSWERED, so none waits longer than nats-server
+// takes to ask for a consumer again.
+const (
+	restoreLook     = 250 * time.Millisecond
+	restoreLookMost = 5 * time.Second
+)
+
+// restoreAsks is how many consumers are asked for at once. ONE THAT IS SILENT COSTS ITS WHOLE TERM, so with this many the two thousand of
+// a thousand agents have all been asked for in eight seconds, well within restoreConsumersWait. Neither fewer nor more bring them sooner:
+// 1,000 took 49 to 62 seconds with 16, with 64, with 256 and with hardly a question (three servers, two cores).
+const restoreAsks = 64
+
+// restoreSays is how often a restore says how many of a stream's consumers are there: those of a thousand agents take minutes.
+const restoreSays = 5 * time.Second
 
 // lostReaders names each of the readers that the stream called name, just restored, doesn't have, or not where the backup has it. first
 // is the stream's first message by the restore's answer.
@@ -232,58 +321,104 @@ const restoreLook = 250 * time.Millisecond
 // A CLUSTER ANSWERS A RESTORE BEFORE THEY ARE ASSIGNED (v2.15.4, jetstream_cluster.go monitorStream, restoreDoneCh): until then the
 // server that took it alone knows them. That one can lose them. Once in its life, 30 seconds after its start, each server deletes every
 // consumer that isn't assigned (checkForOrphans), and those of a stream that is coming in are not. One is never there then, or is
-// assigned without its place, since the error of reading it is passed over (requestConsumerAssignment).
+// assigned without its place, since the error of reading it is passed over. A restore onto a whole cluster waits that out first.
 //
 // EACH IS ASKED FOR BY ITS NAME: a listing waits four seconds for every one whose servers haven't elected a leader yet
 // (jsClusteredConsumerListRequest), as right after each restore. The answer is what is wrong once all have answered, or whichever aren't
-// there after restoreConsumersWait; an error, that the broker didn't say, or refused in a way that no wait ends ([passes]). One that is
-// [reader.over] isn't asked for.
-func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first uint64, readers map[string]reader) (lost []string, err error) {
-	wait, cancel := context.WithTimeout(ctx, restoreConsumersWait)
-	defer cancel()
+// there once none has turned up for restoreConsumersWait; an error, that the broker didn't say, or refused in a way that no wait ends
+// ([passes]). One that is [reader.over] isn't asked for.
+func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first uint64, readers map[string]reader,
+	progress Progress) (lost []string, err error) {
 	left := slices.DeleteFunc(slices.Sorted(maps.Keys(readers)), func(one string) bool { return readers[one].over() })
-	missing := map[string]bool{}
+	all, spoke := len(left), time.Now()
+	missing, turnedUp := map[string]bool{}, new(lastTurn)
+	turnedUp.now()
 	for term := restoreLook; len(left) > 0; {
+		before := turnedUp.at()
+		said, err := askForReaders(ctx, js, name, first, readers, left, term, turnedUp)
+		if err != nil {
+			return nil, err
+		}
 		var silent error
 		var again []string
-		for _, one := range left {
-			look, end := context.WithTimeout(wait, term)
-			right, err := standsRight(look, js, name, one, first, readers[one])
-			end()
-			if err != nil && ctx.Err() == nil && !passes(ctx, err) {
-				return nil, fmt.Errorf("restore: ask where the consumer %s of %s is: %w", one, name, err)
-			}
-			switch missing[one] = missing[one] && err != nil || errors.Is(err, jetstream.ErrConsumerNotFound); {
+		for i, is := range said {
+			one := left[i]
+			switch missing[one] = missing[one] && is.err != nil || errors.Is(is.err, jetstream.ErrConsumerNotFound); {
 			case missing[one] && !readers[one].ends():
 				again = append(again, one)
-			case err != nil && !missing[one]:
-				again, silent = append(again, one), errors.Join(silent, fmt.Errorf("%s: %w", one, err))
-			case err == nil && !right:
+			case is.err != nil && !missing[one]:
+				again, silent = append(again, one), errors.Join(silent, fmt.Errorf("%s: %w", one, is.err))
+			case is.err == nil && !is.right:
 				lost = append(lost, one)
 			}
 		}
 		if left = again; len(left) == 0 {
 			break
 		}
-		if silent != nil {
-			term *= 2
+		if time.Since(spoke) >= restoreSays {
+			spoke = time.Now()
+			progress.Say("stream %s is in: %d of its %d readers are there", name, all-len(left), all)
 		}
-		select {
-		case <-wait.Done():
-			if ctx.Err() != nil {
-				return nil, context.Cause(ctx)
-			}
+		if silent != nil && turnedUp.at().Equal(before) {
+			term = min(2*term, restoreLookMost)
+		}
+		if time.Since(turnedUp.at()) >= restoreConsumersWait {
 			if silent != nil {
 				return nil, fmt.Errorf("restore: ask where the consumers of %s are: %w", name, silent)
 			}
 			lost = append(lost, left...)
-			slices.Sort(lost)
-			return lost, nil
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
 		case <-time.After(restoreTakenStep):
 		}
 	}
 	slices.Sort(lost)
 	return lost, nil
+}
+
+// lastTurn is when the last of a stream's consumers turned up, wherever it stands. SILENCE IS NO PROGRESS, nor is that one isn't there.
+type lastTurn struct{ is atomic.Pointer[time.Time] }
+
+func (l *lastTurn) now()          { now := time.Now(); l.is.Store(&now) }
+func (l *lastTurn) at() time.Time { return *l.is.Load() }
+
+// readerSaid is what the broker answered for one reader.
+type readerSaid struct {
+	right bool
+	err   error
+}
+
+// askForReaders asks for each of the readers called names, restoreAsks at once, and waits for each answer as long as term, but for none once
+// nobody has turned up for restoreConsumersWait: whoever is asked for late in a long list would wait past the end otherwise. It ends at
+// once with an answer that no wait changes ([passes]), or as ctx does.
+func askForReaders(ctx context.Context, js jetstream.JetStream, stream string, first uint64, readers map[string]reader, names []string,
+	term time.Duration, turnedUp *lastTurn) ([]readerSaid, error) {
+	said := make([]readerSaid, len(names))
+	asking, all := errgroup.WithContext(ctx)
+	asking.SetLimit(restoreAsks)
+	for i, one := range names {
+		asking.Go(func() error {
+			look, end := context.WithTimeout(all, min(term, restoreConsumersWait-time.Since(turnedUp.at())))
+			defer end()
+			right, err := standsRight(look, js, stream, one, first, readers[one])
+			switch {
+			case err == nil:
+				turnedUp.now()
+			case all.Err() == nil && !passes(all, err):
+				return fmt.Errorf("restore: ask where the consumer %s of %s is: %w", one, stream, err)
+			}
+			said[i] = readerSaid{right: right, err: err}
+			return nil
+		})
+	}
+	err := asking.Wait()
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	return said, err
 }
 
 // passes is whether what kept the broker from saying where a consumer is can be over by the next question: nobody answered, a server

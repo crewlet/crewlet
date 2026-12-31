@@ -135,19 +135,20 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
-	if report.OnlyTold {
-		fmt.Fprintf(stdout, "\n%s was restored onto %s before, and the servers that waited for that have heard so.\n", *from, bootstrapPath)
+	if report.Already {
+		fmt.Fprintf(stdout, "\n%s was restored onto %s before: nothing was restored now.\n", *from, bootstrapPath)
 	} else {
 		fmt.Fprintf(stdout, "\nRestored %s onto %s.\n", *from, bootstrapPath)
 	}
 	if boot.Stream.Cluster.Name != "" {
-		fmt.Fprintln(stdout, "That is done here. Start the engines once every server of the cluster has said so.")
+		fmt.Fprintln(stdout, "That is done here. Start each server's engine once it has said so there.")
 	}
 	if len(report.Silent) > 0 {
-		fmt.Fprintf(stdout, "%s didn't hear that the restore is over, and won't start on what it holds. Once the engines of all "+
-			"others run, give it a new, empty stream.store_dir and store.path: it takes the company from them.\n", words.And(report.Silent))
+		fmt.Fprintf(stdout, "%s didn't say that the restore is over there. Start the engines of the others: `crewlet restore -serve` ends "+
+			"by itself once it reaches them. Run it there again where it was stopped.\n", words.And(report.Silent))
 	}
-	if len(m.Streams) == 0 && !report.OnlyTold {
+	fmt.Fprint(stdout, unreadUnchecked(report.Unlisted))
+	if len(m.Streams) == 0 && !report.Already {
 		// Said plainly: the stream half of such a backup is the cluster's.
 		fmt.Fprintln(stdout, "The backup holds no streams: restore the stream estate at the "+
 			"external NATS cluster from the same moment (`nats account restore`).")
@@ -163,6 +164,15 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 			"`crewlet email status` says why, and what to look at first.")
 	}
 	return nil
+}
+
+// unreadUnchecked is what a restore couldn't tell of streams, whose messages the backup doesn't list, empty for none.
+func unreadUnchecked(streams []string) string {
+	if len(streams) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Not checked: whether every message that nobody had read yet is there in %s. The backup, taken of a NATS server before "+
+		"2.15, doesn't list its messages.\n", words.And(streams))
 }
 
 // copiesElsewhere is what a restore of m onto a broker that somebody else runs doesn't know, empty where nothing in it is kept twice.

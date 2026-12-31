@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -139,11 +140,26 @@ func (c *Coordination) API() jsapi.API { return c.api }
 // directory.
 func (c *Coordination) Where() string { return c.where }
 
-// Seal is [Coordination.Close] that makes everything the broker this started
+// ErrStillStopping is a broker of this process that hasn't stopped in the time that it had.
+var ErrStillStopping = errors.New("jetstream: the embedded broker hasn't stopped")
+
+// Seal is [Coordination.CloseWithin] that makes everything the broker this started
 // wrote durable before it returns: every file and directory of its store
 // directory is synced once the server has stopped, while its lock is still
 // held. An external broker is only closed: its durability is its own.
-func (c *Coordination) Seal() error {
+func (c *Coordination) Seal(within time.Duration) error {
+	if err := c.stop(within, func(dir string) error { return syncTree(dir, syncPath) }); err != nil {
+		return fmt.Errorf("jetstream: make the broker's store durable: %w", err)
+	}
+	return nil
+}
+
+// CloseWithin is [Coordination.Close] for a process that ends then, and gives the broker only so long to stop: [ErrStillStopping] after that. IT STOPS ON
+// and keeps its store's lock, which both end with the process. nats-server v2.15.4 can take a quarter of an hour once its groups are stuck.
+func (c *Coordination) CloseWithin(within time.Duration) error { return c.stop(within, nil) }
+
+// stop closes c and gives its broker so long to stop. What sync takes after that has no bound: it is the disk's, and gets on.
+func (c *Coordination) stop(within time.Duration, sync func(dir string) error) error {
 	if c == nil {
 		return nil
 	}
@@ -153,10 +169,24 @@ func (c *Coordination) Seal() error {
 	if owned == nil {
 		return nil
 	}
-	if err := owned.shutdownSynced(func(dir string) error { return syncTree(dir, syncPath) }); err != nil {
-		return fmt.Errorf("jetstream: make the broker's store durable: %w", err)
+	down, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- owned.shutdownSynced(func(dir string) error {
+			close(down)
+			if sync == nil {
+				return nil
+			}
+			return sync(dir)
+		})
+	}()
+	select {
+	case <-down:
+	case err := <-ended: // One without a directory of its own has nothing to sync.
+		return err
+	case <-time.After(within):
+		return fmt.Errorf("%w after %s", ErrStillStopping, within)
 	}
-	return nil
+	return <-ended
 }
 
 // syncTree hands sync every regular file under dir, then every directory,

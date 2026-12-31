@@ -11,14 +11,20 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -62,9 +68,25 @@ const (
 	restoreCounted    = 30 * time.Second
 	restoreCountEvery = 250 * time.Millisecond
 
-	// restoreLast bounds the last word, the guest's start included, and each word before the first write, for which a server stops its
-	// broker or starts it anew.
+	// restoreSettles is how long a server runs before a stream with consumers is restored into it. nats-server looks once, 30 seconds after
+	// it has read its own log, for consumers that the cluster hasn't placed, and DELETES THEM: as it restores a stream it has all of the
+	// stream's at once, and the cluster places some fifteen a second (measured, on two cores), so a company of a few hundred agents lost
+	// mailboxes. It tells nobody when it has looked. Its log is empty here and read before the server answers, so the five seconds on top
+	// are for a machine too busy to look in time.
+	restoreSettles = 35 * time.Second
+
+	// restoreLast bounds each word before the first write, for which a server stops its broker or starts it anew, and the last write, that
+	// the restore is over, for which the cluster may have to elect.
 	restoreLast = time.Minute
+
+	// restoreStops is how long a server's broker may take to stop, before the command ends without it: one with the mailboxes of a thousand
+	// agents took up to two minutes (measured, three of them on two cores), and one whose groups were stuck a quarter of an hour.
+	restoreStops = 5 * time.Minute
+
+	// restoreOverEvery is how often a server that waits looks whether its restore is over: each hears so at once where it can be reached,
+	// and one that couldn't has been waiting for minutes. restoreOverRead bounds such a look, and that of somebody who has to know.
+	restoreOverEvery = 5 * time.Second
+	restoreOverRead  = 10 * time.Second
 )
 
 // restoreAsk is what the server with the backup asks the others.
@@ -77,7 +99,7 @@ const (
 	wantHere  = "here"  // who is there
 	wantStop  = "stop"  // run no streams until Restore has you start
 	wantStart = "start" // empty your store and run it, for Restore
-	wantDone  = "done"  // every copy of it is whole, and the server that asks has synced its own
+	wantDone  = "done"  // it is over ([coord.RestoreOver])
 )
 
 // restoreServer is one server's answer.
@@ -96,6 +118,9 @@ type restoreServer struct {
 	Restore string `json:"restore,omitempty"`
 	Done    bool   `json:"done,omitempty"` // and that it knows to be over
 
+	// Began is, for one that was started again, the restore that its mark names.
+	Began string `json:"began,omitempty"`
+
 	// Stored is how many bytes its broker holds as it answers.
 	Stored uint64 `json:"stored,omitempty"`
 }
@@ -111,34 +136,54 @@ func copiesOnCluster(b *config.Bootstrap) int { return max(b.Stream.Replicas, 1)
 // RestoredNote is the file that says, beside the node's store, that a restore onto its cluster is done on this server and that no
 // engine has run on what it left.
 //
-// THE END OF A RESTORE, in this order: the server with the backup stops its broker, syncs it, and has the note in place of its mark. Only
-// then it tells the others, as a guest of theirs ([jetstream.OpenGuest]), and each does the same. So a server without a mark is the
-// first, which has the company's database and alone no majority, or runs beside it.
-//
-// IT IS THERE FOR A POWER CUT between two of them. Where the others wait still, the same restore again only tells them
-// ([restoreCluster.finishAgain]), and one that is forced begins anew wherever every server has the mark or the note, or no streams.
+// THE END OF A RESTORE IS A FACT IN THE CLUSTER ([coord.RestoreOver]), written by the server with the backup once every copy is whole and
+// before it tells anybody. TOLD BEFORE IT HAS WRITTEN OUT ITS OWN STORE: the fact stands on a majority by then, and each server's mark goes
+// only once that server's own store is synced. One that didn't hear it finds it there, for as long as it runs, and one that was started
+// again since ends the restore with it ([endHere]).
 func RestoredNote(b *config.Bootstrap) string { return b.Store.Path + ".restored" }
 
-// restoredNote is what [RestoredNote] holds.
-type restoredNote struct {
-	Says    string `json:"says"`
-	Restore string `json:"restore"`
-	From    string `json:"from,omitempty"` // The backup, on the server that had it.
+// restoreSays is what the mark and the note of a restore hold.
+type restoreSays struct {
+	Says string `json:"says"`
+
+	// Restore is which, empty in the mark of a server that has waited for one alone, and on a node that is no cluster's.
+	Restore string `json:"restore,omitempty"`
+	From    string `json:"from,omitempty"` // The backup, on the server that has it.
+}
+
+// saysOf reads the mark or the note at path, false where there is none.
+func saysOf(path string) (is restoreSays, found bool, err error) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return restoreSays{}, false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(body, &is)
+	}
+	if err != nil {
+		return restoreSays{}, false, fmt.Errorf("engine: read which restore %s is of: %w", path, err)
+	}
+	return is, true, nil
+}
+
+// write has path say is, in one step and for good.
+func (is restoreSays) write(path string) error {
+	body, err := json.Marshal(is)
+	if err != nil {
+		return err
+	}
+	if err = hostbox.ReplaceFile(path, bytes.NewReader(append(body, '\n'))); err != nil {
+		return err
+	}
+	return hostbox.SyncDir(filepath.Dir(path))
 }
 
 // noteRestored has the note in place of the mark, one of which is there at any moment.
 func noteRestored(b *config.Bootstrap, restore, from string) error {
 	path := RestoredNote(b)
-	body, err := json.Marshal(restoredNote{Says: "A restore onto this server's cluster is done here, and no engine has run since. Crewlet keeps this file.",
-		Restore: restore, From: from})
-	if err != nil {
-		return err
-	}
-	err = hostbox.ReplaceFile(path, bytes.NewReader(append(body, '\n')))
-	if err == nil {
-		err = hostbox.SyncDir(filepath.Dir(path))
-	}
-	if err != nil {
+	is := restoreSays{Says: "A restore onto this server's cluster is done here, and no engine has run since. Crewlet keeps this file.",
+		Restore: restore, From: from}
+	if err := is.write(path); err != nil {
 		return fmt.Errorf("%w: note at %s that it is done: %w", ErrPartlyRestored, path, err)
 	}
 	return removeMarker(b)
@@ -185,104 +230,157 @@ func restoredIsRun(b *config.Bootstrap) error {
 	return nil
 }
 
-// restoredFrom is the restore whose backup from was, which is done on this server and which no engine has run on since, empty
-// where there is none.
-func restoredFrom(b *config.Bootstrap, from string) (restore string, err error) {
-	body, err := os.ReadFile(RestoredNote(b))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+// restoreOver is whether the restore called id is over, by the cluster's own word ([coord.RestoreOver]) over js. NO PROOF that the read is the
+// newest is asked for: the word is never taken back, so one that comes late only has somebody ask again.
+func restoreOver(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, id string) (bool, error) {
+	if id == "" {
+		return false, nil
 	}
-	var is restoredNote
-	if err == nil {
-		err = json.Unmarshal(body, &is)
-	}
-	if err != nil {
-		return "", fmt.Errorf("engine: read which restore is done on this server: %w", err)
-	}
-	if is.From != from {
-		return "", nil
-	}
-	return is.Restore, nil
+	is, found, err := kv.FindRestoreOver(ctx, js, coordinationStoresOf(b).fleet)
+	return found && is.Restore.String() == id, err
 }
 
 // refuseWhileRestored refuses an engine's start on a cluster of which another server waits for the end of a restore. ASKED BEFORE
-// THE BROKER JOINS AND ONCE IT HAS ([asksToJoin]): with a single one that waits nobody has a majority, or answers a guest, until then.
-// A machine that comes back starts its engine by itself, and with two that wait it would run the company on servers that nobody starts again.
+// THIS ONE IS A MEMBER and once more once it is one. A server that waits for a restore which is over keeps nobody out: by the cluster's word,
+// or by this server's own note, since two that are done have no majority before either starts.
 func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Conn) error {
 	if !ontoCluster(b) {
 		return nil
 	}
-	body, err := json.Marshal(restoreAsk{Want: wantHere})
+	waiting, err := whoWaits(ctx, conn)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	note, _, err := saysOf(RestoredNote(b))
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, restoreAskEvery)
+	js, err := jsapi.Account().Client(conn)
+	if err != nil {
+		return fmt.Errorf("engine: ask the cluster whether a restore is over: %w", err)
+	}
+	for _, node := range slices.Sorted(maps.Keys(waiting)) {
+		is := waiting[node]
+		id := cmp.Or(is.Restore, is.Began)
+		if is.Done || id != "" && id == note.Restore {
+			continue
+		}
+		if err = refuseFor(ctx, b, js, node, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// whoWaits is each server of the cluster that waits for a restore, by node, none where nobody does.
+func whoWaits(ctx context.Context, conn *nats.Conn) (map[string]restoreServer, error) {
+	body, err := json.Marshal(restoreAsk{Want: wantHere})
+	if err != nil {
+		return nil, err
+	}
+	first, cancel := context.WithTimeout(ctx, restoreAskEvery)
 	defer cancel()
-	msg, err := conn.RequestWithContext(ctx, restoreSubject, body)
+	msg, err := conn.RequestWithContext(first, restoreSubject, body)
 	switch {
 	case errors.Is(err, nats.ErrNoResponders):
-		return nil
+		return nil, nil
 	case err != nil:
-		return fmt.Errorf("engine: ask whether a server of the cluster waits for a restore's end: %w", err)
+		return nil, fmt.Errorf("engine: ask whether a server of the cluster waits for a restore's end: %w", err)
 	}
 	var is restoreServer
 	if err = json.Unmarshal(msg.Data, &is); err != nil {
-		return fmt.Errorf("engine: read what a server of the cluster that waits for a restore's end says: %w", err)
+		return nil, fmt.Errorf("engine: read what a server of the cluster that waits for a restore's end says: %w", err)
 	}
-	const goOn = "where the backup is, run the same `crewlet restore` again, and start the engines once every server has said that it is done there"
-	if is.Restore != "" {
-		return fmt.Errorf("%w: %s waits for the end of one. To go on, %s", ErrRestoreIncomplete, is.Node, goOn)
+	// THE OTHERS TOO, of which each may wait for something else.
+	more, stop := context.WithTimeout(ctx, restoreAskEvery/4)
+	defer stop()
+	have, err := (&restoreCluster{}).ask(more, conn, wantHere, func(map[string]restoreServer) bool { return false })
+	if have == nil {
+		return nil, err
 	}
-	// ONE THAT WAS STARTED AGAIN SAYS THE SAME as one that nobody restores onto.
-	return fmt.Errorf("%w, or `crewlet restore -serve` runs on %s for none. If a restore was begun: %s. If this cluster is in use and none was, "+
-		"end `crewlet restore -serve` on %s", ErrRestoreIncomplete, is.Node, goOn, is.Node)
+	have[is.Node] = is
+	return have, nil
 }
 
-// ownStreams refuses a server of a cluster that has streams of its own. ANEW is that what it has is a restore's that isn't over
-// everywhere, by its mark or its note.
-func ownStreams(b *config.Bootstrap) (anew bool, err error) {
-	for _, says := range []string{RestoreMarker(b), RestoredNote(b)} {
-		switch _, err = os.Stat(says); {
+// refuseFor refuses an engine's start over node, which waits for the restore called id, empty for none.
+func refuseFor(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, node, id string) error {
+	const goOn = "where the backup is, run the same `crewlet restore` again, and start the engines once every server has said that it is done there"
+	if id == "" {
+		return fmt.Errorf("%w, or `crewlet restore -serve` runs on %s for none. If a restore was begun: %s. If this cluster is in use and none was, "+
+			"end `crewlet restore -serve` on %s", ErrRestoreIncomplete, node, goOn, node)
+	}
+	ctx, cancel := context.WithTimeout(ctx, restoreOverRead)
+	defer cancel()
+	for {
+		over, err := restoreOver(ctx, b, js, id)
+		switch {
+		case over:
+			return nil
 		case err == nil:
-			return true, nil
+			return fmt.Errorf("%w: %s waits for the end of one, and the cluster has no word that it is over. To go on, %s", ErrRestoreIncomplete, node, goOn)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w, or that can't be read: %s waits for the end of one, and too few servers run to say whether it is over. If the engines "+
+				"have run since, end `crewlet restore -serve` on %s and start them. If not, %s: %w", ErrRestoreIncomplete, node, node, goOn, err)
+		case <-time.After(restoreCountEvery):
+		}
+	}
+}
+
+// ownStreams refuses a server of a cluster that has streams of its own, which is one without the mark and the note of a restore that isn't
+// over everywhere.
+func ownStreams(b *config.Bootstrap) error {
+	for _, says := range []string{RestoreMarker(b), RestoredNote(b)} {
+		switch _, err := os.Stat(says); {
+		case err == nil:
+			return nil
 		case !errors.Is(err, os.ErrNotExist):
-			return false, fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
+			return fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
 		}
 	}
 	kept, err := jetstream.StreamsKept(b.Stream.StoreDir)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if len(kept) > 0 {
-		return false, fmt.Errorf("%w: stream.store_dir %s holds %s, and no restore left them there. A restore onto a cluster "+
+		return fmt.Errorf("%w: stream.store_dir %s holds %s, and no restore left them there. A restore onto a cluster "+
 			"never replaces them, with -force either. %s", ErrClusterHolds, b.Stream.StoreDir, words.AndMore(kept, namesInARefusal), newStores)
 	}
 	// WHAT A BROKER KEEPS BESIDE THEM outlasts its own files where somebody removed those alone, and nothing makes room of it in a restore.
 	if kept, err = shortcopy.StreamsBeside(b.Stream.StoreDir); err != nil {
-		return false, fmt.Errorf("engine: what is kept of streams in stream.store_dir %s can't be read: %w", b.Stream.StoreDir, err)
+		return fmt.Errorf("engine: what is kept of streams in stream.store_dir %s can't be read: %w", b.Stream.StoreDir, err)
 	}
 	if len(kept) > 0 {
-		return false, fmt.Errorf("%w: stream.store_dir %s has none of a broker's own files any more, but its folders %s and %s still hold what one "+
+		return fmt.Errorf("%w: stream.store_dir %s has none of a broker's own files any more, but its folders %s and %s still hold what one "+
 			"kept of %s. That may be the last copy of something, so a restore onto a cluster never replaces it, with -force either. %s",
 			ErrClusterHolds, b.Stream.StoreDir, lastwhole.Dir, shortcopy.AsideDir, words.AndMore(kept, namesInARefusal), newStores)
 	}
-	return false, nil
+	return nil
 }
 
-// newStores is what to do where a server's store may not be replaced.
-const newStores = "Give every server of the cluster a new, empty stream.store_dir, and keep the old ones"
+// newStores is what to do where a server's store may not be replaced: first what keeps the company.
+const newStores = "To go on with it, end `crewlet restore -serve` wherever that runs, and start the engines. To replace it with the backup, " +
+	"which gives up everything written since: " + anewEverywhere
+
+// anewEverywhere is what a restore onto a cluster in use takes.
+const anewEverywhere = "give every server of the cluster a new, empty stream.store_dir and store.path, and keep the old ones"
 
 // namesInARefusal is how many streams or files a refusal names before it counts the rest.
 const namesInARefusal = 3
 
-// openRestoreMember starts this server's own broker for a restore onto its cluster.
-func openRestoreMember(ctx context.Context, b *config.Bootstrap, anew bool) (*jetstream.Coordination, error) {
+// startEmpty starts b's broker for a restore onto its cluster, on a store with nothing in it. ONLY UNDER ITS OWN MARK is what the store
+// holds a broken-off restore's, whoever asks for this.
+func startEmpty(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
+	if _, err := os.Stat(RestoreMarker(b)); err != nil {
+		return nil, fmt.Errorf("engine: the mark that a restore onto this server isn't over: %w", err)
+	}
 	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}
 	cfg.LeafPort, cfg.LeafHost, cfg.LeafAdvertise = 0, "", ""
-	broker, err := jetstream.OpenRestoreMember(ctx, cfg, anew)
+	broker, err := jetstream.OpenRestoreMember(ctx, cfg, true)
 	if err != nil {
 		return nil, fmt.Errorf("engine: start the broker to restore into: %w", err)
 	}
@@ -303,8 +401,8 @@ func openRestoreWait(ctx context.Context, b *config.Bootstrap) (*jetstream.Coord
 }
 
 // meetForRestore waits until every other server of b's cluster is there and can take part, over a broker without streams that whoever
-// asked closes, with an error too.
-func meetForRestore(ctx context.Context, b *config.Bootstrap, progress backup.Progress) (_ *restoreCluster, _ map[string]restoreServer,
+// asked closes, with an error too: [errRestoreOver] once the one called began is.
+func meetForRestore(ctx context.Context, b *config.Bootstrap, began string, progress backup.Progress) (_ *restoreCluster, _ map[string]restoreServer,
 	meets *jetstream.Coordination, err error) {
 	node, err := config.ResolveNodeID(b, nil)
 	if err != nil {
@@ -314,27 +412,132 @@ func meetForRestore(ctx context.Context, b *config.Bootstrap, progress backup.Pr
 		return nil, nil, nil, err
 	}
 	r := &restoreCluster{others: b.Stream.Cluster.OtherMembers(), self: node, copies: copiesOnCluster(b), id: uuid.NewString()}
+	// THE OTHERS MAY NEVER SERVE AGAIN, where what this server's mark is of ended there without it.
+	ctx, stop := untilOver(ctx, b, meets.JetStream(), began)
+	defer stop()
+	if began != "" {
+		progress.Say(stoppedInside)
+	}
 	have, err := r.gather(ctx, meets.Conn(), progress)
 	return r, have, meets, err
 }
 
+// errRestoreOver ends the wait of a server that was started again for what is over by now.
+var errRestoreOver = errors.New("engine: the restore that this server was in is over")
+
+// untilOver is ctx until the restore called id is over, as the cluster says over js, whose cause is [errRestoreOver] then.
+func untilOver(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, id string) (_ context.Context, stop func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	if id == "" {
+		return ctx, func() { end(nil) }
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			look, cancel := context.WithTimeout(ctx, restoreOverRead)
+			over, _ := restoreOver(look, b, js, id) // What can't be read is asked again.
+			cancel()
+			if over {
+				end(errRestoreOver)
+				return
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(restoreOverEvery):
+			}
+		}
+	}()
+	return ctx, func() { end(nil); <-done }
+}
+
+// stopHere stops the broker of a command that ends, and leaves one that doesn't stop to the process's end: by then the server's mark stands, or the
+// restore is over, so what it hasn't written out is missed by nobody.
+func stopHere(broker interface{ CloseWithin(time.Duration) error }, progress backup.Progress) {
+	still := time.AfterFunc(restoreSilence, func() { progress.Say("waiting until this server's broker has stopped, for up to %s", restoreStops) })
+	defer still.Stop()
+	if err := broker.CloseWithin(restoreStops); err != nil {
+		progress.Say("this command ends without its broker: %v", err)
+	}
+}
+
+// endHere ends the restore that mark is of on this server, which was stopped in the middle of it: it is over, as the cluster said over asks,
+// which this closes. WHAT ITS BROKER HOLDS GOES, since nobody knows whether that was written out, and its engine copies it from the others.
+// NOT BEFORE THEY HAVE ALL OF IT, however long that takes: another one may have been emptied the same way a moment ago. ITS DATABASES STAY:
+// they were synced before the restore could be over, and on the server with the backup they are the only ones.
+func endHere(ctx context.Context, b *config.Bootstrap, asks *jetstream.Coordination, mark restoreSays, progress backup.Progress) error {
+	defer asks.Close()
+	progress.Say("that restore is over: this server lets go of what it had of the streams once every other one holds them whole")
+	cfg, err := brokerOf(b)
+	if err != nil {
+		return err
+	}
+	stood, err := stoodAfter(ctx, b, asks, mark.Restore)
+	if err == nil {
+		err = asks.HeldElsewhere(ctx, cfg.ServerName, b.Stream.Cluster.OtherMembers(), stood, func(missing string) {
+			progress.Say("waiting until the others hold everything: %s", missing)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("%w: that restore is over, and this server kept what it had, as the others don't hold everything yet. Run this again once "+
+			"their engines run: %w", ErrRestoreIncomplete, err)
+	}
+	asks.Close()
+	return letGo(b, mark)
+}
+
+// stoodAfter is how the streams stood once the restore called id was over. It asks again until it is told, or ctx ends.
+func stoodAfter(ctx context.Context, b *config.Bootstrap, asks *jetstream.Coordination, id string) (shortcopy.Stood, error) {
+	for {
+		is, found, err := kv.FindRestoreOver(ctx, asks.JetStream(), coordinationStoresOf(b).fleet)
+		switch {
+		case err == nil && found && is.Restore.String() == id:
+			return shortcopy.Stood{At: is.At, Ends: is.Streams}, nil
+		case err == nil:
+			return shortcopy.Stood{}, errors.New("the cluster says so of another restore by now")
+		}
+		select {
+		case <-ctx.Done():
+			return shortcopy.Stood{}, errors.Join(context.Cause(ctx), err)
+		case <-time.After(restoreOverEvery):
+		}
+	}
+}
+
+// letGo is the part of [endHere] that writes: no streams, and the note in place of the mark.
+func letGo(b *config.Bootstrap, mark restoreSays) error {
+	cfg, err := brokerOf(b)
+	if err != nil {
+		return err
+	}
+	if err = jetstream.EmptyStore(cfg); err != nil {
+		return err
+	}
+	if err = removeSnapshots(b); err != nil {
+		return err
+	}
+	return noteRestored(b, mark.Restore, mark.From)
+}
+
 // start has every server of the cluster begin on an empty store, this one among them, over meets, which it closes: this server's broker
 // once the group counts them all. ALL HAVE STOPPED BEFORE ANY STARTS, so no log of an earlier restore is there to be followed.
-func (r *restoreCluster) start(ctx context.Context, b *config.Bootstrap, meets *jetstream.Coordination, anew bool, progress backup.Progress) (
+func (r *restoreCluster) start(ctx context.Context, b *config.Bootstrap, meets *jetstream.Coordination, progress backup.Progress) (
 	*jetstream.Coordination, error) {
 	if err := r.all(ctx, meets.Conn(), wantStop, r.ready, progress); err != nil {
 		return nil, err
 	}
 	meets.Close()
-	broker, err := openRestoreMember(ctx, b, anew)
+	broker, err := startEmpty(ctx, b)
 	if err != nil {
 		return nil, err
 	}
 	if err = r.all(ctx, broker.Conn(), wantStart, r.begun, progress); err == nil {
-		err = broker.AwaitCluster(ctx, r.copies)
-	}
-	if err == nil {
-		err = r.counted(ctx, broker.Group, progress)
+		r.began = time.Now()
+		if err = broker.AwaitCluster(ctx, r.copies); err != nil {
+			err = fmt.Errorf("%w. %s: %w", ErrRestoreServer, beginAgain, err)
+		} else {
+			err = r.counted(ctx, broker.Group, progress)
+		}
 	}
 	if err != nil {
 		broker.Close()
@@ -399,6 +602,31 @@ func (r *restoreCluster) counted(ctx context.Context, group func() (jetstream.Me
 	}
 }
 
+// looked waits until every server has looked for consumers that the cluster hasn't placed ([restoreSettles]).
+func (r *restoreCluster) looked(ctx context.Context, progress backup.Progress) error {
+	left := restoreSettles - time.Since(r.began)
+	if left <= 0 {
+		return nil
+	}
+	progress.Say("waiting %s until every server has looked through its new store: one that finds readers there too early deletes them",
+		left.Round(time.Second))
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-time.After(left):
+		return nil
+	}
+}
+
+// stoppedInside is what a server says that was stopped in the middle of a restore and waits. TWO LIKE IT leave no majority to say whether that
+// one is over: nothing can have been written since then, so it begins again. WHERE SOMETHING WAS, a server whose engine ran since refuses to serve one.
+const stoppedInside = "This server was stopped in the middle of a restore. If every other one is done with it, start their engines: it ends here then, and " +
+	"nothing is restored. If a second one was stopped like this, stop every engine and restore the backup again: `crewlet restore -serve` on every " +
+	"other server, and the restore with -force on the one that has the backup"
+
+// onAnotherServer is where the backup is, in the mark of a server that serves a restore.
+const onAnotherServer = "another server of its cluster"
+
 // ServeRestore runs b's broker for a restore that another server of its cluster has the backup of ([Restore]), and returns once
 // that one said that it is over. It holds this node's store locks, so no engine starts meanwhile, and its mark, so none starts
 // on what a restore left halfway either.
@@ -423,43 +651,60 @@ func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Prog
 		return fmt.Errorf("%w: it holds %s. This server takes the company from the others: give it a new, empty store.path and "+
 			"store.replicated_path", ErrNotEmpty, words.And(held))
 	}
-	if _, err = ownStreams(b); err != nil {
+	if err = ownStreams(b); err != nil {
 		return err
 	}
 	// WHAT AN EARLIER RESTORE LEFT GOES ONLY ONCE THIS ONE STARTS, under the mark that says what it is ([startEmpty]).
 	room := roomOnceStarted(ctx, b, 0)
-	if err = writeMarker(b, "another server of its cluster"); err != nil {
+	mark, marked, err := saysOf(RestoreMarker(b))
+	if err == nil && !marked { // One that is there names the restore that was stopped here, which may be over.
+		err = writeMarker(b, onAnotherServer, "")
+	}
+	if err != nil {
 		return err
 	}
-	is := restoreServer{Node: node, Copies: copiesOnCluster(b), Limit: room.limit, Left: room.left, Set: room.source}
+	is := restoreServer{Node: node, Copies: copiesOnCluster(b), Limit: room.limit, Left: room.left, Set: room.source, Began: mark.Restore}
 	progress.Say("%s waits for the restore. Run `crewlet restore -from <backup>` on the server that has the backup, and "+
 		"`crewlet restore -serve` on every other one", node)
+	if is.Began != "" {
+		progress.Say(stoppedInside)
+	}
 	broker, restore, err := serveRestore(ctx, is, servingBrokers{
 		waits: func(ctx context.Context) (servingBroker, error) { return openRestoreWait(ctx, b) },
-		runs:  func(ctx context.Context) (servingBroker, error) { return startEmpty(ctx, b) },
+		runs: func(ctx context.Context, restore string) (servingBroker, error) {
+			if err := writeMarker(b, onAnotherServer, restore); err != nil {
+				return (*jetstream.Coordination)(nil), err
+			}
+			return startEmpty(ctx, b)
+		},
+		over: func(ctx context.Context, broker servingBroker, restore string) bool {
+			look, cancel := context.WithTimeout(ctx, restoreAskEvery)
+			defer cancel()
+			over, _ := restoreOver(look, b, broker.JetStream(), restore) // What can't be read is asked again.
+			return over
+		},
 	}, progress)
-	defer func() { broker.Close() }()
+	defer func() { stopHere(broker, progress) }()
+	if waits, is := broker.(*jetstream.Coordination); is && errors.Is(err, errRestoreOver) {
+		if err = endHere(ctx, b, waits, mark, progress); err != nil {
+			return err
+		}
+		progress.Say("done here. Start this server's engine")
+		return nil
+	}
 	if err != nil {
+		progress.Say("%s: %v", endsHalfway, err)
 		return fmt.Errorf("%w: this server stopped before the restore was over, and its mark (%s) stays: %w", ErrPartlyRestored, RestoreMarker(b), err)
 	}
 	progress.Say("every copy is whole: this server syncs its own")
-	if err = broker.Seal(); err != nil {
+	if err = broker.Seal(restoreStops); err != nil {
 		return fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
 	if err = noteRestored(b, restore, ""); err != nil {
 		return err
 	}
-	progress.Say("done here. Start this server's engine once every server of the cluster has said so")
+	progress.Say("done here. Start this server's engine")
 	return nil
-}
-
-// startEmpty starts b's broker for a restore, on a store with nothing in it. ONLY UNDER ITS OWN MARK is what the store holds a broken-off
-// restore's, whoever asks for this.
-func startEmpty(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
-	if _, err := os.Stat(RestoreMarker(b)); err != nil {
-		return nil, fmt.Errorf("engine: the mark that a restore onto this server isn't over: %w", err)
-	}
-	return openRestoreMember(ctx, b, true)
 }
 
 // storingBroker is a broker that says what it stores, servingBroker what a server that waits needs of its own, and servingBrokers starts
@@ -467,25 +712,34 @@ func startEmpty(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordinati
 type (
 	storingBroker interface {
 		Conn() *nats.Conn
+		JetStream() natsjs.JetStream
 		Stored() uint64
 	}
 	servingBroker interface {
 		storingBroker
 		Died() *jetstream.Death
-		Seal() error
-		Close()
+		Seal(within time.Duration) error
+		CloseWithin(within time.Duration) error
 	}
 	servingBrokers struct {
-		waits, runs func(context.Context) (servingBroker, error)
+		waits func(context.Context) (servingBroker, error)
+		runs  func(_ context.Context, restore string) (servingBroker, error)
+
+		// over is whether the cluster says of a restore that it is over.
+		over func(_ context.Context, broker servingBroker, restore string) bool
 	}
 )
 
 // serveRestore does what the server with the backup asks of this one, which is as is says, until a restore is over: the broker that has
-// everything of it, and which it was. The broker with an error too, never nil.
+// everything of it, and which it was. The broker with an error too, never nil: [errRestoreOver] where this server was started again in the
+// middle of the one that is over.
 func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, progress backup.Progress) (servingBroker, string, error) {
 	var broker servingBroker = (*jetstream.Coordination)(nil)
 	change := func(to func(context.Context) (servingBroker, error)) error {
-		broker.Close()
+		if err := broker.CloseWithin(restoreStops); err != nil {
+			broker = (*jetstream.Coordination)(nil) // Its store stays locked until this process ends.
+			return err
+		}
 		next, err := to(ctx)
 		if err != nil {
 			broker = (*jetstream.Coordination)(nil)
@@ -497,6 +751,8 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 	if err := change(open.waits); err != nil {
 		return broker, "", err
 	}
+	look := time.NewTicker(restoreOverEvery)
+	defer look.Stop()
 	for {
 		asked := make(chan restoreAsk, 1)
 		still, err := answerRestore(broker, is, asked)
@@ -504,12 +760,33 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 			return broker, "", err
 		}
 		var ask restoreAsk
-		select {
-		case <-ctx.Done():
-			return broker, "", context.Cause(ctx)
-		case <-broker.Died().Done():
-			return broker, "", fmt.Errorf("its broker ended: %w", broker.Died().Err())
-		case ask = <-asked:
+		for ask.Want == "" {
+			select {
+			case <-ctx.Done():
+				return broker, "", context.Cause(ctx)
+			case <-broker.Died().Done():
+				return broker, "", fmt.Errorf("its broker ended: %w", broker.Died().Err())
+			case ask = <-asked:
+			case <-look.C:
+				if one := cmp.Or(is.Restore, is.Began); one == "" || !open.over(ctx, broker, one) {
+					continue
+				}
+				if is.Restore == "" {
+					return broker, is.Began, errRestoreOver
+				}
+				// IT SAYS SO ONCE MORE to the server with the backup, which may be asking still.
+				_ = still.Unsubscribe()
+				is.Done = true
+				if _, err = answerRestore(broker, is, asked); err != nil {
+					return broker, "", err
+				}
+				select {
+				case <-ctx.Done():
+					return broker, "", context.Cause(ctx)
+				case <-time.After(2 * restoreAskEvery):
+				}
+				return broker, is.Restore, nil
+			}
 		}
 		var says string
 		switch ask.Want {
@@ -521,9 +798,9 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 				progress.Say("an earlier restore was broken off, starting empty for the new one")
 				err = change(open.waits)
 			}
-			is.Ready, is.Restore, says = ask.Restore, "", "ready for the restore: waiting until every other server is"
+			is.Ready, is.Restore, is.Began, says = ask.Restore, "", "", "ready for the restore: waiting until every other server is"
 		case wantStart:
-			err = change(open.runs)
+			err = change(func(ctx context.Context) (servingBroker, error) { return open.runs(ctx, ask.Restore) })
 			is.Ready, is.Restore, says = "", ask.Restore, "the restore begins"
 		}
 		if err != nil {
@@ -599,7 +876,8 @@ type restoreCluster struct {
 	copies int
 	id     string // of this restore
 
-	there []string // the other servers by node, once all are there
+	there []string  // the other servers by node, once all are there
+	began time.Time // by when every one of them had started on an empty store
 }
 
 // ask sends want over conn until enough is content with who has answered since, or ctx ends: the last answer of each, by node.
@@ -751,26 +1029,69 @@ func (r *restoreCluster) over(ctx context.Context, conn *nats.Conn, err error) e
 // whole restore.
 const restoreStands = 2 * time.Minute
 
-// stored is how many bytes the servers hold together, this one's own among them, of those that answer within a look.
-func (r *restoreCluster) stored(ctx context.Context, broker storingBroker) uint64 {
+// stored is how many bytes each server holds, this one among them, of those that answer within a look.
+func (r *restoreCluster) stored(ctx context.Context, broker storingBroker) map[string]uint64 {
 	ctx, cancel := context.WithTimeout(ctx, restoreAskEvery)
 	defer cancel()
 	have, _ := r.ask(ctx, broker.Conn(), wantHere, func(have map[string]restoreServer) bool { return len(have) >= len(r.there) })
-	all := broker.Stored()
-	for _, is := range have {
-		all += is.Stored
+	all := map[string]uint64{r.self: broker.Stored()}
+	for node, is := range have {
+		all[node] = is.Stored
 	}
 	return all
 }
 
-// everyCopyWhole waits until short names no stream, whose copies the servers fill meanwhile. IT ENDS WHERE NOTHING MOVES for
-// restoreStands, neither what is short nor what stored says: a server whose disk is full or hangs takes no more, says so in its own log
-// alone, and answers as before.
-func everyCopyWhole(ctx context.Context, copies int, short func(context.Context) ([]string, error), stored func(context.Context) uint64,
-	progress backup.Progress) error {
-	said := false
-	var before []string
-	var held uint64
+// filling is how far the copies of a restore ever got. A LOOK IS HELD TO THE BEST ONE BEFORE IT, never to the last: a server that answers every
+// other look alone would else move something for good, with a full disk.
+type filling struct {
+	most  map[string]uint64 // by server: the most that it ever said it holds
+	short []string          // the streams that no look has found whole yet
+	look  bool              // whether short is there
+}
+
+// further is whether a look finds anything that none did before: which streams are short, where it could tell, and what each server holds.
+func (f *filling) further(short []string, told bool, stored map[string]uint64) bool {
+	on := false
+	if told && !f.look {
+		f.short, f.look, on = slices.Clone(short), true, true
+	} else if told {
+		had := len(f.short)
+		f.short = slices.DeleteFunc(f.short, func(name string) bool { return !slices.Contains(short, name) })
+		on = len(f.short) < had
+	}
+	for node, holds := range stored {
+		if most, known := f.most[node]; !known || holds > most {
+			f.most[node], on = holds, true
+		}
+	}
+	return on
+}
+
+// says is what each of servers got to, and which of them the last look, stored, had nothing of.
+func (f *filling) says(servers []string, stored map[string]uint64) string {
+	out := make([]string, 0, len(servers))
+	for _, node := range servers {
+		most, known := f.most[node]
+		_, answers := stored[node]
+		switch {
+		case !known:
+			out = append(out, node+" never said what it has")
+		case !answers:
+			out = append(out, fmt.Sprintf("%s had %s, and doesn't answer now", node, objstore.SizeWords(int64(most))))
+		default:
+			out = append(out, fmt.Sprintf("%s has %s", node, objstore.SizeWords(int64(most))))
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// everyCopyWhole waits until short names no stream, whose copies servers fill meanwhile. IT ENDS WHERE NOTHING GETS ANY FURTHER for
+// restoreStands ([filling]): a server whose disk is full or hangs takes no more, says so in its own log alone, and answers as before.
+func everyCopyWhole(ctx context.Context, copies int, servers []string, short func(context.Context) ([]string, error),
+	stored func(context.Context) map[string]uint64, progress backup.Progress) error {
+	said, unread := false, ""
+	got := filling{most: map[string]uint64{}}
+	var last []string
 	moved := time.Now()
 	for {
 		is, err := short(ctx)
@@ -778,22 +1099,30 @@ func everyCopyWhole(ctx context.Context, copies int, short func(context.Context)
 			progress.Say("every stream has its %s", words.Count(copies, "copy", "copies"))
 			return nil
 		}
-		if err != nil && ctx.Err() == nil {
-			progress.Say("asking again whether every copy is whole: %v", err)
-		} else if !said {
-			said = true
-			progress.Say("waiting until every copy is whole: %s to go", words.Count(len(is), "stream", "streams"))
-		}
-		if now := stored(ctx); now != held || err == nil && !slices.Equal(is, before) {
-			held, moved = now, time.Now()
-			if err == nil {
-				before = is
+		switch {
+		case err == nil:
+			last, unread = is, ""
+			if !said {
+				said = true
+				progress.Say("waiting until every copy is whole: %s to go", words.Count(len(is), "stream", "streams"))
 			}
+		case ctx.Err() == nil && err.Error() != unread:
+			unread = err.Error()
+			progress.Say("asking again whether every copy is whole: %v", err)
+		}
+		holds := stored(ctx)
+		if got.further(is, err == nil, holds) {
+			moved = time.Now()
 		}
 		if ctx.Err() == nil && time.Since(moved) >= restoreStands {
-			return fmt.Errorf("engine: the copies haven't got any further for %s, and short of %s is %s. Look at the disk under "+
+			lacks := got.short
+			if len(lacks) == 0 {
+				lacks = last // Each was whole at some look, and never all at one.
+			}
+			return fmt.Errorf("engine: the copies haven't got any further for %s, and short of %s is %s (%s). Look at the disk under "+
 				"stream.store_dir on every server. %s: %w", restoreStands, words.Count(copies, "copy", "copies"),
-				cmp.Or(words.AndMore(before, 5), "every stream, for all that can be read"), beginAgain, cmp.Or(err, ErrRestoreServer))
+				cmp.Or(words.AndMore(lacks, 5), "every stream, for all that can be read"), got.says(servers, holds), beginAgain,
+				cmp.Or(err, ErrRestoreServer))
 		}
 		select {
 		case <-ctx.Done():
@@ -803,88 +1132,71 @@ func everyCopyWhole(ctx context.Context, copies int, short func(context.Context)
 	}
 }
 
-// shortOf is what [everyCopyWhole] asks for: which streams are short of copies on broker's cluster, held against in and against what the
-// restore made itself, counted at the first look.
-func shortOf(broker *jetstream.Coordination, in []shortcopy.Restored, copies int) func(context.Context) ([]string, error) {
+// restoredStands is where each of in ended, for [coord.RestoreOver.Streams]. What that couldn't hold is left out, and is then held to its leader alone: no
+// restore fails at its end for the name of a stream.
+func restoredStands(in []shortcopy.Restored) map[string]uint64 {
+	ends := make(map[string]uint64, len(in))
+	for _, r := range in {
+		if coord.RecordsRestored(r.Stream) && len(ends) < coord.MaxRestoredStreams {
+			ends[r.Stream] = max(r.State.LastSeq, r.Last)
+		}
+	}
+	return ends
+}
+
+// shortOf is what [everyCopyWhole] asks for: which streams are short of copies on broker's cluster of so many servers, held against in and
+// against what the restore made itself, counted at the first look. A SERVER HAS restoreSilence TO ANSWER, as for any other question: one
+// that counts thousands of readers on a busy disk is slow, and would hold nothing at any look that is shorter than its answer takes.
+func shortOf(broker *jetstream.Coordination, in *[]shortcopy.Restored, copies, servers int) func(context.Context) ([]string, error) {
 	counted := false
 	return func(ctx context.Context) ([]string, error) {
 		if !counted {
-			all, err := broker.Counted(ctx, in)
+			all, err := broker.Counted(ctx, *in)
 			if err != nil {
 				return nil, err
 			}
-			in, counted = all, true
+			*in, counted = all, true
 		}
-		return broker.Short(ctx, in, copies)
+		look, cancel := context.WithTimeout(ctx, restoreSilence)
+		defer cancel()
+		return broker.Short(look, *in, copies, servers)
 	}
 }
 
-// finish tells the others that the restore is over, once it is on this server, and names those that didn't answer, whose marks
-// stand. IT FAILS WHERE MORE ARE SILENT than the copies can do without.
-func (r *restoreCluster) finish(ctx context.Context, b *config.Bootstrap) (silent []string, _ error) {
+// record has the cluster say that the restore is over, once every copy is whole: from then on each server ends it, whoever goes down. ASKED
+// AGAIN where no answer came, as of the same restore it is written once ([coord.RestoresOver]).
+func (r *restoreCluster) record(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, in []shortcopy.Restored) error {
 	ctx, cancel := context.WithTimeout(ctx, restoreLast)
 	defer cancel()
-	cfg, err := brokerOf(b)
+	id, err := uuid.Parse(r.id)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("engine: the restore's own id: %w", err)
 	}
-	have := map[string]restoreServer{}
-	guest, err := jetstream.OpenGuest(ctx, cfg)
-	if err == nil {
-		defer guest.Close()
-		have, err = r.ask(ctx, guest.Conn(), wantDone, func(have map[string]restoreServer) bool { return len(r.lacks(have, r.done)) == 0 })
-	}
-	return r.heard(have, err)
-}
-
-// heard is who of the other servers didn't say in have that the restore is over there too, err being why no more was heard. AN ERROR ONLY
-// WHERE THOSE THAT DID HAVE NO MAJORITY with this one: they start without the others, which take the company from them.
-func (r *restoreCluster) heard(have map[string]restoreServer, err error) (silent []string, _ error) {
-	silent = r.lacks(have, r.done)
-	if len(silent) > (r.copies-1)/2 {
-		return silent, fmt.Errorf("%w: it is done here, and %s didn't hear so. While `crewlet restore -serve` runs there, run this command again "+
-			"as it is, without -force: %w", ErrRestoreServer, words.And(silent), cmp.Or(err, ErrRestoreServer))
-	}
-	return silent, nil
-}
-
-// finishAgain is finish by the server on which this restore is done, once more: as it went down, or the others didn't hear, some may
-// wait still. NOTHING IS RESTORED OR LOOKED AT AGAIN: that it is done here was written down once every copy was whole, and one that
-// waits has been running since then, or it wouldn't know of this restore.
-func (r *restoreCluster) finishAgain(ctx context.Context, b *config.Bootstrap) (silent []string, _ error) {
-	cfg, err := brokerOf(b)
-	if err != nil {
-		return nil, err
-	}
-	bounded, cancel := context.WithTimeout(ctx, restoreLast)
-	defer cancel()
-	guest, err := jetstream.OpenGuest(bounded, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("%w: it is done here, and %w. %s", ErrRestoreServer, err, whereNobodyWaits)
-	}
-	defer guest.Close()
-	look, stop := context.WithTimeout(bounded, restoreSilence)
-	defer stop()
-	waits := func(have map[string]restoreServer) (n int) {
-		for _, is := range have {
-			if r.begun(is) {
-				n++
-			}
+	ends := restoredStands(in)
+	for {
+		fleet, err := openRestoredFleet(ctx, b, broker)
+		if err == nil {
+			err = fleet.SetRestoreOver(ctx, coord.RestoreOver{Restore: id, At: time.Now().UTC(), Streams: ends})
 		}
-		return n
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: every copy is whole, and too few servers answer to write down that the restore is over: %w", ErrRestoreServer, err)
+		case <-time.After(restoreCountEvery):
+		}
 	}
-	have, err := r.ask(look, guest.Conn(), wantHere, func(have map[string]restoreServer) bool { return waits(have) >= r.others })
-	if waits(have) == 0 {
-		return nil, fmt.Errorf("%w: it is done here, and no other server waits for its end. %s", cmp.Or(err, ErrRestoreServer), whereNobodyWaits)
-	}
-	r.there = slices.DeleteFunc(slices.Sorted(maps.Keys(have)), func(node string) bool { return !r.begun(have[node]) })
-	guest.Close()
-	return r.finish(ctx, b)
 }
 
-// whereNobodyWaits is what there is to do on a server where a restore is done, and none of the others can be told so.
-const whereNobodyWaits = "Where every server has said that it is done there, start the engines. Where one hasn't, run `crewlet restore -serve` " +
-	"on every other server and this command with -force"
+// tell says to the others over conn that the restore is over, and names those that didn't answer within restoreSilence: each finds it out by
+// itself once it has the cluster back ([restoreCluster.record]).
+func (r *restoreCluster) tell(ctx context.Context, conn *nats.Conn) (silent []string) {
+	ctx, cancel := context.WithTimeout(ctx, restoreSilence)
+	defer cancel()
+	have, _ := r.ask(ctx, conn, wantDone, func(have map[string]restoreServer) bool { return len(r.lacks(have, r.done)) == 0 })
+	return r.lacks(have, r.done)
+}
 
 func (r *restoreCluster) done(is restoreServer) bool { return is.Done && r.begun(is) }
 

@@ -27,21 +27,60 @@ import (
 // A CLUSTER THAT TOOK A LONE SERVER'S BACKUP IS WHOLE WITH ITS CONSUMERS: once nothing is short, all of its servers stop at once, and any
 // two of them have each stream, and each reader where it had got to. So has the third, which comes back with an empty store.
 //
-// Mutations: find nothing short; keep the copies that the backup has; want as many copies of every consumer; go by the leader's word.
+// EVERY OTHER ONE IS A MAILBOX with a second reader that has confirmed all of it, while the first has the third and the fourth message still out.
+// What nobody is owed is no server's to have. AND WHAT THE RESTORE MADE ITSELF counts, though no backup says so.
+//
+// Mutations: find nothing short; hold a mailbox to what nobody is owed; leave out what the restore made; keep the copies that the backup has; want as many copies of every consumer; go by the leader's word.
 func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	const streams, records, read, servers = 20, 5, 2, 3
 	name := func(i int) string { return fmt.Sprintf("CREWLET_PROBE_%02d", i) }
+	mailbox := func(i int) bool { return i%2 == 1 }
+	durable := func(name string) natsjs.ConsumerConfig {
+		return natsjs.ConsumerConfig{Durable: name, AckPolicy: natsjs.AckExplicitPolicy}
+	}
+	confirms := func(reader natsjs.Consumer, which ...int) { // It is given every message.
+		t.Helper()
+		for at := range records {
+			msg, err := reader.Next()
+			if err == nil && slices.Contains(which, at+1) {
+				err = msg.DoubleAck(t.Context())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	whole := backupOfAlone(t, name(0), func(from natsjs.JetStream) {
 		for i := range streams {
-			if _, err := from.CreateStream(t.Context(), natsjs.StreamConfig{Name: name(i), Subjects: []string{name(i)}}); err != nil {
+			is := natsjs.StreamConfig{Name: name(i), Subjects: []string{name(i)}}
+			if mailbox(i) {
+				is.Retention = natsjs.InterestPolicy
+			}
+			if _, err := from.CreateStream(t.Context(), is); err != nil {
 				t.Fatal(err)
+			}
+			var both []natsjs.Consumer
+			for _, one := range []string{"reader", "ahead"} {
+				if !mailbox(i) {
+					break
+				}
+				reader, err := from.CreateConsumer(t.Context(), name(i), durable(one))
+				if err != nil {
+					t.Fatal(err)
+				}
+				both = append(both, reader)
 			}
 			for range records {
 				if _, err := from.Publish(t.Context(), name(i), []byte("record")); err != nil {
 					t.Fatal(err)
 				}
 			}
-			reader, err := from.CreateConsumer(t.Context(), name(i), natsjs.ConsumerConfig{Durable: "reader", AckPolicy: natsjs.AckExplicitPolicy})
+			if mailbox(i) {
+				confirms(both[0], 1, 2, 5)
+				confirms(both[1], 1, 2, 3, 4, 5)
+				continue
+			}
+			reader, err := from.CreateConsumer(t.Context(), name(i), durable("reader"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,17 +110,39 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore into the cluster: %v", err)
 	}
+	for i := range streams {
+		owed := uint64(0)
+		for _, some := range in[slices.IndexFunc(in, func(r shortcopy.Restored) bool { return r.Stream == name(i) })].Owed {
+			owed += some.Messages
+		}
+		if mailbox(i) != (owed == 2) {
+			t.Errorf("%s owes its readers %d messages, want the 2 that are out of a mailbox", name(i), owed)
+		}
+	}
+	const made = "CREWLET_MADE"
+	if _, err := brokers[1].JetStream().CreateStream(t.Context(), natsjs.StreamConfig{Name: made, Subjects: []string{made}, Replicas: servers}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := brokers[1].JetStream().Publish(t.Context(), made, []byte("record")); err != nil {
+		t.Fatal(err)
+	}
+	if in, err = brokers[1].Counted(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(in, func(r shortcopy.Restored) bool { return r.Stream == made }); i < 0 || in[i].State.Msgs != 1 || len(in) <= streams {
+		t.Errorf("of %d streams that are counted %s is at %d, want it with its one record", len(in), made, i)
+	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers)
+		short, err := brokers[1].Short(t.Context(), in, servers, servers)
 		return err == nil && len(short) == 0
 	})
-	if short, err := brokers[1].Short(t.Context(), in, servers+1); err != nil || len(short) < streams {
+	if short, err := brokers[1].Short(t.Context(), in, servers+1, servers); err != nil || len(short) < streams {
 		t.Errorf("of a copy more than there are servers %d streams are short (%v), want every one", len(short), err)
 	}
 	var all sync.WaitGroup
 	for i, broker := range brokers {
 		all.Go(func() {
-			if err := broker.Seal(); err != nil {
+			if err := broker.Seal(time.Minute); err != nil {
 				t.Errorf("server %d: %v", i, err)
 			}
 		})
@@ -119,8 +180,12 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 			t.Errorf("the reader of %s: %v", name(i), err)
 			continue
 		}
-		if is.State.Msgs != records || is.Config.Replicas != servers {
-			t.Errorf("%s holds %d records in %d copies, want %d in %d", name(i), is.State.Msgs, is.Config.Replicas, records, servers)
+		left := uint64(records)
+		if mailbox(i) {
+			left = 2
+		}
+		if is.State.Msgs != left || is.Config.Replicas != servers {
+			t.Errorf("%s holds %d records in %d copies, want %d in %d", name(i), is.State.Msgs, is.Config.Replicas, left, servers)
 		}
 		if at := reads.AckFloor.Stream; at != read {
 			t.Errorf("the reader of %s stands at %d, want %d", name(i), at, read)
@@ -136,7 +201,7 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	}
 	t.Cleanup(back.Close)
 	eventually(t, 2*time.Minute, "the third to have what the others have", func() bool {
-		short, err := back.Short(t.Context(), in, servers)
+		short, err := back.Short(t.Context(), in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 }
@@ -223,7 +288,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 		}
 		return false
 	})
-	if short, err := brokers[1].Short(t.Context(), in, servers); err != nil || len(short) != 1 {
+	if short, err := brokers[1].Short(t.Context(), in, servers, servers); err != nil || len(short) != 1 {
 		t.Errorf("short is %v (%v) while two servers have none of its messages, want the stream", short, err)
 	}
 	for from := range servers {
@@ -232,7 +297,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 		}
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers)
+		short, err := brokers[1].Short(t.Context(), in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 }
@@ -292,7 +357,7 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 		t.Errorf("the restore says %q, want that it lost the reader once: where no server deletes it any more, nothing has to be restored again", said)
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers)
+		short, err := brokers[1].Short(t.Context(), in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 	reader, err := brokers[1].JetStream().Consumer(t.Context(), stream, "mail")
@@ -385,7 +450,7 @@ func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 			t.Fatalf("restore into the cluster: %v", err)
 		}
 		eventually(t, 2*time.Minute, "every copy to be as it was restored", func() bool {
-			short, err := asks.Short(t.Context(), in, servers)
+			short, err := asks.Short(t.Context(), in, servers, servers)
 			return err == nil && len(short) == 0
 		})
 		return in
@@ -402,7 +467,7 @@ func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, time.Minute, "the reader that got on to be held against the restore", func() bool {
-		short, err := asks.Short(t.Context(), in, servers)
+		short, err := asks.Short(t.Context(), in, servers, servers)
 		return err == nil && len(short) == 1
 	})
 

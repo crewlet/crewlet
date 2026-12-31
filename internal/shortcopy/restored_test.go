@@ -1,6 +1,7 @@
 package shortcopy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -89,7 +90,7 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 			}
 			said[idOf(member)] = has
 		}
-		in := []Restored{{Stream: "S", Last: tc.last, Readers: tc.readers, State: server.StreamState{
+		in := []Restored{{Stream: "S", Last: tc.last, Readers: tc.readers, Unlisted: true, State: server.StreamState{
 			Msgs: 5, FirstSeq: 1, LastSeq: 5, FirstTime: noon.Add(-time.Hour), LastTime: noon.Add(-30 * time.Minute)}}}
 		if short := shortOf(in, said, 3); (len(short) == 0) != tc.whole {
 			t.Errorf("%s: short is %v, want it whole: %t", name, short, tc.whole)
@@ -97,8 +98,90 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 	}
 }
 
-// A SERVER'S WORD COUNTS FOR THE LOOK THAT ASKED IT: one that said that it has everything and is silent now has nothing, and what it says
-// too late is no answer to the next look.
+// EACH READER IS OWED ITS OWN MESSAGES, whoever else got further: here one has read nothing of its ten, and another one has confirmed all up to the
+// thousandth. The backup still holds some that everybody has confirmed, which the servers delete sooner or later, and a copy is whole either way.
+//
+// Mutations: forgive all below the furthest reader; hold a copy to what everybody has confirmed; go by its count alone, or by a follower's; count what
+// is out as lost, or what grew too old.
+func TestEachReaderIsOwedItsOwnMessages(t *testing.T) {
+	t.Parallel()
+	const owed = 10
+	var stored []Owed
+	for i := range owed {
+		stored = OwedToo(stored, noon.Add(-time.Hour).Add(time.Duration(i)*(expiryMargin/owed)))
+	}
+	if len(stored) != 1 || stored[0].Messages != owed {
+		t.Errorf("ten messages within one margin are kept as %v, want one number", stored)
+	}
+	type counts struct {
+		pending uint64
+		out     int
+		leads   bool
+	}
+	unread := []counts{{pending: owed, leads: true}, {}, {}}
+	for name, tc := range map[string]struct {
+		confirmed   uint64 // how many the backup holds that nobody is owed
+		msgs, first uint64 // of every copy
+		keeps       time.Duration
+		reads       []counts // the first reader's, one a server
+		whole       bool
+	}{
+		"as the backup has it":                         {confirmed: 2, msgs: 12, first: 1, reads: unread, whole: true},
+		"what all have confirmed is gone":              {confirmed: 2, msgs: 10, first: 1, reads: unread, whole: true},
+		"its messages are gone, and it was reset":      {confirmed: 2, msgs: 0, first: 1001, reads: []counts{{leads: true}, {}, {}}},
+		"one of them is gone":                          {confirmed: 2, msgs: 9, first: 2, reads: []counts{{pending: 9, leads: true}, {}, {}}},
+		"they are gone, and what nobody is owed isn't": {confirmed: 12, msgs: 12, first: 500, reads: []counts{{leads: true}, {}, {}}},
+		"only a follower counts them":                  {confirmed: 12, msgs: 12, first: 500, reads: []counts{{leads: true}, {pending: owed}, {}}},
+		"nobody leads it":                              {confirmed: 2, msgs: 12, first: 1, reads: []counts{{pending: owed}, {pending: owed}, {pending: owed}}},
+		"it was given some":                            {confirmed: 2, msgs: 10, first: 1, reads: []counts{{pending: 7, out: 3, leads: true}, {}, {}}, whole: true},
+		"they grew too old":                            {confirmed: 2, msgs: 0, first: 1001, keeps: 50 * time.Minute, reads: []counts{{leads: true}, {}, {}}, whole: true},
+		"they are gone, and too young":                 {confirmed: 2, msgs: 0, first: 1001, keeps: 2 * time.Hour, reads: []counts{{leads: true}, {}, {}}},
+	} {
+		said := map[peerID]holding{}
+		for i, member := range []string{"a", "b", "c"} {
+			is := with(held("any", tc.msgs, tc.first, 1000), func(c *streamCopy) { c.dropsOnAcks, c.keepsFor = true, tc.keeps })
+			of := func(c counts) *server.ConsumerInfo {
+				one := &server.ConsumerInfo{NumPending: c.pending, NumAckPending: c.out, Cluster: &server.ClusterInfo{Leader: "another"}}
+				if c.leads {
+					one.Cluster.Leader = member
+				}
+				return one
+			}
+			behind, ahead := of(tc.reads[i]), of(counts{leads: i == 1})
+			if c := tc.reads[0]; c.out > 0 {
+				behind.Delivered.Stream = uint64(c.out)
+			}
+			ahead.AckFloor.Stream, ahead.Delivered.Stream = 1000, 1000
+			said[idOf(member)] = holding{server: member, copies: map[string]streamCopy{"S": is},
+				readers: map[string]map[string]*server.ConsumerInfo{"S": {"behind": behind, "ahead": ahead}}}
+		}
+		in := Restored{Stream: "S", Owed: stored, State: server.StreamState{Msgs: owed + tc.confirmed, FirstSeq: 1, LastSeq: 1000,
+			FirstTime: noon.Add(-time.Hour), LastTime: noon.Add(-time.Hour)}, Readers: []RestoredReader{
+			{Name: "ahead", Acked: 1000, Delivered: 1000, Given: true, Copies: 3},
+			{Name: "behind", Copies: 3, Owed: stored, Delivered: uint64(tc.reads[0].out), Given: tc.reads[0].out > 0}}}
+		if short := shortOf([]Restored{in}, said, 3); (len(short) == 0) != tc.whole {
+			t.Errorf("%s: short is %v, want it whole: %t", name, short, tc.whole)
+		}
+	}
+}
+
+// MESSAGES THAT GROW TOO OLD AT DIFFERENT TIMES ARE COUNTED APART, and a stream whose backup doesn't list them is named, not passed over.
+//
+// Mutations: count all as one; name none.
+func TestWhatIsOwedIsCountedByAge(t *testing.T) {
+	t.Parallel()
+	owed := OwedToo(OwedToo(OwedToo(nil, noon.Add(-2*time.Hour)), noon.Add(-time.Hour)), noon.Add(-time.Hour+time.Second))
+	c := with(held("any", 2, 2, 3), func(c *streamCopy) { c.keepsFor = 90 * time.Minute })
+	if left := c.stillOwed(owed); len(owed) != 2 || left != 2 {
+		t.Errorf("%d numbers, and %d messages are left after 90 minutes; want 2 of each", len(owed), left)
+	}
+	if names := Unlisted([]Restored{{Stream: "A"}, {Stream: "B", Unlisted: true}}); !slices.Equal(names, []string{"B"}) {
+		t.Errorf("not listed is %v, want B alone", names)
+	}
+}
+
+// A SERVER'S WORD COUNTS FOR THE LOOK THAT ASKED IT: one that said that it has everything and is silent until the look ends has nothing,
+// and what it says after that is no answer to the next look.
 //
 // Mutations: ask in one inbox for all looks; leave the readers out of the question.
 func TestAServersWordCountsForOneLook(t *testing.T) {
@@ -174,7 +257,13 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 		{"once all have them", []answer{{"a", 5}, {"b", 5}, {"c", 5}}, nil},
 	} {
 		rounds <- look.says
-		if short, err := ShortOfRestored(t.Context(), asks, in, 3); err != nil || !slices.Equal(short, look.short) {
+		ctx, end := context.WithCancel(t.Context())
+		if len(look.says) < 3 { // Before anybody is asked again.
+			ctx, end = context.WithTimeout(t.Context(), askedAgain/2)
+		}
+		short, err := ShortOfRestored(ctx, asks, in, 3, 3)
+		end()
+		if err != nil || !slices.Equal(short, look.short) {
 			t.Errorf("%s short is %v (%v), want %v", look.when, short, err, look.short)
 		}
 	}
@@ -214,10 +303,105 @@ func TestWhoHoldsNothingSaysSoItself(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if names, err := Without(t.Context(), conn, "S", 5); err != nil || !slices.Equal(names, []string{"b", "c"}) {
+	ctx, end := context.WithTimeout(t.Context(), 5*time.Second) // One of the five says nothing, and the others have long answered by then.
+	defer end()
+	if names, err := Without(ctx, conn, "S", 5); err != nil || !slices.Equal(names, []string{"b", "c"}) {
 		t.Errorf("without the stream are %v (%v), want the two that said so", names, err)
 	}
 	if names, err := Without(t.Context(), conn, "ANOTHER", 3); err != nil || !slices.Equal(names, []string{"b", "c", "holds"}) {
 		t.Errorf("without another stream are %v (%v), want each that runs streams", names, err)
+	}
+}
+
+// A SERVER THAT IS SLOW ONLY MAKES THE LOOK LONGER, and one that a question didn't reach is asked again: neither holds nothing for that.
+// Where all have answered and it isn't enough yet, all are asked again, and the last word of each counts.
+//
+// Mutations: end the look once a server had its time; ask once; go by a server's first word.
+func TestALookWaitsForASlowServer(t *testing.T) {
+	t.Parallel()
+	in := []Restored{{Stream: "S", State: server.StreamState{Msgs: 5, FirstSeq: 1, LastSeq: 5, FirstTime: noon, LastTime: noon}}}
+	whole := func(ctx context.Context, conn *nats.Conn) error {
+		short, err := ShortOfRestored(ctx, conn, in, 3, 3)
+		if err == nil && len(short) > 0 {
+			err = fmt.Errorf("short is %v", short)
+		}
+		return err
+	}
+	gone := func(ctx context.Context, conn *nats.Conn) error {
+		names, err := Without(ctx, conn, "S", 3)
+		if err == nil && len(names) != 3 {
+			err = fmt.Errorf("without it are only %v", names)
+		}
+		return err
+	}
+	for name, tc := range map[string]struct {
+		look func(context.Context, *nats.Conn) error
+		// says is which inbox server c answers in at each question, of all that came so far, and whether it holds the stream.
+		says   func(inboxes []string) (inbox string, holds bool)
+		others bool // whether the others hold it
+	}{
+		"its answer to the first question comes after the second": {look: whole, others: true, says: func(asked []string) (string, bool) {
+			if len(asked) == 2 {
+				return asked[0], true
+			}
+			return "", true
+		}},
+		"the first question doesn't reach it": {look: whole, others: true, says: func(asked []string) (string, bool) {
+			if len(asked) == 1 {
+				return "", true
+			}
+			return asked[len(asked)-1], true
+		}},
+		"it still holds what was deleted, and then doesn't": {look: gone, says: func(asked []string) (string, bool) {
+			return asked[len(asked)-1], len(asked) == 1
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ns, err := server.NewServer(&server.Options{ServerName: "a", DontListen: true, NoLog: true, NoSigs: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ns.Start()
+			t.Cleanup(ns.Shutdown)
+			conn, err := nats.Connect("", nats.InProcessServer(ns))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(conn.Close)
+			answer := func(inbox, member string, holds bool) {
+				info := &server.JSInfo{}
+				if holds {
+					c := held(member, 5, 1, 5)
+					if info, err = (ownCopy{&c}).Jsz(nil); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: member}, Data: info})
+				if err == nil {
+					err = conn.Publish(inbox, body)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			var asked []string
+			if _, err := conn.Subscribe(fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
+				asked = append(asked, m.Reply)
+				answer(m.Reply, "a", tc.others)
+				answer(m.Reply, "b", tc.others)
+				if inbox, holds := tc.says(asked); inbox != "" {
+					answer(inbox, "c", holds)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, end := context.WithTimeout(t.Context(), time.Minute)
+			defer end()
+			if err := tc.look(ctx, conn); err != nil {
+				t.Errorf("%v, though the third server only took its time", err)
+			}
+		})
 	}
 }

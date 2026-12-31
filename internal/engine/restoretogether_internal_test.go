@@ -4,23 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // restoreTalk is a broker that servers of a restore talk over, and dial a connection to it of one's own.
@@ -62,10 +72,20 @@ type waiterBroker struct {
 func (b waiterBroker) Conn() *nats.Conn       { return b.conn }
 func (b waiterBroker) Died() *jetstream.Death { return nil }
 func (b waiterBroker) Stored() uint64         { return b.stores }
-func (b waiterBroker) Seal() error            { return nil }
-func (b waiterBroker) Close()                 { b.conn.Close() }
+func (b waiterBroker) JetStream() natsjs.JetStream {
+	js, _ := jsapi.Account().Client(b.conn)
+	return js
+}
+func (b waiterBroker) Seal(time.Duration) error        { return nil }
+func (b waiterBroker) CloseWithin(time.Duration) error { b.conn.Close(); return nil }
 
 func serverWaits(t *testing.T, dial func() *nats.Conn, is restoreServer) *restoreWaiter {
+	t.Helper()
+	return serverWaitsUntil(t, dial, is, func(string) bool { return false })
+}
+
+// serverWaitsUntil is serverWaits beside a cluster that says by over which restore is over.
+func serverWaitsUntil(t *testing.T, dial func() *nats.Conn, is restoreServer, over func(restore string) bool) *restoreWaiter {
 	t.Helper()
 	ctx, goes := context.WithCancel(t.Context())
 	w := &restoreWaiter{goes: goes, ended: make(chan struct{})}
@@ -78,9 +98,11 @@ func serverWaits(t *testing.T, dial func() *nats.Conn, is restoreServer) *restor
 	go func() {
 		defer close(w.ended)
 		var broker servingBroker
-		broker, w.is, w.err = serveRestore(ctx, is, servingBrokers{waits: open("waits"), runs: open("runs")},
+		broker, w.is, w.err = serveRestore(ctx, is, servingBrokers{waits: open("waits"),
+			runs: func(ctx context.Context, _ string) (servingBroker, error) { return open("runs")(ctx) },
+			over: func(_ context.Context, _ servingBroker, restore string) bool { return over(restore) }},
 			func(line string) { w.said = append(w.said, line) })
-		broker.Close()
+		_ = broker.CloseWithin(time.Minute)
 	}()
 	t.Cleanup(func() { goes(); <-w.ended })
 	return w
@@ -354,11 +376,11 @@ func TestAStoreIsEmptiedUnderItsMarkAlone(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(b.Stream.StoreDir, "jetstream")); err != nil { // As far as the power cut let it get.
 		t.Fatal(err)
 	}
-	if err := writeMarker(&b, "a backup"); err != nil {
+	if err := writeMarker(&b, "a backup", ""); err != nil {
 		t.Fatal(err)
 	}
-	if anew, err := ownStreams(&b); err != nil || !anew {
-		t.Errorf("with the mark and an empty store it begins anew: %t (%v)", anew, err)
+	if err := ownStreams(&b); err != nil {
+		t.Errorf("with the mark and an empty store it takes no restore: %v", err)
 	}
 }
 
@@ -396,17 +418,77 @@ func TestARestoreWaitsUntilEveryServerIsCounted(t *testing.T) {
 	})
 }
 
-// THE WAIT FOR THE COPIES ENDS WHERE NOTHING MOVES, naming what is short: neither bytes nor streams for restoreStands. For as long as
-// either does it goes on, however long that takes.
+// NO STREAM GOES IN BEFORE THE SERVERS HAVE LOOKED FOR CONSUMERS THAT NOBODY PLACED, counted from when all of them had started, and none
+// waits where getting ready took longer than that.
 //
-// Mutations: wait for good; end by the time alone, or by what is short alone; begin the time again at each look.
+// Mutations: don't wait; wait the whole time from here on; go on once the restore was ended.
+func TestARestoreWaitsUntilItsServersHaveLooked(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ since, waits time.Duration }{
+		"they have just started":     {0, restoreSettles},
+		"counting them took a while": {20 * time.Second, restoreSettles - 20*time.Second},
+		"counting them took longer":  {restoreSettles + time.Second, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				from, said := time.Now(), 0
+				if err := (&restoreCluster{began: from.Add(-tc.since)}).looked(t.Context(), func(string) { said++ }); err != nil || time.Since(from) != tc.waits || said != min(int(tc.waits), 1) {
+					t.Errorf("it goes on after %s and %d lines (%v), want %s", time.Since(from), said, err, tc.waits)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		errEnded := errors.New("ended")
+		ctx, end := context.WithCancelCause(t.Context())
+		time.AfterFunc(time.Second, func() { end(errEnded) })
+		if err := (&restoreCluster{began: time.Now()}).looked(ctx, nil); !errors.Is(err, errEnded) {
+			t.Errorf("a restore that was ended meanwhile goes on: %v", err)
+		}
+	})
+}
+
+// THE SERVER THIS BUILD EMBEDS LOOKS WHEN restoreSettles SAYS. It tells nobody that it has, so its own source is what this holds to.
+//
+// Mutation: a restoreSettles below its half minute.
+func TestTheServerLooksForUnplacedConsumersBeforeARestoreBegins(t *testing.T) {
+	t.Parallel()
+	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/nats-io/nats-server/v2").Output()
+	if err != nil {
+		t.Fatalf("find the server's source: %v", err)
+	}
+	source, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(dir)), "server", "jetstream_cluster.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	looks := regexp.MustCompile(`time\.AfterFunc\((\d+)\*time\.Second, js\.checkForOrphans\)`).FindAllSubmatch(source, -1)
+	if len(looks) != 1 {
+		t.Fatalf("the server sets its look for orphans in %d places, want one: read when it looks, and set restoreSettles by that", len(looks))
+	}
+	if after, _ := strconv.Atoi(string(looks[0][1])); time.Duration(after)*time.Second >= restoreSettles {
+		t.Errorf("the server looks %d s after it began, and a restore goes on after %s", after, restoreSettles)
+	}
+}
+
+// THE WAIT FOR THE COPIES ENDS WHERE NOTHING MOVES, naming what is short: neither bytes nor streams for restoreStands. For as long as
+// either does it goes on, however long that takes. A SERVER THAT ANSWERS EVERY OTHER LOOK moves nothing by that, neither with what it stores nor
+// with the streams that are short without it. The end says how far each server got.
+//
+// Mutations: wait for good; end by the time alone, or by what is short alone; begin the time again at each look; hold a look to the one before;
+// leave out who never answered.
 func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 	t.Parallel()
 	errAway := errors.New("no stream answers")
 	const long = 10 * time.Minute
+	servers := []string{"node-0", "node-1", "node-2"}
+	alike := func(bytes uint64) map[string]uint64 {
+		return map[string]uint64{"node-0": bytes, "node-1": bytes, "node-2": bytes}
+	}
+	every := func(after time.Duration) bool { return after/restoreAskEvery%2 == 0 } // other look
 	for name, tc := range map[string]struct {
 		short  func(after time.Duration) ([]string, error)
-		stored func(after time.Duration) uint64
+		stored func(after time.Duration) map[string]uint64
 		ends   time.Duration
 		says   string // the refusal
 	}{
@@ -417,23 +499,60 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				}
 				return []string{"BIG"}, nil
 			},
-			stored: func(after time.Duration) uint64 { return uint64(after / time.Minute) }},
+			stored: func(after time.Duration) map[string]uint64 { return alike(uint64(after / time.Minute)) }},
 		"one after the other is whole": {ends: 3 * time.Minute,
 			short: func(after time.Duration) ([]string, error) {
 				return []string{"A", "B", "C"}[min(int(after/time.Minute), 3):], nil
 			},
-			stored: func(time.Duration) uint64 { return 7 }},
-		"nothing moves": {ends: restoreStands, says: `short of 3 copies is "A" and "B".`,
+			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
+		"nothing moves": {ends: restoreStands, says: `short of 3 copies is "A" and "B" (node-0 has 7 bytes; node-1 has 7 bytes; node-2 has 7 bytes).`,
 			short:  func(time.Duration) ([]string, error) { return []string{"A", "B"}, nil },
-			stored: func(time.Duration) uint64 { return 7 }},
-		"nothing moves any more": {ends: time.Minute + restoreStands, says: `short of 3 copies is "B".`,
+			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
+		"nothing moves any more": {ends: time.Minute + restoreStands, says: `short of 3 copies is "B" (node-0 `,
 			short: func(after time.Duration) ([]string, error) {
 				return []string{"A", "B"}[min(int(after/time.Minute), 1):], nil
 			},
-			stored: func(time.Duration) uint64 { return 7 }},
+			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
 		"nobody answers": {ends: restoreStands, says: errAway.Error(),
 			short:  func(time.Duration) ([]string, error) { return nil, errAway },
-			stored: func(time.Duration) uint64 { return 0 }},
+			stored: func(time.Duration) map[string]uint64 { return nil }},
+		"one with a full disk answers now and then": {ends: restoreStands,
+			says: `is "B" (node-0 has 200 MiB; node-1 never said what it has; node-2 has 50 MiB).`,
+			short: func(after time.Duration) ([]string, error) {
+				if every(after) {
+					return []string{"B"}, nil
+				}
+				return []string{"A", "B"}, nil
+			},
+			stored: func(after time.Duration) map[string]uint64 {
+				holds := map[string]uint64{"node-0": 200 << 20}
+				if every(after) {
+					holds["node-2"] = 50 << 20
+				}
+				return holds
+			}},
+		"one fills slowly and answers now and then": {ends: long,
+			short: func(after time.Duration) ([]string, error) {
+				if after >= long {
+					return nil, nil
+				}
+				return []string{"BIG"}, nil
+			},
+			stored: func(after time.Duration) map[string]uint64 {
+				holds := map[string]uint64{"node-0": 200 << 20}
+				if every(after) {
+					holds["node-2"] = uint64(after / time.Minute)
+				}
+				return holds
+			}},
+		"one is silent at the end": {ends: restoreStands, says: `node-2 had 7 bytes, and doesn't answer now)`,
+			short: func(time.Duration) ([]string, error) { return []string{"A"}, nil },
+			stored: func(after time.Duration) map[string]uint64 {
+				if after == 0 {
+					return alike(7)
+				}
+				return map[string]uint64{"node-0": 7, "node-1": 7}
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -441,8 +560,8 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				from := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), 2*long)
 				defer cancel()
-				err := everyCopyWhole(ctx, 3, func(context.Context) ([]string, error) { return tc.short(time.Since(from)) },
-					func(context.Context) uint64 { return tc.stored(time.Since(from)) }, func(string) {})
+				err := everyCopyWhole(ctx, 3, servers, func(context.Context) ([]string, error) { return tc.short(time.Since(from)) },
+					func(context.Context) map[string]uint64 { return tc.stored(time.Since(from)) }, func(string) {})
 				if took := time.Since(from); took < tc.ends || took > tc.ends+restoreAskEvery {
 					t.Errorf("it ends after %s, want %s", took, tc.ends)
 				}
@@ -467,8 +586,9 @@ func TestARestoreCountsWhatEveryServerStores(t *testing.T) {
 	if _, err := r.gather(t.Context(), conn, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
-	if all := r.stored(t.Context(), waiterBroker{conn, 100}); all != 108 {
-		t.Errorf("they hold %d bytes, want 100, 3 and 5", all)
+	want := map[string]uint64{"node-0": 100, "one": 3, "three": 5}
+	if all := r.stored(t.Context(), waiterBroker{conn, 100}); !maps.Equal(all, want) {
+		t.Errorf("they hold %v, want %v", all, want)
 	}
 }
 
@@ -567,9 +687,9 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(only.Stream.StoreDir, folder, stream, "1"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		anew, err := ownStreams(&only)
-		if anew || !errors.Is(err, ErrClusterHolds) || !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), stream) {
-			t.Errorf("with %s alone the store may be replaced, or the refusal doesn't say what is in it: %v (%v)", folder, anew, err)
+		err := ownStreams(&only)
+		if !errors.Is(err, ErrClusterHolds) || !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), stream) {
+			t.Errorf("with %s alone the store may be replaced, or the refusal doesn't say what is in it: %v", folder, err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Join(b.Stream.StoreDir, "jetstream", "$G", "streams", "CREWLET_A"), 0o700); err != nil {
@@ -577,13 +697,12 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	}
 	owns := func(when string, want bool) {
 		t.Helper()
-		anew, err := ownStreams(&b)
-		if anew != want || errors.Is(err, ErrClusterHolds) == want {
-			t.Errorf("%s its streams may be replaced: %v (%v), want %v", when, anew, err, want)
+		if err := ownStreams(&b); (err == nil) != want || errors.Is(err, ErrClusterHolds) == want {
+			t.Errorf("%s its streams may be replaced: %v, want %v", when, err, want)
 		}
 	}
 	owns("with neither mark nor note", false)
-	if err := writeMarker(&b, "here"); err != nil {
+	if err := writeMarker(&b, "here", ""); err != nil {
 		t.Fatal(err)
 	}
 	owns("with the mark", true)
@@ -594,10 +713,14 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	if _, err := os.Stat(RestoreMarker(&b)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mark stands beside the note (%v)", err)
 	}
-	for from, want := range map[string]string{"here": "this", "there": ""} {
-		if is, err := restoredFrom(&b, from); err != nil || is != want {
-			t.Errorf("of the backup %q the restore %q is done here (%v), want %q", from, is, err, want)
+	quiet := func(string) {}
+	for from, want := range map[string]bool{"here": true, "there": false} {
+		if _, over, err := restoreOverBefore(t.Context(), &b, RestoreOptions{From: from, Progress: quiet}); err != nil || over != want {
+			t.Errorf("of the backup %q a restore is done here: %t (%v), want %t", from, over, err, want)
 		}
+	}
+	if _, over, err := restoreOverBefore(t.Context(), &b, RestoreOptions{From: "here", Force: true, Progress: quiet}); err != nil || over {
+		t.Errorf("a forced one is taken for done: %t (%v)", over, err)
 	}
 	if err := restoredIsRun(&b); err != nil {
 		t.Fatal(err)
@@ -606,8 +729,17 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	if err := os.WriteFile(RestoredNote(&b), []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if is, err := restoredFrom(&b, "here"); err == nil {
-		t.Errorf("a note that can't be read says %q", is)
+	if is, _, err := saysOf(RestoredNote(&b)); err == nil {
+		t.Errorf("a note that can't be read says %+v", is)
+	}
+
+	// THE NEXT RESTORE'S MARK TAKES THE NOTE AWAY: an engine that finds both takes the mark for one that a power cut left ([dropMarkerBesideNote]),
+	// and would start on half a restore.
+	if err := writeMarker(&b, "here", "the next"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(RestoredNote(&b)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the note of the restore before stands beside the mark of the next (%v)", err)
 	}
 }
 
@@ -632,7 +764,7 @@ func TestAMarkBesideItsNoteIsOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := writeMarker(&b, "here"); err != nil {
+	if err := writeMarker(&b, "here", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := refuseUnfinishedRestore(&b); !errors.Is(err, ErrRestoreIncomplete) || !marked() {
@@ -650,14 +782,12 @@ func TestAMarkBesideItsNoteIsOver(t *testing.T) {
 	if err := refuseUnfinishedRestore(&b); err != nil || marked() {
 		t.Errorf("a start where the restore was whole: %v, its mark there: %t, want neither", err, marked())
 	}
-	if is, err := restoredFrom(&b, "here"); err != nil || is != "this" {
-		t.Errorf("its note says %q (%v), want the restore that is done", is, err)
+	if is, _, err := saysOf(RestoredNote(&b)); err != nil || is.Restore != "this" {
+		t.Errorf("its note says %+v (%v), want the restore that is done", is, err)
 	}
 	both()
-	ctx, stop := context.WithCancel(t.Context())
-	stop() // Nobody is there to be told.
-	if _, again, err := restoreAgain(ctx, &b, RestoreOptions{From: "here", Progress: func(string) {}}); !again || err == nil || marked() {
-		t.Errorf("the same restore again: %t (%v), the mark there: %t, want it done here and only told, without the mark", again, err, marked())
+	if _, over, err := restoreOverBefore(t.Context(), &b, RestoreOptions{From: "here", Progress: func(string) {}}); !over || err != nil || marked() {
+		t.Errorf("the same restore again: %t (%v), the mark there: %t, want it done here, without the mark", over, err, marked())
 	}
 }
 
@@ -689,48 +819,263 @@ func TestWhatIsRemovedForGoodIsSynced(t *testing.T) {
 
 // noteRestoredOver has the note of the restore "this" of the backup "here" on b beside the mark.
 func noteRestoredOver(b *config.Bootstrap) error {
-	if err := writeMarker(b, "here"); err != nil {
+	if err := writeMarker(b, "here", ""); err != nil {
 		return err
 	}
 	return os.WriteFile(RestoredNote(b), []byte(`{"restore":"this","from":"here"}`), 0o600)
 }
 
-// ONE SERVER OF THREE MAY MISS THE END, since the two others have a majority without it, and it is named. With both missing it the restore
-// isn't over, whether they are gone, hold nothing since they were started again, or never said that it is done there.
+// A SERVER THAT MISSED THE END FINDS IT BY ITSELF, once the cluster says that the very restore is over: one that has it whole says so to
+// whoever asks still, and ends as if it had heard. One that was started again since ends too, and says that it has nothing. The end of
+// an earlier restore, which the backup may bring, is nobody's.
 //
-// Mutations: let everybody miss it; let nobody.
-func TestARestoreIsOverOnceAMajorityHeardSo(t *testing.T) {
+// Mutations: look for no end; end at any; take one that was started again for whole; end without a word to who asks.
+func TestAServerThatMissedTheEndFindsIt(t *testing.T) {
 	t.Parallel()
-	heard := func(node string) restoreServer {
-		return restoreServer{Node: node, Copies: 3, Restore: "this", Done: true}
-	}
-	waits := heard("node-2")
-	waits.Done = false
 	for name, tc := range map[string]struct {
-		have   []restoreServer
-		silent []string
-		over   bool
+		is  restoreServer
+		err error
 	}{
-		"both heard":                         {have: []restoreServer{heard("node-1"), heard("node-2")}, over: true},
-		"one is gone":                        {have: []restoreServer{heard("node-1")}, silent: []string{"node-2"}, over: true},
-		"one waits still":                    {have: []restoreServer{heard("node-1"), waits}, silent: []string{"node-2"}, over: true},
-		"one was started again, one is gone": {have: []restoreServer{{Node: "node-1", Copies: 3}}, silent: []string{"node-1", "node-2"}},
-		"both are gone":                      {silent: []string{"node-1", "node-2"}},
+		"it has everything":    {is: restoreServer{Restore: "this"}},
+		"it was started again": {is: restoreServer{Began: "this"}, err: errRestoreOver},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := &restoreCluster{others: 2, self: "node-0", copies: 3, id: "this", there: []string{"node-1", "node-2"}}
-			have := map[string]restoreServer{}
-			for _, is := range tc.have {
-				have[is.Node] = is
+			dial := restoreTalk(t)
+			asked, over := make(chan string, 16), make(chan struct{})
+			tc.is.Node, tc.is.Copies = "node-1", 3
+			w := serverWaitsUntil(t, dial, tc.is, func(restore string) bool {
+				asked <- restore
+				if len(asked) < 2 { // At the first look only the one before is over.
+					return false
+				}
+				close(over)
+				return true
+			})
+			select {
+			case <-over:
+			case <-time.After(restoreSilence): //fixedwait:liveness ends a server that never looks
+				t.Fatalf("it looked %d times for the restore's end", len(asked))
 			}
-			silent, err := r.heard(have, nil)
-			if !slices.Equal(silent, tc.silent) {
-				t.Errorf("it names %q, want %q", silent, tc.silent)
+			if tc.err == nil {
+				r := &restoreCluster{others: 1, id: "this", there: []string{"node-1"}}
+				if silent := r.tell(t.Context(), dial()); len(silent) > 0 {
+					t.Errorf("%q says nothing of the end that it found", silent)
+				}
 			}
-			if tc.over != (err == nil) || err != nil && !errors.Is(err, ErrRestoreServer) {
-				t.Errorf("it ends with %v, want that it is over: %t", err, tc.over)
+			if <-w.ended; w.is != "this" || !errors.Is(w.err, tc.err) {
+				t.Errorf("it ends with %q (%v), want this restore and %v", w.is, w.err, tc.err)
+			}
+			if want := []string{"waits"}; !slices.Equal(w.opened, want) {
+				t.Errorf("its brokers were %q, want %q", w.opened, want)
+			}
+			for len(asked) > 0 {
+				if one := <-asked; one != "this" {
+					t.Errorf("it looks for the end of %q", one)
+				}
 			}
 		})
+	}
+}
+
+// restoresEnd writes to the cluster that conn reaches that restore is over, as the server with the backup does.
+func restoresEnd(t *testing.T, b *config.Bootstrap, conn *nats.Conn, restore uuid.UUID) {
+	t.Helper()
+	js, err := jsapi.Account().Client(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fleet, err := kv.OpenFleet(t.Context(), js, coordinationStoresOf(b).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = fleet.SetRestoreOver(t.Context(), coord.RestoreOver{Restore: restore, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A RESTORE THAT IS OVER KEEPS NO ENGINE OUT, though a server waits for its end still: by the cluster's word or by this server's own note. An
+// earlier one's end is no word of this one, one server that waits for another is enough to stay out, and what can't be read is said to be that.
+//
+// Mutations: don't ask the cluster; take any end for this one's; ask one server alone; take what can't be read for no end; don't look at the note.
+func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
+	t.Parallel()
+	this, before := uuid.New(), uuid.New()
+	runs := func(node string, restore uuid.UUID) restoreServer {
+		return restoreServer{Node: node, Copies: 3, Restore: restore.String()}
+	}
+	again := restoreServer{Node: "node-1", Copies: 3, Began: this.String()}
+	for name, tc := range map[string]struct {
+		waits []restoreServer
+		over  uuid.UUID
+		note  uuid.UUID
+		says  string // of why it doesn't start
+	}{
+		"it isn't over":               {waits: []restoreServer{runs("node-1", this)}, says: "the cluster has no word that it is over"},
+		"it is over":                  {waits: []restoreServer{runs("node-1", this)}, over: this},
+		"one that was started again":  {waits: []restoreServer{again}, over: this},
+		"and it isn't over":           {waits: []restoreServer{again}, says: "the cluster has no word that it is over"},
+		"an earlier one is over":      {waits: []restoreServer{runs("node-1", this)}, over: before, says: "the cluster has no word that it is over"},
+		"another one waits":           {waits: []restoreServer{runs("node-1", this), runs("node-2", before)}, over: this, says: "node-2 waits"},
+		"it was done here":            {waits: []restoreServer{runs("node-1", this)}, note: this},
+		"an earlier one was":          {waits: []restoreServer{runs("node-1", this)}, note: before, says: "the cluster has no word that it is over"},
+		"one that waits for none too": {waits: []restoreServer{runs("node-1", this), {Node: "node-2", Copies: 3}}, over: this, says: "runs on node-2 for none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
+			dial := restoreTalk(t)
+			conn := dial()
+			for _, is := range tc.waits {
+				serverWaits(t, dial, is)
+			}
+			waitUntil(t, restoreSilence, "each server to wait", func() bool {
+				have, _ := whoWaits(t.Context(), conn)
+				return len(have) == len(tc.waits)
+			})
+			if tc.over != uuid.Nil {
+				restoresEnd(t, &b, conn, tc.over)
+			}
+			if tc.note != uuid.Nil {
+				if err := (restoreSays{Restore: tc.note.String()}).write(RestoredNote(&b)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := refuseWhileRestored(t.Context(), &b, conn)
+			if tc.says == "" && err != nil {
+				t.Errorf("it stays out: %v", err)
+			}
+			if tc.says != "" && (!errors.Is(err, ErrRestoreIncomplete) || !strings.Contains(err.Error(), tc.says)) {
+				t.Errorf("it is told %v, want ErrRestoreIncomplete with %q", err, tc.says)
+			}
+		})
+	}
+	t.Run("what can't be read", func(t *testing.T) {
+		t.Parallel()
+		b := testBootstrap(t)
+		b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+		b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
+		dial := restoreTalk(t)
+		conn := dial()
+		serverWaits(t, dial, runs("node-1", this))
+		restoresEnd(t, &b, conn, this)
+		js, err := jsapi.Account().Client(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bucket, err := jsprovision.LookupBucket(t.Context(), js, "crewlet_statelog_positions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = bucket.Put(t.Context(), coord.RestoreOverKey(), []byte("{not json")); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), restoreAskEvery) // As long as the one that meets the others has.
+		defer cancel()
+		err = refuseWhileRestored(ctx, &b, conn)
+		if !errors.Is(err, ErrRestoreIncomplete) || !strings.Contains(err.Error(), "too few servers run to say whether it is over") {
+			t.Errorf("it is told %v, want that it can't be read", err)
+		}
+	})
+}
+
+// WHAT WAS STOPPED IN THE MIDDLE OF A RESTORE THAT IS OVER ENDS HERE WITH IT: its streams go, which may not have been written out, and its
+// databases stay, which no other server has. Of another backup it changes nothing.
+//
+// Mutations: keep the streams; end it for another backup; leave the mark; leave the snapshots of the databases before.
+func TestARestoreThatIsOverEndsHere(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
+	b.Stream.StoreDir = brokertest.TempDir(t)
+	streams := filepath.Join(b.Stream.StoreDir, "jetstream")
+	snapshots := b.Store.SnapshotDirFor()
+	for _, dir := range []string{filepath.Join(streams, "$G", "streams", "CREWLET_A"), snapshots} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := filepath.Join(snapshots, "snapshot-00000000000000000001.db")
+	for _, file := range []string{b.Store.Path, snapshot} {
+		if err := os.WriteFile(file, []byte("rows"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files, err := statelog.SnapshotFiles(snapshots); err != nil || len(files) != 1 {
+		t.Fatalf("premise: the snapshots are %q (%v)", files, err)
+	}
+	if err := writeMarker(&b, "here", "this"); err != nil {
+		t.Fatal(err)
+	}
+	is := func(when string, want map[string]bool) {
+		t.Helper()
+		for path, there := range want {
+			if _, err := os.Stat(path); (err == nil) != there {
+				t.Errorf("%s: %s is there: %t, want %t", when, path, err == nil, there)
+			}
+		}
+	}
+	quiet := func(string) {}
+	began, _, err := saysOf(RestoreMarker(&b))
+	if err != nil || began.Restore != "this" || began.From != "here" {
+		t.Fatalf("the mark says %+v (%v), want this restore and its backup", began, err)
+	}
+	if err = endRestoreHere(t.Context(), &b, nil, RestoreOptions{From: "there", Progress: quiet}, began); !errors.Is(err, ErrClusterHolds) || !strings.Contains(err.Error(), "of here,") {
+		t.Errorf("a restore of another backup: %v, want ErrClusterHolds with the backup it was", err)
+	}
+	is("for another backup", map[string]bool{streams: true, snapshot: true, RestoreMarker(&b): true, RestoredNote(&b): false})
+	if err = letGo(&b, began); err != nil {
+		t.Fatal(err)
+	}
+	is("once it is over", map[string]bool{streams: false, snapshot: false, b.Store.Path: true, RestoreMarker(&b): false, RestoredNote(&b): true})
+	if note, _, err := saysOf(RestoredNote(&b)); err != nil || note.Restore != "this" || note.From != "here" {
+		t.Errorf("its note says %+v (%v), want this restore", note, err)
+	}
+}
+
+// THOSE THAT DON'T HEAR THE END ARE NAMED, and hold nothing up: one that is gone, one that was started again.
+//
+// Mutation: name nobody.
+func TestTheSilentAreNamed(t *testing.T) {
+	t.Parallel()
+	dial := restoreTalk(t)
+	heard := serverWaits(t, dial, restoreServer{Node: "node-1", Copies: 3, Restore: "this"})
+	serverWaits(t, dial, restoreServer{Node: "node-2", Copies: 3, Began: "this"})
+	r := &restoreCluster{others: 3, self: "node-0", copies: 3, id: "this", there: []string{"node-1", "node-2", "node-3"}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*restoreAskEvery) // It asks as often for those that never say so.
+	defer cancel()
+	if silent := r.tell(ctx, dial()); !slices.Equal(silent, []string{"node-2", "node-3"}) {
+		t.Errorf("it names %q, want the two that didn't hear", silent)
+	}
+	<-heard.ended
+}
+
+// A SERVER WITH A DATABASE OF ITS OWN SERVES NO RESTORE: it would ask the others for what their logs never had. It says which files, and
+// leaves no mark.
+//
+// Mutation: serve all the same.
+func TestAServerWithADatabaseServesNoRestore(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	b.Stream.StoreDir = brokertest.TempDir(t)
+	b.Stream.Cluster = config.StreamCluster{Name: "acme", Host: "127.0.0.1", Port: 6222, Peers: []string{"nats://127.0.0.2:6222"}}
+	if err := os.WriteFile(b.Store.Path, []byte("a company"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := ServeRestore(ctx, &b, func(line string) {
+		t.Errorf("it says %q", line)
+		cancel()
+	})
+	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), b.Store.Path) {
+		t.Errorf("it ends with %v, want ErrNotEmpty and the file", err)
+	}
+	if _, err := os.Stat(RestoreMarker(&b)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it has a mark (%v)", err)
 	}
 }

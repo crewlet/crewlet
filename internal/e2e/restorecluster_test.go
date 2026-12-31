@@ -2,19 +2,21 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
@@ -99,35 +101,22 @@ func restores(t *testing.T, boot config.Bootstrap, from string, force bool, line
 	})
 }
 
-// restoresUntold is restores, forced, by a server that goes down with the restore done on it and before it tells the others.
-func restoresUntold(t *testing.T, boot config.Bootstrap, from string) error {
-	t.Helper()
-	return restoresOn(t, nil, func(ctx context.Context, say func(string)) error {
-		ctx, down := context.WithCancel(ctx)
-		defer down()
-		_, err := engine.Restore(ctx, &boot, engine.RestoreOptions{From: from, Force: true, Progress: func(line string) {
-			say(line)
-			if strings.HasPrefix(line, "done here") {
-				down()
-			}
-		}})
-		return err
-	}).end(t)
+// isOver is the line with which the server with the backup says that the restore is over: the cluster has it down, and nobody was told.
+const isOver = "the restore is over"
+
+// restoreRig is a company that ran on one server, stopped, with its backup, and three servers for it that hold nothing.
+type restoreRig struct {
+	written worklet.WriteResult // a task of it
+	dir     string
+	relays  *jetstreamtest.Relays
+	boots   []config.Bootstrap
+	hook    []string
 }
 
-// A COMPANY ON ONE SERVER GOES ONTO THREE EMBEDDED ONES, or onto none of them. Nothing is written before all three are there, two of
-// which would be enough for the broker. One that goes away halfway ends it, and then none of the three starts, two together neither,
-// until a forced restore has gone through on all of them. ONE THAT IS DONE ON THE FIRST ALONE, which goes down before it tells the
-// others, isn't a company yet: no engine joins those that wait, and the same restore again tells them. After that each has
-// everything, and a company in use is no restore's to replace.
-//
-// Mutations: begin with two; go on without one that went away; leave the mark out on a server that serves; let one that waits keep
-// what an earlier restore left; restore again where the others are only to be told; let a forced restore go onto streams
-// with neither mark nor note; leave the note as the engine starts.
-func TestACompanyOnOneServerIsRestoredOntoThree(t *testing.T) {
-	noParallel(t)
-	ring, dir := fleetRing(t), filepath.Join(t.TempDir(), "backup")
-	at := brokertest.TempDir(t)
+func newRestoreRig(t *testing.T, mesh func(context.Context, *testing.T, int) *jetstreamtest.Relays) *restoreRig {
+	t.Helper()
+	ring, at := fleetRing(t), brokertest.TempDir(t)
+	r := &restoreRig{dir: filepath.Join(t.TempDir(), "backup"), boots: make([]config.Bootstrap, fleetSize), hook: gitlettest.HookCommand(t)}
 	lone := startNode(t, nodeSpec{boot: func(b *config.Bootstrap) {
 		b.Node.ID = "node-0"
 		b.Coordination.Type = config.CoordinationEmbeddedKV
@@ -136,139 +125,198 @@ func TestACompanyOnOneServerIsRestoredOntoThree(t *testing.T) {
 		ring.hold(b)
 		withDevCredential(b)
 	}})
-	written, err := operator(t, lone).CreateTask(t.Context(), "alone-1", newTask("ENG", "written on one server"), nil)
-	if err != nil {
+	var err error
+	if r.written, err = operator(t, lone).CreateTask(t.Context(), "alone-1", newTask("ENG", "written on one server"), nil); err != nil {
 		t.Fatal(err)
 	}
-	takeBackup(t, lone, dir)
+	// THE FLEET WAS TOLD ITS NUMBER OF COPIES, which another broker had the servers for: told again by the backup, an engine would keep one here.
+	if _, err := lone.engine.FleetSettings().Change(t.Context(), engine.FleetSettingsChange{Patch: json.RawMessage(`{"stream":{"replicas":1}}`),
+		By: iam.Actor{Kind: iam.ActorHuman, Name: "ada"}, Trusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	takeBackup(t, lone, r.dir)
 	lone.stop()
-
-	relays := jetstreamtest.StartDirectMesh(t.Context(), t, fleetSize)
-	boots := make([]config.Bootstrap, fleetSize)
-	for i := range boots {
-		if boots[i], err = memberBootstrap(t, relays, i, fleetSize, ring.id, ring.material); err != nil {
+	r.relays = mesh(t.Context(), t, fleetSize)
+	for i := range r.boots {
+		if r.boots[i], err = memberBootstrap(t, r.relays, i, fleetSize, ring.id, ring.material); err != nil {
 			t.Fatal(err)
 		}
 	}
-	there := func(i int, path func(*config.Bootstrap) string) bool {
-		_, err := os.Stat(path(&boots[i]))
-		return err == nil
-	}
+	return r
+}
 
-	// HALFWAY: the third goes away with the first stream that is in.
-	var goes atomic.Pointer[restoring]
-	second := serves(t, boots[1], nil)
-	first := restores(t, boots[0], dir, false, func(line string) {
-		if strings.HasPrefix(line, "restored stream") {
-			goes.Load().stop()
-		}
+// there is whether server i has the file that path names.
+func (r *restoreRig) there(i int, path func(*config.Bootstrap) string) bool {
+	_, err := os.Stat(path(&r.boots[i]))
+	return err == nil
+}
+
+// starts starts the engines of which servers together: nodes, what stops them and why one didn't start, each by server.
+func (r *restoreRig) starts(t *testing.T, which ...int) ([]*node, []teardown, []error) {
+	t.Helper()
+	nodes, stops, errs := make([]*node, fleetSize), make([]teardown, fleetSize), make([]error, fleetSize)
+	var all sync.WaitGroup
+	for _, i := range which {
+		all.Go(func() { nodes[i], stops[i], errs[i] = buildMember(t.Context(), t, &r.boots[i], i, r.hook) })
+	}
+	all.Wait()
+	return nodes, stops, errs
+}
+
+// runs is starts of engines that have to, added to c, whose test stops them.
+func (r *restoreRig) runs(t *testing.T, c *cluster, which ...int) {
+	t.Helper()
+	nodes, stops, errs := r.starts(t, which...)
+	for _, i := range which {
+		c.nodes[i], c.stops[i] = nodes[i], stops[i]
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("the engines of %v: %v", which, err)
+	}
+}
+
+// stops stops the engine of server i in c.
+func (r *restoreRig) stops(c *cluster, i int) {
+	stopAll(c.stops[i : i+1])
+	c.stops[i], c.nodes[i] = teardown{}, nil
+}
+
+// writes has server i of c take a task with that title, and says which.
+func (r *restoreRig) writes(t *testing.T, c *cluster, i int, title string) (key string) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("server %d to take %q", i, title), func() bool {
+		is, err := operator(t, c.nodes[i]).CreateTask(t.Context(), title, newTask("ENG", title), nil)
+		key = is.Key
+		return err == nil
 	})
+	return key
+}
+
+// has waits until server i of c reads the task called key with that title.
+func (r *restoreRig) has(t *testing.T, c *cluster, i int, key, title string) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("server %d to have %q", i, title), func() bool {
+		is, err := c.nodes[i].engine.Tracker().Task(t.Context(), key, worklet.DetailWants{}, statelog.Freshness{Level: statelog.ReadSession})
+		return err == nil && is.Task.Title == title
+	})
+}
+
+// A COMPANY ON ONE SERVER GOES ONTO THREE EMBEDDED ONES, or onto none of them. Nothing is written before all three are there, two of
+// which would be enough for the broker. One that goes away halfway ends it, and then none of the three starts, two together neither,
+// until a forced restore has gone through on all of them. After that each has everything, and a company in use is no restore's to replace.
+//
+// ONCE IT IS OVER IT STAYS SO, whichever server goes down before it has written out its own store: it ends that restore as soon as somebody
+// runs the same command there again, with the company running on the others, and takes from them what it had of the streams. The server
+// with the backup too, forced or not, which keeps the databases. Two in turn as well, the second not before the first has everything again.
+//
+// Mutations: begin with two; ask nobody else for the room; keep the number of copies that the fleet was told; start the first without its mark; go on without one that went away; leave the mark out on a server that serves;
+// let one that waits keep what an earlier restore left; begin a restore again that is over; let a forced one go onto streams with neither
+// mark nor note; leave the note as the engine starts.
+func TestACompanyOnOneServerIsRestoredOntoThree(t *testing.T) {
+	noParallel(t)
+	r := newRestoreRig(t, jetstreamtest.StartDirectMesh)
+	boots, dir := r.boots, r.dir
+
+	// BEFORE ANYTHING IS IN: the first ends as the others have started. It has a mark by then, or the next restore would start its broker
+	// with the log of a group that the others left.
+	second := serves(t, boots[1], nil)
+	small := boots[2]
+	small.Stream.StoreMaxBytes = 1 << 20
+	third := serves(t, small, nil)
+	first := restores(t, boots[0], dir, false, nil)
+	if err := first.end(t); !errors.Is(err, engine.ErrRestoreTarget) || !strings.Contains(err.Error(), "on node-2:") || r.there(0, engine.RestoreMarker) {
+		t.Errorf("a server without the room: %v, the first's mark there: %v, want it refused for node-2 with nothing written", err, r.there(0, engine.RestoreMarker))
+	}
+	third.stop()
+	_ = third.end(t)
+	first = restores(t, boots[0], dir, false, nil)
 	waitFor(t, "the first to see one of the two others", func() bool { return first.hasSaid(`1 of 2 there ("node-1")`) },
 		func() string { return "the first " + first.state() + "; the second " + second.state() })
-	if there(0, engine.RestoreMarker) || first.hasSaid("restored") {
+	if r.there(0, engine.RestoreMarker) || first.hasSaid("restored") {
 		t.Error("something is written with two of three servers there")
 	}
-	third := serves(t, boots[2], nil)
-	goes.Store(third)
+	third = serves(t, boots[2], func(line string) {
+		if line == "the restore begins" {
+			first.stop()
+		}
+	})
+	if err := first.end(t); !errors.Is(err, engine.ErrPartlyRestored) || !r.there(0, engine.RestoreMarker) {
+		t.Errorf("a restore that was ended before its first stream: %v, with its mark there: %v, want ErrPartlyRestored and the mark",
+			err, r.there(0, engine.RestoreMarker))
+	}
+	third.stop()
+	_ = third.end(t)
+	third = serves(t, boots[2], nil)
+
+	// HALFWAY: the third goes away with the first stream that is in.
+	first = restores(t, boots[0], dir, true, func(line string) {
+		if strings.HasPrefix(line, "restored stream") {
+			third.stop()
+		}
+	})
 	if err := first.end(t); !errors.Is(err, engine.ErrPartlyRestored) || !errors.Is(err, engine.ErrRestoreServer) || !strings.Contains(err.Error(), "node-2") {
 		t.Errorf("the restore that lost its third server ends with %v, want ErrRestoreServer for node-2", err)
 	}
-	second.stop()
-	for i, r := range []*restoring{second, third} {
-		if err := r.end(t); !errors.Is(err, engine.ErrPartlyRestored) {
-			t.Errorf("server %d ends with %v, want ErrPartlyRestored", i+1, err)
-		}
+	if err := third.end(t); !errors.Is(err, engine.ErrPartlyRestored) || !r.there(1, engine.RestoreMarker) {
+		t.Errorf("the third ends with %v, and the second that waits has a mark: %v, want ErrPartlyRestored and one", err, r.there(1, engine.RestoreMarker))
 	}
-	hook := gitlettest.HookCommand(t)
-	starts := func(which ...int) ([]*node, []teardown, []error) {
-		nodes, stops, errs := make([]*node, fleetSize), make([]teardown, fleetSize), make([]error, fleetSize)
-		var all sync.WaitGroup
-		for _, i := range which {
-			all.Go(func() { nodes[i], stops[i], errs[i] = buildMember(t.Context(), t, &boots[i], i, hook) })
-		}
-		all.Wait()
-		return nodes, stops, errs
-	}
-	_, stops, errs := starts(0, 1, 2)
+	_, stops, errs := r.starts(t, 0, 2)
 	stopAll(stops)
-	for i, err := range errs {
-		if !errors.Is(err, engine.ErrRestoreIncomplete) {
-			t.Errorf("server %d starts on half a company: %v", i, err)
+	for _, i := range []int{0, 2} {
+		if !errors.Is(errs[i], engine.ErrRestoreIncomplete) {
+			t.Errorf("server %d starts on half a company: %v", i, errs[i])
 		}
 	}
 
-	// AGAIN, which has to be forced, and goes through.
+	// AGAIN, which has to be forced, with the second as it was, and goes through. THE THIRD GOES DOWN AS IT IS OVER, before it hears so.
 	if err := restores(t, boots[0], dir, false, nil).end(t); !errors.Is(err, engine.ErrNotEmpty) {
 		t.Errorf("a second restore that isn't forced: %v, want ErrNotEmpty", err)
 	}
-	second, third = serves(t, boots[1], nil), serves(t, boots[2], nil)
-	untold := func() {
-		t.Helper()
-		if err := restoresUntold(t, boots[0], dir); !errors.Is(err, engine.ErrRestoreServer) {
-			t.Errorf("a restore that told nobody of its end: %v, want ErrRestoreServer", err)
-		}
-		if !there(0, engine.RestoredNote) || there(0, engine.RestoreMarker) || !there(1, engine.RestoreMarker) || !there(2, engine.RestoreMarker) {
-			t.Error("the first that is done has no note, or a mark, or another one that didn't hear so has none")
-		}
-	}
-	noEngine := func(waiting string) {
-		t.Helper()
-		_, stops, errs := starts(0)
-		stopAll(stops[:1])
-		if !errors.Is(errs[0], engine.ErrRestoreIncomplete) || !there(0, engine.RestoredNote) {
-			t.Errorf("an engine on the first while %s for the restore's end: %v, note there: %v, want ErrRestoreIncomplete and the note",
-				waiting, errs[0], there(0, engine.RestoredNote))
-		}
-	}
-
-	// DONE ON THE FIRST ALONE.
-	untold()
-	noEngine("both others wait")
-	third.stop() // With one that waits nobody has a majority before the first is there.
-	if err := third.end(t); !errors.Is(err, engine.ErrPartlyRestored) {
-		t.Errorf("the third ends with %v, want ErrPartlyRestored", err)
-	}
-	noEngine("one other waits")
-
-	// FROM THE START AGAIN, the second still as it was, and then ONLY TOLD.
 	third = serves(t, boots[2], nil)
-	untold()
-	first = restores(t, boots[0], dir, false, nil)
-	for i, r := range []*restoring{first, second, third} {
-		if err := r.end(t); err != nil {
+	var mark []byte // the first's, as it stood when the restore was over
+	first = restores(t, boots[0], dir, true, func(line string) {
+		if strings.HasPrefix(line, isOver) {
+			mark, _ = os.ReadFile(engine.RestoreMarker(&boots[0]))
+			third.stop()
+			<-third.ended
+		}
+	})
+	for i, one := range []*restoring{first, second} {
+		if err := one.end(t); err != nil {
 			t.Fatalf("server %d: %v", i, err)
 		}
-		if there(i, engine.RestoreMarker) || !there(i, engine.RestoredNote) {
+		if r.there(i, engine.RestoreMarker) || !r.there(i, engine.RestoredNote) {
 			t.Errorf("server %d has its mark still, or no note", i)
 		}
+	}
+	if !first.hasSaid("took stream.replicas=1 out of the settings of the whole fleet") {
+		t.Errorf("the fleet is still told to keep one copy: the first %s", first.state())
 	}
 	if !second.hasSaid("an earlier restore was broken off, starting empty") || third.hasSaid("an earlier restore was broken off") {
 		t.Errorf("the second goes on with what the restore before left: it %s; the third %s", second.state(), third.state())
 	}
-	if first.hasSaid("restored stream") {
-		t.Error("a restore that is done is made again, where the others are only to be told")
+	if err := third.end(t); !errors.Is(err, engine.ErrPartlyRestored) || !r.there(2, engine.RestoreMarker) {
+		t.Errorf("the third ends with %v, its mark there: %v, want ErrPartlyRestored and the mark", err, r.there(2, engine.RestoreMarker))
 	}
 	for i := 1; i < fleetSize; i++ {
 		seedStore(t, &boots[i])
 	}
-	nodes, stops, errs := starts(0, 1, 2)
-	t.Cleanup(func() { stopAll(stops) })
-	if err := errors.Join(errs...); err != nil {
-		t.Fatal(err)
+	c := &cluster{relays: r.relays, nodes: make([]*node, fleetSize), boots: boots, stops: make([]teardown, fleetSize)}
+	t.Cleanup(func() { stopAll(c.stops) })
+	r.runs(t, c, 0, 1)
+	between := r.writes(t, c, 1, "written without the third")
+	third = serves(t, boots[2], nil)
+	if err := third.end(t); err != nil || r.there(2, engine.RestoreMarker) {
+		t.Fatalf("the third, started again once it was over, ends with %v, its mark there: %v; it %s", err, r.there(2, engine.RestoreMarker), third.state())
 	}
-	c := &cluster{relays: relays, nodes: nodes, boots: boots, stops: stops}
+	r.runs(t, c, 2)
 	c.hydrated(t)
-	reads := func(i int, key, title string) func() bool {
-		return func() bool {
-			detail, err := nodes[i].engine.Tracker().Task(t.Context(), key, worklet.DetailWants{}, statelog.Freshness{Level: statelog.ReadSession})
-			return err == nil && detail.Task.Title == title
-		}
-	}
-	for i := range nodes {
-		if there(i, engine.RestoredNote) {
+	for i := range c.nodes {
+		if r.there(i, engine.RestoredNote) {
 			t.Errorf("server %d runs with the note that no engine has", i)
 		}
-		waitFor(t, fmt.Sprintf("server %d to have the task", i), reads(i, written.Key, "written on one server"))
+		r.has(t, c, i, r.written.Key, "written on one server")
+		r.has(t, c, i, between, "written without the third")
 	}
 	js, err := jsapi.Embedded().Client(c.conn(t, 1))
 	if err != nil {
@@ -285,14 +333,9 @@ func TestACompanyOnOneServerIsRestoredOntoThree(t *testing.T) {
 	}
 
 	// ONE LESS, and the first at that, which had the backup.
-	stopAll(stops[:1])
-	stops[0] = teardown{}
-	var after worklet.WriteResult
-	waitFor(t, "the others to write without the first", func() bool {
-		after, err = operator(t, nodes[1]).CreateTask(t.Context(), "without-1", newTask("ENG", "written without the first"), nil)
-		return err == nil
-	})
-	waitFor(t, "the third to have that", reads(2, after.Key, "written without the first"))
+	r.stops(c, 0)
+	after := r.writes(t, c, 1, "written without the first")
+	r.has(t, c, 2, after, "written without the first")
 
 	// IN USE NOW.
 	if err := restores(t, boots[0], dir, true, nil).end(t); !errors.Is(err, engine.ErrClusterHolds) {
@@ -302,5 +345,146 @@ func TestACompanyOnOneServerIsRestoredOntoThree(t *testing.T) {
 	unused.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	if err := serves(t, unused, nil).end(t); !errors.Is(err, engine.ErrClusterHolds) {
 		t.Errorf("it serves a restore: %v, want ErrClusterHolds", err)
+	}
+
+	// THE FIRST AS IT WOULD BE HAD IT GONE DOWN before it had written out its store.
+	if err := os.WriteFile(engine.RestoreMarker(&boots[0]), mark, 0o600); err != nil || len(mark) == 0 {
+		t.Fatalf("its mark, %d bytes: %v", len(mark), err)
+	}
+	first = restores(t, boots[0], dir, true, nil)
+	if err := first.end(t); err != nil || r.there(0, engine.RestoreMarker) || first.hasSaid("restored stream") {
+		t.Fatalf("the restore that is over, once more on the first: %v, its mark there: %v; it %s", err, r.there(0, engine.RestoreMarker), first.state())
+	}
+
+	// AND THE SECOND, which may let go of what it had only once the first has all of it again.
+	r.stops(c, 1)
+	boots[1].Store.Path = filepath.Join(t.TempDir(), "crewlet.db") // One that serves has no databases yet.
+	boots[1].Store.ReplicatedPath = ""
+	if err := os.WriteFile(engine.RestoreMarker(&boots[1]), mark, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second = serves(t, boots[1], nil)
+	waitFor(t, "the second to wait", func() bool { return second.hasSaid("If a second one was stopped like this, stop every engine") }, second.state)
+	r.runs(t, c, 0)
+	if err := second.end(t); err != nil || r.there(1, engine.RestoreMarker) || !second.hasSaid("that restore is over") {
+		t.Fatalf("the second ends with %v, its mark there: %v; it %s", err, r.there(1, engine.RestoreMarker), second.state())
+	}
+	seedStore(t, &boots[1])
+	r.runs(t, c, 1)
+	c.hydrated(t)
+	for key, title := range map[string]string{r.written.Key: "written on one server", between: "written without the third", after: "written without the first"} {
+		for i := range c.nodes {
+			r.has(t, c, i, key, title)
+		}
+	}
+}
+
+// A SERVER THAT IS CUT OFF AS THE RESTORE ENDS, with its command running, keeps nobody from anything: the others start, and once it reaches
+// them again it finds by itself that the restore is over, while an engine that starts meanwhile does. Its own engine starts then, and what
+// the company wrote without it is there on all three.
+//
+// Mutations: don't write down that it is over; don't have the server that waits look for that; don't ask for it before an engine is refused.
+func TestAServerCutOffAsARestoreEndsFindsTheEnd(t *testing.T) {
+	noParallel(t)
+	r := newRestoreRig(t, jetstreamtest.StartRelays)
+	second, third := serves(t, r.boots[1], nil), serves(t, r.boots[2], nil)
+	var silent []string
+	first := restoresOn(t, func(line string) {
+		if strings.HasPrefix(line, isOver) {
+			r.relays.Partition(t, 2)
+		}
+	}, func(ctx context.Context, say func(string)) error {
+		report, err := engine.Restore(ctx, &r.boots[0], engine.RestoreOptions{From: r.dir, Progress: say})
+		silent = report.Silent
+		return err
+	})
+	for i, one := range []*restoring{first, second} {
+		if err := one.end(t); err != nil {
+			t.Fatalf("server %d: %v; the third %s", i, err, third.state())
+		}
+	}
+	if !slices.Equal(silent, []string{"node-2"}) || !r.there(2, engine.RestoreMarker) {
+		t.Errorf("the restore ends without a word of %q, the third's mark there: %v, want node-2 and the mark", silent, r.there(2, engine.RestoreMarker))
+	}
+	for i := 1; i < fleetSize; i++ {
+		seedStore(t, &r.boots[i])
+	}
+	c := &cluster{relays: r.relays, nodes: make([]*node, fleetSize), boots: r.boots, stops: make([]teardown, fleetSize)}
+	t.Cleanup(func() { stopAll(c.stops) })
+	r.runs(t, c, 0, 1)
+	without := r.writes(t, c, 0, "written without the third")
+	r.has(t, c, 1, without, "written without the third")
+
+	r.stops(c, 1)
+	r.relays.Heal(t, 2)
+	r.runs(t, c, 1) // Beside the one that has only just come back.
+	if err := third.end(t); err != nil || r.there(2, engine.RestoreMarker) || !third.hasSaid("every copy is whole") {
+		t.Fatalf("the third ends with %v, its mark there: %v; it %s", err, r.there(2, engine.RestoreMarker), third.state())
+	}
+	r.runs(t, c, 2)
+	c.hydrated(t)
+	for i := range c.nodes {
+		r.has(t, c, i, r.written.Key, "written on one server")
+		r.has(t, c, i, without, "written without the third")
+	}
+}
+
+// TWO THAT GO DOWN AS A RESTORE ENDS leave nobody who can say that it is over: the third is no majority. Both say what to do then, and wait: the
+// same restore again on all three, which goes through though the third is done with the one before.
+//
+// Mutations: say nothing of a second one; have the server that is done refuse to serve again; end the restore on the word of nobody.
+func TestARestoreIsDoneAgainWhereTwoMissedItsEnd(t *testing.T) {
+	noParallel(t)
+	r := newRestoreRig(t, jetstreamtest.StartDirectMesh)
+	marks := make([][]byte, 2) // the first two's, as they stood when the restore was over
+	second, third := serves(t, r.boots[1], nil), serves(t, r.boots[2], nil)
+	first := restores(t, r.boots[0], r.dir, false, func(line string) {
+		if strings.HasPrefix(line, isOver) {
+			for i := range marks {
+				marks[i], _ = os.ReadFile(engine.RestoreMarker(&r.boots[i]))
+			}
+		}
+	})
+	for i, one := range []*restoring{first, second, third} {
+		if err := one.end(t); err != nil {
+			t.Fatalf("server %d: %v", i, err)
+		}
+	}
+	for i, mark := range marks {
+		if len(mark) == 0 {
+			t.Fatalf("server %d has no mark as the restore ends", i)
+		}
+		if err := errors.Join(os.WriteFile(engine.RestoreMarker(&r.boots[i]), mark, 0o600), os.Remove(engine.RestoredNote(&r.boots[i]))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first, second = restores(t, r.boots[0], r.dir, true, nil), serves(t, r.boots[1], nil)
+	for i, one := range []*restoring{first, second} {
+		waitFor(t, fmt.Sprintf("server %d to say what to do", i), func() bool {
+			return one.hasSaid("If a second one was stopped like this, stop every engine and restore the backup again")
+		}, one.state)
+		if one.hasSaid("that restore is over") || !r.there(i, engine.RestoreMarker) {
+			t.Errorf("server %d ends a restore that nobody can say is over: it %s", i, one.state())
+		}
+	}
+	third = serves(t, r.boots[2], nil)
+	for i, one := range []*restoring{first, second, third} {
+		if err := one.end(t); err != nil || r.there(i, engine.RestoreMarker) {
+			t.Fatalf("server %d, once more: %v, its mark there: %v; it %s", i, err, r.there(i, engine.RestoreMarker), one.state())
+		}
+	}
+	if !first.hasSaid("restored stream") {
+		t.Errorf("nothing was restored once more: the first %s", first.state())
+	}
+	for i := 1; i < fleetSize; i++ {
+		seedStore(t, &r.boots[i])
+	}
+	c := &cluster{relays: r.relays, nodes: make([]*node, fleetSize), boots: r.boots, stops: make([]teardown, fleetSize)}
+	t.Cleanup(func() { stopAll(c.stops) })
+	r.runs(t, c, 0, 1, 2)
+	c.hydrated(t)
+	for i := range c.nodes {
+		r.has(t, c, i, r.written.Key, "written on one server")
 	}
 }

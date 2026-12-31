@@ -80,6 +80,11 @@ func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
 			t.Errorf("restore %v = %v, want it refused, naming -list", args, err)
 		}
 	}
+	for _, args := range [][]string{{"-from", "/var/backups/one"}, {"-list"}, {"-node", "node-a"}, {"-dry-run"}, {"-force"}, {"-rename-node"}} {
+		if _, _, err := cli(t, append([]string{"restore", cfg, "-serve"}, args...)...); err == nil || !strings.Contains(err.Error(), "-serve goes with nothing else") {
+			t.Errorf("restore -serve %v = %v, want it refused, naming -serve", args, err)
+		}
+	}
 	if _, _, err := cli(t, "restore", cfg, "-list"); !errors.Is(err, engine.ErrNoCopy) ||
 		!strings.Contains(err.Error(), "backup.offsite.s3") {
 		t.Errorf("restore -list on a node with no bucket = %v, want it to name the setting", err)
@@ -325,5 +330,18 @@ func TestARestoreSaysWhichCopiesItDidNotSee(t *testing.T) {
 		if says := copiesElsewhere(m); strings.Contains(says, "nats server request jetstream --all") != want {
 			t.Errorf("of streams in %d copies it says %q, want how to compare them: %t", copies, says, want)
 		}
+	}
+}
+
+// WHAT THE BACKUP DOESN'T LIST IS SAID TO BE UNCHECKED, by the name of its stream, and nothing where it lists everything.
+//
+// Mutations: say it never; say it always.
+func TestARestoreSaysWhichMessagesItCouldNotCheck(t *testing.T) {
+	t.Parallel()
+	if says := unreadUnchecked(nil); says != "" {
+		t.Errorf("of a backup that lists its messages it says %q", says)
+	}
+	if says := unreadUnchecked([]string{"CREWLET_AGENT"}); !strings.Contains(says, "Not checked") || !strings.Contains(says, "CREWLET_AGENT") {
+		t.Errorf("of one that doesn't it says %q, want the stream and that it wasn't checked", says)
 	}
 }

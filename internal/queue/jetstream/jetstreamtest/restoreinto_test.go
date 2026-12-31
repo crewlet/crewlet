@@ -69,10 +69,6 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 
 	brokers := restoreMembers(t, StartCluster(t, 3, js.Config{}))
 	into, api := brokers[1].Conn(), brokers[1].JetStream()
-	meta, err := jsapi.NewMeta(api)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, given := range []int{0, copies} {
 		restored := 0
 		if _, err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, backup.Onto{Servers: 3}, func(line string) {
@@ -87,9 +83,17 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 				return
 			}
 			if restored%2 == 0 {
-				has := 0
-				if err := meta.ConsumerNames(t.Context(), stream, func(string) error { has++; return nil }); err != nil || has != readers {
-					t.Errorf("%q with %d of its %d readers there: %v", line, has, readers, err)
+				// EACH BY NAME, which its own leader answers. The list of them comes from the metadata's leader, which may write one down later.
+				// One that says nothing isn't missing: its group may be choosing a leader again.
+				for r := range readers {
+					var err error
+					eventually(t, 2*time.Minute, fmt.Sprintf("a word of reader %d of %s", r, stream), func() bool {
+						_, err = api.Consumer(t.Context(), stream, reader(r).Durable)
+						return !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, nats.ErrNoResponders)
+					})
+					if err != nil {
+						t.Errorf("%q without its reader %d: %v", line, r, err)
+					}
 				}
 				return
 			}

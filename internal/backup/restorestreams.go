@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/s2"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -49,7 +51,11 @@ func (m Manifest) StreamsCopies() (most int, err error) {
 // eachStream hands visit the configuration that each stream of the backup had, in the order
 // that they are restored in, and how many bytes it held.
 func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)) error {
-	for _, artifact := range m.Streams {
+	streams, err := m.restoreOrder()
+	if err != nil {
+		return err
+	}
+	for _, artifact := range streams {
 		var config server.StreamConfig
 		if err := json.Unmarshal(artifact.Config, &config); err != nil {
 			return fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
@@ -63,17 +69,37 @@ func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)
 	return nil
 }
 
+// restoreOrder is the backup's streams as they are restored: THOSE WITHOUT CONSUMERS FIRST, which [Onto.BeforeReaders] doesn't hold up, and
+// each kind in the manifest's order. Nobody works there before the last one is in, so none has to be there before another.
+func (m Manifest) restoreOrder() ([]StreamArtifact, error) {
+	var without, with []StreamArtifact
+	for _, artifact := range m.Streams {
+		var state server.StreamState
+		if err := json.Unmarshal(artifact.State, &state); err != nil {
+			return nil, fmt.Errorf("restore: read %s's recorded state: %w", artifact.Name, err)
+		}
+		if state.Consumers > 0 {
+			with = append(with, artifact)
+		} else {
+			without = append(without, artifact)
+		}
+	}
+	return append(without, with...), nil
+}
+
 // Onto is what the streams are restored onto, where the restore knows its servers. The zero value is any other broker.
 type Onto struct {
 	Servers int
 	// Gone waits until every one of them says that it holds nothing of a stream that was deleted. NO STREAM IS RESTORED AGAIN BEFORE
 	// THAT: a server that missed the deletion would have the second under what it holds of the first.
 	Gone func(ctx context.Context, stream string) error
+	// BeforeReaders waits until the servers keep the consumers that a stream brings, before the first one that has any. Nil for none.
+	BeforeReaders func(ctx context.Context) error
 }
 
 // RestoreStreams restores every stream snapshot the backup holds through conn,
-// in the JetStream API api addresses, in the manifest's order, by the server's
-// own protocol (package doc, "Restoring").
+// in the JetStream API api addresses, by the server's own protocol (package
+// doc, "Restoring"), those with consumers last ([Manifest.restoreOrder]).
 //
 // A stream the broker already holds is an error naming it: a restore creates
 // its stream, and the server refuses one over a stream of the same name. So is
@@ -88,8 +114,12 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 	if err != nil {
 		return nil, fmt.Errorf("restore: address the broker: %w", err)
 	}
+	streams, err := v.manifest.restoreOrder()
+	if err != nil {
+		return nil, err
+	}
 	var in []shortcopy.Restored
-	for _, artifact := range v.manifest.Streams {
+	for _, artifact := range streams {
 		if copies > 0 {
 			if artifact.Config, err = inCopies(artifact.Config, copies); err != nil {
 				return nil, fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
@@ -99,16 +129,22 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 		if err = json.Unmarshal(artifact.Config, &is); err != nil {
 			return nil, fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
 		}
-		readers, err := readersIn(ctx, v.dir, artifact)
+		was, err := readersIn(ctx, v.dir, artifact, is.Retention)
 		if err != nil {
 			return nil, err
+		}
+		if len(was.readers) > 0 && onto.BeforeReaders != nil {
+			if err = onto.BeforeReaders(ctx); err != nil {
+				return nil, err
+			}
+			onto.BeforeReaders = nil
 		}
 		kept := max(is.Replicas, 1)
-		state, err := v.restoreWhole(ctx, conn, api, js, artifact, readers, onto, max(onto.Servers, kept), progress)
+		state, err := v.restoreWhole(ctx, conn, api, js, artifact, was.readers, onto, max(onto.Servers, kept), progress)
 		if err != nil {
 			return nil, err
 		}
-		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(readers, kept)})
+		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(was.readers, kept), Owed: was.owed, Unlisted: was.unlisted})
 		progress.Say("restored stream %s: %d messages", artifact.Name, artifact.Messages)
 	}
 	return in, nil
@@ -128,7 +164,7 @@ func (v Verified) restoreWhole(ctx context.Context, conn *nats.Conn, api jsapi.A
 		if is, err = restoreStream(ctx, conn, api, v.dir, a); err != nil {
 			return is, err
 		}
-		lost, err := lostReaders(ctx, js, a.Name, is.FirstSeq, readers)
+		lost, err := lostReaders(ctx, js, a.Name, is.FirstSeq, readers, progress)
 		if err != nil || len(lost) == 0 {
 			return is, err
 		}
@@ -137,8 +173,13 @@ func (v Verified) restoreWhole(ctx context.Context, conn *nats.Conn, api jsapi.A
 				ErrReadersLost, strings.Join(lost, ", "), a.Name, again+1)
 		}
 		progress.Say("restoring stream %s again: the broker lost where %d of its %d reader(s) were", a.Name, len(lost), len(readers))
-		if err = jsapi.DeleteStream(ctx, jsprovision.Clustered(servers > 1).Timing(), js, a.Name); err == nil && onto.Gone != nil {
-			err = onto.Gone(ctx, a.Name)
+		if err = jsapi.DeleteStream(ctx, jsprovision.Clustered(servers > 1).Timing(), js, a.Name); onto.Gone != nil {
+			// ALSO WHERE IT FAILED: the broker's error says of nobody who holds it still.
+			if still := onto.Gone(ctx, a.Name); err == nil {
+				err = still
+			} else if still != nil {
+				err = fmt.Errorf("%w: %w", still, err)
+			}
 		}
 		if err != nil {
 			return is, fmt.Errorf("restore: delete %s to restore it again: %w", a.Name, err)
@@ -174,6 +215,12 @@ func inCopies(config json.RawMessage, copies int) (json.RawMessage, error) {
 // snapshot side's own ([snapshotChunkSize]) and the server's default.
 const restoreChunkSize = snapshotChunkSize
 
+// restoreBlockSize is how much of a stream with consumers goes in one compressed block, and each block in a chunk of its own. THE SERVER ENDS A
+// RESTORE WHOSE CHUNK IT HASN'T TAKEN IN FIVE SECONDS (nats-server's processStreamRestore, 2.15.4), and takes none while it makes the
+// consumers of the block before: in the snapshot's own blocks, of a megabyte, those are more than a thousand, which took longer on a busy
+// machine. In one of this size they are a few dozen.
+const restoreBlockSize = 32 << 10
+
 // restoreChunkWait bounds each chunk's round trip and the final message's:
 // the snapshot side's own bound ([snapshotChunkWait]), far past a healthy write,
 // and the server's stall watchdog gives up after five seconds anyway.
@@ -206,10 +253,13 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 		return is, err
 	}
 	defer func() { _ = file.Close() }()
-	// HASHED AS IT IS SENT: a file changed since [Verify] read it is refused
-	// before the message that ends the restore, so the broker keeps nothing.
-	sum := sha256.New()
-	var sent int64
+	// HASHED AS IT IS READ TO BE SENT: a file changed since [Verify] read it is
+	// refused before the message that ends the restore, so the broker keeps nothing.
+	sum, read := sha256.New(), new(byteCount)
+	next := chunks(io.TeeReader(file, io.MultiWriter(sum, read)))
+	if snapshotted.Consumers > 0 {
+		next = blocks(io.TeeReader(file, io.MultiWriter(sum, read)))
+	}
 
 	request, err := json.Marshal(restoreRequest{Config: a.Config, State: a.State})
 	if err != nil {
@@ -232,38 +282,35 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 		return is, fmt.Errorf("restore: the broker refused to restore %s: %s", a.Name, started.Error.Description)
 	}
 
-	buf, send := make([]byte, restoreChunkSize), askFirst
-	for {
-		n, readErr := io.ReadFull(file, buf)
-		sum.Write(buf[:n])
-		sent += int64(n)
-		if n > 0 {
-			credit, sendErr := send(ctx, conn, started.DeliverSubject, buf[:n])
-			send = ask
-			if sendErr != nil {
-				return is, fmt.Errorf("restore: send %s's snapshot: %w", a.Name, sendErr)
-			}
-			// AN EMPTY REPLY IS THE CREDIT; one with a body is the
-			// server's refusal of the chunk, after which it reads no
-			// more of the restore.
-			if len(credit) > 0 {
-				if _, refusal := restored(credit, a.Name); refusal != nil {
-					return is, refusal
-				}
-				return is, fmt.Errorf("restore: the broker answered %s's chunk with a stream "+
-					"before the restore was ended", a.Name)
-			}
-		}
-		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+	for send := askFirst; ; send = ask {
+		chunk, readErr := next()
+		if errors.Is(readErr, io.EOF) {
 			break
+		}
+		if errors.Is(readErr, s2.ErrCorrupt) || errors.Is(readErr, s2.ErrCRC) || errors.Is(readErr, s2.ErrUnsupported) {
+			return is, fmt.Errorf("%w: %s's snapshot can't be decompressed; the restore of it was not ended: %w", ErrUnverified, a.Name, readErr)
 		}
 		if readErr != nil {
 			return is, fmt.Errorf("restore: read %s's snapshot: %w", a.Name, readErr)
 		}
+		credit, sendErr := send(ctx, conn, started.DeliverSubject, chunk)
+		if sendErr != nil {
+			return is, fmt.Errorf("restore: send %s's snapshot: %w", a.Name, sendErr)
+		}
+		// AN EMPTY REPLY IS THE CREDIT; one with a body is the
+		// server's refusal of the chunk, after which it reads no
+		// more of the restore.
+		if len(credit) > 0 {
+			if _, refusal := restored(credit, a.Name); refusal != nil {
+				return is, refusal
+			}
+			return is, fmt.Errorf("restore: the broker answered %s's chunk with a stream "+
+				"before the restore was ended", a.Name)
+		}
 	}
-	if got := hex.EncodeToString(sum.Sum(nil)); got != a.SHA256 || sent != a.Bytes {
+	if got := hex.EncodeToString(sum.Sum(nil)); got != a.SHA256 || int64(*read) != a.Bytes {
 		return is, fmt.Errorf("%w: %s's snapshot was sent as %d bytes of SHA-256 %s, and the backup "+
-			"recorded %d of %s; the restore of it was not ended", ErrUnverified, a.Name, sent, got,
+			"recorded %d of %s; the restore of it was not ended", ErrUnverified, a.Name, *read, got,
 			a.Bytes, a.SHA256)
 	}
 	// THE EMPTY MESSAGE ENDS IT, and its reply is the verdict.
@@ -280,6 +327,47 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 			"ended at %d", a.Name, info.State.LastSeq, snapshotted.LastSeq)
 	}
 	return info.State, nil
+}
+
+// byteCount counts what is written to it.
+type byteCount int64
+
+func (n *byteCount) Write(p []byte) (int, error) {
+	*n += byteCount(len(p))
+	return len(p), nil
+}
+
+// chunks hands out what from has as it is, restoreChunkSize at a time, and io.EOF at its end. Each is good until the next.
+func chunks(from io.Reader) func() ([]byte, error) {
+	buf := make([]byte, restoreChunkSize)
+	return func() ([]byte, error) {
+		n, err := io.ReadFull(from, buf)
+		if n > 0 && errors.Is(err, io.ErrUnexpectedEOF) {
+			err = nil
+		}
+		return buf[:n], err
+	}
+}
+
+// blocks is [chunks] of the same content compressed anew, restoreBlockSize of it in each.
+func blocks(from io.Reader) func() ([]byte, error) {
+	content, buf := s2.NewReader(from), make([]byte, restoreBlockSize)
+	var out bytes.Buffer
+	compressed := s2.NewWriter(&out, s2.WriterBlockSize(restoreBlockSize), s2.WriterConcurrency(1))
+	return func() ([]byte, error) {
+		n, err := io.ReadFull(content, buf)
+		switch {
+		case n == 0 && errors.Is(err, io.EOF):
+			return nil, io.EOF
+		case err != nil && !errors.Is(err, io.ErrUnexpectedEOF):
+			return nil, err
+		}
+		out.Reset()
+		if _, err = compressed.Write(buf[:n]); err == nil {
+			err = compressed.Flush()
+		}
+		return out.Bytes(), err
+	}
 }
 
 // restored reads the server's answer to the end of a restore: the restored

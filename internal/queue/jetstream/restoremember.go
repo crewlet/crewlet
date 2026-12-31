@@ -30,7 +30,7 @@ import (
 func OpenRestoreMember(ctx context.Context, cfg Config, anew bool) (*Coordination, error) {
 	cfg.SyncAlways, cfg.restores = false, true
 	if anew {
-		if err := emptyStore(cfg); err != nil {
+		if err := EmptyStore(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -58,8 +58,8 @@ func OpenRestoreWait(ctx context.Context, cfg Config) (*Coordination, error) {
 	return c, nil
 }
 
-// emptyStore removes the streams in cfg's store directory, and what the last run said of them.
-func emptyStore(cfg Config) error {
+// EmptyStore removes the streams in cfg's store directory, and what the last run said of them. No server may run on it.
+func EmptyStore(cfg Config) error {
 	lock, err := takeStore(storeOf(cfg, cfg.StoreDir, true))
 	if err != nil {
 		return err
@@ -142,22 +142,55 @@ func (c *Coordination) Counted(ctx context.Context, in []shortcopy.Restored) ([]
 	return all, err
 }
 
-// Short names each of the restored streams in that fewer than copies of the cluster's servers have, nil once none is left: only then may
-// they stop. By each server's own word, as it is asked ([shortcopy.ShortOfRestored]).
-func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copies int) ([]string, error) {
+// Short names each of the restored streams in that fewer than copies of the cluster's servers have, of which there are so many, nil once
+// none is left: only then may they stop. By each server's own word, as it is asked, which it has as long for as ctx lasts
+// ([shortcopy.ShortOfRestored]).
+func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copies, servers int) ([]string, error) {
 	system, err := c.owned.auth.system.connect(c.owned.ns)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: connect to ask the servers what they hold: %w", err)
 	}
 	defer system.Close()
-	return shortcopy.ShortOfRestored(ctx, system, in, copies)
+	return shortcopy.ShortOfRestored(ctx, system, in, copies, servers)
+}
+
+// HeldElsewhere waits until the others servers of the cluster beside this one hold every stream whole, for this one to let go of what it has
+// of them ([shortcopy.HeldElsewhere]). ASKED BY ONE THAT RUNS NO STREAMS. Where nobody can say yet which streams there are, it asks again.
+func (c *Coordination) HeldElsewhere(ctx context.Context, self string, others int, stood shortcopy.Stood, say func(missing string)) error {
+	system, err := c.owned.auth.system.connect(c.owned.ns)
+	if err != nil {
+		return fmt.Errorf("jetstream: connect to ask the servers what they hold: %w", err)
+	}
+	defer system.Close()
+	meta, err := jsapi.NewMeta(c.js)
+	if err != nil {
+		return err
+	}
+	var streams []string
+	for told := false; ; {
+		streams = streams[:0]
+		if err = meta.StreamNames(ctx, func(name string) error { streams = append(streams, name); return nil }); err == nil {
+			break
+		}
+		if !told {
+			told = true
+			say("too few of them run to say which streams there are")
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(goneNamed):
+		}
+	}
+	return shortcopy.HeldElsewhere(ctx, system, self, others, streams, stood, func(m shortcopy.Missing) { say(m.String()) })
 }
 
 // ErrStillHeld ends the wait for a stream's deletion, which not every server said that it has applied.
 var ErrStillHeld = errors.New("jetstream: a server hasn't said that a deleted stream is gone there")
 
-// goneAgain is how long [Coordination.AwaitGone] waits before it asks again whoever still held the stream.
-const goneAgain = 100 * time.Millisecond
+// goneNamed is how long [Coordination.AwaitGone] has to have asked before it names who hasn't answered: with less, one may only not have
+// had the time.
+const goneNamed = 2 * time.Second
 
 // AwaitGone waits until every one of so many servers has said itself that it holds nothing of the stream, which was deleted. ONE THAT
 // HEARS NOTHING MISSED THE DELETION: a stream that is made or restored under the same name meanwhile meets what that one still holds.
@@ -170,23 +203,20 @@ func (c *Coordination) AwaitGone(ctx context.Context, stream string, servers int
 	defer system.Close()
 	bound, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	still := "one of them"
-	for {
-		without, err := shortcopy.Without(bound, system, stream, servers)
-		if err == nil && len(without) >= servers {
-			return nil
-		}
-		if err == nil && bound.Err() == nil { // A look that was cut short knows of fewer.
-			still = cmp.Or(words.And(c.besides(without)), still)
-		}
-		select {
-		case <-bound.Done():
-			if ctx.Err() != nil {
-				return fmt.Errorf("%w: %s of %s: %w", ErrStillHeld, still, stream, context.Cause(ctx))
-			}
-			return fmt.Errorf("%w: %s of %s within %s", ErrStillHeld, still, stream, wait)
-		case <-time.After(goneAgain):
-		}
+	began, still := time.Now(), "one of them"
+	without, err := shortcopy.Without(bound, system, stream, servers)
+	if time.Since(began) >= goneNamed {
+		still = cmp.Or(words.And(c.besides(without)), still)
+	}
+	switch {
+	case err != nil:
+		return err
+	case len(without) >= servers:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("%w: %s of %s: %w", ErrStillHeld, still, stream, context.Cause(ctx))
+	default:
+		return fmt.Errorf("%w: %s of %s within %s", ErrStillHeld, still, stream, wait)
 	}
 }
 

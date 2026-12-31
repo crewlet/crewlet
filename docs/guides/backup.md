@@ -469,7 +469,9 @@ newest of them reads a log further than the backup does.
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then
 run `crewlet restore` on a node whose `stream.url` dials it, which restores the
-store files and objects and points the record.
+store files and objects and points the record. Restore nothing into a NATS cluster
+in the first minute after one of its servers has started: half a minute after its
+start each deletes the readers of a stream that is coming in.
 
 Then start the node and, before anybody is told the restore is finished, run
 [`crewlet iam invalidate-all`](#the-last-step-is-crewlet-iam-invalidate-all).
@@ -505,8 +507,9 @@ majority, so one server has the backup and every other one runs its broker for i
 
 1. Stop every engine. Give each server its finished Tier A, with
    [`stream.cluster`](deployment.md#every-node-embeds-a-member-of-one-cluster), the same
-   `stream.replicas` and the backed-up node's `secrets.keys`, and a new, empty
-   `stream.store_dir` and `store.path`. Keep the old ones until the company runs again.
+   `stream.replicas`, `secrets.keys` with one of the keys that the backed-up node had, and
+   a new, empty `stream.store_dir` and `store.path`. Keep the old ones until the company
+   runs again.
 2. On every server but one:
 
    ```bash
@@ -522,44 +525,73 @@ majority, so one server has the backup and every other one runs its broker for i
    It says which servers it waits for and writes nothing until all are there. The others
    say that they wait, and once they are ready for the restore. Each
    stream goes in with `stream.replicas` copies from the start, whatever the backup has.
-4. **Wait until every server has said that it is done there**, then start the engines.
+   Streams with readers, such as the agents' mailboxes, go in last, and not before the
+   servers have run for 35 seconds. The restore says so while it waits, and how many of a
+   stream's readers are there.
+4. **Start each server's engine once it has said that it is done there.**
    The servers that served copy the company's database from the first; their own
    [history](#what-state-exists-and-where) begins anew.
 
 **No engine starts on half a restore.** From before the first write each server has the
 marker `<store.path>.restore-incomplete`, and none starts with it. Where a server goes
 away in the middle, the restore stops and names it. It stops too where the copies get no
-further for two minutes, as with a full disk on one server. Run `crewlet restore -serve`
+further for two minutes, as with a full disk on one server. It says why at once, and ends
+when its broker has stopped, after five minutes at the latest. Run `crewlet restore -serve`
 again on the others where it ended, and the same command with `-force` on the first. Every
 server starts empty for that, also one that still waits: nothing is left of the first try.
 
 **Every copy is counted by its own server**, and held to what the restore put in: its last
-sequence, its messages and how far each reader had got. A server that doesn't answer has
-none. A server can lose a reader while its stream comes in: the restore then says that it
+sequence, its messages, how far each reader had got, and that every message which a reader
+hadn't acknowledged is there for it. A server that doesn't answer has none. A backup taken
+of an external NATS server before 2.15 doesn't list its messages, and the restore says at
+its end where it couldn't check the unread ones. A reader may get again what it had
+acknowledged after a message that it hadn't: a cluster's backup says only up to where it had
+acknowledged everything.
+
+**A server can lose a reader while its stream comes in.** The restore then says that it
 restores that stream again, and does so at most once for each server before it gives up.
 It deletes the first one for that, and waits until every server has said that it is gone
 there. One that doesn't say so within 30 seconds ends the restore, which names the server
 and the stream.
 
-Once all copies are whole and synced on a server, the note `<store.path>.restored`
-takes the marker's place there, on the first server before the others. What to do where
-one lost power just then:
+**Once all copies are whole, the cluster itself keeps down that the restore is over**, and
+the first server tells the others. Each syncs its streams then and has the note
+`<store.path>.restored` in the marker's place. From there on nothing has to be restored
+again, whatever goes down:
 
-- **The first is done, and the others still wait:** run the same command there again,
-  without `-force`. It only tells them. An engine that starts there before that ends and
-  says so.
+- **A server didn't hear it**, as it was cut off: start the engines of the others. Its
+  command ends by itself once it reaches them. No engine is kept from starting by it.
+- **A server went down and kept its marker:** once the engines of the others run, run the
+  same command there again, `crewlet restore -from` with `-force` or `crewlet restore
+  -serve`. It restores nothing. The server lets go of the streams it had, which may not
+  have been written out, and its engine copies them from the others. It waits with that
+  until every other server holds all of them, and says which one still lacks what: with
+  two such servers, start the first one's engine before the second can end. Until the
+  server has everything again, keep the others running: with one of them away as well, the
+  company stands still until that one is back. **Keep its
+  `store.path`**: on the first server that holds the company's only databases.
+- **Two of three servers went down and kept their markers:** the third alone can't say that
+  the restore is over, and nothing can have been written since. Stop its engine and restore
+  the backup again, with `-force`, and `crewlet restore -serve` on the two others. A server
+  whose engine did run in the meantime refuses that.
+- **An engine says that whether the restore is over can't be read:** too few servers run to
+  say so. If the engines have run since the restore, end `crewlet restore -serve` on the
+  server that it names, and start them.
 - **An engine says that a restore waits, and none was begun:** `crewlet restore -serve` was
   left running on the server that it names. End it there.
-- **A server kept its marker, and no engine has run on the others since:** restore again,
-  with `-force`.
-- **A server kept its marker, and the engines of all others run:** give it a new, empty
-  `stream.store_dir` and `store.path`, and it copies what they hold. **Never do that on two
-  servers at once**: together they would outvote the one that has the company.
+
+Where the cluster doesn't have it down, the restore isn't over: run it again, with
+`-force`, and `crewlet restore -serve` on every other server.
 
 **`-force` never replaces a cluster in use**: the engine removes the note once its broker
 has a majority, and a server with streams and neither the marker nor the note refuses. So
 does one that has only [what a broker keeps beside its streams](deployment.md#the-last-whole-copies),
 which may be nowhere else.
+
+A server that refuses for that has the company's streams. To go on with them, end
+`crewlet restore -serve` wherever it runs and start the engines. To replace them, which
+gives up everything written since the backup, give every server a new, empty
+`stream.store_dir` and `store.path`, and keep the old ones.
 
 **How long it takes:** roughly a minute per GB in the logs for backup and restore
 together, on a server with two cores. Copying the backup across and starting the engines

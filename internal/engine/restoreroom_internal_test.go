@@ -127,6 +127,35 @@ func TestABucketForRestoredFilesHasRoomForThem(t *testing.T) {
 	}
 }
 
+// ON A CLUSTER A BACKUP TAKES ITS ROOM ON EVERY SERVER, in as many copies as the cluster keeps, whatever it was kept in: here that was one. A server
+// that hasn't the room refuses the restore by its name.
+//
+// Mutations: count what the backup has in as many copies alone; ask only some of the servers, or none.
+func TestABackupHasRoomOnEveryServerOfACluster(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Stream.Replicas = 3
+	b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222", "nats://node-2.example:6222"}}
+	m := backup.Manifest{Streams: []backup.StreamArtifact{backedUpStream(30*gibibyte, 0), backedUpStream(20*gibibyte, 0)}}
+	enough := restoreServer{Limit: 64 * gibibyte, Left: 50 * gibibyte, Set: jetstream.BudgetServerStore}
+	little := enough
+	little.Left--
+	r := &restoreCluster{}
+	for _, tc := range []struct {
+		have  map[string]restoreServer
+		names string // who hasn't the room
+	}{
+		{have: map[string]restoreServer{"node-1": enough, "node-2": enough}},
+		{have: map[string]restoreServer{"node-1": little, "node-2": enough}, names: "node-1"},
+		{have: map[string]restoreServer{"node-1": enough, "node-2": little}, names: "node-2"},
+	} {
+		err := r.roomOnOthers(&b, m, tc.have)
+		if tc.names == "" && err != nil || tc.names != "" && (!errors.Is(err, ErrRestoreTarget) || !strings.Contains(err.Error(), "on "+tc.names+":")) {
+			t.Errorf("the room on the others: %v, want it refused for %q", err, tc.names)
+		}
+	}
+}
+
 // BEFORE A NODE'S BROKER RUNS its limit is what it will start under: the one written, or its share of the disk, where the
 // streams that it holds count as free, since they all go, as does what it keeps of whole copies, and what is still to come
 // onto that disk doesn't.
