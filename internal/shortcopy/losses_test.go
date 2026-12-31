@@ -54,7 +54,9 @@ func (k *kept) counts(member string, lost map[uint64]bool) streamCopy {
 // rule could go by, or at the closer one that begins with it, also while messages come and go before the other's counts or after them. The
 // lead of a stream that is no mailbox goes then too, or at the next one. A whole copy gives up neither.
 //
-// THE LAST ONES SHOW ONCE THE STREAM GOES ON: until then the copy may as well be behind. One that catches up may lack what the log says
+// THE LAST ONES SHOW ONCE THE STREAM GOES ON: until then the copy may as well be behind. That is no gap: where a member starts with a lower
+// end than its raft snapshot names, its server asks the leader for the rest, and where the store still knows its end, the copy lacks a block
+// in the middle (nats-server 2.15.4: calculateSyncRequest, newFileStoreWithCreatedAndMode). One that catches up may lack what the log says
 // only later to be read, and gives its readers up for that too.
 //
 // Mutation: wait with any of them for a second look; take what can't be told for whole; or go by the later reading of a mailbox.
