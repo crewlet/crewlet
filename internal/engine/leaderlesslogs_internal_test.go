@@ -92,12 +92,12 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	for _, log := range held {
 		log.Release()
 	}
-	waitUntil(t, 60*time.Second, "a log whose leader answers to be served", func() bool { return served(t, logs[1]) == nil })
+	waitUntil(t, 60*time.Second, "a log whose leader answers to be served", func() bool { return readOfLog(t, logs[1]) == nil })
 	if looks := looksAt(t.Context(), logs[:1], nil); looks[0].err != nil {
 		t.Fatalf("premise: %s's leader says where it ends: %v", logs[0].domain.Name(), looks[0].err)
 	}
 	var refused *statelog.Refused
-	if err := served(t, logs[0]); !errors.As(err, &refused) || refused.Code != statelog.RefuseBrokerUnreachable {
+	if err := readOfLog(t, logs[0]); !errors.As(err, &refused) || refused.Code != statelog.RefuseBrokerUnreachable {
 		t.Errorf("a read of %s, which nobody could hold its rows against, ends with %v, want it refused %s",
 			logs[0].domain.Name(), err, statelog.RefuseBrokerUnreachable)
 	}
@@ -105,8 +105,8 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, next))
 }
 
-// served is how a read of log ends.
-func served(t *testing.T, log *runningLog) error {
+// readOfLog is how a read of log ends.
+func readOfLog(t *testing.T, log *runningLog) error {
 	_, err := log.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadConsistentPrefix}, func(*sql.Tx) error { return nil })
 	return err
 }
@@ -143,13 +143,13 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 	}
 	unled.Release()
 	waitUntil(t, 60*time.Second, "the node to ask about what it had read", func() bool {
-		if err := served(t, log); err == nil {
+		if err := readOfLog(t, log); err == nil {
 			t.Fatalf("a read of %s was served before that", stream)
 		}
 		return log.runner.LostRead() != nil
 	})
 	var refused *statelog.Refused
-	if err := served(t, log); !errors.As(err, &refused) || refused.Code != statelog.RefuseWrongStream {
+	if err := readOfLog(t, log); !errors.As(err, &refused) || refused.Code != statelog.RefuseWrongStream {
 		t.Errorf("a read of %s then ends with %v, want it refused %s", stream, err, statelog.RefuseWrongStream)
 	}
 }
