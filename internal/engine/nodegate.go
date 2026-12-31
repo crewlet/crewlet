@@ -277,7 +277,9 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 				"yet, and finds no record of it on the log. So it can't judge the "+
 				"readmission of %s there and wrote nothing: ask a node that has applied "+
 				"it, or ask here again once this node has. Where no such node is left, "+
-				"evict those that are gone for good and re-anchor the log here first", e.Log, e.Node),
+				"evict those that are gone for good and re-anchor the log here first. The log then goes on without what "+
+				"only %[2]s's rows hold of that generation, and no readmission takes %[2]s back with them while this node counts: keep a copy of its "+
+				"replicated database before", e.Log, e.Node),
 		}
 	}
 	return statelog.GateRemedy{
@@ -875,9 +877,10 @@ func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, er
 		}
 		log.WarnContext(ctx, "retention_readmission_forced",
 			"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID, "domains", behind,
-			"detail", "the node's rows are of an earlier generation of these logs, or of ones that were deleted, and the "+
-				"operator forced its readmission past that: these logs aren't trimmed until it has re-anchored them, "+
-				"taken another node's snapshot, or is evicted again")
+			"detail", "the node's rows are of an earlier generation of these logs, of one that a restore took from them, or of "+
+				"logs that were deleted, and the operator forced its readmission past that: until it has re-anchored them, "+
+				"taken another node's snapshot, or is evicted again, these logs aren't trimmed, and where a restore took its "+
+				"generation the other nodes stop on them")
 	}
 	return g.write(judge, req, true), nil
 }

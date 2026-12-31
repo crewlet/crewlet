@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // EvictionFenceWindow is how long an evicted node stays COUNTED after its
@@ -329,6 +330,92 @@ type ReadmissionBound struct {
 	// StreamCreatedAt is the creation instant of the log's stream: a position counted on
 	// one it had before names nothing here, at whatever generation.
 	StreamCreatedAt time.Time
+
+	// Openings is the generations the asking node's rows stand after ([Openings]): whether a node a generation back
+	// stands in one of this log's history or in one that it left.
+	Openings []Opening
+
+	// Lost is whether a later generation than Generation is one that a restore took from the log ([ReadmissionBound.StandsAt]).
+	Lost bool
+
+	// Asks is the asking node. Counting is the generation of each node that isn't evicted, this one's too, and Hidden the
+	// ones whose row can't be read ([ReadmissionBound.Counts]).
+	Asks     string
+	Counting map[string]uint32
+	Hidden   []string
+
+	// at is the generation of the asking node's rows, and openers who opened each one that applies.
+	at      uint32
+	openers map[uint32]string
+}
+
+// TrimSaid is what the trim's row says of a log that begins at First, asked with it.
+type TrimSaid struct {
+	First      uint64
+	Told       bool // there is a row, about this stream
+	Generation uint32
+}
+
+// StandsAt sets the generation that stands open on b's log, for a node whose rows are at generation at of it, 0 for those of a
+// deleted one: that, or a later one that openers, all that the log holds, has the record of, but for the dropped, which apply
+// nowhere. AND WHETHER A LATER ONE THAT A NODE REPORTS IS LOST: the log holds no record of it and no trim took one, since the
+// trimmer would have stood there or further. That node's row has to be read BEFORE the log, or it can report a reanchor written in
+// between. So with at itself, whose own record a restore may have taken: the others go by what the log holds.
+func (b *ReadmissionBound) StandsAt(at uint32, openers map[uint32]string, dropped []uint32, trim TrimSaid) {
+	told := trim.Told || trim.First <= 1
+	b.at, b.openers = at, map[uint32]string{}
+	if _, held := openers[at]; !held && at > 0 && told && trim.Generation < at {
+		at = trim.Generation // the last that somebody is known to have stood in
+	}
+	for gen := range openers {
+		if !slices.Contains(dropped, gen) {
+			at, b.openers[gen] = max(at, gen), openers[gen]
+		}
+	}
+	b.Generation = at
+	b.Lost = told && trim.Generation <= at && !slices.ContainsFunc(dropped, func(gen uint32) bool { return gen > at })
+}
+
+// Counts has b say who counts on its log and in which generation, as asks knows it: by its own rows, by who opened each generation
+// and by the register. A row may be a heartbeat old and nothing but a restore takes one away: who went on in that beat, or is in
+// neither the restored register nor a record that a trim left, isn't known. ONLY WHERE THE LOG WENT PAST A GENERATION does
+// anybody's readmission turn on it, so evicted, which says who of nodes is, is asked there alone. After
+// [ReadmissionBound.StandsAt] and b.Openings.
+func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, unread []string,
+	evicted func(nodes []string) (map[string]bool, error)) error {
+
+	if !slices.ContainsFunc(b.Openings, func(o Opening) bool { return o.Generation > o.From+1 }) {
+		return nil
+	}
+	stands := map[string]uint32{asks: b.at}
+	for gen, node := range b.openers {
+		stands[node] = max(stands[node], gen)
+	}
+	for _, row := range register {
+		if at, runs := row.Domains[b.Domain]; runs && IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) != StreamRecreated {
+			stands[row.NodeID] = max(stands[row.NodeID], at.Generation)
+		}
+	}
+	out, err := evicted(slices.Concat(slices.Sorted(maps.Keys(stands)), unread))
+	if err != nil {
+		return err
+	}
+	maps.DeleteFunc(stands, func(node string, _ uint32) bool { return out[node] })
+	b.Asks, b.Counting = asks, stands
+	b.Hidden = slices.DeleteFunc(slices.Clone(unread), func(node string) bool { return out[node] })
+	return nil
+}
+
+// stoodAt is what b's openings say of generation gen: that a later one was opened over rows that never stood in it
+// (left), or nothing, where they don't reach that far back (known).
+func (b ReadmissionBound) stoodAt(gen uint32) (left, known bool) {
+	for _, o := range b.Openings {
+		if gen > o.From && gen < o.Generation {
+			return true, true
+		}
+		known = known || gen == o.From || gen == o.Generation
+	}
+	return false, known
 }
 
 // Held is the higher of the two: every record below it may already be gone
@@ -387,6 +474,15 @@ func (e *ReadmissionRefusal) Tell() string {
 		return fmt.Sprintf("%s may not be readmitted: it has never "+
 			"published a position, so as far as the fleet knows it holds "+
 			"nothing, and %s", e.NodeID, gone)
+	case e.passed():
+		return fmt.Sprintf("%s may not be readmitted: its last position "+
+			"in %s%s is %d at generation %d, and the log went on without that one: it is at "+
+			"generation %d, opened over rows that never stood in %d, and %s",
+			e.NodeID, e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation, e.Generation, e.further())
+	case e.Lost():
+		return fmt.Sprintf("%s may not be readmitted: its last position "+
+			"in %s%s is %d at generation %d, which the log lost by a restore: it holds no record of that generation, "+
+			"and is at generation %d", e.NodeID, e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation)
 	case e.OtherStream:
 		return fmt.Sprintf("%s may not be readmitted: its last position "+
 			"in %s%s is %d at generation %d of a stream that was deleted, and the log was "+
@@ -408,7 +504,53 @@ func (e *ReadmissionRefusal) Tell() string {
 // that was deleted. ITS READMISSION IS THEN PART OF ITS REPAIR where it was evicted before the others went on: an evicted
 // node re-anchors nothing, so what its rows alone hold could never go on. Nothing makes up for records that a trim took.
 func (e *ReadmissionRefusal) Forceable() bool {
+	return e.back() && !e.Left() || e.Lost()
+}
+
+// Lost is whether the node stands in a generation that a restore took from the log. ITS READMISSION COMES BEFORE ANY OTHER
+// REANCHOR THERE: after that one the log has left its generation ([ReadmissionRefusal.Left]).
+func (e *ReadmissionRefusal) Lost() bool {
+	return e.Published && !e.OtherStream && e.Generation > e.Bound.Generation && e.Bound.Lost
+}
+
+// back is whether the node's rows are of a generation that the log left, or of the log that was deleted.
+func (e *ReadmissionRefusal) back() bool {
 	return e.Published && (e.OtherStream || e.Generation < e.Bound.Generation)
+}
+
+// passed is whether the log went on over rows that never stood in the node's generation, as a restore that took its record leaves
+// it. The generation that this node would open over its rows makes void every one that those didn't go through.
+func (e *ReadmissionRefusal) passed() bool {
+	left, _ := e.Bound.stoodAt(e.Generation)
+	return e.back() && left
+}
+
+// Left is whether the log went on without the node's generation and a node that counts may stand further on, running or not. NO
+// FLAG GOES PAST THAT ONE: what it wrote would be void, and the readmission with it where that node writes it. To evict it is
+// how somebody says that it's gone for good.
+func (e *ReadmissionRefusal) Left() bool {
+	return e.passed() && len(e.later())+len(e.Bound.Hidden) > 0
+}
+
+// Alone is whether the log went on without the node's generation and no node that counts is known to stand further on: one that
+// stopped can have gone there after it last reported.
+func (e *ReadmissionRefusal) Alone() bool { return e.passed() && !e.Left() }
+
+// later is the nodes that count in a later generation than this one's rows, or on the log built again since.
+func (e *ReadmissionRefusal) later() (nodes []string) {
+	for node, at := range e.Bound.Counting {
+		if node != e.NodeID && (at > e.Generation || e.OtherStream && at > 0) {
+			nodes = append(nodes, node)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
+}
+
+// Untold is whether that can't be told: the asking node's rows say nothing of a generation that old.
+func (e *ReadmissionRefusal) Untold() bool {
+	_, known := e.Bound.stoodAt(e.Generation)
+	return e.back() && !known
 }
 
 // Remedy is what the operator does about it. A node below the floor repairs
@@ -416,13 +558,47 @@ func (e *ReadmissionRefusal) Forceable() bool {
 // does not), and a readmission follows that repair rather than standing in for
 // it, so nothing forces that one.
 func (e *ReadmissionRefusal) Remedy() GateRemedy {
+	if e.Left() {
+		orElse := ""
+		if evict, gives := e.GoneFirst(); evict != "" {
+			orElse = fmt.Sprintf(". %s and ask here again. %s", evict, gives)
+		}
+		return GateRemedy{
+			Actions: []GateAction{GateWait},
+			Detail:  fmt.Sprintf("a readmission doesn't take %s back with the rows it has. %s%s", e.NodeID, setAside(e.NodeID), orElse),
+		}
+	}
+	if e.Alone() {
+		return GateRemedy{
+			Actions: []GateAction{GateWait, GateForce},
+			Detail: fmt.Sprintf("to go on from %[1]s's rows, force the readmission and re-anchor the log on %[1]s. THAT GIVES UP FOR GOOD what "+
+				"was written in the generations after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes. If one "+
+				"that was evicted still has it and is to go on instead, start that one and readmit it, not %[1]s", e.NodeID, e.Generation),
+		}
+	}
+	if e.Lost() {
+		return GateRemedy{
+			Actions: []GateAction{GateWait, GateForce},
+			Detail: fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep them instead, force the readmission and "+
+				"re-anchor the log on %[1]s. THAT HAS A PRICE. This node and every other that follows the log stop on it and take no "+
+				"work until %[1]s has gone on. Whatever was written on the log since the restore is given up: %[1]s asks about it, "+
+				"names it, and goes on only with `-discard`. The others take its snapshot then. If %[1]s doesn't come back, evict it "+
+				"again and re-anchor the log here. Don't do that before the readmission: none takes %[1]s back with its rows then, while this node counts",
+				e.NodeID, setAside(e.NodeID)),
+		}
+	}
 	if e.Forceable() {
+		untold := ""
+		if e.Untold() {
+			untold = fmt.Sprintf(". This node's rows don't tell whether the log went on without generation %d: if it did, %s "+
+				"stays evicted for all that, and only the first way is left", e.Generation, e.NodeID)
+		}
 		return GateRemedy{
 			Actions: []GateAction{GateWait, GateForce},
 			Detail: fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
 				"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
 				"force the readmission, which changes no node's rows, and re-anchor the log on %[1]s: its answer names what "+
-				"that gives up, if anything. Until %[1]s has done either, the log isn't trimmed", e.NodeID),
+				"that gives up, if anything. Until %[1]s has done either, the log isn't trimmed%[2]s", e.NodeID, untold),
 		}
 	}
 	return GateRemedy{
@@ -436,6 +612,45 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 			"report at that bound minus one or above, at the log's current "+
 			"generation", e.NodeID),
 	}
+}
+
+// further is who stands past the node's generation, in what it's refused for.
+func (e *ReadmissionRefusal) further() string {
+	switch later := e.later(); {
+	case len(later) == 1:
+		return words.And(later) + " counts and stands past it"
+	case len(later) > 1:
+		return words.And(later) + " count and stand past it"
+	case len(e.Bound.Hidden) > 0:
+		return fmt.Sprintf("whether %s stands past it can't be told: what it reported can't be read", words.Or(e.Bound.Hidden))
+	}
+	return "no node that counts is known to stand past it any more"
+}
+
+// GoneFirst is who has to be evicted before the node can go on from its rows, each by its command, and what that gives up. Empty
+// where the asking node is one of them: it runs.
+func (e *ReadmissionRefusal) GoneFirst() (evict, gives string) {
+	gone := slices.Concat(e.later(), e.Bound.Hidden)
+	slices.Sort(gone)
+	gone = slices.Compact(gone)
+	if len(gone) == 0 || slices.Contains(gone, e.Bound.Asks) {
+		return "", ""
+	}
+	verbs := make([]words.Said, len(gone))
+	for i, node := range gone {
+		verbs[i] = words.Said(fmt.Sprintf("`crewlet retention evict %s -confirm %s`", node, node))
+	}
+	if len(gone) == 1 {
+		return fmt.Sprintf("If %s is gone for good, evict it first (%s)", words.And(gone), words.And(verbs)), "That gives up what only its rows hold"
+	}
+	return fmt.Sprintf("If %s are gone for good, evict them first (%s)", words.And(gone), words.And(verbs)), "That gives up what only their rows hold"
+}
+
+// setAside is how node goes on without its rows, where nothing takes it back with them.
+func setAside(node string) string {
+	return fmt.Sprintf("Stop %[1]s, move its replicated database and the `-wal` file beside it aside and KEEP THEM, since they may hold "+
+		"what no other node does. Start it again, let it take the snapshot of a node that is at the log's current generation, and "+
+		"readmit it then", node)
 }
 
 // ReanchorNotApplied is a readmission this node can't judge on one log: the
@@ -504,6 +719,8 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		switch {
 		case refusal.Forceable():
 			past = append(past, refusal)
+		case refusal.back():
+			return nil, refusal
 		case at.Generation > b.Generation:
 			return nil, &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
 				Reported: at.Generation, Runs: b.Generation}
@@ -524,14 +741,16 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 // AS A READMISSION IS JUDGED ([PermitReadmission]), but that a node has nothing of a log that its row doesn't name, and
 // that one whose rows are another history than the log's has no part of it to give, nor has one that had read more than
 // its rows and the log hold: it serves nothing of the log until somebody answers it ([LostRead]). An error is a position
-// that this node can't compare ([ReanchorNotApplied]).
+// that this node can't compare ([ReanchorNotApplied]), one in a generation that the log lost too: it may hold what nobody else does.
 func HoldsAll(row coord.NodePositions, b ReadmissionBound) (bool, error) {
 	at, runs := row.Domains[b.Domain]
 	if !runs || at.LogDiverged || mayAsk(at) {
 		return !runs && Replayable(0, b.Held()), nil
 	}
 	_, err := PermitReadmission(row.NodeID, []coord.NodePositions{row}, []ReadmissionBound{b}, false)
-	if _, lacks := errors.AsType[*ReadmissionRefusal](err); lacks {
+	if refusal, lacks := errors.AsType[*ReadmissionRefusal](err); lacks && refusal.Lost() {
+		return false, &ReanchorNotApplied{Node: row.NodeID, Domain: b.Domain, Reported: at.Generation, Runs: b.Generation}
+	} else if lacks {
 		return false, nil
 	}
 	return err == nil, err

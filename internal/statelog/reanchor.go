@@ -836,7 +836,11 @@ func (in ReanchorInputs) outRemedy() string {
 	}
 	back := in.readmits(in.Node)
 	if back.refuse != "" {
-		return fmt.Sprintf("If none of those nodes is left, this one can't evict them: %s, and %s", in.Out, back.refuse)
+		left := ""
+		if back.left != "" {
+			left = ". While one of them is, this one goes on without its rows. " + back.left
+		}
+		return fmt.Sprintf("If none of those nodes is left, this one can't evict them: %s, and %s%s", in.Out, back.refuse, left)
 	}
 	return fmt.Sprintf("If none of those nodes is left, this one can't evict them yet: %s, and going past them makes "+
 		"void what counts it again. A node left behind as this one is, and not evicted there, can readmit it (%s). "+

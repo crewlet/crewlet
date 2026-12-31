@@ -231,6 +231,48 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	return out.bounded(), nil
 }
 
+// Opening is a generation of a log and the one that it was opened over.
+type Opening struct{ Generation, From uint32 }
+
+// Openings is the generations that whoever stands in generation gen of the log has behind it, for db's rows at generation at
+// ([ReadmissionBound.Openings]). THE ROWS SAY IT, never which records the log holds: a trim takes those. Past the rows the
+// record that opened gen does, which lists every reanchor it stands after. One that is over ([reanchorRow.end]) is another
+// history's. Nothing further back than what they say is known.
+func Openings(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	at, gen uint32) ([]Opening, error) {
+
+	var rows reanchorRows
+	if gen == at {
+		if err := db.Read(ctx, func(tx *sql.Tx) (err error) {
+			rows, err = readReanchors(ctx, tx, spec.Name)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		rec, err := generationAt(ctx, d, spec, enc, log, gen)
+		if err != nil {
+			return nil, err
+		}
+		if rec.payload != nil {
+			decided, err := enc.GenerationDecided(rec.payload)
+			if err != nil {
+				return nil, fmt.Errorf("statelog: decode what %s's generation %d was opened over: %w", spec.Name, gen, err)
+			}
+			for _, said := range decided.Rows {
+				rows = append(rows, said.row())
+			}
+		}
+	}
+	out := []Opening{{Generation: gen, From: gen}}
+	for _, r := range rows {
+		if r.end == 0 {
+			out = append(out, Opening{Generation: r.opened, From: r.from})
+		}
+	}
+	return out, nil
+}
+
 // writeReanchor adds r to the reanchors into a generation up to keeps, in the transaction
 // that places its checkpoint, and removes the ones after ([ReanchorPlan.keeps]).
 //

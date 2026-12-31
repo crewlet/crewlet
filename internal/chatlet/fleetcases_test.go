@@ -91,6 +91,22 @@ func (n *fleetNode) takes(node string, readmit bool) statelog.Result {
 func (n *fleetNode) takesAnyhow(node string) statelog.Result {
 	n.w.t.Helper()
 	res, err := n.readmitsAnyhow(node)
+	return n.wasTaken(node, res, err)
+}
+
+// takesOnAnOldRow is n's readmission of node, judged by what node reported before its database was put back: at those rows it
+// would be refused. The check is guidance, so every node has to read such a record alike.
+func (n *fleetNode) takesOnAnOldRow(node string) statelog.Result {
+	n.w.t.Helper()
+	if _, err := n.readmissible(n.w.t.Context(), node, true); err == nil {
+		n.w.fails("%s may readmit %s as it stands", n.id, node)
+	}
+	res, err := n.writesGate(node, true, n.w.op())
+	return n.wasTaken(node, res, err)
+}
+
+func (n *fleetNode) wasTaken(node string, res statelog.Result, err error) statelog.Result {
+	n.w.t.Helper()
 	if err != nil || res.Outcome != statelog.OutcomeApplied && res.Outcome != statelog.OutcomePending {
 		n.w.fails("%s's readmission of %s is %s (%v), want it taken", n.id, node, res.Outcome, err)
 	}
@@ -513,7 +529,7 @@ func TestAGateInFlightWhileSomebodyGoesOnWithoutItsWriterCountsForNobody(t *test
 				}
 				c.goesOn(void)
 				if void {
-					c.takesAnyhow("d")
+					c.takesOnAnOldRow("d")
 				}
 			}
 			res, err := writer.gates("c", false, w.op())
@@ -927,7 +943,7 @@ func TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords(t *testing.T)
 		a.takes("b", false)
 		a.takes("d", false)
 		a.goesOn(false)
-		a.takesAnyhow("d")
+		a.takesOnAnOldRow("d")
 		for _, z := range []string{"z2", "z3", "z4", "z5"} {
 			a.takes(z, false)
 		}

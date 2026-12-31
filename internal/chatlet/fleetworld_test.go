@@ -977,22 +977,30 @@ func (n *fleetNode) readmitsAsTold(asker *fleetNode) error {
 
 // gatesForced is [fleetNode.gates], a readmission with the flag where force says so.
 func (n *fleetNode) gatesForced(node string, readmit, force bool, op string) (statelog.Result, error) {
+	if readmit {
+		created, _ := n.w.log.CreatedAt(n.w.t.Context())
+		_ = n.runner.ObserveStream(created)
+		past, err := n.readmissible(n.w.t.Context(), node, force)
+		if err != nil {
+			n.w.say("  %s readmits %s: refused before any write: %v", n.id, node, err)
+			return statelog.Result{}, err
+		}
+		if len(past) > 0 {
+			n.w.say("  %s readmits %s WITH THE FLAG", n.id, node)
+		}
+	}
+	return n.writesGate(node, readmit, op)
+}
+
+// writesGate is n's gate on node as it's written once it was judged.
+func (n *fleetNode) writesGate(node string, readmit bool, op string) (statelog.Result, error) {
 	w := n.w
 	created, _ := w.log.CreatedAt(w.t.Context())
 	_ = n.runner.ObserveStream(created)
 	live, past := n.stands().live, n.past()
-	what := "evict"
-	call := n.gate.EvictNode
+	what, call := "evict", n.gate.EvictNode
 	if readmit {
 		what, call = "readmit", n.gate.ReadmitNode
-		past, err := n.readmissible(n.w.t.Context(), node, force)
-		if err != nil {
-			w.say("  %s readmits %s: refused before any write: %v", n.id, node, err)
-			return statelog.Result{}, err
-		}
-		if len(past) > 0 {
-			w.say("  %s readmits %s WITH THE FLAG", n.id, node)
-		}
 	}
 	res, err := call(w.t.Context(), fleetOperator, op, node)
 	if !readmit && slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == op }) {
@@ -1030,10 +1038,11 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 	}
 	cp, _ := n.checkpoint(ctx)
 	bound := statelog.ReadmissionBound{Domain: d.Name(), First: first, StreamCreatedAt: created}
+	at := uint32(0)
 	if sameLog(cp.KeyedTo, created) {
-		bound.Generation = cp.At.Generation
+		at = cp.At.Generation
 	}
-	openers, err := statelog.GenerationOpeners(ctx, d, spec, chatlet.GenerationRecord{}, n.standing(), bound.Generation)
+	openers, err := statelog.GenerationOpeners(ctx, d, spec, chatlet.GenerationRecord{}, n.standing(), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1045,10 +1054,14 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 	if err != nil {
 		return nil, err
 	}
-	for gen := range openers {
-		if !slices.Contains(rebuilt.Dropped, gen) {
-			bound.Generation = max(bound.Generation, gen)
-		}
+	trim := statelog.TrimSaid{First: first}
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) {
+		trim.Told, trim.Generation = true, w.floor.gen
+	}
+	bound.StandsAt(at, openers, rebuilt.Dropped, trim)
+	if bound.Openings, err = statelog.Openings(ctx, n.estate.Reader(), d, spec, chatlet.GenerationRecord{}, n.standing(),
+		cp.At.Generation, bound.Generation); err != nil {
+		return nil, err
 	}
 	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) {
 		if w.floor.gen > bound.Generation {
@@ -1058,9 +1071,17 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 		}
 	}
 	var register []coord.NodePositions
-	if at, listed := w.register[node]; listed {
-		register = append(register, coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{
+	for id, at := range w.register {
+		if slices.Contains(w.damaged, id) {
+			continue
+		}
+		register = append(register, coord.NodePositions{NodeID: id, Domains: map[string]coord.DomainPosition{
 			d.Name(): {Generation: at.gen, Seq: at.seq, StreamCreatedAt: at.created}}})
+	}
+	if err := bound.Counts(n.id, register, w.damaged, func(nodes []string) (map[string]bool, error) {
+		return n.evictedOn(ctx, nodes...)
+	}); err != nil {
+		return nil, err
 	}
 	return statelog.PermitReadmission(node, register, []statelog.ReadmissionBound{bound}, force)
 }

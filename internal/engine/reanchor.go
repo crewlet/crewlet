@@ -824,7 +824,7 @@ func (s *stateLog) readmitsOf(ctx context.Context, nodes []string, rows []coord.
 	if len(nodes) == 0 {
 		return nil
 	}
-	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx))
+	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx), rows, unread)
 	judged := make(map[string]error, len(nodes))
 	for _, node := range nodes {
 		_, err := permitsReadmission(node, rows, unread, bounds, failed, false)

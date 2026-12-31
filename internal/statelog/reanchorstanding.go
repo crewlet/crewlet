@@ -413,7 +413,18 @@ func evictedOnLog(back readmission, stream string, self standingRecord, open, al
 			"node that isn't evicted there (%s), and re-run: the answer names what going on from its rows gives up, if anything. %s",
 			back.verb, alone)
 	}
-	if back.refuse != "" {
+	if back.lost {
+		first = fmt.Sprintf("Its rows are of a generation that the log lost by a restore. To keep what only they hold, readmit it first, on a "+
+			"node that isn't evicted there (%s), before that one re-anchors the log, and re-run: the answer names what going on from "+
+			"these rows gives up, if anything. %s", back.verb, alone)
+	}
+	if back.alone {
+		first = fmt.Sprintf("No node that counts is known to stand past its generation any more. To go on from its rows, readmit it first, on a node that "+
+			"isn't evicted there (%s), and re-run. THAT GIVES UP FOR GOOD what was written in the generations after its own. %s", back.verb, alone)
+	}
+	if back.left != "" {
+		first = "It can't go on from its rows: " + back.refuse + ". " + back.left
+	} else if back.refuse != "" {
 		first = "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by " +
 			"itself, which gives up what only its rows hold. Keep a copy of its database before that"
 	}

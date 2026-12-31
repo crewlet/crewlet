@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -124,6 +125,261 @@ func TestANodeReadmittedWithRowsOfADeletedLogSaysWhatItKeeps(t *testing.T) {
 			strings.Contains(said, "This node takes a snapshot of") || strings.Contains(said, "this node does so by itself") {
 			t.Errorf("C keeps its rows, and answers (force %v) %v, want what they hold and that it takes no snapshot by itself", force, err)
 		}
+	}
+}
+
+// A READMISSION THAT WOULD HELP NOTHING IS REFUSED WITH THE FLAG TOO, AND WHAT IS NAMED IN ITS PLACE LEADS ON. The broker is restored
+// twice, so the log lost A's reanchor and B goes on past it: over A's rows no readmission would stand. B says before it does that what
+// it gives up, and afterwards both name the one way on: without A's rows, which are kept aside.
+//
+// WHERE B IS GONE FOR GOOD the way with A's rows is open again: a new node with an empty database evicts B and readmits A by the flag,
+// and A goes on, giving up what B wrote.
+//
+// Mutations: permit it by force; leave out of B's first refusal what its reanchor gives up; send A to a readmission; ask nobody
+// whether B is evicted, or take it for evicted.
+//
+// [TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows] is the way that is open before B re-anchors.
+func TestNothingReadmitsANodeWhoseGenerationARestoreTook(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]bool{"B stays": false, "B is gone for good": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			readmitsNobodyPassed(t, gone)
+		})
+	}
+}
+
+func readmitsNobodyPassed(t *testing.T, gone bool) {
+	t.Helper()
+	g := openGenerationBack(t)
+	a, b := g.d.a, g.d.b
+	restoreBroker(t, g.d.a.Stream.StoreDir, &a, &b)
+	g.c = a // whom [generationBack.readmits] is of
+	tracker := worklet.Domain{}.Name()
+	g.run(t, &g.d.a, func(e *Engine) {
+		reanchorWhatItIsAheadOn(t, e)
+		g.opens(t, e, "t-since-a", sinceOnA)
+	})
+	g.run(t, &a, func(*Engine) {}) // the register of the broker restored once more learns where it stands
+	asks := func(e *Engine, force bool) error {
+		_, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "asks"), By: gateOperator, Force: force})
+		return err
+	}
+	var offered func(*Backends)
+	g.run(t, &b, func(e *Engine) {
+		if _, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "out"), By: gateOperator,
+			Force: true}); err != nil {
+			t.Fatalf("B evicts A: %v", err)
+		}
+		lost, is := errors.AsType[*statelog.ReadmissionRefusal](asks(e, false))
+		if !is || !lost.Lost() || !lost.Forceable() || !strings.Contains(lost.Remedy().Detail, "Don't do that before the readmission") {
+			t.Fatalf("before it re-anchors, B answers A's readmission with %v, want the flag and what re-anchoring first gives up", lost)
+		}
+		for _, on := range e.core.Load().log.running() {
+			if on.domain.ClaimsIdentity() {
+				_, err := g.reanchors(t, e, on, false, false)
+				if err != nil && (on.domain.Name() == tracker || !strings.Contains(toldOrError(err), "nothing to re-anchor")) {
+					t.Fatalf("B's reanchor of %s: %s", on.domain.Name(), toldOrError(err))
+				}
+			}
+		}
+		waitUntil(t, 60*time.Second, "B to admit seats", hydrated(t, e))
+		for _, force := range []bool{false, true} {
+			refused, is := errors.AsType[*statelog.ReadmissionRefusal](asks(e, force))
+			if !is || !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "KEEP THEM") {
+				t.Fatalf("B's readmission of A, force %v, answers %v, want it refused for good and the way on without its rows", force, refused)
+			}
+			t.Logf("B is told, force %v: %s. %s", force, refused.Tell(), refused.Remedy().Detail)
+		}
+		g.opens(t, e, "t-on-b", onlyOnC)
+		offered = snapshotOf(t, e, b.Node.ID)
+	})
+	g.run(t, &a, func(e *Engine) {
+		_, err := g.reanchors(t, e, e.core.Load().log.Domain(tracker), true, true)
+		if said := toldOrError(err); err == nil || !strings.Contains(said, "It can't go on from its rows") || !strings.Contains(said, "KEEP THEM") {
+			t.Fatalf("A re-anchors with %v, want it refused and the way on without its rows", err)
+		}
+	})
+
+	if gone {
+		wentPastIsGone(t, g, a, b)
+		return
+	}
+
+	// THE WAY THAT BOTH NAME.
+	a.Store.Path = filepath.Join(t.TempDir(), "empty", filepath.Base(a.Store.Path))
+	g.c = a
+	e, back := adoptsAtBoot(t, &a, g.d.cfg, offered)
+	e.core.Load().log.publishPositions(t.Context())
+	stopNode(e, back)
+	g.run(t, &b, func(e *Engine) { g.readmits(t, e, false) })
+	g.run(t, &a, func(e *Engine) {
+		waitUntil(t, 60*time.Second, "A to admit seats", hydrated(t, e))
+		if own := titled(t, e, onlyOnC); own != 1 {
+			t.Errorf("A holds %d of what B wrote, want 1", own)
+		}
+		g.opens(t, e, "t-back", "written by A once it was back")
+	})
+}
+
+// wentPastIsGone is the way with A's rows once B, which went past them, is evicted: on a new node, since nobody else is left.
+func wentPastIsGone(t *testing.T, g *generationBack, a, b config.Bootstrap) {
+	t.Helper()
+	tracker := worklet.Domain{}.Name()
+	empty := b
+	empty.Node.ID, empty.Store.Path = "node-e", filepath.Join(t.TempDir(), "e", filepath.Base(b.Store.Path))
+	g.run(t, &empty, func(e *Engine) {
+		gate := e.core.Load().gate
+		asks := func(when string) *statelog.ReadmissionRefusal {
+			_, err := gate.Readmit(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "asks"), By: gateOperator})
+			refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+			if !is {
+				t.Fatalf("%s, the new node's readmission of A answers %v, want it refused", when, err)
+			}
+			t.Logf("%s, the new node is told: %s. %s", when, refused.Tell(), refused.Remedy().Detail)
+			return refused
+		}
+		if refused := asks("B counting"); !refused.Left() || !strings.Contains(refused.Remedy().Detail, `If "node-b" is gone for good, evict it first`) {
+			t.Fatalf("beside B, which counts, the readmission is refused as %+v, want B's eviction named", refused)
+		}
+		if _, err := gate.Evict(t.Context(), GateRequest{Node: b.Node.ID, OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator, Force: true}); err != nil {
+			t.Fatalf("the new node evicts B: %v", err)
+		}
+		if refused := asks("B evicted"); !refused.Alone() || !refused.Forceable() {
+			t.Fatalf("once B is evicted, the readmission is refused as %+v, want the flag offered", refused)
+		}
+		if _, err := gate.Readmit(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator,
+			Force: true}); err != nil {
+			t.Fatalf("the new node readmits A by the flag: %v", err)
+		}
+	})
+	g.run(t, &a, func(e *Engine) {
+		for _, on := range e.core.Load().log.running() {
+			if on.runner.StreamIdentity() == nil && on.domain.Name() != tracker {
+				continue
+			}
+			if _, err := g.reanchors(t, e, on, false, true); err != nil {
+				t.Fatalf("A's reanchor of %s, told to discard: %s", on.domain.Name(), toldOrError(err))
+			}
+		}
+		waitUntil(t, 60*time.Second, "A to admit seats", hydrated(t, e))
+		if own, theirs := titled(t, e, sinceOnA), titled(t, e, onlyOnC); own != 1 || theirs != 0 {
+			t.Errorf("A holds %d of its own and %d of what B wrote, want 1 and 0", own, theirs)
+		}
+		g.opens(t, e, "t-back", "written by A once it was back")
+	})
+}
+
+// A NODE WHOSE GENERATION A RESTORE TOOK GOES ON WITH ITS ROWS where it's readmitted before anybody re-anchors past it, by the flag, and
+// THE PRICE IS WHAT THE REFUSAL SAYS IT IS: B, healthy until then, stops until A has gone on, and what was written since the restore is
+// given up only as A's operator discards it. Where A doesn't come back, B evicts it again, re-anchors, and has lost nothing of its own.
+//
+// Mutations: call A's generation one that B hasn't applied yet; leave a part of the price out; have A ask nothing about B's task.
+func TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ writes, gone bool }{
+		"nothing was written since":                 {},
+		"B wrote since":                             {writes: true},
+		"A never comes back, and B had written too": {writes: true, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := openGenerationBack(t)
+			a, b := g.d.a, g.d.b
+			restoreBroker(t, g.d.a.Stream.StoreDir, &a, &b)
+			g.c = a
+			tracker := worklet.Domain{}.Name()
+			g.run(t, &g.d.a, func(e *Engine) {
+				reanchorWhatItIsAheadOn(t, e)
+				g.opens(t, e, "t-since-a", sinceOnA)
+			})
+			g.run(t, &a, func(*Engine) {}) // the register learns where it stands
+			evicts := func(e *Engine) {
+				if _, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "out"),
+					By: gateOperator, Force: true}); err != nil {
+					t.Fatalf("B evicts A: %v", err)
+				}
+			}
+			g.run(t, &b, evicts)
+			g.run(t, &b, func(e *Engine) {
+				waitUntil(t, 60*time.Second, "B to admit seats once A is evicted", hydrated(t, e))
+				if tc.writes {
+					g.opens(t, e, "t-on-b", onlyOnC)
+				}
+				_, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: a.Node.ID, OpID: statelog.NewOpID(time.Now(), "plain"), By: gateOperator})
+				refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+				if !is || !refused.Lost() {
+					t.Fatalf("a plain readmission of A answers %v, want it refused for the generation that the log lost", err)
+				}
+				t.Logf("B is told: %s. %s", refused.Tell(), refused.Remedy().Detail)
+				for _, says := range []string{"stop on it and take no work until node-a has gone on", "written on the log since the restore is given up",
+					"evict it again and re-anchor the log here"} {
+					if !strings.Contains(refused.Remedy().Detail, says) {
+						t.Errorf("the refusal doesn't say %q", says)
+					}
+				}
+				g.readmits(t, e, true)
+				waitUntil(t, 60*time.Second, "B to stop once A counts again", func() bool {
+					e.core.Load().log.publishPositions(t.Context())
+					return !hydrated(t, e)()
+				})
+				if !tc.gone {
+					return
+				}
+				evicts(e)
+				for _, on := range e.core.Load().log.running() {
+					if on.runner.StreamIdentity() == nil {
+						continue
+					}
+					if _, err := g.reanchors(t, e, on, false, false); err != nil {
+						t.Fatalf("B's reanchor of %s: %s", on.domain.Name(), toldOrError(err))
+					}
+				}
+				waitUntil(t, 60*time.Second, "B to admit seats again", hydrated(t, e))
+				if own := titled(t, e, onlyOnC); own != 1 {
+					t.Errorf("B holds %d of what it wrote, want 1", own)
+				}
+				g.opens(t, e, "t-later-b", "written by B once it went on")
+			})
+			if tc.gone {
+				return
+			}
+			var offered func(*Backends)
+			var generation uint32
+			g.run(t, &a, func(e *Engine) {
+				for _, on := range e.core.Load().log.running() {
+					if on.runner.StreamIdentity() == nil {
+						continue
+					}
+					_, err := g.reanchors(t, e, on, false, false)
+					if asks := tc.writes && on.domain.Name() == tracker; asks != (err != nil) {
+						t.Fatalf("A's reanchor of %s without a flag: %v, want it to ask %v", on.domain.Name(), err, asks)
+					} else if !asks {
+						continue
+					}
+					if said := toldOrError(err); !strings.Contains(said, "task.t-on-b") || !strings.Contains(said, "node-b") {
+						t.Errorf("A asks without naming what B wrote: %s", said)
+					}
+					if _, err := g.reanchors(t, e, on, false, true); err != nil {
+						t.Fatalf("A's reanchor of %s, told to discard: %s", on.domain.Name(), toldOrError(err))
+					}
+				}
+				waitUntil(t, 60*time.Second, "A to admit seats", hydrated(t, e))
+				if own := titled(t, e, sinceOnA); own != 1 {
+					t.Errorf("A holds %d of what it alone held, want 1", own)
+				}
+				generation, offered = trackerStands(e).Generation, snapshotOf(t, e, a.Node.ID)
+			})
+			e, back := bootNodeWith(t, &b, g.d.cfg, offered)
+			defer stopNode(e, back)
+			waitUntil(t, 60*time.Second, "B to take A's snapshot and admit seats", func() bool {
+				e.core.Load().log.publishPositions(t.Context())
+				return trackerStands(e).Generation == generation && hydrated(t, e)()
+			})
+			if own, theirs := titled(t, e, sinceOnA), titled(t, e, onlyOnC); own != 1 || theirs != 0 {
+				t.Errorf("B holds %d of A's and %d of what A discarded, want 1 and 0", own, theirs)
+			}
+		})
 	}
 }
 

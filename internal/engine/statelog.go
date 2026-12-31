@@ -1830,18 +1830,28 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string, force bool) 
 	if err != nil {
 		return unjudged(fmt.Errorf("read the positions register: %w", err))
 	}
-	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx))
+	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx), register, unread)
 	return permitsReadmission(nodeID, register, unread, bounds, failed, force)
 }
 
 // readmissionBounds is [stateLog.readmissionBound] of every log that drops an evicted node's writes, asked at once. Each log's floor
-// is its own: one that can't be read leaves every readmission unjudged, naming the first such log.
-func (s *stateLog) readmissionBounds(ctx context.Context, floors publishedFloors) ([]statelog.ReadmissionBound, *ReadmissionUnjudged) {
+// is its own: one that can't be read leaves every readmission unjudged, naming the first such log. So does one whose evictions
+// can't be, where a readmission turns on who counts ([statelog.ReadmissionBound.Counts]).
+func (s *stateLog) readmissionBounds(ctx context.Context, floors publishedFloors, register []coord.NodePositions,
+	unread []string) ([]statelog.ReadmissionBound, *ReadmissionUnjudged) {
+
 	running := slices.DeleteFunc(slices.Clone(s.running()), func(r *runningLog) bool { return !r.domain.ClaimsIdentity() })
 	bounds, errs := make([]statelog.ReadmissionBound, len(running)), make([]error, len(running))
 	var asks sync.WaitGroup
 	for i, on := range running {
-		asks.Go(func() { bounds[i], errs[i] = s.readmissionBound(ctx, on, floors) })
+		asks.Go(func() {
+			if bounds[i], errs[i] = s.readmissionBound(ctx, on, floors); errs[i] != nil {
+				return
+			}
+			errs[i] = bounds[i].Counts(s.nodeID, register, unread, func(nodes []string) (map[string]bool, error) {
+				return s.evictedOn(ctx, on.domain, on.spec, on.standing(), nodes)
+			})
+		})
 	}
 	asks.Wait()
 	for i, err := range errs {
@@ -1957,46 +1967,60 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 		return statelog.ReadmissionBound{}, fmt.Errorf("engine: read %s's first "+
 			"surviving sequence: %w", running.domain.Name(), err)
 	}
-	generation, err := s.openGeneration(ctx, running, stats.CreatedAt)
+	bound := statelog.ReadmissionBound{Domain: running.domain.Name(), First: stats.FirstSeq, StreamCreatedAt: stats.CreatedAt}
+	row, found, err := floors.row(running.domain.Name())
 	if err != nil {
 		return statelog.ReadmissionBound{}, err
 	}
-	floor, err := floors.floor(running.domain, generation, stats.CreatedAt)
+	trim := statelog.TrimSaid{First: stats.FirstSeq}
+	if found && sameStream(row.RemovedFrom, stats.CreatedAt) {
+		trim.Told, trim.Generation = true, row.Generation
+	}
+	if err = s.openGeneration(ctx, running, trim, &bound); err != nil {
+		return statelog.ReadmissionBound{}, err
+	}
+	generation := bound.Generation
+	bound.Floor, err = floors.floor(running.domain, generation, stats.CreatedAt)
 	if err != nil {
 		return statelog.ReadmissionBound{}, err
 	}
-	return statelog.ReadmissionBound{
-		Domain: running.domain.Name(), Generation: generation, Floor: floor, First: stats.FirstSeq,
-		StreamCreatedAt: stats.CreatedAt,
-	}, nil
+	enc, err := generationEncoder(running.domain)
+	if err != nil {
+		return statelog.ReadmissionBound{}, err
+	}
+	bound.Openings, err = statelog.Openings(ctx, s.estate().Reader(), running.domain, running.spec, enc, running.standing(),
+		running.runner.Committed().Generation, generation)
+	if err != nil {
+		return statelog.ReadmissionBound{}, err
+	}
+	return bound, nil
 }
 
-// openGeneration is the newest generation of running's log that is open on the stream created
-// then: the one this node's rows are at, or one whose record the log holds past them, but for
-// a record that applies nowhere.
-func (s *stateLog) openGeneration(ctx context.Context, running *runningLog, created time.Time) (uint32, error) {
+// openGeneration has bound say which generation of running's log stands open, on the stream that bound names, by what this
+// node's rows stand at, what the log holds and trim ([statelog.ReadmissionBound.StandsAt]).
+func (s *stateLog) openGeneration(ctx context.Context, running *runningLog, trim statelog.TrimSaid, bound *statelog.ReadmissionBound) error {
 	at := running.runner.Committed().Generation
-	if !sameStream(running.runner.Stance().KeyedTo, created) {
+	if !sameStream(running.runner.Stance().KeyedTo, bound.StreamCreatedAt) {
 		at = 0 // numbered on a stream that is gone
 	}
 	enc, err := generationEncoder(running.domain)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(), at)
-	if err != nil || len(openers) == 0 {
-		return at, err
-	}
-	rebuilt, err := s.rebuiltOf(ctx, running)
+	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(), 0)
 	if err != nil {
-		return 0, fmt.Errorf("engine: read which generations of %s apply nowhere: %w", running.domain.Name(), err)
+		return err
 	}
-	for gen := range openers {
-		if gen > at && !slices.Contains(rebuilt.Dropped, gen) {
-			at = gen
+	var dropped []uint32
+	if len(openers) > 0 {
+		rebuilt, err := s.rebuiltOf(ctx, running)
+		if err != nil {
+			return fmt.Errorf("engine: read which generations of %s apply nowhere: %w", running.domain.Name(), err)
 		}
+		dropped = rebuilt.Dropped
 	}
-	return at, nil
+	bound.StandsAt(at, openers, dropped, trim)
+	return nil
 }
 
 // observeStream hands one live reading of a domain log's state to its runner

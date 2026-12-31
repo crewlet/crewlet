@@ -974,10 +974,42 @@ both:
   reanchor` there names what its rows would put in place of the others', and gives
   that up only under its own flags.
 
-A forced readmission goes past an earlier generation and a deleted log, and past
-nothing else. Until the node has done either, it counts again with rows that can't
-follow the log, so the log isn't trimmed; a second eviction ends that. The node
-logs `retention_readmission_forced`, naming the logs and who forced it.
+**After a second restore the log may have lost the node's generation.** Say node-4
+re-anchored after the first restore, and the second one took that record from the log
+again. The nodes at the older generation run on, and node-4 can be readmitted there with
+`-force` too, **as long as nobody has re-anchored the log since**. The refusal names the
+price first:
+
+- The node you ask and every other that follows the log **stop on it and take no work**
+  until node-4 has gone on. Re-anchor the log on node-4 right after the readmission. The
+  others take its snapshot then.
+- **What was written on the log since the restore is given up**, if there is any: node-4
+  asks about it, names it, and goes on only with `-discard`.
+- If node-4 doesn't come back, evict it again and re-anchor the log on the node you ask.
+
+**Once another node has gone past its generation, the flag is refused for as long as that
+one counts**, running or stopped, whichever node you ask. The log then stands in a
+generation that was opened over rows which never stood in node-4's, and node-4 going on
+from its own would void what the others wrote there. The refusal names two ways:
+
+- **Without node-4's rows.** Stop it, move its replicated database and the `-wal` file
+  beside it aside and keep them, since they may hold what no other node does. Start it
+  again, let it take a snapshot, and readmit it then.
+- **With them, where every node that went past it is gone for good.** Evict those first, on
+  a node that didn't go past it, or on a new data node with an empty database where there is
+  none. Then readmit node-4 there with `-force`, and re-anchor the log on node-4, which names
+  the flags it takes: `-discard` where a restore took the record of its generation. What was
+  written in the generations after node-4's is given up for good.
+
+A node whose row in the positions register can't be read may have gone past it too, so the
+flag is refused beside that one until it reports again or is evicted. Where the rows of the
+node you ask don't reach far enough back to tell whether the log went past node-4's
+generation, the refusal says so and offers the flag.
+
+A forced readmission goes past an earlier generation, one that the log lost and a
+deleted log, and past nothing else. Until the node has done either, it counts again with
+rows that can't follow the log, so the log isn't trimmed; a second eviction ends that.
+The node logs `retention_readmission_forced`, naming the logs and who forced it.
 
 The comparison is the one the node's own [write fence](#the-trim-floor) makes,
 made once for every log before any is written: the node's last published

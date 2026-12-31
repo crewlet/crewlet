@@ -421,7 +421,7 @@ export function GateDialog({
                     label: evict ? "Force the eviction" : "Force the readmission",
                     description: evict
                       ? "Only if you know it’s gone. Its records stop applying everywhere."
-                      : `To keep what only its rows hold. Re-anchor the log on ${node} afterwards.`,
+                      : `To keep what only its rows hold, at the price named above. Re-anchor the log on ${node} afterwards.`,
                     tone: "danger",
                     checked: forcing,
                     disabled: busy,

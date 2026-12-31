@@ -739,11 +739,11 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		floor(r, 0)
 	}
 
-	// A LOG THE FLEET RE-ANCHORED PAST THIS NODE: the absent node last ran
-	// the tracker at a later generation, so this node can't judge it and
-	// says so as a condition a node past the re-anchor clears, never a
-	// fault, writing nothing. Mutation: drop the mapping in Readmissible and
-	// this fails.
+	// A GENERATION THAT THE LOG LOST: the absent node last ran the tracker at a
+	// later one, of which the log holds no record though no trim took any. The
+	// refusal names the flag, writing nothing, and nobody can say whether that
+	// node holds all of the log. Mutation: take it for one that this node has
+	// still to apply.
 	//
 	// NO HEARTBEAT OF THIS NODE'S JUDGES THAT ROW: it counts an evicted node whose
 	// row has moved on since, and would stop applying the log until it rejoined.
@@ -751,12 +751,11 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	reportIn(at.Generation+1, 1)
 	holds("", running.domain.Name())
 	before := end()
-	_, behindErr := gate.Readmit(t.Context(), readmit)
-	var unjudged *ReadmissionUnjudged
-	if !errors.As(behindErr, &unjudged) || !unjudged.Behind ||
-		unjudged.Log != running.domain.Name() {
-		t.Fatalf("readmitting %s past a re-anchor answered %v, want it unjudged "+
-			"on %s as behind", away, behindErr, running.domain.Name())
+	_, lostErr := gate.Readmit(t.Context(), readmit)
+	if lost, is := errors.AsType[*statelog.ReadmissionRefusal](lostErr); !is || !lost.Lost() || !lost.Forceable() ||
+		lost.Domain != running.domain.Name() {
+		t.Fatalf("readmitting %s in a generation the log lost answered %v, want it refused on %s, with the flag",
+			away, lostErr, running.domain.Name())
 	}
 	if last := end(); !slices.Equal(last, before) {
 		t.Fatalf("the logs moved from %v to %v on an unjudged readmission", before, last)
@@ -806,9 +805,21 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Readmissible(t.Context(), away, true); !errors.As(err, &unjudged) || !unjudged.Behind ||
-		!errors.Is(err, statelog.ErrFloorAhead) {
-		t.Fatalf("beside a floor of generation %d a readmission is %v, want it unjudged as behind", at.Generation+1, err)
+	// ALSO WHERE THE NODE'S OWN ROW STANDS THERE: the trim took the record, so no restore did. Mutation: call it lost.
+	var unjudged *ReadmissionUnjudged
+	for _, generation := range []uint32{at.Generation, at.Generation + 1} {
+		reportIn(generation, 1)
+		if _, err := s.Readmissible(t.Context(), away, true); !errors.As(err, &unjudged) || !unjudged.Behind ||
+			!errors.Is(err, statelog.ErrFloorAhead) {
+			t.Fatalf("beside a floor of generation %d a readmission from %d is %v, want it unjudged as behind", at.Generation+1, generation, err)
+		}
+	}
+
+	// AND WHERE NOBODY CAN SAY WHAT A TRIM TOOK. Mutation: drop the mapping in permitsReadmission.
+	register := []coord.NodePositions{{NodeID: away, Domains: map[string]coord.DomainPosition{"tracker": {Generation: 3, Seq: 1}}}}
+	_, err = permitsReadmission(away, register, nil, []statelog.ReadmissionBound{{Domain: "tracker", Generation: 2, First: 50}}, nil, true)
+	if !errors.As(err, &unjudged) || !unjudged.Behind || unjudged.Log != "tracker" {
+		t.Fatalf("a readmission from a generation that this node knows nothing of is %v, want it unjudged as behind", err)
 	}
 }
 

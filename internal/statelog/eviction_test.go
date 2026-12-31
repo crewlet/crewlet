@@ -340,15 +340,24 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 // THE FLAG GOES PAST AN EARLIER GENERATION AND A DELETED LOG, and past nothing else: a node evicted before the others went on
 // re-anchors nothing until it counts again, while what a trim took from one below the floor nothing brings back. And A REFUSAL
 // NAMES THE FLAG ONLY WHERE IT HELPS: beside a log that refuses for good, or that this node can't judge, that one is the answer.
+// One that went on without the node's generation refuses for as long as a node counts further on, or may, and where the rows don't
+// reach that far back, it says so.
 //
-// Mutations: force past the floor, or a node that said nothing; answer the first refusal, whichever it is; name nothing that was
-// gone past; offer the flag of every refusal.
+// Mutations: say nothing where the generation is older than all that is known; judge that one as left; force past the floor, or a
+// node that said nothing; answer the first refusal, whichever it is; name nothing that was gone past; offer the flag of every
+// refusal; ask nobody who counts; count one that stands no further; take a row that can't be read for nobody.
 func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	opened := func(pairs ...uint32) (out []statelog.Opening) {
+		for i := 0; i < len(pairs); i += 2 {
+			out = append(out, statelog.Opening{Generation: pairs[i], From: pairs[i+1]})
+		}
+		return out
+	}
 	bounds := []statelog.ReadmissionBound{
-		{Domain: "tracker", Generation: 2, Floor: 100, First: 90, StreamCreatedAt: created},
-		{Domain: "pages", Generation: 2, First: 50, StreamCreatedAt: created},
+		{Domain: "tracker", Generation: 2, Floor: 100, First: 90, StreamCreatedAt: created, Openings: opened(2, 1, 1, 0)},
+		{Domain: "pages", Generation: 2, First: 50, StreamCreatedAt: created, Openings: opened(2, 1, 1, 0)},
 	}
 	at := func(gen uint32, seq uint64) coord.DomainPosition {
 		return coord.DomainPosition{Generation: gen, Seq: seq, StreamCreatedAt: created}
@@ -360,6 +369,14 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 		plain          string   // the log whose refusal is told without the flag, "" for none
 		unjudged       bool     // that one can't be judged here
 		past           []string // what the flag goes past, nil where it's refused too
+
+		pagesOpened []statelog.Opening // what is known of the generations of pages, nil for all of them
+		untold      bool               // the refusal says that they don't reach that far back
+		pagesLost   bool               // a later generation than that of pages is one the log lost
+
+		counts map[string]uint32 // who counts on pages, asked on node-1
+		hidden []string          // whose row can't be read
+		says   string            // the refusal says so
 	}{
 		"it has everything":                     {tracker: at(2, 99), pages: at(2, 49), past: []string{}},
 		"a generation back on one log":          {tracker: at(1, 7), pages: at(2, 49), plain: "tracker", past: []string{"tracker"}},
@@ -369,7 +386,31 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 		"back on one, below the other's floor":  {tracker: at(1, 7), pages: at(2, 48), plain: "pages"},
 		"back on one, further on the other":     {tracker: at(1, 7), pages: at(3, 1), plain: "pages", unjudged: true},
 		"it said nothing, and records are gone": {silent: true, plain: "tracker"},
+		"pages went on without its generation": {tracker: at(2, 99), pages: at(1, 3), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-1": 0, "node-2": 2}, says: `If "node-2" is gone for good, evict it first`},
+		"and it's a generation back on another": {tracker: at(1, 7), pages: at(1, 3), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-2": 2, "node-3": 3}, says: `If "node-2" and "node-3" are gone for good, evict them first`},
+		"and so did the node that is asked": {tracker: at(2, 99), pages: at(1, 3), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-1": 2, "node-2": 2}, says: "readmit it then"},
+		"and nobody counts there any more": {tracker: at(2, 99), pages: at(1, 3), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-1": 0, "node-2": 1, "node-4": 2}, past: []string{"pages"}, says: "THAT GIVES UP FOR GOOD"},
+		"and one whose row can't be read may": {tracker: at(2, 99), pages: at(1, 3), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-1": 0}, hidden: []string{"node-3"}, says: `If "node-3" is gone for good, evict it first`},
+		"it was deleted, and went on without it": {tracker: at(2, 99), plain: "pages", pagesOpened: opened(2, 0),
+			counts: map[string]uint32{"node-2": 1}, says: "`crewlet retention evict node-2 -confirm node-2`",
+			pages: coord.DomainPosition{Generation: 1, Seq: 500, StreamCreatedAt: created.Add(-time.Hour)}},
+		"pages went on from its generation": {tracker: at(2, 99), pages: at(0, 3), plain: "pages", past: []string{"pages"},
+			pagesOpened: opened(2, 0), counts: map[string]uint32{"node-2": 2}},
+		"pages lost its generation":        {tracker: at(2, 99), pages: at(3, 1), plain: "pages", past: []string{"pages"}, pagesLost: true},
+		"and it's below the other's floor": {tracker: at(2, 98), pages: at(3, 1), plain: "tracker", pagesLost: true},
+		"it's older than all that is known": {tracker: at(2, 99), pages: at(0, 3), plain: "pages", past: []string{"pages"},
+			pagesOpened: opened(2, 1), untold: true},
 	} {
+		bounds := slices.Clone(bounds)
+		if tc.pagesOpened != nil {
+			bounds[1].Openings = tc.pagesOpened
+		}
+		bounds[1].Lost, bounds[1].Asks, bounds[1].Counting, bounds[1].Hidden = tc.pagesLost, "node-1", tc.counts, tc.hidden
 		register := []coord.NodePositions{{NodeID: "node-4", Domains: map[string]coord.DomainPosition{"tracker": tc.tracker, "pages": tc.pages}}}
 		if tc.silent {
 			register = nil
@@ -400,8 +441,24 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 			if offered := slices.Contains(remedy.Actions, statelog.GateForce); offered != (tc.past != nil) {
 				t.Errorf("%s: the refusal offers the flag %v, want %v: %+v", name, offered, tc.past != nil, remedy)
 			}
+			if says := strings.Contains(remedy.Detail, "don't tell whether"); says != tc.untold {
+				t.Errorf("%s: the remedy says that it can't be told %v, want %v: %s", name, says, tc.untold, remedy.Detail)
+			}
+			if !strings.Contains(remedy.Detail, tc.says) {
+				t.Errorf("%s: the remedy doesn't say %q: %s", name, tc.says, remedy.Detail)
+			}
+			if evicts := strings.Contains(remedy.Detail, "evict it first") || strings.Contains(remedy.Detail, "evict them first"); refusal.Left() &&
+				evicts != (tc.counts["node-1"] < 2) {
+				t.Errorf("%s: the remedy sends to an eviction %v: %s", name, evicts, remedy.Detail)
+			}
 			for _, says := range []string{"take the snapshot", "readmit it then", "gives up what only its own rows hold",
 				"force the readmission", "isn't trimmed"} {
+				if tc.pagesLost && (says == "gives up what only its own rows hold" || says == "isn't trimmed") {
+					continue // it says the price of that one
+				}
+				if refusal.Alone() && says != "force the readmission" {
+					continue // and of this one
+				}
 				if tc.past != nil && !strings.Contains(remedy.Detail, says) {
 					t.Errorf("%s: the remedy doesn't say %q: %s", name, says, remedy.Detail)
 				}
@@ -414,6 +471,89 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 		if tc.past == nil && (on != tc.plain || unjudged != tc.unjudged || len(past) > 0) {
 			t.Errorf("%s: forced, it's refused over %q (unjudged %v), past %q, want over %q (%v) as without", name, on, unjudged, past,
 				tc.plain, tc.unjudged)
+		}
+	}
+}
+
+// WHO COUNTS PAST A GENERATION IS EVERYBODY WHO ISN'T EVICTED, running or not: the asking node by its own rows, who opened a
+// generation by its record, since it can have stopped before it reported, and the others by the register. One whose row can't be
+// read may. Nobody is asked where the log went past no generation.
+//
+// Mutations: go by the register alone; count an evicted one, one on a deleted log, or who opened a generation that applies nowhere;
+// leave out who can't be read; ask at every log.
+func TestWhoCountsPastAGeneration(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	row := func(node string, gen uint32, stream time.Time) coord.NodePositions {
+		return coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{"pages": {Generation: gen, StreamCreatedAt: stream}}}
+	}
+	register := []coord.NodePositions{row("asks", 0, created), row("behind", 0, created), row("on", 2, created), row("gone", 3, created),
+		row("deleted", 5, created.Add(-time.Hour)), {NodeID: "elsewhere"}}
+	b := statelog.ReadmissionBound{Domain: "pages", StreamCreatedAt: created}
+	b.StandsAt(1, map[uint32]string{2: "opened", 3: "gone", 4: "dropped"}, []uint32{4}, statelog.TrimSaid{First: 1})
+	asked := 0
+	evicted := func(nodes []string) (map[string]bool, error) {
+		asked++
+		for _, node := range []string{"asks", "opened", "on", "gone", "hidden", "hidden-out"} {
+			if !slices.Contains(nodes, node) {
+				t.Errorf("nobody asks whether %s is evicted: %q", node, nodes)
+			}
+		}
+		return map[string]bool{"gone": true, "hidden-out": true}, nil
+	}
+	b.Openings = []statelog.Opening{{Generation: 3, From: 3}, {Generation: 3, From: 2}}
+	if err := b.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil || asked > 0 || b.Counting != nil {
+		t.Errorf("a log that went past no generation is asked %d times and answers %v (%v)", asked, b.Counting, err)
+	}
+	b.Openings = []statelog.Opening{{Generation: 3, From: 3}, {Generation: 3, From: 0}}
+	if err := b.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil {
+		t.Fatalf("count who stands on the log: %v", err)
+	}
+	if want := map[string]uint32{"asks": 1, "behind": 0, "opened": 2, "on": 2}; !maps.Equal(b.Counting, want) || !slices.Equal(b.Hidden, []string{"hidden"}) {
+		t.Errorf("who counts is %v, hidden %q, want %v and hidden alone", b.Counting, b.Hidden, want)
+	}
+	if err := b.Counts("asks", register, nil, func([]string) (map[string]bool, error) { return nil, errors.New("no answer") }); err == nil {
+		t.Error("evictions that can't be read are nobody's")
+	}
+}
+
+// A GENERATION IS LOST ONLY WHERE A RESTORE TOOK ITS RECORD, and the log stands at what it still says: the asking node's own too, whose
+// record can be gone as well. Where a trim may have taken it, or it applies nowhere, nobody can say that.
+//
+// Mutations: call it lost whatever the trim said; leave the asking node at a generation that the log lost, or take it out of one that
+// a trim took the record of; count a dropped record.
+func TestAGenerationIsLostOnlyWhereARestoreTookItsRecord(t *testing.T) {
+	t.Parallel()
+	whole := statelog.TrimSaid{First: 1}
+	by := func(gen uint32) statelog.TrimSaid { return statelog.TrimSaid{First: 50, Told: true, Generation: gen} }
+	for name, tc := range map[string]struct {
+		at      uint32
+		holds   []uint32
+		dropped []uint32
+		trim    statelog.TrimSaid
+		stands  uint32
+		lost    bool // a later one that a node reports
+	}{
+		"nothing was opened or trimmed":           {trim: whole, lost: true},
+		"another opened the next one":             {holds: []uint32{1}, trim: whole, stands: 1, lost: true},
+		"this node's own is on the log":           {at: 2, holds: []uint32{1, 2}, trim: whole, stands: 2, lost: true},
+		"this node's own is lost":                 {at: 2, holds: []uint32{1}, trim: whole, stands: 1, lost: true},
+		"a trim there took this node's own":       {at: 2, trim: by(2), stands: 2, lost: true},
+		"one before it can't have":                {at: 2, trim: by(1), stands: 1, lost: true},
+		"a trim in an earlier one took records":   {trim: by(0), lost: true},
+		"a trim in a later one did":               {trim: by(1)},
+		"a trim in a later one than this node's":  {at: 2, trim: by(3), stands: 2},
+		"records are gone, and no row says of it": {at: 1, trim: statelog.TrimSaid{First: 50}, stands: 1},
+		"the later one's record applies nowhere":  {holds: []uint32{1}, dropped: []uint32{1}, trim: whole},
+	} {
+		openers := map[uint32]string{}
+		for _, gen := range tc.holds {
+			openers[gen] = "node-b"
+		}
+		var b statelog.ReadmissionBound
+		b.StandsAt(tc.at, openers, tc.dropped, tc.trim)
+		if b.Generation != tc.stands || b.Lost != tc.lost {
+			t.Errorf("%s: the log stands at %d and a later one is lost %v, want %d and %v", name, b.Generation, b.Lost, tc.stands, tc.lost)
 		}
 	}
 }
@@ -440,16 +580,18 @@ func TestANodeHasAllOfALogThatItCanStillReadOnFrom(t *testing.T) {
 		has     bool
 		unknown bool
 	}{
-		"it read up to the floor":                         {at: &coord.DomainPosition{Generation: 2, Seq: 8_999, StreamCreatedAt: made}, bound: bound, has: true},
-		"one record short of it":                          {at: &coord.DomainPosition{Generation: 2, Seq: 8_998, StreamCreatedAt: made}, bound: bound},
-		"it read up to the first there is":                {at: &coord.DomainPosition{Generation: 2, Seq: 499, StreamCreatedAt: made}, bound: purged, has: true},
-		"one record short of that":                        {at: &coord.DomainPosition{Generation: 2, Seq: 498, StreamCreatedAt: made}, bound: purged},
-		"it read nothing, and nothing is gone":            {at: &coord.DomainPosition{Generation: 2, StreamCreatedAt: made}, bound: whole, has: true},
-		"in an earlier generation":                        {at: &coord.DomainPosition{Generation: 1, Seq: 99_999, StreamCreatedAt: made}, bound: bound},
-		"on a stream that is gone":                        {at: &coord.DomainPosition{Generation: 2, Seq: 99_999, StreamCreatedAt: made.Add(-time.Hour)}, bound: bound},
-		"with rows that went their own way":               {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: bound},
-		"the same, of a log that lost nothing":            {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: whole},
-		"in a later generation than here":                 {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made}, bound: bound, unknown: true},
+		"it read up to the floor":              {at: &coord.DomainPosition{Generation: 2, Seq: 8_999, StreamCreatedAt: made}, bound: bound, has: true},
+		"one record short of it":               {at: &coord.DomainPosition{Generation: 2, Seq: 8_998, StreamCreatedAt: made}, bound: bound},
+		"it read up to the first there is":     {at: &coord.DomainPosition{Generation: 2, Seq: 499, StreamCreatedAt: made}, bound: purged, has: true},
+		"one record short of that":             {at: &coord.DomainPosition{Generation: 2, Seq: 498, StreamCreatedAt: made}, bound: purged},
+		"it read nothing, and nothing is gone": {at: &coord.DomainPosition{Generation: 2, StreamCreatedAt: made}, bound: whole, has: true},
+		"in an earlier generation":             {at: &coord.DomainPosition{Generation: 1, Seq: 99_999, StreamCreatedAt: made}, bound: bound},
+		"on a stream that is gone":             {at: &coord.DomainPosition{Generation: 2, Seq: 99_999, StreamCreatedAt: made.Add(-time.Hour)}, bound: bound},
+		"with rows that went their own way":    {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: bound},
+		"the same, of a log that lost nothing": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: whole},
+		"in a later generation than here":      {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made}, bound: bound, unknown: true},
+		"in one that the log lost": {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made},
+			bound: statelog.ReadmissionBound{Domain: "tracker", Generation: 2, First: 1, StreamCreatedAt: made, Lost: true}, unknown: true},
 		"it asks what became of more":                     {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Asks: new(true)}, bound: bound},
 		"the same, of a log that lost nothing by a trim":  {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Asks: new(true)}, bound: whole},
 		"it reads on up to where it had read":             {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_900, made), Asks: new(false)}, bound: bound, has: true},

@@ -660,7 +660,8 @@ func TestARefusalBesideAnUnreadRowNamesEverybodyTheForceFlagPasses(t *testing.T)
 		"another node is":      {func(in *statelog.ReanchorInputs) { in.Ahead = ahead }, []string{"node-c reached 9000", unread, starts}},
 		"two rows can't be read": {func(in *statelog.ReanchorInputs) { in.UnreadRows = []string{"node-x", "node-y"} }, []string{"the rows of", "node-y",
 			"how far each of them had read", "Start each of", "what only they hold is lost"}},
-		"the floor can't be read": {func(in *statelog.ReanchorInputs) { in.FloorUnread, in.Ahead = errNoAnswer, ahead }, []string{"node-c reached 9000", "could open that number a second time", unread}},
+		"a node that is evicted opened the next one": {func(in *statelog.ReanchorInputs) { in.Abandoned = in.Generation + 1 }, []string{unread, starts, "force flag"}},
+		"the floor can't be read":                    {func(in *statelog.ReanchorInputs) { in.FloorUnread, in.Ahead = errNoAnswer, ahead }, []string{"node-c reached 9000", "could open that number a second time", unread}},
 	} {
 		in := in
 		tc.in(&in)

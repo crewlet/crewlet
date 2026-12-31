@@ -838,9 +838,10 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 					"the node itself, to give up its rows")
 		} else {
 			force = fs.Bool("force", false,
-				"readmit a node whose rows are of an earlier generation of a log, or "+
-					"of one that was deleted, to keep what only they hold: re-anchor "+
-					"the log on it then")
+				"readmit a node whose rows are of an earlier generation of a log, of "+
+					"one that a restore took from it, or of a log that was deleted, to "+
+					"keep what only they hold: re-anchor the log on it then. The refusal "+
+					"without this says what that costs")
 		}
 	})
 	if err != nil {
