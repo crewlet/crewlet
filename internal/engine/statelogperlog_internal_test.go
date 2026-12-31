@@ -192,6 +192,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 
 	// THE FLOOR THE TRIM PUBLISHES: under the domain's key, carrying the
 	// fields listed here and nothing else.
+	quietRetention(t, e) // its own tick could write a row between this one's read and write
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
 		estate: func() statelog.ReadEstate { return s.estate().Reader() },
 		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})

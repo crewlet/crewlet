@@ -45,13 +45,19 @@ func (r *reader) clean(text string) (seen, tagged string) {
 
 // cleaned is text on one line without the characters in it that nobody sees.
 //
-// What is left holds no control character, none that changes the direction, and neither
-// of the marks. A character without width stays only where a text needs it: one that joins
-// letters or emoji, or keeps letters apart.
+// What is left holds no control character, none that changes the direction, and no bracket
+// that could pass for a mark. A character without width stays only where a text needs it: one
+// that joins letters or emoji, or keeps letters apart.
 func cleaned(text string) (seen string, odd oddity) {
 	if plainASCII(text) {
 		return text, odd
 	}
+	seen, odd = sifted(text)
+	return mailtext.WithoutMarks(seen), odd
+}
+
+// sifted is [cleaned] but for the brackets, all of which stay.
+func sifted(text string) (seen string, odd oddity) {
 	var b, tags strings.Builder
 	b.Grow(len(text))
 	var before rune              // the last character that shows
@@ -60,7 +66,7 @@ func cleaned(text string) (seen string, odd oddity) {
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
-		switch c = mailtext.Unmarked(c); {
+		switch {
 		case unicode.IsControl(c) || unicode.Is(unicode.Z, c) || c == '\u2800': // the last one is empty Braille
 			c = ' '
 		case 0xe0000 <= c && c <= 0xe007f:
@@ -102,6 +108,13 @@ func cleaned(text string) (seen string, odd oddity) {
 	}
 	odd.tagged = tags.String()
 	return b.String(), odd
+}
+
+// repeated is [cleaned] of a line that is handed on in its writer's own words: of its brackets the marks
+// alone are taken out.
+func repeated(text string) string {
+	seen, _ := sifted(text)
+	return plainMarks.Replace(seen)
 }
 
 // isJoined is whether c belongs to those behind which a joiner has a meaning, or what keeps

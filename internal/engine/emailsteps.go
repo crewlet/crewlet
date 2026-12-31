@@ -280,15 +280,17 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 }
 
 // theirThread is what the other side wrote in the thread of m and an agent has, the newest first, as much of it
-// as the check compares. Without one that only another server has yet, their words could pass for a source, so
-// the list is brought up to date first. The check never goes on without the email that m answers. Of several that
-// is the newest, and an older one is awaited for an hour like any other.
+// as the check compares, and that there was more where that is not all. Without one that only another server has
+// yet, their words could pass for a source, so the list is brought up to date first. The check never goes on
+// without the email that m answers. Of several that is the newest, and an older one is awaited for an hour like any
+// other.
 func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Message) (string, error) {
 	var words earlierWords
 	var awaited error
 	f := email.Filter{Thread: m.Thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
-	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
-		page, further, err := emails.List(ctx, f)
+	further := true
+	for further && words.Len() < mailcheck.MaxTheirs {
+		page, more, err := emails.List(ctx, f)
 		if err != nil {
 			return "", err
 		}
@@ -304,11 +306,12 @@ func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Mess
 		case err != nil:
 			return "", err
 		}
-		more = further && len(page) > 0
+		further = more && len(page) > 0
 	}
 	if awaited != nil {
 		return "", awaited
 	}
+	words.more = words.more || further
 	return words.all(ctx), nil
 }
 
@@ -316,34 +319,41 @@ func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Mess
 // as long as the check waits, so it says what follows.
 var errEarlierAwaited = errors.New("an earlier email of the conversation is lost, and the check goes on without it after an hour")
 
-// earlierWords is what a check is shown of the emails that stand before the one to check, and the numbers of
-// those that it goes on without.
+// earlierWords is what a check is shown of the emails that stand before the one to check, the numbers of those
+// that it goes on without, and whether there are more, which are left out for their number or their length.
 type earlierWords struct {
 	strings.Builder
 	without []string
+	more    bool
 }
 
-// all is that for a check which goes on now. THE LOG NAMES WHAT IT GOES ON WITHOUT, once for each check: a try
-// that still waits for another one doesn't come here, and there is one every minute.
+// all is that for a check which goes on now, with [mailcheck.More] at its end where there are more. THE LOG NAMES
+// WHAT IT GOES ON WITHOUT, once for each check: a try that still waits for another one doesn't come here, and there
+// is one every minute. It says nothing of a conversation that got long, as many do.
 func (w *earlierWords) all(ctx context.Context) string {
 	if len(w.without) > 0 {
 		log.WarnContext(ctx, "email_checked_without_earlier", "earlier", w.without, "detail", "the files of these emails have "+
 			"been gone or damaged for an hour, so a later one of the conversation is checked without them, and the check is told so")
 	}
+	if w.more {
+		w.WriteString(mailcheck.More)
+	}
 	return w.String()
 }
 
-// theirWords adds to words what those emails say, each below the name that its writer gave in it, and none
-// behind the one that makes them so many bytes. ONE WHOSE FILE IS GONE OR DAMAGED HAS AN HOUR TO COME BACK, then
-// the check goes on without it and is told so, unless it is needed. The rest is read meanwhile, so that the
-// hours of all that are lost run at once. ONE THAT IS NOT IN THE BOOK IS NEVER PASSED OVER, since a server that
-// is behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
+// theirWords adds to words what those emails say, each below the name that its writer gave in it. Of those behind
+// the one that makes them so many bytes it reads none, and notes that there are more. ONE WHOSE FILE IS GONE OR
+// DAMAGED HAS AN HOUR TO COME BACK, then the check goes on without it and is told so, unless it is needed. The rest
+// is read meanwhile, so that the hours of all that are lost run at once. ONE THAT IS NOT IN THE BOOK IS NEVER PASSED
+// OVER, since a server that is behind says so of one that it hasn't got yet. Whoever asks again finds one that was
+// erased no more.
 func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *earlierWords, those []email.Earlier, bytes int,
 	needed ...uuid.UUID) error {
 
 	var awaited error
 	for _, m := range those {
 		if words.Len() >= bytes {
+			words.more = true
 			break
 		}
 		body, err := emails.Body(ctx, m.ID)

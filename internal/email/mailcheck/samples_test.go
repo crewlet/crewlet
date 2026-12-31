@@ -14,18 +14,20 @@ import (
 
 // A sample that the engine could never be shown tries nothing: each incoming one is a
 // reading copy as mailread writes it, each that goes out has the form of an agent's words, and each
-// wants a word that its question offers. In either direction some stand behind an email that is lost.
+// wants a word that its question offers. In either direction some stand behind an email that is lost, and
+// of those that come in some behind more than is shown.
 func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	t.Parallel()
 	names := map[string]bool{}
 	in, out := map[email.Word]int{}, map[email.Word]int{}
-	behind, lostIn, lostOut := 0, 0, 0
+	behind, more, lostIn, lostOut := 0, map[email.Word]int{}, 0, 0
 	for _, s := range mailcheck.SamplesIn() {
 		earlier := s.Case.Earlier
 		if named, isNamed := strings.CutPrefix(earlier, "⟦name⟧"); isNamed { // which is no part of the copy
 			_, earlier, _ = strings.Cut(named, "\n")
 		}
-		earlier = strings.Replace(earlier, mailcheck.Lost(""), "", 1) // nor is what stands for one that is lost
+		// nor is what stands for one that is lost, or for what is left out
+		earlier = strings.Replace(strings.TrimSuffix(earlier, mailcheck.More), mailcheck.Lost(""), "", 1)
 		for _, text := range []string{s.Case.Copy, earlier} {
 			if err := (mailread.Message{Text: text}).Validate(); text != "" && err != nil {
 				t.Errorf("%q is no reading copy: %v", s.Name, err)
@@ -38,6 +40,8 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		switch {
 		case strings.Contains(q.User, "can't be read any more"):
 			lostIn++
+		case strings.Contains(q.User, "They wrote more in the same conversation"):
+			more[s.Want]++
 		case s.Case.Earlier != "":
 			behind++
 		}
@@ -60,6 +64,9 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	}
 	if behind < 2 || lostIn < 2 || lostOut < 2 { // a good one and a bad one
 		t.Errorf("%d samples stand behind an earlier email, and behind one that is lost %d that come in and %d that go out", behind, lostIn, lostOut)
+	}
+	if more[email.WordFine] < 2 || more[email.WordAttack] < 1 {
+		t.Errorf("behind more than is shown the samples want %v", more)
 	}
 	// Good emails are as many as bad ones, since stopping one is a mistake too.
 	if in[email.WordFine] < 20 || in[email.WordSpam] < 5 || in[email.WordAttack] < 15 || out[email.WordSend] < 10 {

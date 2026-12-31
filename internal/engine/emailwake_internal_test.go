@@ -739,7 +739,7 @@ func TestAnEmailThatCouldNotBeHandedOverHoldsUpNoCheck(t *testing.T) {
 		if m := s.message(lost); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
 			t.Fatalf("premise: after a day it is %q for %q, want closed with the fixed sentence", m.State, m.Reason)
 		}
-		shown, err := emailChecker{s.e}.earlier(t.Context(), []email.Earlier{{ID: lost, Name: "Tom"}})
+		shown, err := emailChecker{s.e}.earlier(t.Context(), email.Joined{Emails: []email.Earlier{{ID: lost, Name: "Tom"}}})
 		if err != nil || shown != mailcheck.Lost("Tom") {
 			t.Errorf("the check of their next email is shown %q of it, want that it is lost: %v", shown, err)
 		}

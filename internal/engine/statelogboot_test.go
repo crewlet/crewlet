@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -107,7 +108,7 @@ func TestANodeTheFleetHasMovedPastAsksForASnapshotAtBoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read which stream the peer trims: %v", err)
 	}
-	if err := backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), backends.Fleet, coord.TrimFloor{
 		Domain: name, Generation: 1, BlockedBy: "applied", RemovedFrom: stats.CreatedAt,
 		At: time.Now().UTC(), By: "peer",
 	}); err != nil {
@@ -139,7 +140,7 @@ func TestANodeBootsBesideTheFloorOfALogDeletedSince(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read which stream the log is now: %v", err)
 	}
-	if err := backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), backends.Fleet, coord.TrimFloor{
 		Domain: worklet.Domain{}.Name(), Generation: 1, TrimTo: 900, Floor: 900, Removed: 900,
 		RemovedFrom: stats.CreatedAt.Add(-time.Hour), At: time.Now().UTC(), By: "peer",
 	}); err != nil {

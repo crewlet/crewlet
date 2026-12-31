@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -273,7 +274,7 @@ func TestAPurgeRefusedAtEveryTickIsDatedOnTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	row.UnpurgedSince = time.Time{}
-	if err := r.fleet.PutFloor(ctx, row); err != nil {
+	if err := coordtest.SetFloor(ctx, r.fleet, row); err != nil {
 		t.Fatal(err)
 	}
 	if got := tick(permits, 1); !got.Equal(row.At) {
@@ -303,7 +304,7 @@ func TestTheReportSaysAPurgeRefusedAtEveryTick(t *testing.T) {
 		want    bool
 	}{{statelog.TrimStuckAfter, false}, {statelog.TrimStuckAfter + time.Minute, true}} {
 		last := time.Now().UTC().Add(-3 * time.Hour)
-		if err := r.fleet.PutFloor(ctx, coord.TrimFloor{Domain: name, Generation: running.runner.Committed().Generation,
+		if err := coordtest.SetFloor(ctx, r.fleet, coord.TrimFloor{Domain: name, Generation: running.runner.Committed().Generation,
 			TrimTo: 9, Floor: 9, RemovedFrom: running.runner.StreamCreatedAt(), UnpurgedSince: last.Add(-tc.refused),
 			At: last, By: "node-a"}); err != nil {
 			t.Fatal(err)

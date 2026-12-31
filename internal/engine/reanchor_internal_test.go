@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -180,7 +181,7 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		{"a later one of a peer that isn't evicted", "node-gone", own + 3, live, own + 4},
 		{"a later one of a deleted log", "node-gone", own + 3, live.Add(-time.Hour), own + 1},
 	} {
-		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
+		if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
 			TrimTo: 1, Floor: 1, RemovedFrom: tc.of, At: time.Now().UTC(), By: tc.by}); err != nil {
 			t.Fatalf("%s: publish the floor: %v", tc.name, err)
 		}
@@ -212,7 +213,7 @@ func TestAnEvictedNodeLeavesTheGenerationAPeerOpened(t *testing.T) {
 				Domains: map[string]coord.DomainPosition{domain: at}})
 		},
 		"by its floor": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
-			return e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: domain, Generation: at.Generation,
+			return coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: domain, Generation: at.Generation,
 				TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"})
 		},
 	} {
@@ -392,7 +393,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	})
 	// A FLOOR OF THE LOST STREAM NUMBERS NOTHING ON THIS ONE, which starts at 1 again.
 	quietRetention(t, e2)
-	if err := e2.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
+	if err := coordtest.SetFloor(t.Context(), e2.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
 		TrimTo: 1, Floor: 1, RemovedFrom: lost, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 		t.Fatalf("publish the lost stream's floor: %v", err)
 	}

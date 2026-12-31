@@ -47,6 +47,7 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 		"a message that is a file":      {with("message/rfc822") + head + theirs + "\r\n--cut--\r\n", mine, false},
 		"a text that is a file":         {with("text/plain") + theirs + "\r\n--cut--\r\n", mine, true},
 		"nothing of their own":          {text("> ", theirs), "", false},
+		"a blank before a sign":         {text(" > 5 rungs\r\n> ", theirs), " > 5 rungs", false},
 	} {
 		copied := mailread.Read([]byte("Subject: Rungs\r\nMIME-Version: 1.0\r\n" + c.raw)).Text
 		want := c.own

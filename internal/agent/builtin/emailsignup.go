@@ -249,7 +249,7 @@ func (t *signUpEmail) came(ctx context.Context, turn *turnctx.Turn, agent string
 		if more := len(slices.DeleteFunc(slices.Clone(ofSite[i+1:]), func(m email.Message) bool { return m.State != email.StateAccepted })); more > 0 {
 			answer.Said += " There is an older one too: call again for it."
 		}
-		answer.Email = &signUpMail{ID: m.ID, From: m.Party.Address.String(), At: m.At, Subject: m.Subject, Text: body.Text}
+		answer.Email = &signUpMail{ID: m.ID, From: m.Party.Address.String(), At: m.At, Subject: m.About(), Text: body.Text}
 		read := newForeignRead(turn, agent)
 		read.fenceAt(fieldPath{}.key("email").key("text"), provenance.SourceEmail, provenance.TrustExternal, nil, body.Text)
 		rendered, err := read.render(answer)
