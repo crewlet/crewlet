@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -337,6 +339,113 @@ func TestAQuestionOverALogThatNobodyWroteToEndsWithItsLeader(t *testing.T) {
 	for name, restarts := range map[string]bool{"as the node runs": false, "at its next start": true} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); asksNoMoreOfAnEmptyLog(t, restarts) })
 	}
+}
+
+// WHAT A START ASKED THAT HEARD NO LEADER IS ASKED ANEW BY THE NEXT ONE, which by then may have rows: a peer's, that it takes
+// first, or the ones the node had, put back. Over rows a start asks nothing by a witness it can't read, so neither does one
+// that finds the question written down.
+//
+// ALSO WHERE THE NODE IS KILLED WITH A PEER'S ROWS INSTALLED and the question not yet gone. The other way round can't be: the
+// rows come with one rename, and only a start that reads them takes the question back.
+//
+// Mutations: keep every question that was asked once over rows; leave this one in the node's own database.
+func TestAQuestionThatNoLeaderHeardIsAskedAnewOverRows(t *testing.T) {
+	t.Parallel()
+	for name, peers := range map[string]bool{"a peer's": true, "its own, put back": false} {
+		t.Run(name, func(t *testing.T) { t.Parallel(); asksAnewOverRows(t, peers) })
+	}
+}
+
+func asksAnewOverRows(t *testing.T, peers bool) {
+	t.Helper()
+	tracker := worklet.Domain{}
+	srv, b, cfg := onExternalBroker(t)
+	b.Store.SnapshotDir = t.TempDir()
+	b.Coordination.LeaseTTLSeconds = time.Hour.Seconds() // as long as a donor's presence is claimed for
+	e, back := bootNode(t, &b, cfg)
+	readsOne(t, e.core.Load().log.Domain(tracker.Name()))
+	had, offered := trackerStands(e), func(*Backends) {}
+	stopNode(e, back)
+	if peers {
+		had, offered = donatesWhatWasTrimmed(t, b, cfg)
+	}
+	rows, kept := store.ReplicatedPath(b.Store.Path, b.Store.ReplicatedPath), filepath.Join(t.TempDir(), "rows")
+	copies := func(from, to string) {
+		files, err := filepath.Glob(from + "*")
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no database at %s (%v)", from, err)
+		}
+		for _, file := range files {
+			if err := copyFile(to+strings.TrimPrefix(file, from), file); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	copies(rows, kept)
+
+	n := &lostRead{node: b}
+	n.drops(t, true)
+	SeedStore(t, &b)
+	if err := errors.Join(os.RemoveAll(b.Store.SnapshotDir), os.MkdirAll(b.Store.SnapshotDir, 0o700),
+		os.WriteFile(filepath.Join(b.Store.SnapshotDir, "snapshot-1-1.json"), []byte("{"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	unled := jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.Stream().Name), nats.Token(externaltest.Token))
+	e, back = bootNode(t, &b, cfg)
+	if at := trackerStands(e); !remembersAsked(t, e) || at.Seq > 0 {
+		t.Fatalf("premise: a start with nobody who leads the log wrote its question down (%v), over no rows (%s)", remembersAsked(t, e), at)
+	}
+	stopNode(e, back)
+	unled.Release()
+	if !peers {
+		n.drops(t, false)
+		copies(kept, rows)
+	}
+	asksNothing := func(start string) {
+		t.Helper()
+		if at := trackerStands(e); at.Seq < had.Seq || peers != (adoptions(t, back) > 0) {
+			t.Fatalf("premise: %s has its rows up to %s: %s, by %d adoptions", start, had, at, adoptions(t, back))
+		}
+		running := e.core.Load().log.Domain(tracker.Name())
+		if lost := running.runner.LostRead(); lost != nil || remembersAsked(t, e) {
+			t.Errorf("%s asks %+v, and its database says so: %v; want neither", start, lost, remembersAsked(t, e))
+		}
+		waitUntil(t, 60*time.Second, start+" to serve a read", func() bool { return readOfLog(t, running) == nil })
+	}
+	e, back = bootNodeWith(t, &b, cfg, offered)
+	asksNothing("the next start")
+	if err := statelog.WriteReadTo(t.Context(), e.core.Load().log.db, map[string]statelog.KnownRead{tracker.Stream().Name: {
+		By: statelog.WitnessNode, Unread: errors.New("cut short"), UnreadOf: statelog.WitnessSnapshot}}); err != nil {
+		t.Fatal(err)
+	}
+	stopNode(e, back)
+	e, back = bootNode(t, &b, cfg)
+	asksNothing("one after a kill that left the question")
+	stopNode(e, back)
+}
+
+// donatesWhatWasTrimmed has another node beside b read the tracker's log and one record more, and the log trimmed up to that:
+// where it stood, and what offers its snapshot to a node that starts.
+func donatesWhatWasTrimmed(t *testing.T, b config.Bootstrap, cfg *config.Company) (statelog.Position, func(*Backends)) {
+	t.Helper()
+	tracker := worklet.Domain{}
+	b.Node.ID, b.Store.Path, b.Store.SnapshotDir = "node-other", filepath.Join(t.TempDir(), "crewlet.db"), t.TempDir()
+	SeedStore(t, &b)
+	e, back := bootNode(t, &b, cfg)
+	readsOne(t, e.core.Load().log.Domain(tracker.Name()))
+	for _, running := range e.core.Load().log.running() {
+		endsInABarrier(t, running)
+	}
+	had, offered := trackerStands(e), snapshotOf(t, e, b.Node.ID)
+	stream, err := jetStreamOn(t, back).Stream(t.Context(), tracker.Stream().Name)
+	if err == nil {
+		err = stream.Purge(t.Context(), natsjs.WithPurgeSequence(had.Seq))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopNode(e, back)
+	return had, offered
 }
 
 func asksNoMoreOfAnEmptyLog(t *testing.T, restarts bool) {

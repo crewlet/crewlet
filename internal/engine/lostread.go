@@ -220,8 +220,9 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 				"gives its rows up, so it asks nothing and serves the log as its rows have it now")
 		}
 	}
-	if own := s.ownRead(stream); lost == nil && stats.LastSeq == 0 && own.Unread != nil && own.UnreadOn.IsZero() {
-		// NOBODY WROTE TO IT, which a start that heard no leader couldn't tell ([stateLog.asksUnheard]).
+	if own := s.ownRead(stream); lost == nil && own.Unread != nil && own.UnreadOn.IsZero() {
+		// WHAT A START THAT HEARD NO LEADER ASKED ([stateLog.asksUnheard]), and one that hears it doesn't: nobody wrote to
+		// the log, or a peer's rows came first.
 		if err = s.writesOwnRead(ctx, stream, statelog.KnownRead{By: statelog.WitnessNode, GivenUp: own.GivenUp}); err != nil {
 			return err
 		}

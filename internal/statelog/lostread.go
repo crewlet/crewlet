@@ -294,10 +294,10 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 			return &LostRead{Read: heldRecord(at.Stood), By: at.By, LogEnds: last}, nil
 		}
 	}
-	by, unread, asked := UnreadWitness(known...)
+	by, unread, _ := UnreadWitness(known...)
 	confirmed := slices.ContainsFunc(known, func(k KnownRead) bool { return !k.UnreadOn.IsZero() })
-	if unread == nil || !empty && !asked || empty && last == 0 && !confirmed {
-		return nil, nil // or of a log that nobody has written to, unless a leader held it against one with records
+	if unread == nil || !confirmed && (!empty || last == 0) {
+		return nil, nil // Over rows, or of a log that nobody has written to, only one that a leader held against a log stands.
 	}
 	return &LostRead{By: by, LogEnds: last, Unread: unread.Error()}, nil
 }
@@ -305,9 +305,9 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 // UnreadWitness is which witness of known can't be read, and why, and whether this node asks about that already.
 //
 // IT OPENS THE QUESTION over empty rows alone, and not where the node's own database has a word, which is as far as any
-// other of this node goes. OPENED, IT STAYS ([WriteReadTo]), though the rows fill up by the log meanwhile, until the
-// witness is read or somebody decides. ITS ROW IN THE REGISTER IS NEVER READ AGAIN, since the node writes over it, so that
-// one waits for somebody, whatever a snapshot says.
+// other of this node goes. HELD AGAINST A LOG BY ITS LEADER, IT STAYS ([KnownRead.UnreadOn]), though the rows fill up
+// meanwhile, until the witness is read or somebody decides. ITS ROW IN THE REGISTER IS NEVER READ AGAIN, since the node
+// writes over it, so that one waits for somebody, whatever a snapshot says.
 func UnreadWitness(known ...KnownRead) (by ReadWitness, unread error, asks bool) {
 	var asked error
 	read := false
