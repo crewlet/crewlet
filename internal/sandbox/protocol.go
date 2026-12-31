@@ -616,7 +616,7 @@ type Result struct {
 	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
 	// block that cut the agent's work short says so in its entry, and fails
 	// the run where no later turn carried that work on (Qwen Code's drained
-	// note, internal/sandbox/executor's qwenEvents).
+	// note and Codex's, internal/sandbox/executor's qwenEvents and codexEvents).
 	NotesKept     []string
 	NotesKeptMore int
 
@@ -982,8 +982,9 @@ type Result struct {
 	// reads as none whatever its words say: a box file the model can write could
 	// spell one, and so could the brief a hook refused. Set by a runner that
 	// knows the exit status its harness ends a run with on one (Qwen Code's 173),
-	// or reads that the run asked its model nothing (Claude Code's `num_turns` 0);
-	// never by one that does neither, whose endings read as they always have.
+	// or reads that the run asked its model nothing (Claude Code's `num_turns` 0)
+	// or that a hook ended it (Codex's, as its note helper heard); never by one
+	// that does neither, whose endings read as they always have.
 	NoLimitExit bool
 
 	// Transcript is the agent's activity log — what it said, each tool it

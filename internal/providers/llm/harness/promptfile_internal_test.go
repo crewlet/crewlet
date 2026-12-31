@@ -355,19 +355,19 @@ func TestTheMuseProfileReadsOneAnswerOutOfItsEventStream(t *testing.T) {
 		t.Error("usage was reported from a stream that carries none")
 	}
 
-	// A FAILED run resolves no text — which is what leaves the whole of
-	// stdout as the haystack the limit and auth sentinels are matched
-	// against: the reason is in there (1.4.13 wrote it nowhere else).
+	// A FAILED run says why in an event of its own, which holds no answer: the
+	// reason is what the limit and auth sentinels are matched against (1.4.13
+	// wrote it nowhere else).
 	failed := `{"schema_version":1,"sequence":1,"record_type":"event","payload_type":"run.terminal.failed",` +
 		`"payload":{"kind":"run_terminal","terminal":"failed",` +
 		`"reason":"API error 429 [request_id=x]: Rate limit exceeded. (rate_limit_error) (after 10 provider attempts)"}}`
-	if out := extract(p, failed); out.located {
-		t.Errorf("a failed run resolved a text path (%q), which would hide the "+
-			"reason from the markers", out.text)
+	out := extract(p, failed)
+	if out.located {
+		t.Errorf("a failed run resolved a text path (%q), and its reason is no answer", out.text)
 	}
-	// The run EXITS 1 ("run ended with Failed: <reason>" on stderr), so it is a failed
-	// run, where a sentinel counts anywhere in what was said.
-	hit, matched := classifyMarkers(p, harnessOutput{said: failed, stdout: failed, failed: true})
+	// The run EXITS 1, with "run ended with Failed: <reason>" on stderr.
+	said, _ := ownWords(p, out, true, failed)
+	hit, matched := classifyMarkers(p, harnessOutput{said: said, stdout: failed, failed: true})
 	if !matched || hit.Kind != llm.KindRateLimit {
 		t.Errorf("the failure reason classified as %v (matched=%v), want a spent "+
 			"credential — unrecognised, it never sits the entry out", hit.Kind, matched)
@@ -478,18 +478,16 @@ func TestAClassifiedFailureNamesTheLineItMatched(t *testing.T) {
 	}, "\n")
 
 	// A failed run: muse exits 1 on `run.terminal.failed`.
-	hit, ok := classifyMarkers(p, harnessOutput{said: stream, stdout: stream, failed: true})
+	said, _ := ownWords(p, extract(p, stream), true, stream)
+	hit, ok := classifyMarkers(p, harnessOutput{said: said, stdout: stream, failed: true})
 	if !ok {
 		t.Fatal("the failure did not classify at all")
 	}
 	if hit.Kind != llm.KindRateLimit {
 		t.Errorf("kind = %v, want a spent credential", hit.Kind)
 	}
-	if !strings.Contains(hit.Said, reason) {
-		t.Errorf("the reported line is %q, which does not carry the vendor's reason", hit.Said)
-	}
-	if strings.Contains(hit.Said, "run.lifecycle.started") {
-		t.Error("the reported line is the stream's first event rather than the failure")
+	if hit.Said != reason {
+		t.Errorf("the reported line is %q, want the vendor's reason alone", hit.Said)
 	}
 }
 

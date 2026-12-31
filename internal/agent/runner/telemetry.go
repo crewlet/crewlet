@@ -21,8 +21,10 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -114,6 +116,11 @@ type emitter struct {
 	// folded ([emitter.spendDays]). Either may be nil.
 	budget  toolloop.BudgetMeter
 	metrics *metrics.Recorder
+
+	// command is the token the turn's task fences a command for a server under, ""
+	// where it hands none over ([emitter.shownPrompt]): the task's own, never the
+	// segment's, since a turn that parked keeps the task its first segment made.
+	command provenance.Boundary
 }
 
 func (r *Runner) emitter() emitter {
@@ -123,6 +130,7 @@ func (r *Runner) emitter() emitter {
 		tally:   &r.spend,
 		onPhase: r.cfg.OnPhase,
 		budget:  r.cfg.Budget, metrics: r.cfg.Metrics,
+		command: provenance.BoundaryOf(r.cfg.Task, provenance.SourceServerCommand),
 	}
 }
 
@@ -412,9 +420,9 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 		return
 	}
 	// REDACTED AND HELD TO A RECORD'S SHARE OF EACH PROMPT, part by part, as
-	// the record holds them (recordedPrompt); the prompt the model was sent is
+	// the record holds them ([emitter.recordedPrompt]); the prompt the model was sent is
 	// not changed.
-	system, user = recordedPrompt(system), recordedPrompt(user)
+	system, user = e.recordedPrompt(system), e.recordedPrompt(user)
 	e.publish(ctx, events.New(types.AgentTurnProgress{
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
@@ -805,7 +813,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 	if !e.on() {
 		return
 	}
-	system, user := recordedPrompt(rec.System), recordedPrompt(rec.User)
+	system, user := e.recordedPrompt(rec.System), e.recordedPrompt(rec.User)
 	available, availableElided := keptNames(rec.Available)
 	ev := types.AgentPhaseCompleted{
 		Agent:            e.turn.AgentID,
@@ -989,7 +997,7 @@ func toolExecutions(execs []toolloop.Execution) []types.ToolExecution {
 	for _, ex := range execs {
 		row := types.ToolExecution{
 			"name":      ex.Name,
-			"arguments": encodeArgs(ex.Args),
+			"arguments": encodeArgs(ex.Name, ex.Args),
 			"result":    ex.Output,
 			"success":   !ex.Failed,
 			"round":     ex.Round,
@@ -1202,15 +1210,16 @@ func roundNarration(narr []toolloop.Narration) []types.RoundNarration {
 // a reader is mid-way through is cut.
 const partialTail = 4000
 
-// encodeArgs renders a call's arguments as JSON text ([tools.RecordArgs], one
-// rule with the bridged-run log), `{}` when empty or unmarshalable: a call
+// encodeArgs renders the arguments of a call to tool as JSON text
+// ([tools.RecordArgs], one rule with the bridged-run log), what no record keeps
+// left out ([kept.Arguments]), and `{}` when empty or unmarshalable: a call
 // with no arguments is real and shown with its document, and a "%v" dump could
 // put an unquoted credential-shaped value on a screen expecting JSON.
-func encodeArgs(args map[string]any) string {
+func encodeArgs(tool string, args map[string]any) string {
 	if len(args) == 0 {
 		return "{}"
 	}
-	raw, err := tools.RecordArgs(args)
+	raw, err := tools.RecordArgs(kept.Arguments(tool, args))
 	if err != nil {
 		return "{}"
 	}

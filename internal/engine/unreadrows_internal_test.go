@@ -1124,6 +1124,16 @@ func TestTheSnapshotLoopCountsANodeWhoseRowCantBeRead(t *testing.T) {
 	}
 }
 
+// linksTo has the link at path lead to target, IN ONE STEP: a node that runs makes its snapshot directory at its next try, so with
+// nothing at path for a moment it would put one there.
+func linksTo(t *testing.T, path, target string) {
+	t.Helper()
+	next := path + ".next"
+	if err := errors.Join(os.Symlink(target, next), os.Rename(next, path)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A NODE THAT A PEER RE-ANCHORED PAST GOES ON BESIDE A ROW THAT CAN'T BE READ, by the snapshot the peer takes then: the one it
 // had is from before the reanchor, and no other node is there to offer one. With every row readable it goes the same way, and either
 // way the peer keeps as many snapshots as before and takes no further one.
@@ -1141,6 +1151,14 @@ func TestANodeAPeerReanchoredPastGetsANewSnapshotBesideAnUnreadRow(t *testing.T)
 			if err := os.CopyFS(filepath.Dir(late.node.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
 				t.Fatal(err)
 			}
+
+			// THE PEER'S SNAPSHOTS ARE BEHIND A LINK, which a plain file can take the place of while it runs ([linksTo]).
+			snapshots, file := n.aged.Store.SnapshotDirFor(), filepath.Join(t.TempDir(), "file")
+			if err := errors.Join(os.MkdirAll(snapshots, 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			n.aged.Store.SnapshotDir = filepath.Join(t.TempDir(), "snapshots")
+			linksTo(t, n.aged.Store.SnapshotDir, snapshots)
 
 			// THE PEER reads past the copy and takes a snapshot of that, before the broker is put back.
 			a, back := bootNode(t, &n.aged, n.cfg)
@@ -1161,10 +1179,7 @@ func TestANodeAPeerReanchoredPastGetsANewSnapshotBesideAnUnreadRow(t *testing.T)
 			})
 
 			// ITS DIRECTORY CAN'T BE WRITTEN AS IT RE-ANCHORS, so the snapshot it takes right after is still to come.
-			away := s.snapshotDir + ".away"
-			if err := errors.Join(os.Rename(s.snapshotDir, away), os.WriteFile(s.snapshotDir, nil, 0o600)); err != nil {
-				t.Fatal(err)
-			}
+			linksTo(t, s.snapshotDir, file)
 			reanchorWhatItIsAheadOn(t, a)
 			if unread {
 				unreadRow(t, back, "node-a", false)
@@ -1178,13 +1193,11 @@ func TestANodeAPeerReanchoredPastGetsANewSnapshotBesideAnUnreadRow(t *testing.T)
 					return s.snapshot.Load().Skip == statelog.SkipFailed
 				})
 			}
-			if m, found := newestSnapshot(away); !found || m.Domains[tracker].Generation != 0 {
+			if m, found := newestSnapshot(snapshots); !found || m.Domains[tracker].Generation != 0 {
 				t.Fatalf("the premise: the peer holds a snapshot from before its reanchor alone: %v at generation %d",
 					found, m.Domains[tracker].Generation)
 			}
-			if err := errors.Join(os.Remove(s.snapshotDir), os.Rename(away, s.snapshotDir)); err != nil {
-				t.Fatal(err)
-			}
+			linksTo(t, s.snapshotDir, snapshots)
 
 			b, _ := bootPresent(t, &late.node, n.cfg)
 			quietRetention(t, b)

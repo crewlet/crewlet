@@ -264,7 +264,7 @@ func (h meetHolder) topicOf(ctx context.Context, seat string) (meetTopic, error)
 func (h meetHolder) sight(ctx context.Context, seat string) meetSight {
 	ctx, cancel := context.WithDeadline(ctx, h.readBy)
 	defer cancel()
-	return h.e.meetSight(ctx, seat, sandbox.WorksFor(h.caller), h.conversation)
+	return h.e.meetSight(ctx, seat, sandbox.CarrierOf(h.caller), h.conversation)
 }
 
 // keptApart is why no turn of seat's starts in the session that the call names, "" where one may
@@ -471,7 +471,7 @@ func (e *Engine) sessionRefused(ctx context.Context, caller sandbox.PendingRun, 
 			". Leave `turn_id` out, or go on without it.", nil
 	}
 	// The meet has no id yet, and nothing is over in a conversation of its own.
-	sight := e.meetSight(ctx, in.Seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
+	sight := e.meetSight(ctx, in.Seat, sandbox.CarrierOf(caller), meetConversation(caller, uuid.Nil))
 	switch may, err := sight.goesOn(s); {
 	case may || err != nil:
 		return "", err

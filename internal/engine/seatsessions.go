@@ -60,7 +60,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	if err != nil {
 		return fail(err)
 	}
-	sight := d.engine.meetSight(ctx, seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
+	sight := d.engine.meetSight(ctx, seat, sandbox.CarrierOf(caller), meetConversation(caller, uuid.Nil))
 	ended, err := d.endedSessions(ctx, caller, seat, runs, sight.over)
 	if err != nil {
 		return fail(err)

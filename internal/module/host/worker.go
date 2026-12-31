@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -132,8 +133,8 @@ func ignoreSignals() { signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SI
 // program holds.
 func confine(s settings) error {
 	keep := walled.Keep{Dir: s.dir, Writes: s.compile, Room: s.room, Good: s.compile}
-	return walled.StartAgain(keep, func(wall string) []string {
-		s.again, s.wall = true, wall
+	return walled.StartAgain(keep, func(wall, dir string) []string {
+		s.again, s.wall, s.dir = true, wall, dir
 		return append([]string{WorkerCommand}, s.args()...)
 	})
 }
@@ -160,11 +161,16 @@ type worker struct {
 	runs map[uint64]*input
 }
 
-// fail tells the engine why there is no program to run, where there is none.
+// fail tells the engine why there is no program to run, where there is none. The program's folder
+// has the engine's name for it there, also where this process was told another ([walled.Here]).
 func (w *worker) fail(err error) error {
-	if err != nil {
-		_ = w.out.write(frameFailed, 0, []byte(err.Error())[:min(len(err.Error()), maxFrame)])
+	if err == nil {
+		return nil
 	}
+	if dir, no := os.Readlink(walled.Here); no == nil {
+		err = errors.New(strings.ReplaceAll(err.Error(), walled.Here, dir))
+	}
+	_ = w.out.write(frameFailed, 0, []byte(err.Error())[:min(len(err.Error()), maxFrame)])
 	return err
 }
 

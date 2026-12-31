@@ -289,6 +289,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.ownFiles != nil {
 		c.fact(t, "own-folder", func(f *fact) { f.bringsWhatItWrote(t) })
 	}
+	if c.rig.promptHooks != "" {
+		c.fact(t, "kept-by-a-hook", func(f *fact) { f.namesWhatAHookKept(t) })
+	}
 	if c.rig.installs != "" {
 		c.fact(t, "installed-plugins", func(f *fact) { f.keepsItsPlugins(t) })
 	}

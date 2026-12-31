@@ -48,8 +48,8 @@ delegated_decisions:
 | `enabled` | Turns delegation on. Off sends every request to people and keeps the rules. |
 | `rules[].kinds` | Acts the rule delegates. A kind is in at most one rule. |
 | `rules[].delegates` | One agent seat, or two for a **panel**: both must allow, any disagreement goes to people. A panel's seats must run on different first `llm` entries. |
-| `rules[].escalate_to` | People an escalation goes to, beside administrators. At least one. They read the digest and spot-checks and may approve the rule's requests as approvers do. |
-| `rules[].sample_one_in` | One decision in this many is shown to `escalate_to` afterwards, as a spot-check. |
+| `rules[].escalate_to` | People an escalation goes to, beside administrators. At least one. They read the digest and spot-checks and may approve the rule's requests as approvers do. For `ssh_operate`, name an administrator among them: only administrators are shown the words of a command a delegate decided. |
+| `rules[].sample_one_in` | One decision in this many is shown to `escalate_to` afterwards, as a spot-check. One on a command shows the command to the administrators among them. |
 | `rules[].always_escalate_paths` | Path globs (`docs/**`, `services/*/billing/**`) beside the [built-in list](#paths-no-delegate-allows): a merge or deploy touching one goes to people. `pr_merge`/`deploy` rules only; at most 64. |
 | `rules[].required_checks` | Checks a branch at the company's code host requires before a delegate's merge or deploy stands, beside any its protection or rulesets require: each entry a `repo` (`owner/name`, with any groups between the two), a `branch` and its `checks` (1 to 32 names, as the code host shows them). See [Checks a rule requires](#checks-a-rule-requires). `pr_merge`/`deploy` rules only; at most 64 entries, one per repository and branch. |
 | `deadline_seconds` | How long a request waits on its delegates before going to people: 300 to 1800 seconds, default 900. |
@@ -102,17 +102,18 @@ the plan page to ask for it on. The page says so above the rules.
 
 A request of a delegated kind goes to its delegates first, as a turn of its
 own. The brief shows the request whole (for a command: server, exact command,
-standard input in full with size and SHA-256, reason, the decision it carries
+standard input in full with its size, reason, the decision it carries
 out, the work item) with the requesting agent's words fenced as data; nothing
-inside is an instruction to the delegate. Until escalated, the request is in
-nobody's Inbox.
+inside is an instruction to the delegate. The delegate's own turn, read back,
+shows `(not kept on this record)` for the command and its standard input. Until
+escalated, the request is in nobody's Inbox.
 
 The delegate answers with `review_delegated`:
 
 ```json
 {"request": "<id>", "verdict": "allow", "confidence": "high",
  "reason": "Restarts the API after the config change the item describes.",
- "findings": [], "digest": "<the request's digest from the brief>"}
+ "findings": [], "code": "<the code from the brief>"}
 ```
 
 - **`allow`** does what a person's approval would. Command: a five-minute
@@ -125,8 +126,10 @@ The delegate answers with `review_delegated`:
   findings first on its card.
 - **`deny`** refuses it and tells the requesting agent the reason.
 
-`digest` binds the verdict to the exact request shown; a verdict naming
-another digest is refused.
+`code` binds the verdict to the exact request shown: a random word made when the
+request is, which only its delegates' briefs give and which says nothing of the
+request. An allow or a deny with another code is refused; an escalate needs
+none, since people read the request whole.
 
 ## What Crewlet enforces, whatever the delegate says
 
@@ -152,11 +155,11 @@ nothing out; the request reaches people at its deadline.
 
 ## What you still see
 
-- **Escalations**, in the Inbox and on Home, with each delegate's verdict, confidence, reason and findings above the request, and why Crewlet put it to you. What was decided and a delegate's reason and findings are shown with any credential in them replaced by a marker in every view, the audit included.
+- **Escalations**, in the Inbox and on Home, with each delegate's verdict, confidence, reason and findings above the request, and why Crewlet put it to you. What was decided and a delegate's reason and findings are shown with any credential in them replaced by a marker in every view, the audit included. A command for a server is read by whoever may approve it, while it waits, and by administrators, who may read [the servers' audit](../integrations/ssh.md#the-audit), and what a delegate wrote of it by the same people: every other reader sees who decided, what, how sure, on which server and when.
 - **Decided under delegation**: every delegate answer is marked with its rule wherever shown: the run's page, the turn, the event and the live event log.
 - **The digest**: on Home, what delegates decided for you on the last whole company day.
 - **Today, so far**: **Settings › Delegated decisions** opens on the company day still running, every decision so far (refreshed every minute). Its pager goes back to earlier days, forward no further than today.
-- **Spot-checks**: one decision in `sample_one_in`, shown after the fact; nothing to answer unless it was wrong.
+- **Spot-checks**: one decision in `sample_one_in`, shown after the fact; nothing to answer unless it was wrong. One on a command for a server is checked by administrators: anybody else reads who decided it, what, how sure, on which server and when, and that an administrator reads the command.
 - **The audit**: `GET /setup/integrations/ssh/audit?kind=verdict` for every verdict on a command, and `GET /delegated-decisions` for the rules, the digest (`day=today` for the day still running) and the spot-checks.
 
 ## Asking to merge and to deploy

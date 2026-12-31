@@ -2119,7 +2119,7 @@ and its settle return. The executor run in its box holds no slot. The setting is
 node, so an org's ceiling becomes N × the configured value: size it per node, not per
 company. And a spent plan: an entry
 whose harness reported its vendor's rate limit sits out on the node that heard
-it, until the reset the vendor named (never more than an hour away) or, where it
+it, until the reset the vendor named, however far away, or, where it
 named none, for a window of 1, 2, 5, then 15 minutes that steps up with each
 probe the limit refuses. Every other node learns the same from its own calls
 once per window.
@@ -2654,6 +2654,8 @@ Linux lets only root open a port below 1024, and other mail servers come to 25 a
 [Service]
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
+
+The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it. Where root runs the engine, they give up every right of root's, so the binary has to be root's own or executable for everybody (`chmod a+x`).
 
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 

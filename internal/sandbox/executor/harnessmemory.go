@@ -773,12 +773,14 @@ var harnessMemory = map[string]memoryStore{
 			"a .git baseline the box does not carry, so carried files alone would be overwritten or orphaned",
 		Loader: "AGENTS.md of the folder, or AGENTS.override.md in its place, whole at the start; each skill by its " +
 			"name, its body on demand; agents/*.toml as the subagents it may start; rules/*.rules over every command; " +
-			"config.toml with its MCP servers, and the hooks it trusts; and of the directory a run starts in, untrusted, " +
-			"its AGENTS.md or override and its skills, but none of the rest of its .codex (measured, 0.180.0)",
+			"config.toml with its MCP servers; the hooks of hooks.json and config.toml, which every launch trusts " +
+			"(codexHooksAsk); and of the directory a run starts in, untrusted, its AGENTS.md or override and its " +
+			"skills, but none of the rest of its .codex (measured, 0.180.0)",
 		WebMarks: []string{`"type":"web_search"`, `"type":"` + codexSpawnedWebEvent + `"`},
 		Told: "What a Codex run writes in `~/.codex` is in the seat's later runs too: `AGENTS.md`, loaded whole into " +
 			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules`, " +
-			"`config.toml`, a setting at a time, with the MCP servers it adds, and other text files up to 1 MiB each. So " +
+			"`hooks.json`, whose hooks run from the next run on, `config.toml`, a setting at a time, with the MCP " +
+			"servers it adds, and other text files up to 1 MiB each. So " +
 			"are, where `~/workspace` is no checkout, its `AGENTS.md` and the skills of its `.codex/skills` and " +
 			"`.agents/skills`. Not a plugin, Codex's own `memories/`, a secret, whose file may go with it, what a program " +
 			"fetched there (`node_modules`), or a setting that would decide how a run is started: its provider, sign-in " +

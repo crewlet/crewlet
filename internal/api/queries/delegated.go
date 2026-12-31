@@ -22,7 +22,9 @@ import (
 // whoever is owed it when it is read, and cannot be sent twice or lost.
 //
 // THE PEOPLE DELEGATES ANSWER TO read it: an administrator, or a person a rule
-// names in escalate_to ([authz.ActionDelegatedRead]).
+// names in escalate_to ([authz.ActionDelegatedRead]). What a command for a
+// server was, and what was written of it, is read here by whoever may read the
+// servers' audit, which keeps it ([authz.ActionSSHAuditRead]).
 
 // DelegatedReads is the access log's verdicts, as this read takes them.
 type DelegatedReads interface {
@@ -59,6 +61,11 @@ func (s Sources) delegatedDecisions(ctx context.Context, p Params) (any, error) 
 	case !d.Allowed:
 		return nil, NewRefusal("delegated_decisions", d)
 	}
+	commands := authz.Decide(ctx, asking, authz.ActionSSHAuditRead, authz.Object{Kind: authz.KindCompany},
+		s.Chart, s.FleetTime)
+	if commands.Unknown() {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, commands.Err)
+	}
 	now := s.clock()
 	loc := s.zone()
 	today := period.At(period.Day, now, loc)
@@ -78,17 +85,17 @@ func (s Sources) delegatedDecisions(ctx context.Context, p Params) (any, error) 
 		}
 	}
 	final, sampled := true, true
-	decided, decidedMore, err := s.delegatedVerdicts(ctx, accessdomain.VerdictQuery{
+	decided, decidedMore, err := s.delegatedVerdicts(ctx, commands.Allowed, accessdomain.VerdictQuery{
 		Final: &final, Since: day.Start.UTC(), Until: day.End.UTC()})
 	if err != nil {
 		return nil, err
 	}
-	samples, samplesMore, err := s.delegatedVerdicts(ctx, accessdomain.VerdictQuery{
+	samples, samplesMore, err := s.delegatedVerdicts(ctx, commands.Allowed, accessdomain.VerdictQuery{
 		Final: &final, Sampled: &sampled, Since: now.Add(-delegatedLookback).UTC()})
 	if err != nil {
 		return nil, err
 	}
-	denied, deniedMore, err := s.delegatedVerdicts(ctx, accessdomain.VerdictQuery{
+	denied, deniedMore, err := s.delegatedVerdicts(ctx, commands.Allowed, accessdomain.VerdictQuery{
 		Final: &final, Verdict: delegated.Deny, ByKind: accessdomain.VerdictByAgent,
 		Since: now.Add(-delegatedLookback).UTC()})
 	if err != nil {
@@ -122,9 +129,12 @@ func (s Sources) delegatedDecisions(ctx context.Context, p Params) (any, error) 
 	}, nil
 }
 
-// delegatedVerdicts is one page of verdicts as the read shows them, opened,
+// delegatedVerdicts is one page of verdicts as the read shows them, opened (one
+// on a command for a server only where commands says its reader may read those),
 // and whether the log holds more.
-func (s Sources) delegatedVerdicts(ctx context.Context, q accessdomain.VerdictQuery) ([]map[string]any, bool, error) {
+func (s Sources) delegatedVerdicts(ctx context.Context, commands bool, q accessdomain.VerdictQuery) (
+	[]map[string]any, bool, error) {
+
 	q.Limit = delegatedPage
 	page, err := s.Delegated.Verdicts(ctx, q, statelog.Freshness{Level: statelog.ReadConsistentPrefix})
 	if err != nil {
@@ -136,7 +146,9 @@ func (s Sources) delegatedVerdicts(ctx context.Context, q accessdomain.VerdictQu
 			"by": v.By, "by_kind": v.ByKind, "through": v.Through, "asked": v.Asked,
 			"confidence": string(v.Confidence), "verdict": v.Verdict, "overruled": nonNilStrings(v.Overruled),
 			"sampled": v.Sampled, "host": v.Host, "item": v.Item, "at": v.At.UTC()}
-		if subject, reason, findings, err := s.Delegated.OpenVerdict(v); err == nil {
+		if v.Kind == delegated.KindSSHOperate && !commands {
+			row["subject_unopened"] = "an administrator reads the command, and what was written of it"
+		} else if subject, reason, findings, err := s.Delegated.OpenVerdict(v); err == nil {
 			row["subject"], row["reason"], row["findings"] = subject, reason, nonNilStrings(findings)
 		} else {
 			row["subject_unopened"] = "what was decided did not open under this node's keyring"
