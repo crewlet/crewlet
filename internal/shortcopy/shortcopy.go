@@ -842,6 +842,9 @@ type report struct {
 	copies map[string]streamCopy
 	// before is them by the last answer of the server that it ran before this one.
 	before map[string]streamCopy
+	// asked is this member's own copies just before the question that this answers ([asking]). NOT THOSE BEFORE ANOTHER MEMBER'S:
+	// what came or was read between the two questions would show as held, or as lacking.
+	asked map[string]streamCopy
 	// server is the id of the start of its server that made it, came when that one was first heard, began
 	// when it began by its own word, starts how many of them in a row came after a crash ([inARow]), and since how
 	// long it has answered every regular question.
@@ -857,7 +860,7 @@ type report struct {
 // hears keeps what a member just reported.
 func (r *record) hears(member peerID, server string, copies map[string]streamCopy, now time.Time) {
 	was, heard := r.said[member]
-	is := report{at: now, copies: copies, before: was.before, server: server, came: was.came, began: was.began, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
+	is := report{at: now, copies: copies, before: was.before, asked: r.before, server: server, came: was.came, began: was.began, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
 	if !heard || was.server != server {
 		is.before, is.came, is.began, is.starts = was.copies, now, r.runs[member].began, 0
 		if r.runs[member].crashed {

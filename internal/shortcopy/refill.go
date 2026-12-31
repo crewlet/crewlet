@@ -465,12 +465,12 @@ func (r *record) copiesOf(stream string, own map[string]streamCopy, now time.Tim
 }
 
 // against is c, a copy of stream, judged against other: this member's own by what it held before
-// everybody was asked too ([compare]). By the later counts alone a copy that lacks a few messages
+// other's member was asked too ([compare]). By the later counts alone a copy that lacks a few messages
 // waits for minutes to be made anew while its stream is written, and a new one can pass for whole.
 func (r *record) against(stream string, c, other streamCopy) verdict {
 	before := c
 	if c.member == r.self {
-		before = r.before[stream]
+		before = r.said[other.member].asked[stream]
 	}
 	return compare(c, before, other)
 }

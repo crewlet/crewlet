@@ -430,3 +430,31 @@ func TestCountsAskedForOnceMoreKeepTheirQuestion(t *testing.T) {
 		t.Errorf("it is to answer to %q, want %q", replies, want)
 	}
 }
+
+// EACH ANSWER IS HELD AGAINST THE READING BEFORE ITS OWN QUESTION, also where another member's came last. By the older one a copy that
+// is still behind counts as whole for a stop, and by the later one what this member's own lacked at the question goes unseen.
+//
+// Mutation: hold every member's answer against the reading of the one that came last, for a stop or for a refill.
+func TestTwoMembersAnswersKeepTheirOwnReadings(t *testing.T) {
+	t.Parallel()
+	b, c := idOf("b"), idOf("c")
+	answers := func(r *record, member string, before, theirs streamCopy) {
+		r.before = copies(before, false)
+		r.hears(idOf(member), member+"1", copies(theirs, false), noon)
+	}
+	stop := recordOf("a")
+	answers(stop, "b", held("a", 150, 1, 150), held("b", 120, 1, 120))
+	answers(stop, "c", held("a", 100, 1, 100), held("c", 100, 1, 100))
+	asking := comparison{found: map[pair]difference{}, whole: map[pair]bool{}}
+	stop.lookAtOthers(&asking, copies(held("a", 160, 1, 160), false), noon, noon)
+	if asking.whole[pair{"S", b}] || !asking.whole[pair{"S", c}] {
+		t.Errorf("b's copy, thirty behind what was here when b was asked, counts as whole: %t; c's, which had it all: %t",
+			asking.whole[pair{"S", b}], asking.whole[pair{"S", c}])
+	}
+	refill, theirs := recordOf("a"), held("b", 95, 1, 100)
+	answers(refill, "b", held("a", 90, 1, 100), theirs)
+	answers(refill, "c", held("a", 118, 1, 130), held("c", 123, 1, 130))
+	if v := refill.against("S", held("a", 122, 1, 135), theirs); v.missing != 5 {
+		t.Errorf("this member's copy lacked five of what b holds when b was asked, and is found to lack %d", v.missing)
+	}
+}
