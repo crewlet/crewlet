@@ -147,8 +147,11 @@ type runningLog struct {
 	// unverified is that this node started with nobody who leads the log, and no beat has held its
 	// rows, and what it had read, against it since ([stateLog.beatOn]). MEANWHILE NOTHING IS SERVED OF
 	// THEM ([readEnds]), and no write decided from them ([heldIdentity]): the broker may have come back
-	// from an older copy, and rows it never held would pass for the log's.
-	unverified atomic.Bool
+	// from an older copy, and rows it never held would pass for the log's. NOR DOES ANYTHING CHANGE THEM,
+	// neither its applier, which waits for heldAgainst, nor a snapshot or a reanchor ([runningLog.unheld]):
+	// what this node had read is judged by the rows it started with.
+	unverified  atomic.Bool
+	heldAgainst chan struct{} // closed as that ends, nil where a leader was heard at the start
 
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
@@ -982,8 +985,37 @@ func (s *stateLog) startApplierLocked(set context.Context, running *runningLog) 
 		// A stopped applier is not a crashed node: its rows freeze, the
 		// coverage says so, and readiness reads [statelog.Runner.Stopped],
 		// not this error. The runner logs `statelog_applier_stopped`.
+		running.awaitsHeld(ctx)
 		_ = running.runner.Run(ctx)
 	}()
+}
+
+// awaitsHeld waits until this log's rows were held against it ([runningLog.unverified]), or ctx ends.
+func (d *runningLog) awaitsHeld(ctx context.Context) {
+	if d.heldAgainst == nil {
+		return
+	}
+	select {
+	case <-d.heldAgainst:
+	case <-ctx.Done():
+	}
+}
+
+// verified ends [runningLog.unverified], and the applier's wait for it.
+func (d *runningLog) verified() {
+	if d.unverified.CompareAndSwap(true, false) && d.heldAgainst != nil {
+		close(d.heldAgainst)
+	}
+}
+
+// unheld refuses to replace or re-anchor this log's rows while they are held against nothing
+// ([runningLog.unverified]).
+func (d *runningLog) unheld() error {
+	if !d.unverified.Load() {
+		return nil
+	}
+	return refused("this node started while nobody led %s and hasn't held its rows against it since, so it can't say yet "+
+		"what it had read that the log lost. It does so within seconds of a leader: run this again then", d.spec.Name)
 }
 
 // haltApplier ends one domain's loop and waits for it, reporting whether it was
@@ -1261,9 +1293,13 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// BY A LEADER'S WORD ALONE, like the two below: a member's own copy may end before
 	// these rows and prove nothing by it, and asking on for a leader would hold the start
 	// up for a lookup's time at each log. Without one all three are left to the first
-	// heartbeat that hears one, and until then nothing is served from these rows
-	// ([runningLog.unverified]), and nothing applied to them past the checkpoint.
-	if stats.Led {
+	// heartbeat that hears one, and until then these rows stay as they are and serve nothing
+	// ([runningLog.unverified]). What no later start could find is written down now.
+	if !stats.Led {
+		if err = s.asksUnheard(provisionCtx, domain, at); err != nil {
+			return nil, err
+		}
+	} else {
 		s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
 		// Whether this node had read more than both hold. FIRST, under the consumers' ceiling: what verifies the
 		// checkpoint below it can outlast that.
@@ -1294,7 +1330,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		log: appendTo, consumer: consumer, evicted: evicted, reserve: reserve,
 		verifier: verifier, signer: signer,
 	}
-	running.unverified.Store(!stats.Led)
+	if !stats.Led {
+		running.unverified.Store(true)
+		running.heldAgainst = make(chan struct{})
+	}
 	running.unjudged.Store(!stats.Led) // Nor what it had read ([stateLog.judgesReadAgain]).
 	// After the struct exists: the reader's health closure reads through it,
 	// and one built first would report progress as never observed.
@@ -2263,10 +2302,10 @@ func (s *stateLog) healthBy(ctx context.Context, running *runningLog, look logLo
 
 	health, err := s.observeWith(ctx, running, func(_ context.Context, at statelog.Position) (streamEnds, error) {
 		switch {
+		case running.unverified.Load(): // first, as it says what the node waits for where nobody leads the log yet
+			return streamEnds{}, errUnverified
 		case look.err != nil:
 			return streamEnds{}, look.err
-		case running.unverified.Load():
-			return streamEnds{}, errUnverified
 		case !look.ends.of(at):
 			return streamEnds{}, errUnusableRead
 		}
@@ -2888,6 +2927,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	// and would wait for that of a log without a leader with all of them stopped.
 	held := s.running()
 	for i, look := range looksAt(ctx, held, nil) {
+		if look.err == nil && held[i].unverified.Load() {
+			look.err = errUnverified // A donor's rows would answer for what this node had read.
+		}
 		if look.err != nil {
 			s.snapshotUnasked()
 			return &fleetUnasked{domain: held[i].domain.Name(), err: look.err}

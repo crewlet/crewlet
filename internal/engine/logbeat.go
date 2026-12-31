@@ -123,7 +123,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// AFTER THAT, so that no beat takes this question back before the other stands.
 	s.judgesReadAgain(ctx, running)
 	if verified && !running.unjudged.Load() {
-		running.unverified.Store(false)
+		running.verified()
 	}
 	of.below = s.observeLacking(ctx, running, at, stats) || of.below
 	// ON THE READING THE PASSED VERDICT WAS JUDGED FROM, both of these: whether the

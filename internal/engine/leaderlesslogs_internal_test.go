@@ -26,16 +26,10 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
-// one it has read nothing there that a beat could verify, or that a peer could have gone past. again ends it and starts
-// it anew, with between run while it is stopped.
-func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again func(between ...func(*config.Bootstrap)) *Engine) {
+// onExternalBroker is a node that has yet to start, and the external broker that it keeps its logs on.
+func onExternalBroker(t *testing.T) (*externaltest.Server, config.Bootstrap, *config.Company) {
 	t.Helper()
-	srv = externaltest.Start(t, queue.MaxPayloadBytes)
-	rec, err := metrics.New() // A beat reads a log's lag for its gauge too.
-	if err != nil {
-		t.Fatalf("recorder: %v", err)
-	}
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
 	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
@@ -44,7 +38,21 @@ func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
 	b.Coordination.Type = config.CoordinationEmbeddedKV
+	b.Node.ID = coverageNodeID
 	SeedStore(t, &b)
+	return srv, b, cfg
+}
+
+// engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
+// one it has read nothing there that a beat could verify, or that a peer could have gone past. again ends it and starts
+// it anew, with between run while it is stopped.
+func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again func(between ...func(*config.Bootstrap)) *Engine) {
+	t.Helper()
+	srv, b, cfg := onExternalBroker(t)
+	rec, err := metrics.New() // A beat reads a log's lag for its gauge too.
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
 	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
@@ -76,10 +84,18 @@ func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again
 // the log ends, and answers no read of a record yet, a read is refused as with no leader. Then it admits seats.
 //
 // Mutations: have a start wait for a leader at any of the reads it makes of a log; verify its rows of each with nobody
-// who leads it; serve them by the log's ends alone, as asked or as a look left them.
+// who leads it; serve them by the log's ends alone, as asked or as a look left them, or once their checkpoint couldn't be
+// verified; ask a leader when the log was made that a peer stands on.
 func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv, again := engineWithRecords(t)
+	// A PEER'S ROW OF A LOG THAT WAS HERE BEFORE THIS ONE: at a later generation, so the start asks when this one was made.
+	first := e.core.Load().log.running()[0]
+	at := first.runner.Stance()
+	if err := e.core.Load().log.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "peer", At: time.Now(), Domains: map[string]coord.DomainPosition{
+		first.domain.Name(): {Seq: 1, Generation: at.At.Generation + 1, StreamCreatedAt: at.KeyedTo.Add(-time.Hour)}}}); err != nil {
+		t.Fatal(err)
+	}
 	var held []*jsapitest.Held
 	for _, running := range e.core.Load().log.running() {
 		held = append(held, jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token)))
@@ -112,6 +128,18 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	if err := writes(logs[1]); err != nil {
 		t.Errorf("a write of %s, whose rows were held against it, is refused over %v", logs[1].domain.Name(), err)
 	}
+	func() {
+		s := next.core.Load().log
+		s.publishing.Lock() // Between two beats: this one is made here, and has a second.
+		defer s.publishing.Unlock()
+		logs[0].unjudged.Store(false) // What the node had read was judged, which the checkpoint doesn't follow from.
+		beat, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		s.beatOn(beat, logs[0], looksAt(beat, logs[:1], nil)[0], beatReading{at: time.Now(), rowsErr: errors.New("not asked for here")})
+		if !logs[0].unverified.Load() {
+			t.Errorf("a beat that couldn't read the record at %s's checkpoint takes its rows for held against it", logs[0].domain.Name())
+		}
+	}()
 	silent.Release()
 	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, next))
 }
@@ -187,12 +215,244 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 		if err := readOfLog(t, log); err == nil {
 			t.Fatalf("a read of %s was served before that", stream)
 		}
-		return log.runner.LostRead() != nil
+		return log.runner.LostRead() != nil && !log.unverified.Load() // which the same beat ends last
 	})
 	var refused *statelog.Refused
 	if err := readOfLog(t, log); !errors.As(err, &refused) || refused.Code != statelog.RefuseWrongStream {
 		t.Errorf("a read of %s then ends with %v, want it refused %s", stream, err, statelog.RefuseWrongStream)
 	}
+}
+
+// losesLeaderAsItStarts has goes run as the node's start reads its own last row, right before it opens its logs. NOT
+// BEFORE THE START: beside a row that can't be read it asks each log's leader for the generation the fleet is on.
+func losesLeaderAsItStarts(back *Backends, goes func()) {
+	back.Fleet = &readsOwnRow{sharedFleet: back.Fleet, first: sync.OnceFunc(goes)}
+}
+
+type readsOwnRow struct {
+	sharedFleet
+	first func()
+}
+
+func (f *readsOwnRow) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
+	f.first()
+	return f.sharedFleet.PositionsOf(ctx, node)
+}
+
+// A WITNESS THAT CAN'T BE READ IS ASKED ABOUT though the start that found it heard no leader, and though the node ended
+// before it heard one: the first beat writes over the node's row, as it must for its other logs, and the next start finds
+// one that reads. NOR DO THE ROWS FILL UP FIRST, which would pass for rows that this node had all along.
+//
+// ONCE A LEADER HELD IT AGAINST A LOG WITH RECORDS IT WAITS FOR SOMEBODY, as one that a start with a leader asked: also
+// where that log is built anew before the node's rows are, and holds nothing.
+//
+// Mutations: write the question down only once a leader is heard; let the applier go before the rows were judged; note no
+// log for the question, as such a start or as the first leader's.
+func TestAStartWithoutALeaderAsksWhatAnUnreadWitnessSaid(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		witness statelog.ReadWitness
+		lose    func(*lostRead, *testing.T)
+		led     bool
+	}{
+		"its snapshot's manifest":               {statelog.WitnessSnapshot, (*lostRead).spoils, false},
+		"its row in the register":               {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, false},
+		"its row, with a leader from the start": {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := worklet.Domain{}
+			n := readsPastACopy(t)
+			n.brokerBack(t)
+			n.drops(t, true)
+			c.lose(n, t)
+			srv := n.together(t)
+			SeedStore(t, &n.node)
+			var unled *jsapitest.Held
+			e, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+				if c.witness == statelog.WitnessRegister {
+					unreadRow(t, back, n.node.Node.ID, false)
+				}
+				if !c.led {
+					losesLeaderAsItStarts(back, func() {
+						unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.Stream().Name), nats.Token(externaltest.Token))
+					})
+				}
+			})
+			s := e.core.Load().log
+			running := s.Domain(tracker.Name())
+			if running.unverified.Load() == c.led {
+				t.Fatalf("premise: the tracker's log had a leader as the node started: %v, want %v", !c.led, c.led)
+			}
+			for _, other := range s.running() {
+				if other != running {
+					waitUntil(t, 20*time.Second, other.domain.Name()+" to be read to its end", other.runner.Drained)
+				}
+			}
+			s.publishPositions(t.Context())
+			if _, held, err := back.Fleet.PositionsOf(t.Context(), n.node.Node.ID); err != nil || !held {
+				t.Errorf("the node's row beside a log that has no leader is there: %v (%v), want it written", held, err)
+			}
+			if at := running.runner.Committed(); at.Seq > 0 && !c.led || !remembersAsked(t, e) {
+				t.Errorf("with nobody who leads the log its rows moved to %s, and that the node asks is written down: %v; want neither moved, and it written",
+					at, remembersAsked(t, e))
+			}
+			stopNode(e, back)
+
+			e, back = bootNode(t, &n.node, n.cfg)
+			running = e.core.Load().log.Domain(tracker.Name())
+			if !c.led {
+				unled.Release()
+			}
+			waitUntil(t, 60*time.Second, "the node to ask what it had read", func() bool { return running.runner.LostRead() != nil })
+			if lost := running.runner.LostRead(); lost.By != c.witness || lost.Unread == "" {
+				t.Errorf("started again, the node asks %+v, want the question by %s", lost, c.witness)
+			}
+			waitUntil(t, 20*time.Second, "the loop to read the log to its end", running.runner.Drained)
+			refusesTheTracker(t, e)
+			stopNode(e, back)
+
+			n.drops(t, false)
+			n.node.Stream.URL = externaltest.Start(t, queue.MaxPayloadBytes).URL()
+			e, back = bootNode(t, &n.node, n.cfg)
+			running = e.core.Load().log.Domain(tracker.Name())
+			if stats, err := running.log.Stats(t.Context()); err != nil || stats.LastSeq > 0 {
+				t.Fatalf("premise: the log that was built anew ends at %d (%v)", stats.LastSeq, err)
+			}
+			if lost := running.runner.LostRead(); lost == nil || lost.By != c.witness || lost.Unread == "" {
+				t.Errorf("over a log that was built anew the node asks %+v, want the question by %s that nobody decided", lost, c.witness)
+			}
+			stopNode(e, back)
+		})
+	}
+}
+
+// A LOG THAT NOBODY WROTE TO IS ASKED ABOUT NO MORE once its leader says so: a start that heard none couldn't tell.
+//
+// ALSO WHERE THE NODE ENDED BEFORE THAT, and its next start hears one.
+//
+// Mutations: go on asking over an empty log; leave the question in the node's own database.
+func TestAQuestionOverALogThatNobodyWroteToEndsWithItsLeader(t *testing.T) {
+	t.Parallel()
+	for name, restarts := range map[string]bool{"as the node runs": false, "at its next start": true} {
+		t.Run(name, func(t *testing.T) { t.Parallel(); asksNoMoreOfAnEmptyLog(t, restarts) })
+	}
+}
+
+func asksNoMoreOfAnEmptyLog(t *testing.T, restarts bool) {
+	t.Helper()
+	srv, b, cfg := onExternalBroker(t)
+	e, back := bootNode(t, &b, cfg)
+	var stream, name string
+	for _, running := range e.core.Load().log.running() {
+		if stats, err := running.log.Stats(t.Context()); err != nil {
+			t.Fatal(err)
+		} else if stats.LastSeq == 0 && running.domain.ClaimsIdentity() {
+			stream, name = running.spec.Name, running.domain.Name()
+			break
+		}
+	}
+	if stream == "" {
+		t.Fatal("premise: a new company wrote to every log")
+	}
+	stopNode(e, back)
+	n := &lostRead{node: b, cfg: cfg}
+	n.drops(t, true)
+	SeedStore(t, &n.node)
+	var unled *jsapitest.Held
+	e, back = bootNodeWith(t, &n.node, cfg, func(back *Backends) {
+		unreadRow(t, back, b.Node.ID, false)
+		losesLeaderAsItStarts(back, func() {
+			unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
+		})
+	})
+	asks := func() bool {
+		known, err := statelog.ReadTo(t.Context(), e.core.Load().log.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return known[stream].Unread != nil
+	}
+	if !asks() {
+		t.Errorf("a start that heard nobody who leads %s wrote down no question over the row it couldn't read", stream)
+	}
+	if restarts {
+		stopNode(e, back)
+	}
+	unled.Release()
+	if restarts {
+		e, back = bootNode(t, &n.node, cfg)
+	}
+	running := e.core.Load().log.Domain(name)
+	waitUntil(t, 60*time.Second, "a beat to hold the rows against the log", func() bool { return !running.unverified.Load() })
+	if lost := running.runner.LostRead(); lost != nil || asks() {
+		t.Errorf("of a log that nobody wrote to the node asks %+v, and its database says so: %v; want neither", lost, asks())
+	}
+	stopNode(e, back)
+}
+
+// ROWS THAT WERE HELD AGAINST NOTHING STAY AS THEY ARE, whoever would change them: the applier waits, and a snapshot, a
+// peer's or the node's own, and a reanchor are refused until then. IT ENDS BY ITSELF once the log has a leader, status says
+// meanwhile what the node waits for, and its other logs are read.
+//
+// Mutations: let the applier go at once, or never; drop the mark from a rejoin, a reanchor or the node's own snapshot; have
+// status name the log's silence alone, or go by where the log ends.
+func TestRowsHeldAgainstNoLogYetStayAsTheyAre(t *testing.T) {
+	t.Parallel()
+	e, srv, again := engineWithRecords(t)
+	tracker := worklet.Domain{}
+	if res, err := writesProject(t, e, "before", "ENG"); err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("write a project: %+v, %v", res, err)
+	}
+	had := trackerStands(e)
+	var unled *jsapitest.Held
+	next := again(func(b *config.Bootstrap) {
+		(&lostRead{node: *b}).drops(t, false)
+		unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.Stream().Name), nats.Token(externaltest.Token))
+	})
+	s := next.core.Load().log
+	log := s.Domain(tracker.Name())
+	if !log.unverified.Load() {
+		t.Fatal("premise: the tracker's log had a leader as the node started")
+	}
+	for _, other := range s.running() {
+		if other != log {
+			waitUntil(t, 20*time.Second, other.domain.Name()+" to be read to its end", other.runner.Drained)
+		}
+	}
+	rep := next.retention.Load().Report(t.Context())
+	for _, d := range rep.Domains {
+		if d.Domain == tracker.Name() && (d.NotReady == nil || !strings.Contains(d.NotReady.Detail, "started while the log had no leader")) {
+			t.Errorf("status says of a log that had no leader since the node started %+v, want what it waits for", d.NotReady)
+		}
+	}
+	func() {
+		s.publishing.Lock() // Between two beats: the next one holds the rows against the log.
+		defer s.publishing.Unlock()
+		unled.Release()
+		if look := looksAt(t.Context(), []*runningLog{log}, nil)[0]; look.err != nil {
+			t.Errorf("premise: %s's leader says where it ends: %v", log.spec.Name, look.err)
+		} else if health, err := s.healthBy(t.Context(), log, look, s.readFloors(t.Context())); !errors.Is(err, errUnverified) {
+			t.Errorf("by where the log ends its rows are %+v, %v, want them held against it first", health, err)
+		}
+		if err := next.rejoin(t.Context(), s); !errors.As(err, new(*fleetUnasked)) || !errors.Is(err, errUnverified) {
+			t.Errorf("a rejoin over rows that were held against nothing ends with %v, want it to ask nobody", err)
+		}
+		_, err := next.Reanchor(t.Context(), ReanchorRequest{Stream: log.spec.Name, By: reanchorOperator})
+		if said, told := statelog.Tell(err); !told || !strings.Contains(said, "hasn't held its rows") {
+			t.Errorf("a reanchor then ends with %v, want it refused until they were", err)
+		}
+		_, err = next.AdoptOwnSnapshot(t.Context(), OwnSnapshotRequest{Stream: log.spec.Name, By: reanchorOperator})
+		if said, told := statelog.Tell(err); !told || !strings.Contains(said, "hasn't held its rows") {
+			t.Errorf("going back to the node's own snapshot then ends with %v, want it refused until they were", err)
+		}
+		if at := log.runner.Committed(); at.Seq > 0 {
+			t.Errorf("the rows moved to %s, held against nothing", at)
+		}
+	}()
+	waitUntil(t, 60*time.Second, "the log to be read on by itself, and served", func() bool {
+		return log.runner.Committed().Seq >= had.Seq && readOfLog(t, log) == nil
+	})
 }
 
 // A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the

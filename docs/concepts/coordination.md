@@ -488,13 +488,17 @@ needed. So:
   though nothing can be written there until one of the two is back. A start
   takes where a state log stands from such a member too. Its copy may lack the
   newest records, or still hold some that were trimmed, which the node finds at
-  its first heartbeat with a leader, a second or two after one leads. Until it
-  could hold its rows against the log it serves nothing of them: a read is
-  refused `broker_unreachable`, as on any node while the log has no leader, and
-  a write `floor_unknown`. Both clear by themselves. **To come up
-  it still needs a leader** for what it reads and writes as it starts: the
-  `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
-  mailbox's consumer. Where one of them has none, the node ends, or for the
+  its first heartbeat with a leader: about a second after one leads, and up to
+  six while another log has none. Until it could hold its rows against the log
+  it serves nothing of them and applies nothing to them. A read is refused
+  `broker_unreachable`, as on any node while the log has no leader, a write
+  `floor_unknown`, and a reanchor of that log says to run it again. All of that
+  clears by itself. **To come up it still needs a leader** for what it reads and
+  writes as it starts: the
+  `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, its
+  mailbox's consumer, and a state log where a node's row in
+  `statelog_positions` can't be read or stands at a later generation than this
+  node's rows. Where one of them has none, the node ends, or for the
   secrets [waits](secret-store.md).
 - **A changed setting is written back with all the others**, since the broker
   takes no part of them alone. A start changes one where the `duties` bucket

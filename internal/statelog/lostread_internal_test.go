@@ -135,6 +135,16 @@ func TestAnEmptyLogIsNeverAskedAbout(t *testing.T) {
 	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, bad); err != nil || lost != nil {
 		t.Fatalf("of a log with no record it asks %+v (%v)", lost, err)
 	}
+	// NOR IF THE NODE ASKED ALREADY: a start that heard no leader can't tell that nobody wrote to it.
+	asked := KnownRead{By: WitnessNode, Unread: bad.Unread, UnreadOf: WitnessRegister}
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, asked); err != nil || lost != nil {
+		t.Fatalf("of a log with no record it goes on asking %+v (%v)", lost, err)
+	}
+	// IT DOES WHERE A LEADER HELD THE QUESTION AGAINST A LOG with records, which was deleted since: nobody decided.
+	asked.UnreadOn = atHour(-1)
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, asked); err != nil || lost == nil || lost.By != WitnessRegister {
+		t.Fatalf("of a log that was built anew while it asked, it asks %+v (%v)", lost, err)
+	}
 	// ONE THAT THIS NODE READ and that is empty now lost all of it.
 	stood := KnownRead{By: WitnessNode, Stood: coord.StoodIn{StreamCreatedAt: atHour(-1), Seq: 3, StoredAt: atHour(3)}}
 	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, stood, bad); err != nil || lost == nil {
@@ -176,18 +186,22 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	ctx, stood := t.Context(), coord.StoodIn{StreamCreatedAt: atHour(0), Generation: 2, Seq: 7, StoredAt: atHour(7)}
 	unread := KnownRead{Unread: errors.New("cut short"), UnreadOf: WitnessRegister}
-	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": unread}),
+	onALog := unread
+	onALog.UnreadOn = atHour(3)
+	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": onALog, "FOURTH": unread}),
 		WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": {Stood: stood}, "SECOND": {Stood: stood, Asked: true}})); err != nil {
 		t.Fatal(err)
 	}
 	known, err := ReadTo(ctx, node)
-	if err != nil || len(known) != 3 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
+	if err != nil || len(known) != 4 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
 		known["FIRST"].Asked || !known["SECOND"].Asked || !SameStood(known["SECOND"].Stood, stood) ||
 		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" ||
-		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" {
+		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" ||
+		!known["THIRD"].UnreadOn.Equal(atHour(3)) || known["FOURTH"].Unread == nil || !known["FOURTH"].UnreadOn.IsZero() {
 		t.Fatalf("it reads back %+v (%v)", known, err)
 	}
-	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD")); err != nil {
+	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD"),
+		ForgetUnread(ctx, node, "FOURTH")); err != nil {
 		t.Fatal(err)
 	}
 	if known, err = ReadTo(ctx, node); err != nil || len(known) != 2 || !SameStood(known["SECOND"].Stood, stood) {

@@ -72,6 +72,10 @@ type KnownRead struct {
 	// UnreadOf is the witness that Unread is about, where the node asks since an earlier start ([WitnessNode] alone says it).
 	UnreadOf ReadWitness
 
+	// UnreadOn is when the log was created that a leader held that question against, zero where the start that asked it
+	// heard none ([WitnessNode] alone says it). ONLY THE LATTER is judged as if nobody had asked yet, by the first leader.
+	UnreadOn time.Time
+
 	// Asked is that this node asks about Stood already, and nobody has decided ([WitnessNode] alone says it).
 	Asked bool
 
@@ -290,17 +294,28 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 			return &LostRead{Read: heldRecord(at.Stood), By: at.By, LogEnds: last}, nil
 		}
 	}
-	// A WITNESS THAT CAN'T BE READ opens the question over empty rows alone, and not where the node's own database has a
-	// word, which is as far as any other of this node goes. OPENED, IT STAYS ([WriteReadTo]), though the rows fill up by
-	// the log meanwhile, until the witness is read or somebody decides. ITS ROW IN THE REGISTER IS NEVER READ AGAIN, since
-	// the node writes over it, so that one waits for somebody, whatever a snapshot says.
-	var asked, unread error
+	by, unread, asked := UnreadWitness(known...)
+	confirmed := slices.ContainsFunc(known, func(k KnownRead) bool { return !k.UnreadOn.IsZero() })
+	if unread == nil || !empty && !asked || empty && last == 0 && !confirmed {
+		return nil, nil // or of a log that nobody has written to, unless a leader held it against one with records
+	}
+	return &LostRead{By: by, LogEnds: last, Unread: unread.Error()}, nil
+}
+
+// UnreadWitness is which witness of known can't be read, and why, and whether this node asks about that already.
+//
+// IT OPENS THE QUESTION over empty rows alone, and not where the node's own database has a word, which is as far as any
+// other of this node goes. OPENED, IT STAYS ([WriteReadTo]), though the rows fill up by the log meanwhile, until the
+// witness is read or somebody decides. ITS ROW IN THE REGISTER IS NEVER READ AGAIN, since the node writes over it, so that
+// one waits for somebody, whatever a snapshot says.
+func UnreadWitness(known ...KnownRead) (by ReadWitness, unread error, asks bool) {
+	var asked error
 	read := false
 	by, askedOf := WitnessSnapshot, WitnessSnapshot
 	for _, k := range known {
 		switch {
 		case k.By == WitnessNode && k.Unread == nil && k.Stood.Seq > 0:
-			return nil, nil
+			return "", nil, false
 		case k.By == WitnessNode:
 			asked, askedOf = k.Unread, cmp.Or(k.UnreadOf, WitnessSnapshot)
 		case k.Unread != nil:
@@ -314,10 +329,7 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 	if asked != nil && (askedOf == WitnessRegister || unread == nil && !read) {
 		by, unread = askedOf, asked // or its file went away, which says nothing of what it held
 	}
-	if unread == nil || asked == nil && (!empty || last == 0) {
-		return nil, nil // or of a log that nobody has written to
-	}
-	return &LostRead{By: by, LogEnds: last, Unread: unread.Error()}, nil
+	return by, unread, asked != nil
 }
 
 // heldRecord is s as a sentence names it.
@@ -379,14 +391,14 @@ func readAlready(ctx context.Context, log LogReader, cp Checkpoint, held bool, s
 
 // WriteReadTo records in this node's own database how far it read each stream of known, over what it recorded before: the
 // caller moves that forward ([StoodSince]). A word with an Unread says that how far isn't known, and why, so that the
-// question outlives the rows being empty ([JudgeRead]).
+// question outlives the rows being empty ([JudgeRead]), and of which log ([KnownRead.UnreadOn]).
 func WriteReadTo(ctx context.Context, db NodeEstate, known map[string]KnownRead) error {
 	streams := slices.Sorted(maps.Keys(known))
 	err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, stream := range streams {
 			at, gone, asked, unread, of := known[stream].Stood, known[stream].GivenUp, 0, "", ""
 			if why := known[stream].Unread; why != nil {
-				at, unread, of = coord.StoodIn{}, why.Error(), string(known[stream].UnreadOf)
+				at, unread, of = coord.StoodIn{StreamCreatedAt: known[stream].UnreadOn}, why.Error(), string(known[stream].UnreadOf)
 			}
 			if known[stream].Asked {
 				asked = 1
@@ -453,7 +465,7 @@ func ReadTo(ctx context.Context, db NodeEstate) (map[string]KnownRead, error) {
 			}
 			known := KnownRead{By: WitnessNode, Asked: asked != 0}
 			if unread != "" {
-				known.Unread, known.UnreadOf = errors.New(unread), ReadWitness(of)
+				known.Unread, known.UnreadOf, known.UnreadOn = errors.New(unread), ReadWitness(of), decodeInstant(created)
 			}
 			if seq > 0 {
 				known.Stood = coord.StoodIn{StreamCreatedAt: decodeInstant(created), Generation: uint32(generation),

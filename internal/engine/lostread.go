@@ -220,6 +220,12 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 				"gives its rows up, so it asks nothing and serves the log as its rows have it now")
 		}
 	}
+	if own := s.ownRead(stream); lost == nil && stats.LastSeq == 0 && own.Unread != nil && own.UnreadOn.IsZero() {
+		// NOBODY WROTE TO IT, which a start that heard no leader couldn't tell ([stateLog.asksUnheard]).
+		if err = s.writesOwnRead(ctx, stream, statelog.KnownRead{By: statelog.WitnessNode, GivenUp: own.GivenUp}); err != nil {
+			return err
+		}
+	}
 	had := runner.LostRead()
 	if had != nil && lost != nil && lost.Read == had.Read {
 		lost.By = had.By // since it asked, its own database says it too
@@ -232,7 +238,7 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 	}
 	if lost != nil && (had == nil || had.Unread != lost.Unread || lost.Unread != "" && had.By != lost.By) {
 		// THE NODE REMEMBERS THAT IT ASKED, whichever witness spoke: a snapshot can be removed.
-		if err = s.remembersAsking(ctx, name, stream, lost); err != nil {
+		if err = s.remembersAsking(ctx, name, stream, stats.CreatedAt.UTC(), lost); err != nil {
 			return err
 		}
 	}
@@ -252,6 +258,21 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 				"answers from this log again")
 	}
 	return nil
+}
+
+// asksUnheard writes down that this node asks what it had read of domain's log, whose rows end at at, where a start that
+// heard no leader finds a witness it can't read. NOW, though [stateLog.judgeRead] waits for a leader: the first beat writes
+// over this node's row, and once the rows of another log are judged, no such witness opens a question any more
+// ([stateLog.keepsRead]). The first leader judges it anew ([statelog.KnownRead.UnreadOn]).
+func (s *stateLog) asksUnheard(ctx context.Context, domain statelog.Domain, at statelog.Position) error {
+	if !domain.ClaimsIdentity() || at.Seq > 0 {
+		return nil
+	}
+	by, unread, asks := statelog.UnreadWitness(s.knownReads(domain)...)
+	if unread == nil || asks {
+		return nil
+	}
+	return s.remembersAsking(ctx, domain.Name(), domain.Stream().Name, time.Time{}, &statelog.LostRead{By: by, Unread: unread.Error()})
 }
 
 // servedElsewhere is which other nodes that count serve domain's log, on, as it is in the generation runner's rows are at
@@ -279,11 +300,12 @@ func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, 
 	return statelog.ServedBy(ctx, on, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, runner.Stance().At, peers)
 }
 
-// remembersAsking writes what lost says in this node's own database, before the question is open.
-func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, lost *statelog.LostRead) error {
+// remembersAsking writes what lost says in this node's own database, before the question is open: on is when the log was
+// created that a leader held it against, zero for none.
+func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, on time.Time, lost *statelog.LostRead) error {
 	own := statelog.KnownRead{By: statelog.WitnessNode, GivenUp: s.ownRead(stream).GivenUp}
 	if lost.Unread != "" {
-		own.Unread, own.UnreadOf = errors.New(lost.Unread), lost.By
+		own.Unread, own.UnreadOf, own.UnreadOn = errors.New(lost.Unread), lost.By, on
 	} else {
 		own.Asked, own.Stood = true, coord.StoodIn{StreamCreatedAt: lost.Read.StreamCreatedAt, Generation: lost.Read.Generation,
 			Seq: lost.Read.Seq, StoredAt: lost.Read.StoredAt}
@@ -506,15 +528,9 @@ func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, ru
 		own.GivenUp = coord.StoodIn{StreamCreatedAt: gone.StreamCreatedAt, Generation: gone.Generation, Seq: gone.Seq,
 			StoredAt: gone.StoredAt}
 	}
-	if own.Stood.Seq == 0 && own.GivenUp.Seq == 0 {
-		err = statelog.ForgetUnread(ctx, s.db, stream)
-	} else {
-		err = statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own})
-	}
-	if err != nil {
+	if err = s.writesOwnRead(ctx, stream, own); err != nil {
 		return fmt.Errorf("%w. Nothing changed; re-run the reanchor", err)
 	}
-	s.setOwnRead(stream, own)
 	s.setStoodIn(name, now)
 	runner.GivesUpRead()
 	read := "unknown"
@@ -524,6 +540,20 @@ func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, ru
 	log.WarnContext(ctx, "statelog_read_given_up", "node", s.nodeID, "domain", name, "stream", stream, "read", read,
 		"seq", now.Seq, "generation", runner.Stance().At.Generation, "detail", why)
 	return nil
+}
+
+// writesOwnRead makes own, which asks nothing, what this node's own database says of stream.
+func (s *stateLog) writesOwnRead(ctx context.Context, stream string, own statelog.KnownRead) error {
+	var err error
+	if own.Stood.Seq == 0 && own.GivenUp.Seq == 0 {
+		err = statelog.ForgetUnread(ctx, s.db, stream)
+	} else {
+		err = statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own})
+	}
+	if err == nil {
+		s.setOwnRead(stream, own)
+	}
+	return err
 }
 
 // replacesRows marks every log's rows as maybe another node's from here on ([runningLog.unjudged]), and answers what takes

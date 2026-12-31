@@ -148,7 +148,7 @@ var errUnusableRead = errors.New("engine: the value read does not describe this 
 // errUnverified is a log whose rows here were held against no record of it yet: this node started
 // while nobody led the log, and no heartbeat has asked its leader since. As unread as with no leader.
 var errUnverified = errors.New("engine: this node started while the log had no leader, and whether " +
-	"its rows are of this log has not been read since")
+	"its rows are of this log has not been read since, so it serves nothing of them and applies nothing to them")
 
 // refresh makes the one read in flight and stores its answer stamped when it
 // LANDED: stamped when it began, a read slower than [servingRecheck] would be
