@@ -39,9 +39,6 @@ func codexSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.L
 		return executorkeep.LeftInvalid, "is no TOML" + tomltext.Fault(err)
 	}
 	for name, value := range file { // one, as the format parts a file
-		if name == "marketplaces" || name == "plugins" {
-			return executorkeep.LeftNeverCarried, "is a plugin's, whose files no other box has"
-		}
 		does = codexOverrules(name, value, in)
 		if table, _ := value.(map[string]any); does == "" && in.at == codexWorkConfigStored {
 			does = codexWorkOverrules(name, table, in.own.Given)

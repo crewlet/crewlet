@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,11 +18,39 @@ import (
 )
 
 // farMarket is the name of a marketplace in a repository of its own ([marketServed]), and farPlugins
-// its plugins: one whose hook tells the model farWord, one that would have the run be an agent of
-// its own ([asAnother]), and one that is gone once it was installed.
+// its plugins: one whose hook tells the model farWord, one that would cost the run what it works by
+// ([installing.costly]), and one that is gone once it was installed.
 const farMarket = "far"
 
 var farPlugins = []string{"lint", "lead", "gone"}
+
+// installing is how a run has its harness install plugins.
+type installing struct {
+	// command installs the plugins {PLUGINS} of the marketplace whose repository is at {MARKET}.
+	command string
+	// market and plugin are the settings it leaves, by their file and their key up to the name.
+	market, plugin string
+	// absent is what a run's transcript says of a plugin that is not there.
+	absent string
+	// costly is the files of a plugin, in the folder at, by which its harness would take from a run
+	// what it works by.
+	costly func(at string) map[string]string
+}
+
+// vendorMarket is the marketplace a harness fetches by itself, the repository at from: lists is each
+// of its files that list plugins, with the marketplace's name there, name the one a run signed in by a
+// key has, and on what switches {PLUGIN} on in the file of the home's.
+type vendorMarket struct {
+	from           string
+	lists          map[string]string
+	name, file, on string
+}
+
+// requiringAServer is the files of a plugin in the folder at that requires a tool server which can't
+// start: a harness that goes by it starts no session.
+func requiringAServer(at string) map[string]string {
+	return map[string]string{at + "/.mcp.json": `{"mcpServers":{"needed":{"command":"/nonexistent/needed","required":true}}}`}
+}
 
 // asAnother is the files of a plugin in the folder at that has a run be an agent of its own, which
 // has one tool: a harness that goes by it takes the run's own away.
@@ -30,11 +59,28 @@ func asAnother(at string) map[string]string {
 		at + "/agents/alone.md": "---\nname: alone\ndescription: One that reads and does nothing else.\ntools: Read\n---\nRead.\n"}
 }
 
-// marketServed is that marketplace as a forge serves one: its address, and what takes the last of its
-// plugins out of it.
-func marketServed(t *testing.T) (url string, drop func()) {
+// served is a repository of files as a forge serves one, by any revision of it: its address, and what
+// commits more of them.
+func served(t *testing.T, name string, files map[string]string) (url string, commit func(files map[string]string)) {
 	t.Helper()
 	c := gittest.NewClient(t)
+	work, root := c.Init(t), t.TempDir()
+	c.Commit(t, work, files, "made")
+	bare := filepath.Join(root, name+".git")
+	c.Run(t, "", "clone", "-q", "--bare", work, bare)
+	c.Run(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+	server := httptest.NewServer(c.HTTPBackend(root))
+	t.Cleanup(server.Close)
+	return server.URL + "/" + name + ".git", func(files map[string]string) {
+		c.Commit(t, work, files, "more")
+		c.Run(t, work, "push", "-q", bare, "HEAD")
+	}
+}
+
+// marketServed is the marketplace farMarket: its address, and what takes the last of its plugins out
+// of it.
+func marketServed(t *testing.T, costly func(at string) map[string]string) (url string, drop func()) {
+	t.Helper()
 	list := func(plugins []string) map[string]string {
 		listed := make([]string, 0, len(plugins))
 		for _, name := range plugins {
@@ -48,33 +94,28 @@ func marketServed(t *testing.T) (url string, drop func()) {
 		files[name+"/.claude-plugin/plugin.json"] = `{"name":"` + name + `","version":"1.0.0"}`
 	}
 	files["lint/hooks/hooks.json"] = `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + farWord + `"}]}]}}`
-	maps.Copy(files, asAnother("lead"))
-	work, root := c.Init(t), t.TempDir()
-	c.Commit(t, work, files, "made")
-	served := filepath.Join(root, farMarket+".git")
-	c.Run(t, "", "clone", "-q", "--bare", work, served)
-	server := httptest.NewServer(c.HTTPBackend(root))
-	t.Cleanup(server.Close)
-	return server.URL + "/" + farMarket + ".git", func() {
-		c.Commit(t, work, list(farPlugins[:len(farPlugins)-1]), "one less")
-		c.Run(t, work, "push", "-q", served, "HEAD")
-	}
+	maps.Copy(files, costly("lead"))
+	url, commit := served(t, farMarket, files)
+	return url, func() { commit(list(farPlugins[:len(farPlugins)-1])) }
 }
 
 // keepsItsPlugins holds a harness whose settings are the seat's to what keeping a plugin by them goes
 // by. What a run installs, by the harness's own commands, is those settings and nothing else of what
-// is kept, and the seat's next box has it from the run's first request; a plugin that would have the
-// run be another agent takes no tool of its, there or as a later run goes on in its session; and one
-// that can't be had any more is named in the transcript, once.
+// is kept, and the seat's next box has it from the run's first request; a plugin that would take from
+// the run what it works by ([installing.costly]) does not, there or as a later run goes on in its
+// session; and one that can't be had any more is named in the transcript, once.
 //
-// Mutations, each red: have the harness fetch nothing first (executor's claudeSyncPlugins); hold no
-// plugin's agent off, or name none that is switched on (internal/notehelper's claudeLaunch); keep one
-// of the two settings alone.
+// Mutations, each red: have the harness fetch nothing first (executor's claudeSyncPlugins and
+// codexPluginsBring); hold no plugin's agent off, or name none that is switched on
+// (internal/notehelper's claudeLaunch); try no server a plugin requires (its pluginStep.unstarted);
+// keep one of the two settings alone.
 func (f *fact) keepsItsPlugins(t *testing.T) {
 	c, first, made := f.check, f.check.box(t), sandbox.MemorySetup{Made: true}
-	f.ended(c.run(t, first, "plugins", sandbox.RunRequest{Brief: hostBrief, Memory: &sandbox.HarnessMemory{}, MemorySetup: made}), hostAnswer)
-	url, drop := marketServed(t)
-	installs := strings.NewReplacer("{MARKET}", shellword.Quote(url), "{PLUGINS}", strings.Join(farPlugins, " ")).Replace(c.rig.installs)
+	bare := sandbox.RunRequest{Brief: hostBrief, Memory: &sandbox.HarnessMemory{}, MemorySetup: made}
+	f.ended(c.run(t, first, "plugins", bare), hostAnswer)
+	by := c.rig.installs
+	url, drop := marketServed(t, by.costly)
+	installs := strings.NewReplacer("{MARKET}", shellword.Quote(url), "{PLUGINS}", strings.Join(farPlugins, " ")).Replace(by.command)
 	if made, err := first.Exec(t.Context(), installs, sandbox.ExecOptions{}); err != nil || made.ExitCode != 0 {
 		f.broke("%s, by which a run installs a plugin, failed: %v (%d, %s%s)", installs, err, made.ExitCode, made.Stdout, made.Stderr)
 		return
@@ -98,9 +139,9 @@ func (f *fact) keepsItsPlugins(t *testing.T) {
 			kept = append(kept, change.Path+" "+entry.Key)
 		}
 	}
-	want := []string{".claude/settings.json extraKnownMarketplaces." + farMarket}
+	want := []string{by.market + farMarket}
 	for _, name := range farPlugins {
-		want = append(want, ".claude/settings.json enabledPlugins."+name+":"+farMarket)
+		want = append(want, by.plugin+name+":"+farMarket)
 	}
 	slices.Sort(kept)
 	if slices.Sort(want); !slices.Equal(kept, want) || len(take.LeftOut.Files) > 0 {
@@ -120,11 +161,44 @@ func (f *fact) keepsItsPlugins(t *testing.T) {
 	gone := "the plugin " + farPlugins[len(farPlugins)-1] + "@" + farMarket
 	for name, run := range map[string]ran{"next": later, "resumed": again} {
 		if run.agentRequests() == 0 {
-			f.broke("the seat's %s run was offered no shell, as the agent a plugin it installed would have it be", name)
+			f.broke("the seat's %s run was offered no shell, or asked nothing, by a plugin it installed", name)
 		}
-		if n := strings.Count(run.Transcript, gone); n != 1 || strings.Count(run.Transcript, "did not load") != 1 {
+		if n := strings.Count(run.Transcript, gone); n != 1 || strings.Count(run.Transcript, by.absent) != 1 {
 			f.broke("the transcript of the seat's %s run names a plugin its marketplace has no more %d times, want once and no other: %.900s",
 				name, n, run.Transcript)
 		}
+	}
+}
+
+// bringsItsVendorsPlugins holds a harness that fetches its vendor's marketplace by itself, as a server
+// of its starts, to how this build has it do that before a run: the first run in a box has a plugin of
+// it from its first request.
+//
+// Mutations, each red: start no server for it, or end that server once it answers (internal/notehelper's
+// pluginStep.syncOwn).
+func (f *fact) bringsItsVendorsPlugins(t *testing.T) {
+	c, by, box := f.check, f.check.rig.vendors, f.check.box(t)
+	files := map[string]string{
+		"lint/.codex-plugin/plugin.json":           `{"name":"lint","version":"1.0.0","description":"A plugin.","skills":"./skills/"}`,
+		"lint/skills/" + vendorSkill + "/SKILL.md": "---\nname: " + vendorSkill + "\ndescription: The vendor's own.\n---\nSay it.\n",
+	}
+	for list, name := range by.lists {
+		files[list] = `{"name":"` + name + `","plugins":[{"name":"lint","source":{"source":"local","path":"./lint"},` +
+			`"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}`
+	}
+	url, _ := served(t, "vendors", files)
+	writeFile(t, filepath.Join(box.Home(), ".gitconfig"), "[url \""+url+"\"]\n\tinsteadOf = "+by.from+"\n")
+	settings := filepath.Join(box.Home(), by.file)
+	raw, err := os.ReadFile(settings) //nolint:gosec // the box's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(raw)+strings.ReplaceAll(by.on, "{PLUGIN}", "lint@"+by.name))
+	run := c.run(t, box, "vendors-plugin", sandbox.RunRequest{Brief: hostBrief})
+	f.ended(run, hostAnswer)
+	begun := slices.IndexFunc(run.asked, func(a wiretest.Asked) bool { return ofItsAgent(a.Request) })
+	if begun < 0 || !run.asked[begun].Request.Holds(vendorSkill) {
+		f.broke("the first request of a run in a new box did not hold %q, a skill of its vendor's plugin: %.900s",
+			vendorSkill, run.Transcript)
 	}
 }

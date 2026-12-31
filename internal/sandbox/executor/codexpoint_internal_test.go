@@ -205,12 +205,13 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 // both starts on the box's own Codex home, under the launch's environment and
 // the posture its server gets, its model named where the launch names one, a
 // login in the home left aside where the launch holds a key, the configuration
-// of the directory the run starts in, and its answers' directory removed as it
-// ends, whatever a run left there before it.
+// of the directory the run starts in, the server kept from fetching plugins, and
+// its answers' directory removed as it ends, whatever a run left there before it.
 //
 // Mutation: ask under another home, drop the posture from either start, name no
 // model or an empty one, read the home's login beside a key, ask of another
-// directory, start with a plain `rm -rf`, or leave the answers, and this goes red.
+// directory, leave the server its plugins, start with a plain `rm -rf`, or leave
+// the answers, and this goes red.
 func TestTheCodexPointIsAskedAsTheRunStarts(t *testing.T) {
 	t.Parallel()
 	for model, key := range map[string]string{"gpt-of-next-year": "", "": "the entry's"} {
@@ -241,7 +242,7 @@ func TestTheCodexPointIsAskedAsTheRunStarts(t *testing.T) {
 			t.Fatalf("model %q, key %q: the launch's posture is %s", model, key, posture)
 		}
 		under := "|" + PathsFor(box).CodexHome() + "|the launch's"
-		want := []string{"app-server " + posture + under, "debug models " + posture + under}
+		want := []string{"app-server " + posture + " -c features.plugins=false" + under, "debug models " + posture + under}
 		if starts := strings.Split(run(`cat "$HOME/starts"`), "\n"); strings.Join(starts, "\n") != strings.Join(want, "\n") {
 			t.Errorf("model %q: Codex was started as\n%s\nwant\n%s", model, strings.Join(starts, "\n"), strings.Join(want, "\n"))
 		}
