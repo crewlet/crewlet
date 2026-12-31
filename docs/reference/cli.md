@@ -2269,7 +2269,7 @@ ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
 big    sonnet       127        420370     7546        1.9s    4.4s
 other  maker/large  34         106987     1945        2.3s    5.1s
 
-Asked with the prompts in-10-6c83c6d6 and out-6-44e2cbc4. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
+Asked with the prompts in-11-079c5303 and out-7-0df6fe98. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
 ```
 
 A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.

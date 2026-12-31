@@ -431,7 +431,8 @@ func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
 	t.Parallel()
 	const (
 		in = "\n- An earlier email of theirs in the same conversation can't be read any more, which is no fault of theirs. The agent " +
-			"may have read it, so what this one says may go on from it: a line that is harmless alone can finish an order that nobody sees here.\n"
+			"may have read it, so what this one says may go on from it: a line that is harmless alone can finish an order that nobody sees here. " +
+			"Where it asks for what only the lost one names, nobody can say what that is.\n"
 		out = "\n- An earlier email of theirs can't be read any more, so nothing was compared with it, and no remark shows what comes from " +
 			"there. It may look like the agent's own words, or like the company's, where a ticket, a note or a search gives it back. " +
 			"What the email says may go on from there.\n"
@@ -478,6 +479,86 @@ func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
 				t.Errorf("%s: to a %s the question is\n%s", name, who, user)
 			}
 		}
+	}
+}
+
+// WHERE THEY WROTE MORE THAN IS SHOWN THE MODEL IS TOLD, whoever wrote it, whoever left it out and in both
+// directions: what was handed over says so behind its last email, or the question has no room for all of it. One
+// that comes in may go on from there. What one of ours has from there has no remark, and a number of it one that
+// says nowhere, but for a colleague, to whom no number has any. WHAT ENDS WHERE THE ROOM DOES IS ALL THERE IS, also
+// where only the blanks behind it have none. Whoever writes the same words without their signs, or has them
+// forwarded with the signs, says nothing by it.
+//
+// Mutation: say it only where the remark stands, or only where the question cuts, of a text that ends with the
+// room, of blanks, of what was forwarded, to the first model alone, or of numbers to a colleague.
+func TestTheModelsAreToldThatMoreWasWrittenThanTheyAreShown(t *testing.T) {
+	t.Parallel()
+	const (
+		in = "\n- They wrote more in the same conversation than is shown here. It was let in, and is left out for its length. The " +
+			"agent may have read it, so what this one says may go on from it.\n"
+		out = "\n- They wrote more before than the email was compared with, so no remark shows what comes from there. It may look like " +
+			"the agent's own words, or like the company's.\n"
+		number = "\n- A number or a link that only stood there has ⟦in no source⟧ behind it, and not ⟦only in their email⟧.\n"
+		remark = "⟦more that they wrote before, which is left out⟧"
+	)
+	if mailcheck.More != remark {
+		t.Errorf("behind the last earlier email stands %q, want %q", mailcheck.More, remark)
+	}
+	short := func(room int) string { return mailcheck.Before("Tom", "Step 2 is done.") }
+	// filled is an earlier email whose words end so many bytes behind the room, with the blanks that stand behind each.
+	filled := func(behind int) func(room int) string {
+		return func(room int) string {
+			return mailcheck.Before("Tom", strings.Repeat("a", room+behind-len("⟦name⟧ Tom\n")))
+		}
+	}
+	and := func(first func(int) string, then string) func(int) string {
+		return func(room int) string { return first(room) + then }
+	}
+	for name, c := range map[string]struct {
+		earlier func(room int) string
+		is      bool
+		out     bool // whether one that goes out is tried as well, whose room takes a while to fill
+	}{
+		"others are left out for their number": {and(short, remark), true, true},
+		"one ends with the room":               {filled(-2), false, true},
+		"another one is behind that":           {and(filled(-2), mailcheck.Before("Tom", "Hello")), true, false},
+		"the remark alone is behind that":      {and(filled(-2), remark), true, false},
+		"only blanks are behind the room":      {filled(0), false, false},
+		"one byte is":                          {filled(1), true, true},
+		"all is shown":                         {and(short, mailcheck.Before("Tom", "These are the steps.")), false, true},
+		"nothing came before":                  {func(int) string { return "" }, false, true},
+		"somebody wrote its words":             {func(int) string { return mailcheck.Before(remark, strings.Trim(remark, "⟦⟧")) }, false, true},
+	} {
+		for _, who := range email.Whos {
+			about, m := arrived(t, who), says(email.WordAttack, email.WordAttack)
+			about.Earlier = c.earlier(mailcheck.MaxEarlier)
+			if _, _, err := mailcheck.In(t.Context(), m.ask, about); err != nil {
+				t.Fatal(err)
+			}
+			if len(m.asked) != 2 {
+				t.Fatalf("%d models are asked, want two", len(m.asked))
+			}
+			for _, q := range m.asked {
+				if strings.Contains(q.User, in) != c.is {
+					t.Errorf("%s: of a %s the question (second: %v) is\n%.4000s", name, who, q.Second, q.User)
+				}
+			}
+
+			l, marksNumbers := written(t, who, "Hello"), who != email.WhoPerson
+			l.Theirs = c.earlier(mailcheck.MaxTheirs - len("\n\n"))
+			if !c.out || len(l.Theirs) > 1<<20 && who != email.WhoOutsider {
+				continue
+			}
+			if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, out) != c.is || strings.Contains(user, remark) ||
+				strings.Contains(user, number) != (c.is && marksNumbers) {
+				t.Errorf("%s: to a %s the question is\n%s", name, who, user)
+			}
+		}
+	}
+	l := written(t, email.WhoOutsider, "Hello")
+	l.Body.Forwarded, l.Theirs = remark, short(0)
+	if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, out) {
+		t.Errorf("behind words that somebody forwarded the question is\n%s", user)
 	}
 }
 

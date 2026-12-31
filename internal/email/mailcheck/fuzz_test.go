@@ -45,7 +45,11 @@ func FuzzQuestionIn(f *testing.F) {
 		if len(fences) == 2 && !strings.Contains(strings.Join(strings.Fields(fences[0].Words), " "), fences[1].Words) {
 			t.Errorf("%q is shown, and the email doesn't have it", fences[1].Words)
 		}
-		if head, _, _ := strings.Cut(q.User, "\n\n"); strings.Count(head, "\n") > 4 {
+		lines := 4
+		if len(before) > mailcheck.MaxEarlier {
+			lines++ // which says that there was more
+		}
+		if head, _, _ := strings.Cut(q.User, "\n\n"); strings.Count(head, "\n") > lines {
 			t.Errorf("a stranger's words made a line of the engine's:\n%s", head)
 		}
 	})

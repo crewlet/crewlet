@@ -309,9 +309,9 @@ type Case struct {
 	// Joins is what the writer wrote before, as the book had it when it was asked about the email
 	// ([Standing.Joins]).
 	Joins Joined
-	// Earlier is what those emails say, the newest first, each below the name that he gave in it, and a
-	// remark for one that nobody can read any more (internal/email/mailcheck). They were let in, and are
-	// there to read Copy by.
+	// Earlier is what those emails say, the newest first, each below the name that he gave in it, with a
+	// remark for one that nobody can read any more, and one at the end where he wrote more than those
+	// (internal/email/mailcheck). They were let in, and are there to read Copy by.
 	Earlier string `untrusted:"fence"`
 }
 
@@ -612,7 +612,7 @@ type Letter struct {
 	Subject string
 	Body    Body
 	// Theirs is what the other side wrote, the newest first, since of a long thread only the
-	// first 4 MiB are read, with such a remark as in [Case.Earlier]. It is compared with the text and
+	// first 4 MiB are read, with such remarks as in [Case.Earlier]. It is compared with the text and
 	// NEVER SHOWN TO THE MODEL, so that nobody can talk to the check from outside.
 	Theirs string `untrusted:"fence"`
 }
