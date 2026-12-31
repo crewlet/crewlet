@@ -1,6 +1,7 @@
 package jetstreamtest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -314,7 +315,7 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 		if _, err := from.CreateStream(t.Context(), natsjs.StreamConfig{Name: stream, Subjects: []string{stream}}); err != nil {
 			t.Fatal(err)
 		}
-		random, record := rand.NewChaCha8([32]byte{}), make([]byte, 128<<10) // What doesn't compress: a chunk each.
+		random, record := rand.NewChaCha8([32]byte{}), make([]byte, 128<<10) // What doesn't compress: several chunks each.
 		for range records {
 			_, _ = random.Read(record)
 			if _, err := from.Publish(t.Context(), stream, record); err != nil {
@@ -353,8 +354,8 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore into the cluster: %v, %q", err, said)
 	}
-	if len(said) < 2 || !strings.HasPrefix(said[0], "restoring stream "+stream+" again") { // The premise.
-		t.Errorf("the restore says %q, want that it lost the reader once: where no server deletes it any more, nothing has to be restored again", said)
+	if !slices.ContainsFunc(said, func(line string) bool { return strings.HasPrefix(line, "restoring stream "+stream+" again") }) { // The premise.
+		t.Errorf("the restore says %q, want that it lost the reader at least once: where no server deletes it any more, nothing has to be restored again", said)
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
 		short, err := brokers[1].Short(t.Context(), in, servers, servers)
@@ -369,7 +370,8 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 	}
 }
 
-// slowly is a connection inside the process whose large writes wait first.
+// slowly is a connection inside the process on which each chunk of a restore waits first. BY WHERE IT GOES, never by its size, which is the
+// restore's own affair (nats-server v2.15.4, jetstream_api.go jsRestoreDeliverT).
 type slowly struct {
 	nats.InProcessConnProvider
 	wait func()
@@ -386,7 +388,7 @@ type slowConn struct {
 }
 
 func (c *slowConn) Write(b []byte) (int, error) {
-	if len(b) > 64<<10 {
+	if bytes.Contains(b, []byte("PUB $JS.SNAPSHOT.RESTORE.")) {
 		c.wait()
 	}
 	return c.Conn.Write(b)
