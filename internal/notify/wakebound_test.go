@@ -19,14 +19,11 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // cutHere is how the note that stands for what was left out begins.
 const cutHere = "(The engine left out the middle of this text here."
-
-// cutWeight is what a cut text may weigh in its turn, whose state then has half a MiB
-// for all else.
-const cutWeight = notify.MaxWakeText - 1<<19
 
 // saysItsBody is an app whose delivery is the text itself.
 type saysItsBody struct{}
@@ -34,15 +31,16 @@ type saysItsBody struct{}
 func (saysItsBody) Source() string { return "tracker" }
 
 func (saysItsBody) Parse(_ context.Context, w types.RawWebhook, _ *notify.Registry) ([]notify.Routed, error) {
-	text, _ := w.Body["text"].(string)
-	return []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, text)}, nil
+	var said struct{ Text string }
+	err := json.Unmarshal(w.BodyRaw, &said)
+	return []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, said.Text)}, err
 }
 
 // saying is the delivery of text as an app sends it: `<` as itself in the bytes that
-// are signed, which the event carries beside the body.
+// are signed.
 func saying(text string) *events.Event {
-	ev := events.New(types.RawWebhook{Body: map[string]any{"text": text},
-		BodyRaw: []byte(`{"text":"` + text + `"}`), Headers: map[string]string{}}, events.NewTrace())
+	ev := events.New(types.RawWebhook{BodyRaw: []byte(`{"text":"` + text + `"}`),
+		Headers: map[string]string{}}, events.NewTrace())
 	ev.Source = "tracker"
 	return ev
 }
@@ -95,12 +93,13 @@ func TestATextNoTurnCouldHoldStillWakesItsAgent(t *testing.T) {
 	}
 }
 
-// turnHolds is what a turn's state takes for a wake of prompt and text: the first once
-// and the second twice, counted here by the encoder that writes it.
+// turnHolds is what a turn's state takes for a wake of prompt and text: the first once,
+// the second twice, and what the turn keeps of it as what it was asked, counted here by
+// the encoder that writes it.
 func turnHolds(t *testing.T, prompt, text string) int {
 	t.Helper()
 	held := 0
-	for _, s := range []string{prompt, text, text} {
+	for _, s := range []string{prompt, text, text, textcut.Middle(text, types.MaxTurnAsked, "")} {
 		wire, err := json.Marshal(s)
 		if err != nil {
 			t.Fatal(err)
@@ -138,8 +137,11 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 		n.Body = strings.Repeat(part, parts)
 		return turnHolds(t, render(n), n.Body)
 	}
-	empty := weighs(0)
-	n.Body = strings.Repeat(part, (weight-empty)/(weighs(1)-empty))
+	// FROM WHERE THE TURN KEEPS NO MORE OF IT as what it was asked, each part adds the
+	// same; and one part less than would fit, for what the note there is longer by.
+	some := 2 * types.MaxTurnAsked / len(part)
+	few, many := weighs(some), weighs(2*some)
+	weighs(some + (weight-few)*some/(many-few) - 1)
 	pad = strings.Repeat(".", weight-turnHolds(t, render(n), n.Body))
 	if got := turnHolds(t, render(n), n.Body); got != weight {
 		t.Fatalf("the case weighs %d, want %d", got, weight)
@@ -149,12 +151,12 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 
 // A TEXT IS WHOLE UP TO THE BOUND AND CUT ONE BYTE PAST IT, counted as JSON writes it
 // and with what a fence adds. What is cut keeps its start and its end, at whole words
-// where it has words, and leaves the turn the room it was cut for. It keeps nearly all
-// it may, since what is left out for nothing is read by nobody.
+// where it has words, and weighs no more than the bound. It loses only what is over, and
+// a word or two at the cut, since what is left out for nothing is read by nobody.
 //
 // Mutations: count the text's own bytes, or one copy of it, and a text past the bound is
-// whole; cut to the bound, and the turn has no room left; cut once and not again, and
-// what a fence makes longer is past it; cut at a byte, and a sign is broken in two.
+// whole; cut to three quarters of the bound, and much is left out for nothing; cut at a
+// byte, and a sign is broken in two.
 func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	for name, part := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -182,11 +184,8 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 				}
 			}
 			weight := turnHolds(t, prompt, text)
-			if weight > cutWeight {
-				t.Errorf("the cut text weighs %d, want at most %d", weight, cutWeight)
-			}
-			if least := cutWeight / 10 * 9; weight < least {
-				t.Errorf("the cut text weighs %d, want at least %d", weight, least)
+			if least := notify.MaxWakeText - 4<<10; weight < least || weight > notify.MaxWakeText {
+				t.Errorf("the cut text weighs %d, want %d to %d", weight, least, notify.MaxWakeText)
 			}
 			if len(start) == 0 || len(end) < 2*len(start) {
 				t.Errorf("%d bytes of the start and %d of the end are kept, want most from the end", len(start), len(end))
@@ -198,29 +197,31 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	}
 }
 
-// A TEXT IS CUT IN A FEW TRIES, however long its words are. A try that ends one byte over
-// is followed by one that leaves out a word more, since one byte less falls back to the
-// same space: a wake would be rendered once for every letter of that word.
+// A TEXT IS CUT TO THE BOUND, IN A FEW TRIES, however far over it is, however long its words
+// are and whatever stands around it.
+// A try that is over is followed by one shorter than it came to, since a little less than it
+// was allowed falls back to the same space: a wake would be rendered over and over for the
+// letters of one word.
 //
-// Mutation: make the next try shorter by what is over alone, and there are two hundred.
+// Mutations: keep the first try, and the text is past the bound; make the next try shorter
+// than the last was allowed to be, and not than it came to, and some wakes take more tries.
 func TestATextOfLongWordsIsCutInAFewTries(t *testing.T) {
 	b := provenance.NewBoundary()
-	pad, tries := "", []string(nil)
-	prompt := func(text string) string { return provenance.Label{}.Fence(b, text) + pad }
-	render := func(n notify.Inbound) string {
-		tries = append(tries, n.Body)
-		return prompt(n.Body)
-	}
 	n := notify.Inbound{Source: "tracker", Body: strings.Repeat(strings.Repeat("x", 240)+" ", 8<<10)}
-	notify.BoundText(n, render)
-	first := tries[1] // After the whole text, and the same whatever stands around it.
-	left := cutWeight - turnHolds(t, prompt(first), first)
-	if left < 0 {
-		t.Fatalf("the first try is %d bytes over by itself, so the case can't make it one", -left)
-	}
-	pad, tries = strings.Repeat(".", left+1), nil
-	if notify.BoundText(n, render); len(tries) > 3 {
-		t.Errorf("the wake was rendered %d times, want the whole, the first try and one more", len(tries))
+	for around := 0; around < 3*241; around += 40 {
+		renders := 0
+		text, prompt := notify.BoundText(n, func(n notify.Inbound) string {
+			renders++
+			return provenance.Label{}.Fence(b, n.Body) + strings.Repeat(".", around)
+		})
+		if renders > 3 {
+			t.Errorf("with %d bytes around it the wake was rendered %d times, want the whole, a first try and one more",
+				around, renders)
+		}
+		if weight := turnHolds(t, prompt, text); weight > notify.MaxWakeText {
+			t.Errorf("with %d bytes around it the cut text weighs %d, want at most %d", around, weight,
+				notify.MaxWakeText)
+		}
 	}
 }
 
@@ -243,7 +244,7 @@ func TestALineAsLongAsTheTextIsCutInside(t *testing.T) {
 	n := notify.Inbound{Source: "tracker",
 		Body: "What is wrong here?\n" + strings.Repeat(`{"id":1},`, 1<<17) + "\nThanks!"}
 	text, _ := notify.BoundText(n, func(n notify.Inbound) string { return n.Body })
-	if got, least := kept.Len(text), cutWeight/3/10*9; got < least {
+	if got, least := kept.Len(text), notify.MaxWakeText/3/10*9; got < least {
 		t.Errorf("%d bytes of the text are kept, want at least %d", got, least)
 	}
 	if !strings.HasPrefix(text, "What is wrong here?\n{") || !strings.HasSuffix(text, "},\nThanks!") {

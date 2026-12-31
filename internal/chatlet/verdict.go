@@ -260,28 +260,31 @@ func (d NodeDecisions) Decided(ctx context.Context, opID string, at statelog.Pos
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, DecisionWait)
 	defer cancel()
-	if err := d.Applied.WaitReached(waitCtx, at); err != nil {
-		if ctx.Err() != nil {
-			return "", false, ctx.Err()
-		}
-		if waitCtx.Err() != nil {
-			// NOT REACHED IN TIME is no answer, never an error: the
-			// record is durable and this node's applier is behind it.
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("chatlet: wait for this node's applier to reach %s: %w",
-			at, err)
-	}
 	var (
-		v  Verdict
-		ok bool
+		v    Verdict
+		ok   bool
+		late bool
 	)
-	err := d.Estate.Read(ctx, func(tx *sql.Tx) error {
-		var err error
-		v, ok, err = verdictIn(ctx, tx, opID, at)
-		return err
+	err := statelog.OnOneFile(d.Estate, func(same func() error) error {
+		if err := d.Applied.WaitReached(waitCtx, at); err != nil {
+			late = ctx.Err() == nil && waitCtx.Err() != nil
+			return fmt.Errorf("chatlet: wait for this node's applier to reach %s: %w", at, err)
+		}
+		return d.Estate.Read(ctx, func(tx *sql.Tx) error {
+			err := same()
+			if err == nil {
+				v, ok, err = verdictIn(ctx, tx, opID, at)
+			}
+			return err
+		})
 	})
 	switch {
+	case ctx.Err() != nil && err != nil:
+		return "", false, ctx.Err()
+	case late, errors.Is(err, statelog.ErrFileReplaced):
+		// NOT REACHED IN TIME is no answer, never an error: the
+		// record is durable and this node's applier is behind it.
+		return "", false, nil
 	case err != nil:
 		return "", false, err
 	case v == verdictLost:

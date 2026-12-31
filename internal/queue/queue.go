@@ -896,7 +896,7 @@ const EventFraming = len("NATS/1.0\r\n") +
 // 8 Mbit/s messages of 3 MiB did that, and of 2 MiB didn't.
 //
 // EVERY WRITER HAS A BOUND OF ITS OWN BELOW IT, at the six bytes JSON writes some
-// characters in: a notification's text, two of the three copies notify.MaxWakeText
+// characters in: a notification's text, two of the copies notify.MaxWakeText
 // counts; a run's failure (sandbox.MaxRunTextBytes); a schedule's task
 // (org.ScheduleTaskMaxBytes). Each has a test that holds its largest to this.
 const MaxWakeBytes = 2 << 20

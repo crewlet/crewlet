@@ -122,6 +122,8 @@ func TestABreaksPrimeHoldsEveryCredentialThatCrossesIt(t *testing.T) {
 		named[what] = true
 		var n int
 		switch {
+		case r.keyed == addressRule():
+			// Begins in no run: a payload is written with no `:`.
 		case r.keyed == passwordRule():
 			n = PasswordKeyMaxBytes() + closing + 1
 		case r.value != nil:

@@ -270,6 +270,7 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	if req.Spent != nil {
 		spent = *req.Spent
 	}
+	replaced := b.onOneFile(spec)
 	if reason, detail, waited := ready(ctx, s.self, spec, b, req.Floors, req.AcceptLagging,
 		spent); reason != "" {
 		out.Unserved, out.Detail, out.Waited = reason, detail, waited
@@ -312,6 +313,10 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	}
 	result, err := spec.run(readSpent(ctx, spec, spent), b, actor, args)
 	out.Written, out.Committed = written.list(), written.committed()
+	if replaced() {
+		out.Unserved, out.Detail = unservedBehind, fileReplaced(s.self)
+		return s.encodeReply(out)
+	}
 	switch {
 	case errors.Is(err, errNoHalf):
 		out.Unserved, out.Detail = unservedNoBackend, ranNothingDetail(s.self, req.Op, err)
@@ -487,6 +492,23 @@ func ready(ctx context.Context, self string, spec *opSpec, b Backend, floors []s
 		}
 	}
 	return "", "", nil
+}
+
+// onOneFile counts the file's openings before a read's floors are waited for, and answers
+// whether it was opened again since: a snapshot's rows can end before a floor that the last
+// file's had reached, so an answer read over the two is none, a "no such record" least of all.
+// Never of a write, which may have run and is decided on one snapshot by its own authority.
+func (b Backend) onOneFile(spec *opSpec) (replaced func() bool) {
+	if b.File == nil || spec.class != opRead {
+		return func() bool { return false }
+	}
+	opening := b.File.Opening()
+	return func() bool { return b.File.Opening() != opening }
+}
+
+// fileReplaced is why a node whose file was replaced under a read answers nothing.
+func fileReplaced(self string) string {
+	return self + "'s rows were replaced by a snapshot's while it read them, and may end before what the asker has seen"
 }
 
 // worse is why this node is a WORSE NODE TO ASK for spec than another data

@@ -258,27 +258,19 @@ func (f *FleetStore) Floor(ctx context.Context, domain string) (coord.TrimFloor,
 }
 
 // unreadableFloor is the refusal of a row at key that is no floor of domain's
-// this read can vouch for, and what it takes to clear it.
-//
-// Only the operator can clear it. Such a row was written by hand or a fault,
-// and the trim never rewrites it: each tick carries the published floor
-// forward, and publishing over one it cannot read could set the floor below a
-// purge already licensed. Once the key is removed, the next tick publishes the
-// floor afresh from the log's first sequence.
+// this read can vouch for, and what clears it: such a row was written by hand
+// or a fault, and the trim's next tick writes it anew from the log's first
+// sequence, below which everything it ever purged lies.
 //
 // [coord.ErrFloorUnreadable], never [coord.ErrUnavailable]: the store
-// answered, so the refusal sends its reader to the row rather than promising
-// it clears when coordination answers.
+// answered, so the refusal names the row rather than promising it clears when
+// coordination answers.
 func (f *FleetStore) unreadableFloor(key, domain, why string) error {
 	bucket := f.positions.Bucket()
 	return fmt.Errorf("%w: the trim floor at %s in %s %s — refused rather than "+
-		"read as no floor, and nothing in the engine rewrites it, since the trim "+
-		"carries a floor forward from the row it reads; %s's trim, its reads and "+
-		"its writes at an expectation of zero refuse until the key is removed "+
-		"(`nats kv purge %s %s` on an external NATS cluster; docs/guides/"+
-		"retention.md, \"An unreadable trim floor\"), and the next trim then "+
-		"publishes the floor afresh", coord.ErrFloorUnreadable, key, bucket, why, domain,
-		bucket, key)
+		"read as no floor; %s's reads and its writes at an expectation of zero "+
+		"refuse until the next trim writes the row anew (docs/guides/retention.md, "+
+		"\"An unreadable trim floor\")", coord.ErrFloorUnreadable, key, bucket, why, domain)
 }
 
 // PutBackupPoint writes one node's newest backup, or the operator's newest

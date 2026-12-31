@@ -16,9 +16,10 @@ import (
 // base64, prose, a key already redacted, password keys and their values (in
 // every wrapping a line is written in, with the wrapping's blank lines
 // between), what a rule writes into a line a key is read across (markers,
-// tokens, an AWS session's keys and secrets, in every placement), what a cut
-// leaves of a key (heads, tails, marks, a window's first line), and prose
-// or another rule's matches that read like a piece of a key.
+// tokens, an AWS session's keys and secrets, in every placement), addresses
+// with a password and with none, what a cut leaves of a key (heads, tails,
+// marks, a window's first line), and prose or another rule's matches that read
+// like a piece of a key.
 var transcriptLines = []string{
 	"-----BEGIN RSA PRIVATE KEY-----",
 	"-----END RSA PRIVATE KEY-----",
@@ -156,6 +157,12 @@ var transcriptLines = []string{
 	"    32\t",
 	"3 password:",
 	"4567x9",
+	"DATABASE_URL=postgres://app:hunter2x9@db.example.com/x",
+	"password=postgres://app:hunter2x9@db.example.com/x",
+	"http://localhost:8080/npm/@types/node",
+	"https://tom:pwd=hunter2x9@git.example.com",
+	"https://tom:" + keyLine + "@git.example.com -----END RSA PRIVATE KEY-----",
+	"-----BEGIN RSA PRIVATE KEY----- https://" + keyLine + ":" + keyLine + "@git.example.com",
 	"sk-" + strings.Repeat("Q", 24) + " password:",
 	"sk-" + strings.Repeat("Q", 24),
 	"sk-" + strings.Repeat("Q", 24) + " hunter2x9",

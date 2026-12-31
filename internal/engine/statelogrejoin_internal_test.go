@@ -31,6 +31,14 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// joinIsOver reports that no join is under way. Asked AFTER a runner's new place where a test
+// waits for one: that place moves as the file opens, before the join is recorded or a loop runs.
+func joinIsOver(s *stateLog) bool {
+	s.rejoinMu.Lock()
+	defer s.rejoinMu.Unlock()
+	return !s.rejoining
+}
+
 // A NODE THAT FALLS BELOW THE FLOOR WHILE RUNNING ADOPTS WITHOUT A RESTART.
 //
 // A node paused, partitioned or slow past the log's replay window is RUNNING
@@ -52,7 +60,7 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	// over the artefact — with no restart and no operator.
 	e.core.Load().log.publishPositions(t.Context())
 	waitUntil(t, 90*time.Second, "the node to adopt the donor's snapshot", func() bool {
-		return running.runner.Committed().Seq == last
+		return running.runner.Committed().Seq == last && joinIsOver(e.core.Load().log)
 	})
 	// THE ADOPTION IS RECORDED AS COMPLETE, in this node's own estate and
 	// naming this donor's artefact.
@@ -1485,7 +1493,7 @@ func TestARecreationVerdictItsRowsNoLongerBearOutIsReKeyedByAJoin(t *testing.T) 
 
 	s.publishPositions(t.Context())
 	waitUntil(t, 30*time.Second, "the heartbeat's join to re-key the tracker", func() bool {
-		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil
+		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil && joinIsOver(s)
 	})
 	if got := running.runner.StreamCreatedAt(); statelog.IdentityOf(live, got, true) != statelog.StreamSame {
 		t.Fatalf("the tracker is keyed to %s after the join, want the live %s", got, live)

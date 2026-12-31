@@ -319,6 +319,34 @@ func TestASessionStandsOnlyOnRowsThatHoldTheWholeLog(t *testing.T) {
 	}
 }
 
+// NOR IS IT SAID OF ROWS PUT IN PLACE SINCE THE WAIT: where the file was replaced, both begin again,
+// and over two swaps nothing is said.
+//
+// Mutation: wait once and read whatever file is there.
+func TestASessionStandsOnlyInTheFileThatWasWaitedFor(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	name := iam.SessionName(d.lineage)
+	_, before := d.identityLog()
+	if stands, err := d.node.standsInFile(t.Context(), &reopened{swaps: 1}, name); err != nil || !stands {
+		t.Errorf("over one swap it stands = %v (%v), want true", stands, err)
+	}
+	if _, end := d.identityLog(); end != before+2 {
+		t.Errorf("over one swap the log goes from %d to %d, want a barrier for each file", before, end)
+	}
+	if stands, err := d.node.standsInFile(t.Context(), &reopened{swaps: 2}, name); stands || !errors.Is(err, statelog.ErrFileReplaced) {
+		t.Errorf("over two swaps it stands = %v (%v), want nothing said", stands, err)
+	}
+}
+
+// reopened is a file replaced under each of so many asks, which each count it before and after.
+type reopened struct{ asked, swaps uint64 }
+
+func (r *reopened) Opening() uint64 {
+	r.asked++
+	return min(r.asked/2, r.swaps)
+}
+
 // NOTHING IS SAID TO STAND THAT NO ROWS OR FILE CAN END: Ask Crewlet's own grant, somebody's
 // login, no name at all. A developer's is their node's file's.
 func TestOnlyACredentialWithAnEndStands(t *testing.T) {

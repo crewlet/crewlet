@@ -72,6 +72,13 @@ var (
 	ErrOtherBytes = errors.New("the registry answered with other bytes than the digest names")
 )
 
+// NotFound is [ErrNotFound] with the answer it was read from. Its words leave the
+// answer out, which says nothing to a person who mistyped an address.
+type NotFound struct{ Answer string }
+
+func (*NotFound) Error() string { return ErrNotFound.Error() }
+func (*NotFound) Unwrap() error { return ErrNotFound }
+
 // Reference is a package's address: a registry, a repository in it, and the
 // version asked for, empty where the address names none.
 type Reference struct {
@@ -341,15 +348,19 @@ func (c *Client) read(ctx context.Context, r Reference, path string, most int64,
 	if err != nil {
 		return nil, err
 	}
-	return c.get(ctx, r.api(path), auth, most, accept)
+	data, err = c.get(ctx, r.api(path), auth, most, accept)
+	if errors.As(err, &asked) {
+		return nil, &NotFound{Answer: "401 again after a sign-in"}
+	}
+	return data, err
 }
 
-// signIn is a registry asking who is there. One that asks again after a token
-// keeps the package to itself, so it reads as [ErrNotFound].
+// signIn is a registry asking who is there. Where nobody is let in, it keeps
+// the package to itself, so it reads as [ErrNotFound].
 type signIn struct{ challenge string }
 
 func (*signIn) Error() string { return ErrNotFound.Error() }
-func (*signIn) Unwrap() error { return ErrNotFound }
+func (*signIn) Unwrap() error { return &NotFound{Answer: "401"} }
 
 // get sends one request and reads its answer to the end, at most most bytes.
 // A registry that has not begun to answer within [answerWithin] is given up
@@ -382,7 +393,7 @@ func (c *Client) get(ctx context.Context, address, auth string, most int64, acce
 	case http.StatusUnauthorized:
 		return nil, &signIn{challenge: resp.Header.Get("WWW-Authenticate")}
 	case http.StatusForbidden, http.StatusNotFound:
-		return nil, ErrNotFound
+		return nil, &NotFound{Answer: strconv.Itoa(resp.StatusCode)}
 	default:
 		if words := httpx.ReadRefusal(resp); words != "" {
 			return nil, fmt.Errorf("the registry answered %d: %s", resp.StatusCode, words)
@@ -424,7 +435,7 @@ func (c *Client) authorize(ctx context.Context, challenge string, r Reference, a
 func (c *Client) token(ctx context.Context, challenge string, r Reference, actions, basic string) (string, error) {
 	scheme, params, _ := strings.Cut(challenge, " ")
 	if !strings.EqualFold(scheme, "Bearer") {
-		return "", ErrNotFound
+		return "", &NotFound{Answer: "401 with no sign-in for anybody"}
 	}
 	asked := parameters(params)
 	realm, err := url.Parse(asked["realm"])

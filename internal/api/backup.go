@@ -211,7 +211,7 @@ func badSetting(setting string) refusal {
 }
 
 // takenAnew is how soon a backup may be taken again that the next take does better
-// by itself (a log gap, files that began to move): AT ONCE, since nothing has to
+// by itself (a log gap, known or not, files that began to move): AT ONCE, since nothing has to
 // happen in between — a second, the smallest wait a Retry-After carries, because
 // zero would tell the caller not to come back at all.
 const takenAnew = time.Second
@@ -276,6 +276,13 @@ func backupRefusal(err error) refusal {
 				"record the copy needs; take the backup again, whose copy stands past them, " +
 				"and if it is refused the same way look for " + statelog.HoldNotRenewedEvent +
 				" in this node's log"}
+	case errors.Is(err, statelog.ErrRemovedUnstated):
+		return refusal{status: http.StatusServiceUnavailable, code: httpjson.CodeLogGapUnknown,
+			retryAfter: httpjson.RetrySeconds(takenAnew),
+			hint: fmt.Sprintf("nothing says whether the usage log lost records that the copy needs or only holds newer "+
+				"ones, since the trim's row on it is missing or damaged; take the backup again, whose copy stands "+
+				"past them, and if it is refused the same way, once the trim has written that row anew, which it "+
+				"does as its node starts and every %d minutes", int(statelog.TrimInterval.Minutes()))}
 	}
 	return refusal{status: http.StatusInternalServerError, code: httpjson.CodeBackupFailed}
 }

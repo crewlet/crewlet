@@ -170,10 +170,12 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 		"list it under versions":         "publisher: Acme\nsource: " + source + ":1.4.0\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 	} {
-		_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday)
-		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
-			t.Errorf("%q says %v", says, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday)
+			if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
+				t.Errorf("%q says %v", says, err)
+			}
+		})
 	}
 }
 

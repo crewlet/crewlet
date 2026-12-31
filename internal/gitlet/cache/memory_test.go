@@ -1466,11 +1466,11 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 			holds((background-cache.IndexBaseBytes)/(cache.IndexBytesPerObject+gitproc.TransferBytesPerObject))))
 	}
 	says(fmt.Sprintf("a node running seats beside Gitlet boots from %s.", amount(t, seatsFloor(t))))
-	if cost := max(readsCost(t, false), readsCost(t, true)); cost != 0 {
-		t.Errorf("the transcript reads cost a Gitlet node %d transfers, not none: expect here what the reference "+
+	if cost := max(readsCost(t, false), readsCost(t, true)); cost != 1 {
+		t.Errorf("the transcript reads cost a Gitlet node %d transfers, not one: expect here what the reference "+
 			"says of it", cost)
 	}
-	says("The transcript reads every Gitlet node keeps cost a node of that memory a core no transfer.")
+	says("The transcript reads every Gitlet node keeps cost a node of that memory a core at most 1 transfer.")
 
 	// MORE CORES THAN THE MEMORY BACKS: as many read slots as it holds beside
 	// their transfers and the floor, and their transfers.

@@ -355,6 +355,13 @@ func condition(err error) (conditionSaid, bool) {
 			"and could not take this one in time",
 			person: "This node was too busy to take this in time. " +
 				statelog.TryAgainSoon, kind: KindStoreBusy}, true
+	case errors.Is(err, statelog.ErrStoreUnreadable):
+		// THE STATE LOG'S OWN REFUSAL of that name, met by a reader that asks
+		// it no level. After the two above, which are more exact causes of it.
+		return conditionSaid{clause: "this node couldn't read how far its own copy of " +
+			"the company's records goes",
+			person: "This node couldn't read its own database. " +
+				statelog.TryAgainSoon, kind: KindStateLogUnavailable}, true
 	case errors.Is(err, queue.ErrNotLive):
 		return conditionSaid{clause: "this node's event queue is not running — it " +
 			"is starting or shutting down",

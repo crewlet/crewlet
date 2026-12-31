@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -38,12 +39,13 @@ import (
 // in under half a second when measured.
 const codexGuardAnswer = codexListenWait
 
-// codexGuardLimit is how long [codexGuardCommand] may take in all: both its
-// asks' wait, side by side, and the 45 seconds Codex may take to end once told
-// to (read, app-server-transport/src/transport/stdio.rs:168-182 at
-// rust-v0.171.0), with ten to spare, so a slow answer about a login's
-// organization never costs the guard the one it has.
-const codexGuardLimit = codexGuardAnswer + 45*time.Second + 10*time.Second
+// codexGuardLimit is how long [codexGuardCommand] may take in all: twice an
+// ask's wait and the 45 seconds Codex may take to end once told to (read,
+// app-server-transport/src/transport/stdio.rs:168-182 at rust-v0.171.0), since
+// it may ask of the start directory once more after the first, with ten to
+// spare, so a slow answer about a login's organization, asked beside them,
+// never costs the guard the one it has.
+const codexGuardLimit = 2*(codexGuardAnswer+45*time.Second) + 10*time.Second
 
 // codexGuarded is what the launch's guard learned ([codexGuard]).
 type codexGuarded struct {
@@ -63,16 +65,24 @@ type codexGuarded struct {
 	// memoryTool is whether a layer names the memory feature by its old name,
 	// or one was not read, which the run then pins ([codexMemoryToolOff]).
 	memoryTool bool
+	// trusts is the setting by which the run's Codex trusts the start directory
+	// ([codexTrusts]), "" where the launch does not say so ([codexStartAsked.keptOut]).
+	trusts string
 }
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
 // than the run's own holds the entry of one of Crewlet's own servers
-// ([codexGuardVerdict]), or Codex refuses the configuration as a whole, which
+// ([codexGuardVerdict]) or other instructions than the run's
+// ([codexInstructed]), or Codex refuses the configuration as a whole, which
 // its server would start without, on its defaults. WHERE THE ASK ITSELF FAILS,
 // a run with none of Crewlet's servers starts on [codexProjectDocMaxBytes],
 // saying so. home is the home's own configuration ([codexHomeConfig]).
 func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	home string) (codexGuarded, error) {
+	repos, err := repositoriesFound(ctx, box, paths)
+	if err != nil {
+		return codexGuarded{}, err
+	}
 	servers := crewletServers(req.MCPServers)
 	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), ""), codexLayers{}, nil)
 	if err != nil {
@@ -84,7 +94,8 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
 	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
 	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()}
-	res, err := box.Exec(ctx, shellword.Login(codexGuardCommand(req, paths)), opts)
+	mayTrust := !repos.holds(path.Join(paths.Home, codexWorkFolder))
+	res, err := box.Exec(ctx, shellword.Login(codexGuardCommand(req, paths, mayTrust)), opts)
 	said, ready := shellword.LoginSaid(res.Stdout)
 	switch {
 	case err != nil:
@@ -104,16 +115,16 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if strings.TrimSpace(said) == codexGuardNoCodex {
 		return codexGuarded{docLimit: codexProjectDocMaxBytes}, nil
 	}
-	answer, requirements, organization := codexGuardAnswers(said)
-	read := codexConfigAnswer(answer)
+	answered := codexGuardAnswers(said)
+	read, managed := codexConfigAnswer(answered.own), codexConfigRead{}
 	if read.Error != nil {
 		return codexGuarded{}, fmt.Errorf("executor: Codex refuses the box home's configuration, ~/.codex/config.toml "+
 			"with the layers it loads beside it for the start directory: %s", codexSaid(read.Error.Message, config))
 	}
 	out := codexGuarded{}
 	unread := false
-	if organization != nil {
-		managed := codexConfigAnswer(*organization)
+	if answered.organization != nil {
+		managed = codexConfigAnswer(*answered.organization)
 		if unread = managed.Result == nil; unread {
 			// NO LOGIN IS NAMED: whether the home has one is Codex's to say, and
 			// this ask failed.
@@ -134,14 +145,24 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		}
 		read = read.withOrganization(managed)
 	}
-	if err = codexGuardVerdict(read, servers); err != nil {
+	if err = codexGuardVerdict(read, servers); err == nil {
+		err = codexInstructed(read)
+	}
+	if err != nil {
 		return codexGuarded{}, err
+	}
+	if start := answered.start; start != nil && read.undecided(start.dir()) {
+		if why := start.keptOut(slices.Sorted(maps.Keys(req.MCPServers)), config); why != "" {
+			out.said = strings.TrimSpace(out.said + "\n" + codexStartUnread(start.dir(), why))
+		} else {
+			read, out.trusts = start.read.withOrganization(managed), codexTrusts(start.at)
+		}
 	}
 	out.docLimit, out.layers = read.docLimit(), read.layers()
 	out.docNames, out.docNamesUnread = read.docNames()
 	out.layers.read = out.layers.read && !unread
 	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
-	out.hooksOff = codexHooksSwitchedOff(read, requirements, paths.CodexHome()+"/config.toml")
+	out.hooksOff = codexHooksSwitchedOff(read, answered.requirements, paths.CodexHome()+"/config.toml")
 	return out, nil
 }
 
@@ -218,17 +239,16 @@ func codexGuardServers(req sandbox.RunRequest, servers []string) map[string]sand
 // of its own ([codexAside]).
 func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-config.toml" }
 
-// codexGuardCommand is the shell asking Codex for every layer it loads in the
-// start directory ([codexConfigAsk]): under a CODEX_HOME of its own ([codexAside]) holding
-// [Paths.CodexGuardConfig] (the home's own configuration, whose `projects` say
-// which project is trusted, with the run's servers). WHERE NO KEY SIGNS THE RUN
-// IN ([codexMemoryStore]), it asks beside that under the home itself, made as
-// the run's script makes it, as the run's own server will start: Codex fetches
-// an organization's settings by its login, which it alone knows where to find
-// and which is never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no
-// entry of theirs, and Codex starts under no flag for a server without an
-// address. A box with no codex prints [codexGuardNoCodex] alone.
-func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
+// codexGuardCommand is the shell asking Codex for every layer it loads in the start directory
+// ([codexConfigAsk]): under a CODEX_HOME of its own ([codexAside]) holding [Paths.CodexGuardConfig] (the
+// home's own configuration, whose `projects` say which project is trusted, with the run's servers). WHERE
+// NO KEY SIGNS THE RUN IN ([codexMemoryStore]), it asks beside that under the home itself, made as the run's
+// script makes it: Codex fetches an organization's settings by its login, which it alone knows where to find
+// and which is never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no entry of theirs, and
+// Codex starts under no flag for a server without an address. OF A START DIRECTORY WITH A `.codex` NOBODY
+// DECIDED ABOUT, where the launch may trust it (start), it asks once more as one that is trusted, and which
+// of the command rules there Codex can't read. A box with no codex prints [codexGuardNoCodex] alone.
+func codexGuardCommand(req sandbox.RunRequest, paths Paths, start bool) string {
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -236,7 +256,7 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	line(`gf=%s; gt=; trap 'rm -rf "$gt" "$gf"' EXIT`, q(paths.CodexGuardConfig()))
 	line(`command -v codex > /dev/null || { echo %s; exit 0; }`, q(codexGuardNoCodex))
 	line(`gt=$(mktemp -d) && mkfifo "$gt/in" || exit 1`)
-	b.WriteString(codexAside(paths))
+	b.WriteString(codexAside(paths, ""))
 	line(`gl=; [ -n "${%[1]s:-}" ] || { mkdir -p %[2]s && chmod 700 %[2]s || exit 1; gl=1; }`, codexKeyEnv, q(paths.CodexHome()))
 	line(`[ -z "$gl" ] || { mkdir "$gt/login" && mkfifo "$gt/login/in" || exit 1; (`)
 	line(`gt=$gt/login`)
@@ -245,9 +265,21 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", alone, codexGuardAnswer))
 	line(`) & go=$!; }`)
 	b.WriteString(codexConfigAsk(`CODEX_HOME="$gh" `, req, codexGuardAnswer))
+	line(`gy=`)
+	if start {
+		line(`if %s && grep -q -F %s "$gt/%s"; then gy=1`, codexStartOwn, q(codexUndecided), codexConfigFile)
+		line(`mkdir "$gt/start" && mkfifo "$gt/start/in" || exit 1`)
+		line(`( gt=$gt/start`)
+		b.WriteString(codexConfigAsk(`CODEX_HOME="$gh" `, req, codexGuardAnswer, codexTrustsHere()))
+		line(`); fi`)
+	}
 	line(`[ -z "$gl" ] || { wait "$go"; cat "$gt/login/%s"; echo; echo %s; }`, codexConfigFile, q(codexOrganizationMark))
-	line(`cat "$gt/%s"; echo; echo %s; cat -- %s 2> /dev/null`, codexConfigFile, q(codexRequirementsMark),
-		q(codexRequirementsFile))
+	line(`cat "$gt/%s"; echo`, codexConfigFile)
+	line(`[ -z "$gy" ] || { printf '%%s\n"%%s"\n' %s "$gc"; cat "$gt/start/%s"; echo; echo %s`, q(codexStartMark), codexConfigFile,
+		q(codexStartRulesMark))
+	line(`for f in .codex/rules/*.rules .codex/rules/.*.rules; do [ ! -f "$f" ] || %s; done; }`,
+		`CODEX_HOME="$gh" `+codexRulesRead(`"$f"`)+` || printf '%s\n' "$f"`)
+	line(`echo %s; cat -- %s 2> /dev/null`, q(codexRequirementsMark), q(codexRequirementsFile))
 	line(`exit 0`)
 	return b.String()
 }
@@ -260,8 +292,8 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 // (measured, 0.180.0). So "$gt/box" stands for what that directory lies in, and there and in its
 // `.codex` is each of the real one's whose name the settings hold. BUT NOTHING CODEX WRITES THERE
 // ITSELF: its databases and its own skills it writes as it starts, and a sign-in it renewed there
-// would be gone with the directory.
-func codexAside(paths Paths) string {
+// would be gone with the directory. also is another file whose names count, in the shell's words.
+func codexAside(paths Paths, also string) string {
 	own := []string{`"$gh"/skills/.system`}
 	for _, name := range slices.Concat(codexFolderScope.Folder.Own, codexDotNames) {
 		if name != ".*" && !strings.Contains(name, "/") {
@@ -269,7 +301,7 @@ func codexAside(paths Paths) string {
 		}
 	}
 	home := shellword.Quote(paths.CodexHome())
-	return `gh=$gt/box/.codex; mkdir -p "$gh/skills" && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml") || exit 1
+	return `gh=$gt/box/.codex; mkdir -p "$gh/skills" && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml"` + also + `) || exit 1
 beside() { for be in "$1"/* "$1"/.[!.]*; do bn=${be##*/}; case $2/$bn in ` + strings.Join(own, "|") + `) continue ;; esac
   case $bt in *"$bn"*) [ ! -e "$be" ] || [ -e "$2/$bn" ] || ln -s "$be" "$2/$bn" ;; esac; done; }
 beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"; beside ` + home + `/skills "$gh/skills"
@@ -288,17 +320,19 @@ const codexConfigFile = "out"
 // followed by a space) and req's `-c` posture, waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
 // what the server said in [codexConfigFile], and last there the exit status of
-// one that ended with no answer inside wait ([codexConfigRead.Ended]).
-func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) string {
+// one that ended with no answer inside wait ([codexConfigRead.Ended]). flags is
+// more of its arguments, in the shell's words, which may name the start
+// directory as "$gc" ([codexTrustsHere]).
+func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration, flags ...string) string {
 	q := shellword.Quote
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
 	initialized := `{"jsonrpc":"2.0","method":"initialized"}`
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`gc=$(pwd -P | sed 's/[\\"]/\\&/g')`)
+	line(codexHere)
 	// Made before Codex starts, as [copilotPointScript] makes Copilot's.
 	line(`: > "$gt/%s" || exit 1`, codexConfigFile)
-	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(codexPosture(req), " "),
+	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(append(codexPosture(req), flags...), " "),
 		codexConfigFile)
 	line(`gp=$!`)
 	line(`trap '' PIPE`)
@@ -354,6 +388,8 @@ type codexConfigLayer struct {
 		// ([codexLayers]), decoded apart: a disabled layer may hold any shape.
 		ShellPolicy json.RawMessage `json:"shell_environment_policy"`
 		Analytics   json.RawMessage `json:"analytics"`
+		// What a layer over the home's has in the place of the run's own.
+		Instructions json.RawMessage `json:"developer_instructions"`
 		codexSettled
 	} `json:"config"`
 	DisabledReason string `json:"disabledReason"`
@@ -380,23 +416,39 @@ type codexSettled struct {
 // Codex home's own requirements.toml is not read (measured).
 const codexRequirementsFile = "/etc/codex/requirements.toml"
 
-// codexRequirementsMark opens [codexRequirementsFile]'s content in the
-// guard's answer, after the app-server's, and codexOrganizationMark closes the
-// answer under the box's own home, before it.
+// The marks between the parts of what [codexGuardCommand] prints, each on a line of its own: after the
+// answer under the box's own home, before what was asked of the start directory as a trusted one, before
+// its command rules, and before [codexRequirementsFile].
 const (
-	codexRequirementsMark = "crewlet-codex-requirements"
 	codexOrganizationMark = "crewlet-codex-organization"
+	codexStartMark        = "crewlet-codex-start"
+	codexStartRulesMark   = "crewlet-codex-start-rules"
+	codexRequirementsMark = "crewlet-codex-requirements"
 )
 
-// codexGuardAnswers is the parts of out, what [codexGuardCommand] printed: the
-// answer under the guard's home, the machine's requirements, and the answer
-// under the box's own, nil where nobody asked there.
-func codexGuardAnswers(out string) (answer, requirements string, organization *string) {
+// codexGuardAnswered is those parts, organization and start nil where nobody asked.
+type codexGuardAnswered struct {
+	organization *string          // the answer under the box's own home
+	own          string           // the one under the guard's
+	start        *codexStartAsked // what was asked of the start directory as a trusted one
+	requirements string           // the machine's
+}
+
+// codexGuardAnswers is the parts of out, what [codexGuardCommand] printed.
+func codexGuardAnswers(out string) codexGuardAnswered {
+	var parts codexGuardAnswered
 	if own, rest, asked := strings.Cut(out, "\n"+codexOrganizationMark+"\n"); asked {
-		out, organization = rest, &own
+		out, parts.organization = rest, &own
 	}
-	answer, requirements, _ = strings.Cut(out, "\n"+codexRequirementsMark+"\n")
-	return answer, requirements, organization
+	out, parts.requirements, _ = strings.Cut(out, "\n"+codexRequirementsMark+"\n")
+	own, start, asked := strings.Cut(out, "\n"+codexStartMark+"\n")
+	if parts.own = own; asked {
+		at, rest, _ := strings.Cut(start, "\n")
+		answer, rules, _ := strings.Cut(rest, "\n"+codexStartRulesMark+"\n")
+		parts.start = &codexStartAsked{at: at, read: codexConfigAnswer(answer),
+			rules: strings.FieldsFunc(rules, func(r rune) bool { return r == '\n' })}
+	}
+	return parts
 }
 
 // codexHookFeatures is the two names Codex 0.171.0 reads its hooks feature
@@ -502,6 +554,30 @@ func codexGuardVerdict(read codexConfigRead, servers []string) error {
 	return fmt.Errorf("executor: a repository's configuration may not change Crewlet's own server, which the "+
 		"run's notes and tools go through, and Codex ranks it above the run's own: %s; remove %s from that "+
 		"configuration", strings.Join(said, "; "), words.And(entries))
+}
+
+// codexInstructed refuses a run whose instructions a layer over the home's, where a launch writes them,
+// has others in the place of (measured, 0.180.0, a trusted start directory's): one the home itself trusts,
+// or a managed file. Its agent would not know who it is, and nothing would say so.
+func codexInstructed(read codexConfigRead) error {
+	if read.Result == nil {
+		return nil
+	}
+	for _, layer := range read.Result.Layers { // the highest first
+		if layer.Name.Type == "user" {
+			break
+		}
+		if layer.DisabledReason == "" && layer.instructs() {
+			return fmt.Errorf("executor: %s sets %s, which Codex puts in the place of the run's own, which say who its "+
+				"agent is and how it works; remove it there, or write it in an AGENTS.md", layer.file(), codexInstructionsKey)
+		}
+	}
+	return nil
+}
+
+// instructs reports whether l sets the instructions a run starts with.
+func (l codexConfigLayer) instructs() bool {
+	return len(l.Config.Instructions) > 0 && string(l.Config.Instructions) != "null"
 }
 
 // codexConfigAnswer is the `config/read` answer out, an app-server's stdout,

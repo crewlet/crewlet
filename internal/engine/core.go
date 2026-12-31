@@ -347,7 +347,8 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// A sign-in answers before its session's start applies, so a write
 		// presenting a session not applied here waits for the bearer's
 		// stated position rather than being refused.
-		Await: running.runner.WaitReached,
+		Await:  running.runner.WaitReached,
+		Unread: func() error { return running.runner.Stance().Unread },
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam reader: %w", err)

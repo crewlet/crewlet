@@ -258,7 +258,7 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 
 **A node that can't open the next key holds it up**, and so does one that runs without reaching the fleet's store. The company goes on under the key in use. After half an hour the alarm [`fleet_key_waits`](../reference/alarms.md#every-alarm) names the node, and what its file lacks. Give it that, or stop it.
 
-**Whoever wants another key sooner asks for it**: with [`crewlet secrets rekey`](../reference/cli.md#crewlet-secrets-rekey), or Ask Crewlet. The answer says that it is in use, or which node it waits for. A next key that no node can open, since the files' keys that it was sealed under are gone, gives way to another one at once then, and by itself only after ninety days.
+**Whoever wants another key sooner asks for it**: with [`crewlet secrets rekey`](../reference/cli.md#crewlet-secrets-rekey), with **Renew** on Settings › Secrets, or through Ask Crewlet. The answer says that it is in use, or which node it waits for. A next key that no node can open, since the files' keys that it was sealed under are gone, gives way to another one at once then, and by itself only after ninety days.
 
 **Who asked is on record, and so is each key that comes into use**, whether anybody asked for it or not: as `fleet_key_acted` in [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator), which the audit log shows.
 

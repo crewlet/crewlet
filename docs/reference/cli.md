@@ -1076,7 +1076,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that doesn't answer, or says it has no such package, is asked again for up to a minute in all, since it can say either for a moment. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 
@@ -1455,8 +1455,8 @@ caused by the fleet's state print the node's hint:
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
 - `409 record_unverified`: a record signed under one of the fleet's keys that this node can't open. Take the backup from another node; this one's warning `fleet_key_shut` names the key that its `secrets.keys` needs.
 - `409 log_recreated`: this node's copy is keyed to a log since recreated; take it once the node has re-keyed, or from one that has.
-- `503 log_gap`, `503 objects_moved` or `503 objects_unreachable`: take it again.
-  The node's `Retry-After` is one second for `log_gap`, since the next copy
+- `503 log_gap`, `503 log_gap_unknown`, `503 objects_moved` or `503 objects_unreachable`:
+  take it again. The node's `Retry-After` is one second for the first two, since the next copy
   stands past the gap at once, and for `objects_moved`, since the next one copies
   each file by itself; it is four for `objects_unreachable`, the broker's own
   election timeout.

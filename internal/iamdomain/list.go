@@ -165,8 +165,9 @@ func peoplePageStatement(q PeopleQuery, limit int) (string, []any) {
 // most the bytes one answer takes ([statelog.RowsOf]), the cursor saying where
 // the next one starts either way.
 func (r *Reader) People(ctx context.Context, q PeopleQuery) (PeoplePage, error) {
-	out := PeoplePage{At: r.reached()}
-	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+	var out PeoplePage
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) (err error) {
+		out.At = stands.through.At
 		out.People, out.Next, err = peoplePageIn(ctx, tx, q)
 		return err
 	})
@@ -222,8 +223,9 @@ type HoldingPage struct {
 // between the two would be reported as unable to sign in. Paged as
 // [Reader.People] is, from past after.
 func (r *Reader) Holdings(ctx context.Context, after string) (HoldingPage, error) {
-	out := HoldingPage{At: r.reached()}
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var out HoldingPage
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out.At = stands.through.At
 		out.People, out.Next = nil, ""
 		people, next, err := peoplePageIn(ctx, tx, PeopleQuery{After: after, Limit: MaxPageSize})
 		if err != nil {
@@ -269,7 +271,7 @@ func (r *Reader) Removed(ctx context.Context, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+	err := r.read(ctx, func(tx *sql.Tx) error {
 		out = out[:0]
 		for chunk := range slices.Chunk(ids, removedChunk) {
 			among, args := inList(chunk)
@@ -582,9 +584,10 @@ func (r *Reader) Invitations(ctx context.Context, q InvitationsQuery) (
 	InvitationPage, error) {
 
 	limit := pageLimit(q.Limit)
-	out := InvitationPage{At: r.reached()}
+	var out InvitationPage
 	query, args := invitationsPageStatement(q, limit)
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out.At = stands.through.At
 		out.Invitations, out.Next = nil, ""
 		held := statelog.RowsOf(ctx)
 		rows, err := tx.QueryContext(ctx, query, args...)
@@ -1054,9 +1057,10 @@ func (r *Reader) History(ctx context.Context, q HistoryQuery) (HistoryPage, erro
 	case limit > MaxHistoryPage:
 		limit = MaxHistoryPage
 	}
-	out := HistoryPage{At: r.reached()}
+	var out HistoryPage
 	query, args := historyPageStatement(q, limit)
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out.At = stands.through.At
 		out.Entries, out.Next = nil, 0
 		held := statelog.RowsOf(ctx)
 		rows, err := tx.QueryContext(ctx, query, args...)

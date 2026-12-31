@@ -407,7 +407,12 @@ type fakeRows struct {
 	// record on this node's applier between a decision and the checks
 	// made about it.
 	afterSnapshot func()
+
+	// opens is how often the file was opened, raised by a case that replaces it.
+	opens atomic.Uint64
 }
+
+func (r *fakeRows) Opening() uint64 { return r.opens.Load() }
 
 func (r *fakeRows) Snapshot(ctx context.Context, subj statelog.Subject, _ statelog.ScopeSet,
 	opID string, judge func(*sql.Tx, statelog.OpEntry) error,
@@ -576,6 +581,9 @@ type fakeGates struct {
 
 	// bodies is every body the publisher handed over, one per question.
 	bodies [][]byte
+
+	// afterAsked, when set, runs under mu once the nth question is answered.
+	afterAsked func(n int)
 }
 
 func (g *fakeGates) GatedAt(_ context.Context, _ statelog.Subject, writer, _ string,
@@ -584,6 +592,9 @@ func (g *fakeGates) GatedAt(_ context.Context, _ statelog.Subject, writer, _ str
 	defer g.mu.Unlock()
 	g.asked = append(g.asked, writer)
 	g.bodies = append(g.bodies, body)
+	if g.afterAsked != nil {
+		defer g.afterAsked(len(g.asked))
+	}
 	if g.writer != "" && writer != g.writer {
 		return "", false, nil
 	}

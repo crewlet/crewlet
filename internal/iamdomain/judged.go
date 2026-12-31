@@ -45,7 +45,7 @@ func (r *Reader) in(ctx context.Context, tx *sql.Tx) (*Reader, error) {
 	}
 	_, keyedTo := r.reachedOn()
 	at := func() statelog.Position { return prefix.Settled }
-	return &Reader{db: r.db, tx: tx, lag: r.lag, reached: at,
+	return &Reader{db: r.db, tx: tx, lag: r.lag, unread: r.unread, reached: at,
 		reachedOn: func() (statelog.Position, time.Time) { return at(), keyedTo }}, nil
 }
 

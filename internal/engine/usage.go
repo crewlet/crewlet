@@ -182,7 +182,8 @@ func (s *stateLog) observeUsageGenerations(rows []coord.NodePositions) {
 			g[row.NodeID] = at.Generation
 		}
 	}
-	g[s.nodeID] = running.runner.Committed().Generation
+	at, _ := running.runner.ReachedOn() // the last place known, or a row read again would look like a rise
+	g[s.nodeID] = at.Generation
 	s.usageSeen.Store(&g)
 }
 

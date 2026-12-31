@@ -355,6 +355,10 @@ const FLEET_REFUSALS = new Map<string, string>([
     "log_gap",
     "A log a restore would replay no longer holds every record the copy needs; take the backup again.",
   ],
+  [
+    "log_gap_unknown",
+    "Nothing says whether the usage log lost records the copy needs or only holds newer ones; take the backup again.",
+  ],
 ]);
 
 /**

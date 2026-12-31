@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -188,7 +189,8 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 // record a trim may take, the force flag goes on, or a last node would have no way left: unless the log holds a word on
 // the peer, by which an eviction does count.
 //
-// Where that log's floor can't be read, nothing tells whether an eviction counts, and the answer says that.
+// Where the store doesn't answer for that log's floor, nothing tells whether an eviction counts, and the answer says that.
+// Not where the row is damaged: an eviction goes past it.
 //
 // Mutations: leave out a log on which this node has no checkpoint; leave the trim's floor out; leave the word out; take
 // an unread floor for one that lets every eviction through; say it of a peer that the log holds a word on.
@@ -226,8 +228,9 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 	}
 	const named, force = "node-b already re-anchored ", "a trim may take the next record they would read"
 	doubt := "The floor that the trim published of " + tracker.spec.Name + " couldn't be read"
-	removeIt := "The trim's row for " + tracker.spec.Name + " is damaged and stays so until its key is removed"
-	cantRead := func(domain string) func() { return func() { front.unread.Store(&domain) } }
+	const wait = "in a minute"
+	cantRead := func(domain string) func() { return func() { front.damaged.Store(false); front.unread.Store(&domain) } }
+	damaged := func() { cantRead(tracker.domain.Name())(); front.damaged.Store(true) }
 	for _, step := range []struct {
 		what              string
 		do                func()
@@ -236,6 +239,7 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 		{"node-b re-anchored nothing", stands(0), false, false, false},
 		{"node-b re-anchored the tracker's log", stands(1), true, false, false},
 		{"that log's floor can't be read", cantRead(tracker.domain.Name()), true, false, true},
+		{"its row is damaged", damaged, true, false, false},
 		{"it can again", cantRead(""), true, false, false},
 		{"a trim may take that log's first record", func() {
 			if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker.domain.Name(), TrimTo: 2, Floor: 2,
@@ -244,6 +248,8 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 			}
 		}, true, true, false},
 		{"that floor can't be read", cantRead(tracker.domain.Name()), true, false, true},
+		{"that row is damaged", damaged, true, false, false},
+		{"that floor can't be read again", cantRead(tracker.domain.Name()), true, false, true},
 		{"the log holds a word on node-b", func() {
 			appendEvictionOf(t, s, tracker, "op-2", "node-b")
 			appendReadmission(t, tracker, "op-3", "node-b")
@@ -255,8 +261,8 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
 		if err != nil || strings.Contains(view.Splitting, named+tracker.spec.Name) != step.says ||
 			strings.Contains(view.Splitting, force) != step.past || !step.says && view.Splitting != "" ||
-			strings.Contains(view.Splitting, doubt) != step.blind || strings.Contains(view.Splitting, removeIt) != step.blind ||
-			strings.Contains(view.Splitting, "in a minute") {
+			strings.Contains(view.Splitting, doubt) != step.blind || strings.Contains(view.Splitting, wait) != step.blind ||
+			strings.Contains(view.Splitting, "damaged") {
 			t.Errorf("once %s the status of the pages' log says %q (%v), want node-b named: %v, the force flag: %v, "+
 				"and the floor's doubt with what ends it: %v", step.what, view.Splitting, err, step.says, step.past, step.blind)
 		}
@@ -293,21 +299,24 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 	cantRead(tracker.domain.Name())()
 	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
 	if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
-		!strings.Contains(view.Refusal, removeIt) {
+		!strings.Contains(view.Refusal, "The floor that the trim published of "+tracker.spec.Name+" couldn't be read") {
 		t.Errorf("with the tracker's floor unread the refusal over the pages' log says %+v (%v), want that floor named", view,
 			err)
 	}
 }
 
-// floorsUnreadAtTimes is a fleet whose floor of the domain that unread names doesn't decode.
+// floorsUnreadAtTimes is a fleet that doesn't answer for the floor of the domain that unread names, or holds a damaged row there.
 type floorsUnreadAtTimes struct {
 	fleetRegister
-	unread atomic.Pointer[string]
+	unread  atomic.Pointer[string]
+	damaged atomic.Bool
 }
 
 func (f *floorsUnreadAtTimes) Floor(ctx context.Context, domain string) (coord.TrimFloor, bool, error) {
-	if unread := f.unread.Load(); unread != nil {
+	if unread := f.unread.Load(); unread != nil && f.damaged.Load() {
 		return (&oneFloorUnread{fleetRegister: f.fleetRegister, domain: *unread}).Floor(ctx, domain)
+	} else if unread != nil && *unread == domain {
+		return coord.TrimFloor{}, false, fmt.Errorf("read %s's floor: %w", domain, coord.ErrUnavailable)
 	}
 	return f.fleetRegister.Floor(ctx, domain)
 }

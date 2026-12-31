@@ -94,6 +94,7 @@ func Shapes() []Shape {
 		{"aws-secret-access-key", "aws_secret_access_key = " + body(40)},
 		{"aws-session-token", "AWS_SESSION_TOKEN=" + body(120)},
 		{"password", "password: " + body(16)},
+		{"url-password", "postgres://app:" + body(16) + "@db.example.com/x"},
 		{"private-key", "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyLine+"\n", 3) +
 			"-----END PRIVATE KEY-----"},
 	}
