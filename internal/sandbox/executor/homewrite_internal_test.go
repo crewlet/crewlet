@@ -380,14 +380,15 @@ func pastItsHold(t *testing.T, argv []string, saved string) (h *placedHome, back
 	return h, back
 }
 
-// A HELPER STOPPED AS IT TAKES THE RUN'S PART OUT LEAVES NOTHING BESIDE THE FILE, the script going on: what it had put there is
-// the text from before, the run's in it, or the only copy of what somebody saved in that moment, which goes back.
+// A HELPER STOPPED AS IT TAKES THE RUN'S PART OUT, OR THAT CRASHES THERE, LEAVES NOTHING BESIDE THE FILE, the script going on: what it
+// had put there is the text from before, the run's in it, or the only copy of what somebody saved in that moment, which goes back.
 //
-// Mutation, red: don't settle what the stopped one left.
+// Mutations, each red: don't settle what the stopped one left; take the crash for a word it doesn't know.
 func TestAHelperStoppedAsItTakesTheRunsPartOutLeavesNothingBeside(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ late, want string }{
-		"nothing saved": {"", "own\nmine\n"}, "saved in that moment": {"echo late >> AT; ", "own\nmine\nlate\n"},
+	for name, c := range map[string]struct{ late, ends, want string }{
+		"nothing saved": {"", "kill -9 $$", "own\nmine\n"}, "saved in that moment": {"echo late >> AT; ", "kill -9 $$", "own\nmine\nlate\n"},
+		"nothing saved, crashed": {"", "exit 2", "own\nmine\n"}, "saved in that moment, crashed": {"echo late >> AT; ", "exit 2", "own\nmine\nlate\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -395,9 +396,9 @@ func TestAHelperStoppedAsItTakesTheRunsPartOutLeavesNothingBeside(t *testing.T) 
 				h, back := pastItsHold(t, argv, "own\nmine\n"+runsLine)
 				h.savesWithin("nothing", ":", true)
 				// As the exchange leaves it: the two have changed places, the name saying what each read.
-				stopped := strings.NewReplacer("LATE", strings.ReplaceAll(c.late, "AT", shellword.Quote(h.live)), "AT", shellword.Quote(h.live)).Replace(
+				stopped := strings.NewReplacer("ENDS", c.ends, "LATE", strings.ReplaceAll(c.late, "AT", shellword.Quote(h.live)), "AT", shellword.Quote(h.live)).Replace(
 					`case "$2 $5" in "settings-swap -number") if [ ! -e AT.did ]; then : > AT.did; cat > AT.next; ` +
-						`was=$(sha256sum < AT | cut -c1-16); put=$(sha256sum < AT.next | cut -c1-16); LATEmv AT AT.crewlet-set-$was-$put-7; mv AT.next AT; kill -9 $$; fi;; esac` + "\n")
+						`was=$(sha256sum < AT | cut -c1-16); put=$(sha256sum < AT.next | cut -c1-16); LATEmv AT AT.crewlet-set-$was-$put-7; mv AT.next AT; ENDS; fi;; esac` + "\n")
 				helper := readAt(h.root + "/helper")
 				writeHostProgram(t, h.root+"/helper", []byte(strings.Replace(helper, "#!/bin/sh\n", "#!/bin/sh\n"+stopped, 1)), 0o700)
 				code, said := h.runs("che=1 chl=1; " + back)
@@ -408,6 +409,68 @@ func TestAHelperStoppedAsItTakesTheRunsPartOutLeavesNothingBeside(t *testing.T) 
 				h.do(err)
 				if got := readAt(h.live); code != 0 || got != c.want || len(beside) != 0 {
 					t.Errorf("the file reads %q, want %q, and %q is beside it, want nothing; the end exited %d saying %q", got, c.want, beside, code, said)
+				}
+			})
+		})
+	}
+}
+
+// A HELPER THAT CRASHES EACH TIME IT TAKES THE RUN'S PART OUT HOLDS NOTHING UP: one that crashes as it clears that up too is not
+// asked to take it out again. What the person saved is whole in the file, or beside it and named, and the next run's hold, launch
+// and end go through.
+//
+// Mutation, red: take the clearing up for done where it crashed.
+func TestAHelperThatCrashesEachTimeHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		before, clears string // what it does right before the exchange, and as it is to clear up
+	}{"in every call": {"", "exit 2"}, "in every call, nothing done": {"exit 2; ", "exit 2"}, "behind the exchange alone": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, back := pastItsHold(t, argv, "own\nmine\n"+runsLine)
+				h.savesWithin("nothing", ":", true)
+				sound := readAt(h.root + "/helper")
+				crashes := strings.NewReplacer("BEFORE", c.before, "CLEARS", c.clears, "AT", shellword.Quote(h.live), "CALLS", shellword.Quote(h.root+"/calls")).Replace(
+					`case "$2 $5" in "settings-swap -number") echo exchange >> CALLS; BEFOREcat > AT.next; ` +
+						`was=$(sha256sum < AT | cut -c1-16); put=$(sha256sum < AT.next | cut -c1-16); mv AT AT.crewlet-set-$was-$put-7; mv AT.next AT; exit 2;; ` +
+						`settings-swap*) echo clear >> CALLS; CLEARS;; esac` + "\n")
+				writeHostProgram(t, h.root+"/helper", []byte(strings.Replace(sound, "#!/bin/sh\n", "#!/bin/sh\n"+crashes, 1)), 0o700)
+				code, said := h.runs("che=1 chl=1; " + back)
+				calls := strings.Fields(readAt(h.root + "/calls"))
+				tried := 0
+				for i, call := range calls {
+					if call == "exchange" {
+						if tried++; i+1 == len(calls) || calls[i+1] != "clear" {
+							t.Errorf("nothing cleared up behind the exchange that crashed: %q", calls)
+						}
+					}
+				}
+				if tried != 1 {
+					t.Errorf("the exchange was tried %d times, want one: %q", tried, calls)
+				}
+				theirs := readAt(h.live)
+				for text, at := range h.kept() {
+					if theirs = text; !strings.Contains(said, at) {
+						t.Errorf("%s is kept unsaid: %q", at, said)
+					}
+				}
+				saysSo := c.before != "" && theirs == "own\nmine\n"+runsLine && strings.Contains(said, "may still hold")
+				if code != 0 || theirs != "own\nmine\n" && !saysSo {
+					t.Errorf("what they saved reads %q, want it whole, and the run's out or said; the end exited %d saying %q", theirs, code, said)
+				}
+				writeHostProgram(t, h.root+"/helper", []byte(sound), 0o700)
+				putAt(t, h.live, "own\nmine\n")
+				p := Paths{Home: h.root + "/box", Box: "box"}
+				s := h.settingsOf("box", h.held)
+				putAt(t, p.LaunchedSettings(), "own\nmine\n"+runsLine)
+				for _, step := range []struct{ does, cmd, want string }{
+					{"hold", holdHomeShell(h.live, h.held, "box", s.settle()), "own\nmine\n"}, {"launch", launchedStands(s, p) + "ownhome", "own\nmine\n" + runsLine},
+					{"end", back, "own\nmine\n"},
+				} {
+					if code, said := h.runs(step.cmd); code != 0 || strings.ReplaceAll(readAt(h.live), "\n\n", "\n") != step.want {
+						t.Fatalf("the next %s exited %d saying %q, the file reading %q, want %q", step.does, code, said, readAt(h.live), step.want)
+					}
 				}
 			})
 		})
@@ -438,7 +501,7 @@ func TestWhatIsSavedAsTheRunsPartIsTakenOutStays(t *testing.T) {
 					saved := h.savesWithin(`*settings-left*|*settings-kept*`, strings.ReplaceAll(save, "PATH", shellword.Quote(h.live)), c.each)
 					if c.older {
 						helper := readAt(h.root + "/helper")
-						writeHostProgram(t, h.root+"/helper", []byte(strings.Replace(helper, "|settings-swap)", ")", 1)), 0o700)
+						writeHostProgram(t, h.root+"/helper", []byte(strings.Replace(helper, "settings-put|settings-mode|settings-swap)", "none)", 1)), 0o700)
 					}
 					code, said := h.runs("che=1 chl=1; " + back)
 					if saved() == 0 {

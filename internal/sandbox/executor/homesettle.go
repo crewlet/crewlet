@@ -387,12 +387,13 @@ const settleAside = `hzlist() { hzy1=${crh:-${k-}} hzl=${crh:+$crhWRITES}; [ -n 
 	`hzrid() { [ -f HELPER ] && [ ! -L HELPER ] || return 1; hzc=0; rm -f "$2"; chmod 700 HELPER 2> /dev/null; HELPER -adapter settings-left -harness HARNESS -home HOME -now "$1" -out "$2" -kept "$3" -say "$4" -mine "$5" -wrote "$6" < /dev/null || hzc=$?; return "$hzc"; }; ` +
 	// THE FILE AT THE HOME'S OWN PATH IS ALL THERE IS of what somebody saved, and they may save it still: it is read once, and what is
 	// made of that goes there by the helper's settings-swap, over that text and no other, else it is looked at anew, five times at most.
-	// One the helper was stopped at is settled first: what that left beside the file is the old text, or a save's only copy.
+	// One the helper was stopped at, or crashed at (2, of one that knows the word), is settled first: what that left beside the file is
+	// the old text, or a save's only copy.
 	`hzwithout() { hzopen -adapter settings-swap -file "$1" < /dev/null; hzwj=0; while :; do hzc=1 hzws=; [ ! -L "$1" ] && hino "$1" && hzwi=$hin && ( umask 077; cat < "$1" > "$crhNOW" ) 2> /dev/null || break; hzc=0; ` +
 	`if [ "$2" = left ]; then hzx=$hwt; [ -f "$hzx" ] || hzx=$crh; hzws=$(hzrid "$crhNOW" "$crhOUT" "$hzx" "$1" "$crhMINE" "$hzl" 2>&1) || hzc=$?; else hzlook "$crhNOW" || hzc=$?; fi; ` +
 	`case $2$hzc in left10|kept10|kept13) ;; *) break;; esac; hzwc=$hzc; hzswap "$1" && { hzc=$hzwc; break; }; hzws= hzwj=$((hzwj+1)); [ "$hzc" = 16 ] && [ "$hzwj" -lt 5 ] || { hzc=1; break; }; done; ` +
 	`[ -z "$hzws" ] || printf '%s\n' "$hzws" >&2; rm -f "$crhNOW" "$crhOUT"; }; ` +
-	`hzswap() { hzopen -adapter settings-swap -file "$1" -number "$hzwi" -now "$crhNOW" < "$crhOUT"; case $hzc in 0) return 0;; 2|126|127) hino "$1" && [ "$hin" = "$hzwi" ] && hsame "$crhNOW" "$1" && [ ! -L "$1" ] || { hzc=16; return 1; }; hzin "$1" "$crhOUT" && return 0; hzc=1;; 1|15|16) ;; *) hzopen -adapter settings-swap -file "$1" < /dev/null; [ "$hzc" != 0 ] || hzc=16;; esac; return 1; }; ` +
+	`hzswap() { hzopen -adapter settings-swap -file "$1" -number "$hzwi" -now "$crhNOW" < "$crhOUT"; case $hzhw$hzc in yes0) return 0;; no*|yes126|yes127) hino "$1" && [ "$hin" = "$hzwi" ] && hsame "$crhNOW" "$1" && [ ! -L "$1" ] || { hzc=16; return 1; }; hzin "$1" "$crhOUT" && return 0; hzc=1;; yes1|yes15|yes16) ;; *) hzopen -adapter settings-swap -file "$1" < /dev/null; [ "$hzc" != 0 ] || hzc=16;; esac; return 1; }; ` +
 	`hzleft() { hzlist || return 1; hzwithout "$1" left; case $hzc in 0|10) ;; *) return 1;; esac; }; ` +
 	`hzonly() { [ -z "$hqt" ] && ! hhas "$hwt" && [ -f "$1" ] && [ ! -L "$1" ]; }; hzstays() { hzonly "$1" || return 1; echo "crewlet: $crl stays the file it is: $hwt, which it was a link to, is gone" >&2; hzleft "$1" || hztake "$1" own; return 0; }; ` +
 	`hzhand() { hzlist || return 0; hzy=$hwa; for hzf in "$k" "$kRAN/first"; do [ -f "$hzf" ] && [ ! -L "$hzf" ] || continue; ` +
