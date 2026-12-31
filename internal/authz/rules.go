@@ -448,12 +448,12 @@ const (
 	// mints none, so a person's assistant may prepare it for their approval.
 	ActionSetupSettingsWrite Action = "setup.settings.write"
 	// ActionFleetOperate is the deployment's own controls: a backup, retention,
-	// the whole fleet's settings, the fleet broker's membership, discarding a wake
-	// feed's dead letter, and a verify of a Gitlet node's cache of one
-	// repository, which reads every byte of THIS NODE's copy, holds a
-	// maintenance slot and memory, and with a repair rewrites the copy every
-	// fetch on the node is served from: an operation on the node, as a backup
-	// is, not something a repository's grant decides.
+	// the whole fleet's settings, a renewal of its encryption key, the fleet
+	// broker's membership, discarding a wake feed's dead letter, and a verify of
+	// a Gitlet node's cache of one repository, which reads every byte of THIS
+	// NODE's copy, holds a maintenance slot and memory, and with a repair
+	// rewrites the copy every fetch on the node is served from: an operation on
+	// the node, as a backup is, not something a repository's grant decides.
 	ActionFleetOperate Action = "fleet.operate"
 	// ActionFleetTrust changes a setting that only a person changes, of a node's
 	// own file or of the whole fleet's (config.SettingRule): who gets in and at
@@ -541,11 +541,11 @@ const (
 	// ActionSSHRead runs an allowlisted read command on one of the agent's SSH
 	// hosts (the server's gate holds the allowlist); an agent's alone by its
 	// SSH grant, in its own run.
-	ActionSSHRead Action = "ssh_read"
+	ActionSSHRead Action = toolname.SSHRead
 	// ActionSSHOperate asks to run any command on an SSH host, held for a
 	// person's approval every time (ADR-0077); an agent's alone by its operate
 	// grant, in its own run.
-	ActionSSHOperate Action = "ssh_operate"
+	ActionSSHOperate Action = toolname.SSHOperate
 	// ActionReviewDelegated answers a request delegated to an agent seat:
 	// allow, escalate or deny (ADR-0125). A delegate's alone, by the grant an
 	// enabled delegated-decisions rule gives it, in its own run.
@@ -821,8 +821,9 @@ const (
 	// each read recorded with the reader's name and reason and shown to the
 	// conversation's owner.
 	ActionAssistantAuditRead Action = "assistant.conversation.audit_read"
-	// ActionSSHAuditRead is reading the SSH audit, each command's text opened.
-	// A command may carry a credential typed inline, so it is a person's read.
+	// ActionSSHAuditRead is reading the SSH audit, each command's text opened, and
+	// a command's words in a verdict of the delegated decisions. A command may
+	// carry a credential typed inline, so it is a person's read.
 	ActionSSHAuditRead Action = "ssh.audit.read"
 )
 

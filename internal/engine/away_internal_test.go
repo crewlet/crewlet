@@ -416,12 +416,15 @@ func TestAStartedNodeThatGoesSaysThatItGoes(t *testing.T) {
 
 // WHAT A NODE DOES IS ON THE RECORD FOR AS LONG AS IT HOLDS NO PRESENCE THAT SAYS SO: as it starts, as it
 // takes no work any more and once it is gone to come back. One that was stopped does nothing. How far it is
-// with where the files are is there while its engine runs, and they go through it.
+// with where the files are is there while its engine runs, and they go through it, and so is which of the
+// fleet's keys it has, under which it seals and signs.
 //
 // Mutation: say it of none, or only as it starts; keep what the process before it did; say it of one that
-// was stopped; say of the files that a node is anywhere with them before its engine runs, or after.
+// was stopped; say of the files that a node is anywhere with them before its engine runs, or after; the same
+// of the keys.
 func TestWhatANodeDoesIsOnTheRecordWhileItIsAway(t *testing.T) {
 	t.Parallel()
+	boot := testBootstrap(t)
 	for name, tc := range map[string]struct {
 		order NodeOrder
 		does  string
@@ -430,7 +433,7 @@ func TestWhatANodeDoesIsOnTheRecordWhileItIsAway(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newToldFleet()
-				f.files = filesIn(t, f.record, aStore{onBroker, memobj.New()})
+				f.files, f.keys = filesIn(t, f.record, aStore{onBroker, memobj.New()}), fleetKeysOn(t, f.record, &boot)
 				writesAway(t.Context(), t, f.record, func() coord.NodeAway {
 					before := isAway("node-a", coord.AwayGone)
 					before.Roles = "data,mail"
@@ -444,6 +447,9 @@ func TestWhatANodeDoesIsOnTheRecordWhileItIsAway(t *testing.T) {
 					}
 					if is := entry.Files; (is != nil) != runs || runs && is.Version != f.files.State().Version {
 						t.Errorf("as it %s it is said to be this far with the files: %+v; does its engine run: %v", when, is, runs)
+					}
+					if has := entry.Keys; (has != nil) != runs || runs && has.Newest != f.keys.Says().Newest {
+						t.Errorf("as it %s it is said to have these keys: %+v; does its engine run: %v", when, has, runs)
 					}
 				}
 				f.started(t, "node-b", nil) // So that the company can do without it.

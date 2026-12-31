@@ -58,8 +58,8 @@ const (
 	sshStdinMaxBytes = 128 << 10
 	// sshReasonMaxRunes is an operate call's reason.
 	sshReasonMaxRunes = 500
-	// sshStdinPreviewBytes is how much of the stdin an approver reads in the
-	// question's context.
+	// sshStdinPreviewBytes is how much of the stdin a work item's question shows
+	// ([askToOperate]).
 	sshStdinPreviewBytes = 2 << 10
 )
 
@@ -513,34 +513,27 @@ func (t *sshOperate) BeforeHold(ctx context.Context, turn *turnctx.Turn, args ma
 	return refusal
 }
 
-// HeldWords is the question a person answers and its context: the server, the
-// command and the stdin's size, digest and start in code blocks no text inside
-// can close, and the reason as redacted prose made inert ([words.Inert]).
+// HeldWords is the question a person answers and its context: the server, and the
+// reason as redacted prose made inert ([words.Inert]). NEVER THE COMMAND, which
+// more people read a question than may read: whoever may approve the call is
+// shown it with the call's arguments ([sandbox.CallSeal.OpenArgumentsFor]).
 func (t *sshOperate) HeldWords(turn *turnctx.Turn, args map[string]any) (question, context string) {
 	handle := turn.Handle()
 	a, _ := sshArgsOf(t.Name(), args, true)
 	h, _ := t.deps.Servers.Reach(handle).Host(a.host)
 	question = fmt.Sprintf("May %s run a command on %s as %s?", handle, a.host, h.Users.Operate)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s asks to run this command on the server `%s` (%s, port %d) as `%s`.",
+	fmt.Fprintf(&b, "%s asks to run a command on the server `%s` (%s, port %d) as `%s`.",
 		handle, h.ID, h.Address, h.PortOrDefault(), h.Users.Operate)
 	if h.Description != "" {
 		fmt.Fprintf(&b, " The server is: %s.", h.Description)
 	}
-	b.WriteString(" Allow once runs exactly this command, once; nothing else runs with it.\n\n**Command**\n\n")
-	b.WriteString(words.CodeBlock(a.command))
+	shown := "The command is"
 	if len(a.stdin) > 0 {
-		sum := sha256.Sum256(a.stdin)
-		fmt.Fprintf(&b, "\n\n**Standard input**: %d bytes, SHA-256 `%s`", len(a.stdin), hex.EncodeToString(sum[:]))
-		preview := clipRune(a.stdin, sshStdinPreviewBytes)
-		if len(preview) < len(a.stdin) {
-			fmt.Fprintf(&b, ", the first %d bytes below. The call's page shows every byte, and Allow "+
-				"once is answered there, after reading it all:", len(preview))
-		} else {
-			b.WriteString(":")
-		}
-		b.WriteString("\n\n" + words.CodeBlock(string(preview)))
+		shown = "The command, and what it is given on its standard input, are"
 	}
+	fmt.Fprintf(&b, " %s shown to whoever may approve the call, and Allow once is answered after "+
+		"reading all of it: it runs exactly that, once, and nothing else with it.", shown)
 	// REDACTED BEFORE IT IS ESCAPED: the record's own redaction reads the
 	// whole context, and a secret with a backslash before each of its marks
 	// is a secret no pattern knows.

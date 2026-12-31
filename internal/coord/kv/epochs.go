@@ -113,12 +113,12 @@ func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsCon
 	// bucket is reported, not refused ([reportRetention]), with the remedy that
 	// fixes it.
 	reportRetention(ctx, bucket.Bucket(), 0, facts)
-	held, read, err := bindHold(ctx, hold, bucket, cfg.Reach, cfg.Clustered, epochsHolding)
+	list := settled(js, bucket, cfg.Reach, cfg.Clustered, epochsHolding).of(facts)
+	held, read, err := bindHold(ctx, hold, list)
 	if err != nil {
 		return nil, err
 	}
-	return &Epochs{js: hold, kv: held, read: read, clock: cfg.Clock,
-		list: settled(js, bucket, cfg.Reach, cfg.Clustered, epochsHolding)}, nil
+	return &Epochs{js: hold, kv: held, read: read, clock: cfg.Clock, list: list}, nil
 }
 
 // Next mints resource's next fencing token: strictly above every token the
@@ -257,8 +257,7 @@ func (e *Epochs) advance(ctx context.Context, resource, preferred string, stampe
 // record it is above the last whatever the clock says, and without one there is nothing better to
 // give: waiting for a measure would hold up every claim at a start.
 func (e *Epochs) past(last int64, stamped time.Time) int64 {
-	next, _ := e.clock.NumberPast(uint64(max(last, 0)), stamped)
-	return int64(next)
+	return int64(e.clock.NumberPast(uint64(max(last, 0)), stamped))
 }
 
 // pin records a placement hint without moving the counter, the case where

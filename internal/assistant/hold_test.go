@@ -95,10 +95,13 @@ func TestADecisionOnAHeldCompanyResumesItsTurnWhenTheHoldLifts(t *testing.T) {
 	}
 
 	// THE RESUMED SEGMENT'S OWN RECORD is the signal it ran: every segment
-	// publishes one as it ends.
-	recorded := len(f.Audit.Events())
+	// publishes one, after its stream has told how it ended, so the parked
+	// one's is awaited first and never taken for it.
+	if _, ok := f.Audit.Await(1, time.Minute); !ok {
+		t.Fatal("the parked segment left no record")
+	}
 	hold.Set("")
-	if _, ok := f.Audit.Await(recorded+1, time.Minute); !ok {
+	if _, ok := f.Audit.Await(2, time.Minute); !ok {
 		t.Fatal("the lift resumed no segment")
 	}
 	done := evals.Last(f.Follow(accepted.TurnID, parkedAt), wire.EventDone)

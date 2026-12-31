@@ -70,7 +70,8 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	c.StopMember(blind)
 	mend := brokertest.UnopenableBlock(t, c.Configs[blind].StoreDir, stream, 1)
 	c.RestartMember(t, blind)
-	ask := func(v any, subject string) []byte {
+	// ask is what was answered, or why nobody was heard.
+	ask := func(v any, subject string) (reply []byte, heard bool) {
 		t.Helper()
 		body, err := json.Marshal(v)
 		if err != nil {
@@ -78,29 +79,46 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 		}
 		asked, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		reply, err := nc.RequestWithContext(asked, subject+stream, body)
+		msg, err := nc.RequestWithContext(asked, subject+stream, body)
 		if err != nil {
-			return []byte(err.Error())
+			return []byte(err.Error()), false
 		}
-		return reply.Data
+		return msg.Data, true
 	}
 	leads := c.Configs[blind].ServerName
 	for streamOf(ctx, t, via, stream).Cluster.Leader != leads {
 		ask(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: leads}}, "$JS.API.STREAM.LEADER.STEPDOWN.")
 		time.Sleep(250 * time.Millisecond) //fixedwait:liveness
 	}
+	// ASKED AGAIN WHILE THE ANSWER IS ONE THAT PASSES: a leader that has only just taken over can refuse
+	// a read, or leave it, until it serves the stream.
 	var said server.JSApiMsgGetResponse
-	reply := ask(server.JSApiMsgGetRequest{LastFor: "$KV." + bucket + ".held"}, "$JS.API.STREAM.MSG.GET.")
-	if err := json.Unmarshal(reply, &said); err != nil || said.Error == nil || !server.IsNatsErr(said.Error, server.JSNoMessageFoundErr) {
+	var reply []byte
+	serving, over := context.WithTimeout(ctx, 30*time.Second)
+	defer over()
+	for ; ; time.Sleep(250 * time.Millisecond) { //fixedwait:liveness
+		said = server.JSApiMsgGetResponse{}
+		var heard bool
+		if reply, heard = ask(server.JSApiMsgGetRequest{LastFor: "$KV." + bucket + ".held"}, "$JS.API.STREAM.MSG.GET."); heard {
+			if err := json.Unmarshal(reply, &said); err != nil {
+				t.Fatalf("the leader answered %s: %v", reply, err)
+			}
+		}
+		passes := !heard || said.Error != nil && server.IsNatsErr(said.Error, server.JSClusterNotAvailErr)
+		if !passes || serving.Err() != nil {
+			break
+		}
+	}
+	if said.Error == nil || !server.IsNatsErr(said.Error, server.JSNoMessageFoundErr) {
 		t.Fatalf("the leader answered %s for a key it cannot read: the case's fault is not there", reply)
 	}
 
 	short, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jsapi.ErrUnread) {
-		t.Errorf("a create of the held key = revision %d, %v; want ErrUnread", at, err)
+	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jetstream.ErrKeyExists) {
+		t.Errorf("a create of the held key = revision %d, %v; want ErrKeyExists, as another member's copy says", at, err)
 	}
-	asked := settled(via, kv, InProcess, true, positionsHolding).(settledBucket)
+	asked := settled(via, kv, InProcess, true, positionsHolding)
 	if kve, err := namedByLeader(short, asked, "held"); err == nil || errors.Is(err, jetstream.ErrKeyNotFound) {
 		t.Errorf("the held key by its leader's word = %v, %v; want that it can't be told", kve, err)
 	}

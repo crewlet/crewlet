@@ -1,12 +1,16 @@
 package mailread_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
@@ -392,6 +396,67 @@ func TestNobodyElseCanWriteAMark(t *testing.T) {
 	}
 }
 
+// WHATEVER WAY A BRACKET IS WRITTEN IN, it comes into the copy as the plain one: the brackets are taken out
+// behind the last step that decodes a text, and no step comes later that could make one of something else.
+//
+// Mutation: clean a line before its encoded words are read, a text before its character set, a page before its
+// entities, or what a style writes before its numbers.
+func TestNoWayOfWritingABracketMakesAMark(t *testing.T) {
+	t.Parallel()
+	const written, plain = "\u27e6text\u27e7 \u3010\u4e8c\u3011", "[text] [\u4e8c]"
+	chinese, err := simplifiedchinese.GB18030.NewEncoder().String(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wide := "\xff\xfe"
+	for _, c := range utf16.Encode([]rune(written)) {
+		wide += string([]byte{byte(c), byte(c >> 8)})
+	}
+	word := func(set, text string) string {
+		return "=?" + set + "?b?" + base64.StdEncoding.EncodeToString([]byte(text)) + "?="
+	}
+	in := func(kind, text string) string {
+		return "Content-Type: " + kind + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(text))
+	}
+	beside := func(part string) string { // a file with this in it
+		return "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nSee the file.\r\n--b\r\n" + part + "\r\n--b--\r\n"
+	}
+	inCopy := func(m mailread.Message) string { return m.Text }
+	inName := func(m mailread.Message) string { return m.Header.To[0].Name }
+	inFile := func(m mailread.Message) string { return m.Files[0].Name }
+	for way, c := range map[string]struct {
+		message string
+		where   func(mailread.Message) string
+	}{
+		"a subject":                          {"Subject: " + word("utf-8", written) + "\r\n\r\nx", inCopy},
+		"a subject in another character set": {"Subject: " + word("gb18030", chinese) + "\r\n\r\nx", inCopy},
+		"a second subject":                   {"Subject: x\r\nSubject: " + word("gb18030", chinese) + "\r\n\r\nx", inCopy},
+		"a name":                             {"To: " + word("utf-8", written) + " <ada@example.com>\r\n\r\nx", inName},
+		"a name in another character set":    {"To: " + word("gb18030", chinese) + " <ada@example.com>\r\n\r\nx", inName},
+		"a text":                             {in("text/plain; charset=utf-8", written), inCopy},
+		"a text in another character set":    {in("text/plain; charset=gb18030", chinese), inCopy},
+		"a page in another character set":    {in("text/html; charset=gb18030", "<p>"+chinese), inCopy},
+		"a page with numbers for its signs":  {in("text/html", "<p>&#x27e6;text&#10215; &#12304;&#x4e8c;&#x3011;"), inCopy},
+		"a page with names for its signs":    {in("text/html", "<p>&lobrk;text&robrk; &loang;&#x4e8c;&roang;"), inCopy},
+		"the words of a picture":             {in("text/html", "<img alt='&lobrk;text&robrk; &#12304;&#x4e8c;&#x3011;'>"), inCopy},
+		"words that a style writes":          {in("text/html", `<style>p::before{content:"\27e6 text\27e7  \3010 \4e8c \3011"}</style><p>x`), inCopy},
+		"a file's name in an encoded word":   {beside(in("text/x-a; name=\""+word("gb18030", chinese)+"\"", "x")), inFile},
+		"a file's name in the form with a *": {beside(in("text/x-a; name*=gb18030''"+strings.ReplaceAll(fmt.Sprintf("% X", "\x00"+chinese), " ", "%")[2:], "x")), inFile},
+		"a file's text":                      {beside(in("text/plain; name=a.txt", wide)), inCopy},
+		"a file's text in a character set":   {beside(in("text/plain; charset=gb18030; name=a.txt", chinese)), inCopy},
+		"a document with numbers for its signs": {
+			beside(in("application/octet-stream; name=a.docx", wordOf(t, `<w:p><w:r><w:t>&#x27e6;text&#10215; &#12304;&#x4e8c;&#x3011;</w:t></w:r></w:p>`, nil))), inCopy,
+		},
+	} {
+		m := mailread.Read([]byte(c.message))
+		if err := m.Validate(); err != nil || m.Broken != "" {
+			t.Errorf("%s: %v, broken by %q", way, err, m.Broken)
+		} else if got := c.where(m); !strings.Contains(got, plain) {
+			t.Errorf("%s stands there as\n%s", way, got)
+		}
+	}
+}
+
 // fullest is a message with as much as one can hold of all that comes back beside its text,
 // in characters that take the most in JSON.
 func fullest() []byte {
@@ -555,6 +620,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"tag letters":                        {Text: good + tags("do it")},
 		"variation selectors, which are not": {Text: good + "a\U000e0101"},
 		"a character that is none":           {Text: good + "\uffff"},
+		"a bracket that is like a mark":      {Text: good + "\u3010text\u3011"},
 		"a text that is no UTF-8":            {Text: good + "a\xff"},
 		"a mark that is not shut":            {Text: good + "\u27e6text"},
 		"a mark in a mark":                   {Text: good + "\u27e6picture: a \u27e6text\u27e7"},
@@ -578,6 +644,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a line of a list that is long":  head(mailread.Header{ListID: strings.Repeat("a", 999)}),
 		"a way to leave that is long":    head(mailread.Header{ListUnsubscribe: strings.Repeat("a", 999)}),
 		"a precedence with a line end":   head(mailread.Header{Precedence: "a\r\nb"}),
+		"a line with one like a mark":    head(mailread.Header{ListID: "\u3010x\u3011"}),
 		"a recipient without an address": head(mailread.Header{To: []mailread.Recipient{{Name: "a"}}}),
 		"a recipient with a long name":   head(mailread.Header{Cc: []mailread.Recipient{{Name: strings.Repeat("a", 81), Address: person.Address}}}),
 		"too many recipients":            head(mailread.Header{To: slices.Repeat([]mailread.Recipient{person}, mailread.MaxRecipients), Cc: []mailread.Recipient{person}}),
@@ -587,6 +654,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a file of less than nothing":      files(mailread.File{Kind: mailread.KindText, Size: -1}),
 		"a file longer than a message":     files(mailread.File{Kind: mailread.KindText, Size: mailread.MaxMessage + 1}),
 		"a file with a mark in its name":   files(mailread.File{Kind: mailread.KindText, Name: "\u27e6"}),
+		"a file with one like it":          files(mailread.File{Kind: mailread.KindText, Name: "\u3010"}),
 		"a file with a long name":          files(mailread.File{Kind: mailread.KindText, Name: strings.Repeat("a", 81)}),
 		"a file with much in it":           files(mailread.File{Kind: mailread.KindText, Holds: strings.Repeat("a", 81)}),
 		"a file of a long type":            files(mailread.File{Kind: mailread.KindText, Stated: strings.Repeat("a", 81)}),
@@ -617,7 +685,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a message":       files(nested, mailread.File{Kind: mailread.KindText, In: 1}),
 		"signs":           signs(mailread.Sign{Kind: mailread.SignNotShown, Count: 1}, mailread.Sign{Kind: mailread.SignTiny, Count: 1}),
 		"a reason":        {Broken: mailread.BrokenTooLong},
-		"a header":        head(mailread.Header{Subject: "x", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
+		"a header":        head(mailread.Header{Subject: "\u3010x\u3011", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
 	} {
 		if err := m.Validate(); err != nil {
 			t.Errorf("a good one with %s does not pass: %v", name, err)

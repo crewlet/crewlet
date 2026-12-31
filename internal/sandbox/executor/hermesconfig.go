@@ -88,6 +88,10 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool, signIns
 			if secs := waitSeconds(s.CallTimeout); secs > 0 {
 				entry["timeout"] = secs
 			}
+			// Handshake and listing together. 1.1.2 calls the key deprecated and holds it.
+			if secs := waitSeconds(s.StartTimeout); secs > 0 {
+				entry["connect_timeout"] = secs
+			}
 			put := func(key string, v any, set bool) {
 				if set {
 					entry[key] = v

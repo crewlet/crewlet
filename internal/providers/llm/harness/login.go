@@ -3,6 +3,7 @@ package harness
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -153,7 +154,7 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 	}
 	command := string(p.profile.Binary) + " " + strings.Join(p.profile.CaptureTokenArgs, " ")
 	var printed string
-	if _, err := p.inCredentialHome(ctx, syncLogin, stamp, errOut,
+	if _, err := p.inCredentialHome(ctx, syncLogin, stamp, errOut, nil,
 		func(ctx context.Context, home string, env []string) error {
 			// IN THE FOREGROUND, the operator's terminal on its stdin: it
 			// reads the operator's keys, so it cannot be in a group of its
@@ -1291,7 +1292,7 @@ func (p *Provider) runInCredentialHome(
 	ctx context.Context, mode syncMode, stamp Stamper, args []string,
 	in io.Reader, out, errOut io.Writer, extra ...map[string]string,
 ) (bool, error) {
-	return p.inCredentialHome(ctx, mode, stamp, errOut, func(ctx context.Context, home string, env []string) error {
+	return p.inCredentialHome(ctx, mode, stamp, errOut, nil, func(ctx context.Context, home string, env []string) error {
 		cmd := exec.CommandContext(ctx, string(p.profile.Binary), args...) //nolint:gosec // args come from a validated profile
 		cmd.Dir = home
 		cmd.Env = env
@@ -1328,9 +1329,13 @@ type credentialCommand func(ctx context.Context, home string, env []string) erro
 // command left, the prune, the seed, the carry back and the prune after) is
 // the same for a command attached to the operator's terminal and for one whose
 // output the engine reads, so it is written once.
+//
+// keep says whether the login may leave the login home, once the command ended; nil where
+// nobody is asked. UNTIL THEN THE RECORD SAYS SO ([generation.Asks]): a process killed in
+// between leaves the login in this home, and the next command would carry it out unasked.
 func (p *Provider) inCredentialHome(
-	ctx context.Context, mode syncMode, stamp Stamper, errOut io.Writer, command credentialCommand,
-	extra ...map[string]string,
+	ctx context.Context, mode syncMode, stamp Stamper, errOut io.Writer, keep func(context.Context) error,
+	command credentialCommand, extra ...map[string]string,
 ) (bool, error) {
 	// A LOGIN'S INSTALL RECORD IS STAMPED BEFORE ITS GENERATION OPENS, and so
 	// before the sign-in it records: a stamp may wait for the fleet's clock,
@@ -1419,7 +1424,7 @@ func (p *Provider) inCredentialHome(
 	default:
 		return false, err
 	}
-	gen.Installed = installed
+	gen.Installed, gen.Asks = installed, keep != nil
 	if err := writeGeneration(record, gen); err != nil {
 		return false, err
 	}
@@ -1435,6 +1440,19 @@ func (p *Provider) inCredentialHome(
 	}
 
 	runErr := command(ctx, home, buildEnv(p.profile, checkout, env, p.auth))
+	if keep != nil {
+		// A RUN THAT FAILED IS ASKED FOR TOO, cancelled or not: what it had
+		// written by then is carried out like any other's.
+		refused := keep(ctx)
+		if refused == nil {
+			gen.Asks = false
+			refused = writeGeneration(record, gen)
+		}
+		if refused != nil {
+			// NOR BY A LATER COMMAND, which would carry out what it finds here.
+			return false, errors.Join(cmp.Or(runErr, refused), p.ws.emptyLoginHome())
+		}
+	}
 
 	// Carried out even on failure: a login that authenticated and then failed a later
 	// step still wrote a credential worth keeping, and on Ctrl+C too, which is why the

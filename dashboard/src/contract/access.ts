@@ -448,6 +448,17 @@ export interface AccessSeatLane {
   box?: AccessBox;
   /** Who the vendor sees for the seat; absent where each seat holds an account of its own and nothing is shared. */
   identity?: AccessIdentity;
+  /** Where else the seat has this same account; absent where it has it here only. */
+  also_at?: AccessOtherUse[];
+}
+
+/** Another integration that a seat's account is also for, or, while `unread`, may be. */
+export interface AccessOtherUse {
+  kind: string;
+  /** What it is called, for a sentence. */
+  name: string;
+  /** What the seat has there could not be read. */
+  unread: boolean;
 }
 
 /** Whose account the document has a seat work with. */

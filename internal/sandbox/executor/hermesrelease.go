@@ -84,7 +84,7 @@ const hermesReleaseWhy = `hvw=$(grep -E '^ *error: |^hermes: .*failed' "$hve" | 
 // hermesReleaseUnread ends a run whose box's Hermes names no release at all, the
 // end of what Hermes said before the line that says so ([hermesStderrShown]).
 var hermesReleaseUnread = `if [ -z "$v" ]; then
-  ` + hermesReleaseWhy + fmt.Sprintf(`  echo 'crewlet: hermes said:' >&2; tail -c %d "$hve" >&2`, hermesStderrShown) + `
+  ` + hermesReleaseWhy + fmt.Sprintf(`  echo 'crewlet: hermes said:' >&2; %s < "$hve" >&2`, saidEnd(hermesStderrShown)) + `
   printf '%s\n' "crewlet: this box's hermes --version printed nothing, so the run does not start. Hermes Agent prepares a new home when it first starts there, from the network or the packages its installer keeps in ~/.hermes/cache/uv: $hvw" >&2; exit 1
 fi
 `

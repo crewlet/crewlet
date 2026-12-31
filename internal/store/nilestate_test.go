@@ -390,6 +390,17 @@ func TestAReplicatedHandleWithNothingOpenAnswers(t *testing.T) {
 				}
 			},
 			"IsZero": func(t *testing.T) { _ = h.IsZero() },
+			// THE COUNT SO FAR, which a close doesn't take back: one from
+			// before it must differ from the next file's.
+			"Opening": func(t *testing.T) {
+				want := uint64(0)
+				if name == "the replicated estate of a closed node" {
+					want = 1
+				}
+				if h.Opening() != want || h.Reader().Opening() != want {
+					t.Errorf("Opening() = %d, its reader's %d, want %d", h.Opening(), h.Reader().Opening(), want)
+				}
+			},
 			"Reader": func(t *testing.T) {
 				r := h.Reader()
 				if r.IsZero() != h.IsZero() {

@@ -204,6 +204,10 @@ const (
 	// and a server that restarts is back long before.
 	FleetSettingAlarmAfter = 30 * time.Minute
 
+	// FleetKeyAlarmAfter is how long the next of the fleet's own keys may wait for a node before a person is told.
+	// HALF AN HOUR: each node takes a moment, and what holds one up for longer is its file, or its way to the store.
+	FleetKeyAlarmAfter = 30 * time.Minute
+
 	// FilesLeftAlarmAfter is how long past its time what the company's files left behind may still be there before a
 	// person is told what keeps them. TWENTY-SIX HOURS: an upload that began there right before that time counts as one
 	// under way for a day, and what holds the deletion up is looked at again every hour.
@@ -403,6 +407,8 @@ const (
 	// fleet, and that the streams don't have.
 	KindFleetSettingWaits  Kind = "fleet_setting_waits"
 	KindFleetSettingNotSet Kind = "fleet_setting_not_set"
+	// KindFleetKeyWaits is the fleet's, on the node that renews its own keys: the next one can't come into use.
+	KindFleetKeyWaits Kind = "fleet_key_waits"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -777,6 +783,11 @@ type Reading struct {
 	// brings them about, and FleetSettingsNotSet those that this node's own file asks for in vain.
 	FleetSettingsWaiting []FleetSettingWaits
 	FleetSettingsNotSet  []FleetSettingNotSet
+
+	// KeyWaitsFor is for how long a renewal of the fleet's own keys has waited for some node, and KeyWaits for which and why, in words: on
+	// the node that renews them alone, zero where it waits for none.
+	KeyWaitsFor time.Duration
+	KeyWaits    string
 
 	// ShortCopies is how many streams this node's embedded broker holds fewer
 	// messages of than another member, as internal/shortcopy judged it;
@@ -1725,9 +1736,9 @@ var table = []rule{
 		},
 		remedy: "Read the cause. An unreachable coordination store clears when " +
 			"coordination does, and every log on this node says so at once. A " +
-			"log's row in the register that does not read as its floor is named " +
-			"by the trim's `retention_trim_failed` line and by every write it " +
-			"refuses, with the key to remove. A floor published at a later " +
+			"damaged row is written anew by the next run of the trim, which a " +
+			"data node with the `workers` role takes: if it stays, look at that " +
+			"node's `retention_trim_failed` line. A floor published at a later " +
 			"generation than this node's means that log was re-anchored and this " +
 			"node was not (see re-anchoring in docs/guides/retention.md). Every " +
 			"read of a named log on this node, and its every write at an " +
@@ -2727,6 +2738,21 @@ var table = []rule{
 			"all of them can; a file that no store gives back whole is to be restored, uploaded again or deleted. To " +
 			"take a change back, set what was there before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
+	},
+	{
+		kind:  KindFleetKeyWaits,
+		title: "An encryption key can't be renewed",
+		person: "Crewlet can't renew its encryption keys, since a server lacks a key or doesn't answer. " +
+			"Check the servers that the alarm names.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("the renewal of the fleet's own keys has waited for %s: %s", spoken(r.KeyWaitsFor), r.KeyWaits),
+				r.KeyWaitsFor >= FleetKeyAlarmAfter
+		},
+		remedy: "Nothing is lost meanwhile: everything goes on under the key in use. A node that needs a key has none of that " +
+			"name in its `secrets.keys`, or another one than the other nodes have under that name: give it theirs, and restart it. " +
+			"One that hasn't said that it has the new key doesn't get through to the fleet's store: its own log says why, and " +
+			"it is no longer waited for once it is stopped. The renewal goes on by itself then. See " +
+			"docs/concepts/secret-store.md, Renewing the fleet's own keys.",
 	},
 	{
 		// Local: it is the node's own file. KNOWN: one command ends it, and only a person can say that it is to.

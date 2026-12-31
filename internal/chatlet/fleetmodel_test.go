@@ -284,7 +284,7 @@ func fleetLivesAs(t *testing.T, seed int64, asks bool) *fleetWorld {
 			}
 		}
 		if r.Intn(4) == 0 {
-			_, _ = opens.gates(out.id, true, w.op())
+			_, _ = opens.readmitsAnyhow(out.id)
 		}
 		last.sync()
 		if r.Intn(6) == 0 {

@@ -3,6 +3,7 @@ package executor
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -30,15 +31,25 @@ type layeredFile struct {
 	// for an entry a run may have.
 	Refuses func(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string)
 
-	// Faults is the key of every entry of content, the seat's part by itself, that the harness in
-	// box says it can't read, asked under switches ([unrequestedSwitches]). Nil for a file it reads
-	// but for the entries it can't, which cost themselves alone.
-	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error)
+	// Faults is the key of every entry of seats that the harness in box says it can't read, laid over
+	// setups, what the box's setup has there, asked under switches ([unrequestedSwitches]). Beside an
+	// error it is what is enough to leave out for the rest to be read, some of which may be no fault.
+	// Nil for a file the harness reads but for the entries it can't, which cost themselves alone.
+	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
+		setups, seats []executorkeep.Entry) ([]string, error)
+
+	// AtLaunch says that an entry its harness can't read ends the run, so a launch asks too: a release
+	// may stop reading what an earlier one read.
+	AtLaunch bool
+
+	// MovesPoint reports whether the entry of key may move where the harness compacts
+	// ([Runner.pointSettings]); nil where none does.
+	MovesPoint func(key string) bool
 }
 
 // layeredIn is what an entry is judged by: the file it is of, what the launch gives its run, whether the
 // setup's part of any such file holds an entry of a key, and the text of every file of the run's, each
-// file by its stored path.
+// file by its stored path: nil where the box's own were not read, so that nothing is refused by them.
 type layeredIn struct {
 	at    string
 	own   launchOwn
@@ -47,16 +58,18 @@ type layeredIn struct {
 }
 
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
-// variable it sets or takes away, and whether its value turns a switch on, and each MCP server of
-// Crewlet's own.
+// variable it sets or takes away, and whether its value turns a switch on; each MCP server of
+// Crewlet's own; and each it was given, the company's among them.
 type launchOwn struct {
 	Env     map[string]bool `json:"env,omitempty"`
 	Servers []string        `json:"servers,omitempty"`
+	Given   []string        `json:"given,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
-	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers)}
+	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
+		Given: slices.Sorted(maps.Keys(req.MCPServers))}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}
@@ -106,7 +119,7 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 			rec.Under[p] = base
 		} else if read || slices.Contains(slices.Concat(delivered.unread, delivered.tooLarge), p) {
 			log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", p, "detail", "the box's setup left it "+
-				"as no JSON object, a link or a file too large, so nothing of the seat's is laid there and nothing a run writes there is kept")
+				"as a file that can't be read, a link or a file too large, so nothing of the seat's is laid there and nothing a run writes there is kept")
 		}
 	}
 }
@@ -115,43 +128,47 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 // the file that is laid, over the setup's part: "" for none of it. An entry the run is not given
 // stays stored, and rec has it for the take to name. The run's files are those the launch found
 // there, delivered, and those it restores, restored.
-func (r *Runner) lay(ctx context.Context, paths Paths, row memoryStore, rec *memoryLaunch, f sandbox.HarnessMemoryFile,
-	delivered map[string]string, restored []sandbox.HarnessMemoryFile) (seats sandbox.HarnessMemoryFile, whole string) {
+func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec *memoryLaunch,
+	f sandbox.HarnessMemoryFile, delivered map[string]string,
+	restored []sandbox.HarnessMemoryFile) (seats sandbox.HarnessMemoryFile, whole string) {
 
-	format := executorkeep.BuiltinFormats()[row.formatOf(f.Path)]
-	stored, err := format.Split(f.Content)
+	file, format := row.Layered[f.Path], executorkeep.BuiltinFormats()[row.formatOf(f.Path)]
+	own, err := format.Split(f.Content)
 	if err != nil {
 		log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", f.Path, "detail", err.Error())
 		return f, ""
 	}
-	laid, _ := format.Split(paths.kept(delivered[f.Path])) // none where none stands; one that does was read ([Runner.parted])
-	at := map[string]int{}
-	for i, e := range laid {
-		at[e.Key] = i
-	}
+	setups, _ := format.Split(paths.kept(delivered[f.Path])) // none where none stands; one that does was read ([Runner.parted])
 	files := map[string]string{}
 	maps.Copy(files, delivered)
 	for _, other := range restored {
 		files[other.Path] = other.Content
 	}
+	withheld := func(e executorkeep.Entry, why executorkeep.LeftOutReason, does string) bool {
+		if why == "" {
+			return false
+		}
+		left := row.leftEntry(paths, f.Path, e.Key, why)
+		if !slices.Contains(rec.Withheld, left) {
+			rec.Withheld = append(rec.Withheld, left)
+		}
+		log.WarnContext(ctx, "harness_setting_withheld", "harness", r.harness.Name(), "file", f.Path, "setting", left.Entry,
+			"why", does, "detail", "the seat keeps the setting, and this run is started without it")
+		return true
+	}
 	in := rec.layered(f.Path, files)
-	var own []executorkeep.Entry
-	for _, e := range stored {
-		if why, does := row.Layered[f.Path].Refuses(e, in); why != "" {
-			left := row.leftEntry(paths, f.Path, e.Key, why)
-			if !slices.Contains(rec.Withheld, left) {
-				rec.Withheld = append(rec.Withheld, left)
-			}
-			log.WarnContext(ctx, "harness_setting_withheld", "harness", r.harness.Name(), "file", f.Path, "setting", left.Entry,
-				"why", does, "detail", "the seat keeps the setting, and this run is started without it")
-			continue
+	own = slices.DeleteFunc(own, func(e executorkeep.Entry) bool {
+		why, does := file.Refuses(e, in)
+		return withheld(e, why, does)
+	})
+	if file.AtLaunch && len(own) > 0 {
+		faults, askErr := r.faults(ctx, box, paths, file, setups, own)
+		if askErr != nil {
+			log.WarnContext(ctx, "harness_settings_unchecked", "harness", r.harness.Name(), "file", f.Path, "detail", askErr.Error())
 		}
-		own = append(own, e)
-		if i, stands := at[e.Key]; stands {
-			laid[i] = e
-		} else {
-			laid = append(laid, e)
-		}
+		own = slices.DeleteFunc(own, func(e executorkeep.Entry) bool {
+			return slices.Contains(faults, e.Key) && withheld(e, executorkeep.LeftInvalid, "its harness can't read it")
+		})
 	}
 	if len(own) == 0 {
 		return f, ""
@@ -159,7 +176,38 @@ func (r *Runner) lay(ctx context.Context, paths Paths, row memoryStore, rec *mem
 	if part := format.Join(own); part != f.Content {
 		f.Stored, f.Content = cmp.Or(f.Stored, executorkeep.FileDigest(f.Content)), part
 	}
-	return f, format.Join(laid)
+	return f, format.Join(laidOver(setups, own))
+}
+
+// askedLast is files, each a launch asks the box's harness about ([layeredFile.AtLaunch]) after the rest,
+// so that whatever one of its entries names of the seat's is there by then.
+func (row memoryStore) askedLast(files []sandbox.HarnessMemoryFile) []sandbox.HarnessMemoryFile {
+	var first, last []sandbox.HarnessMemoryFile
+	for _, f := range files {
+		if row.Layered[f.Path].AtLaunch {
+			last = append(last, f)
+		} else {
+			first = append(first, f)
+		}
+	}
+	return append(first, last...)
+}
+
+// laidOver is under with each of over in the place of the one of its key, and beside them where there
+// is none.
+func laidOver(under, over []executorkeep.Entry) []executorkeep.Entry {
+	out, at := slices.Clone(under), map[string]int{}
+	for i, e := range under {
+		at[e.Key] = i
+	}
+	for _, e := range over {
+		if i, stands := at[e.Key]; stands {
+			out[i] = e
+		} else {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // leftEntry is the entry of key in the layered file at p, as it is named left out for why.
@@ -201,10 +249,11 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 	}
 	writes := func(e executorkeep.Entry) bool { return !base.Says(format, e) }
 	here := map[string]bool{}
-	var kept []executorkeep.Entry
+	var setups, kept []executorkeep.Entry
 	for _, e := range entries {
 		if here[e.Key] = true; !baseHolds(base, e.Key) && under.Says(format, e) {
-			continue // the setup's
+			setups = append(setups, e)
+			continue
 		}
 		// A SECRET FIRST: what else is said of an entry may quote it.
 		if scrub.written(p, e.Text) != e.Text {
@@ -225,8 +274,10 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 		}
 	}
 	if slices.ContainsFunc(kept, writes) {
-		faults, askErr := r.faults(ctx, box, paths, file, format.Join(kept))
+		faults, askErr := r.faults(ctx, box, paths, file, setups, kept)
 		if askErr != nil {
+			// NONE GOES THEN: it may be no fault, and what a take leaves out is lost.
+			faults = nil
 			log.WarnContext(ctx, "harness_settings_unchecked", "harness", r.harness.Name(), "file", p, "detail", askErr.Error())
 		}
 		kept = slices.DeleteFunc(kept, func(e executorkeep.Entry) bool {
@@ -260,9 +311,40 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 	return &change
 }
 
-// faults is the key of every entry of content the box's harness can't read ([layeredFile.Faults]).
+// composed is the stored path of the settings file row's launch composes its run's from, and that file; "" for
+// none ([memoryStore.Composes]).
+func (row memoryStore) composed(paths Paths) (string, homeSettings) {
+	if row.Composes == nil {
+		return "", homeSettings{}
+	}
+	s := row.Composes(paths)
+	return strings.TrimPrefix(s.live, row.Root(paths)+"/"), s
+}
+
+// homesOwn reports whether s is the home's own again, as its run's script leaves it at its end. A RUN KILLED
+// OUTRIGHT LEFT ITS OWN THERE, with the address of its bridge: once the job is over, that is given back here as
+// the next launch's clear would, what the run changed of the home's in it. An error is a no.
+func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, paths Paths, s homeSettings, over bool) bool {
+	held, err := s.stillHeld(ctx, box)
+	if held && over {
+		var res sandbox.ExecResult
+		if res, err = sourced(ctx, box, paths, everyStep(s.putBack())); err == nil && res.ExitCode != 0 {
+			err = heldFailure(res)
+		}
+		if err == nil {
+			logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
+			held, err = s.stillHeld(ctx, box)
+		}
+	}
+	if err != nil {
+		log.WarnContext(ctx, "harness_settings_not_back", "harness", r.harness.Name(), "file", s.live, "detail", err.Error())
+	}
+	return err == nil && !held
+}
+
+// faults is the key of every entry of seats the box's harness can't read over setups ([layeredFile.Faults]).
 func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, paths Paths, file layeredFile,
-	content string) ([]string, error) {
+	setups, seats []executorkeep.Entry) ([]string, error) {
 
 	if file.Faults == nil {
 		return nil, nil
@@ -271,5 +353,67 @@ func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, paths Paths, f
 	if err != nil {
 		return nil, err
 	}
-	return file.Faults(ctx, box, paths, switches, content)
+	return file.Faults(ctx, box, paths, switches, setups, seats)
+}
+
+// unreadable is the key of each of entries a harness can't read, one that says of a file only whether it
+// reads it: reads is that answer for some of them, in their order, over what stands there without them.
+// EACH IS LOOKED FOR BY HALVES, as the first that those before it are read without, and left out before the
+// next is looked for, until the rest is read. One that only named another further on is then given back.
+// Beside an error it is every one not seen to be read by then.
+func unreadable(entries []executorkeep.Entry, reads func([]executorkeep.Entry) (bool, error)) ([]string, error) {
+	if whole, err := reads(entries); whole || err != nil {
+		return nil, err
+	}
+	var out []string
+	first := func(n int) []executorkeep.Entry { // the first n of them, but for out
+		return slices.DeleteFunc(slices.Clone(entries[:n]), func(e executorkeep.Entry) bool { return slices.Contains(out, e.Key) })
+	}
+	read, all := 0, len(entries) // first(read) is read
+	unread := func(err error) ([]string, error) {
+		for _, e := range entries[read:] {
+			out = append(out, e.Key)
+		}
+		return out, err
+	}
+	switch without, err := reads(nil); {
+	case err != nil:
+		return unread(err)
+	case !without:
+		return nil, errors.New("what stands there without them can't be read either")
+	}
+	for whole := false; !whole; {
+		not := all // first(not) is not read
+		for not-read > 1 {
+			half := (read + not) / 2
+			switch ok, err := reads(first(half)); {
+			case err != nil:
+				return unread(err)
+			case ok:
+				read = half
+			default:
+				not = half
+			}
+		}
+		out, read = append(out, entries[read].Key), not
+		if whole = read == all; !whole {
+			var err error
+			if whole, err = reads(first(all)); err != nil {
+				return unread(err)
+			}
+		}
+	}
+	// THE LAST FIRST, since what one named may be such a one itself. The only one left is a fault.
+	for i := len(out) - 1; i >= 0 && len(out) > 1; i-- {
+		back := out[i]
+		out = slices.Delete(out, i, i+1)
+		ok, err := reads(first(all))
+		if !ok {
+			out = slices.Insert(out, i, back)
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,9 @@ func approve(t *testing.T, p *Provider) {
 	}
 }
 
+// wanted is whoever may still sign the entry in as the harness ends.
+func wanted(context.Context) error { return nil }
+
 // codes collects what a device sign-in relays.
 type codes struct {
 	mu  sync.Mutex
@@ -152,7 +156,7 @@ func TestADeviceSignInRelaysItsCodeOnceAndAnApprovalSignsIn(t *testing.T) {
 			t.Parallel()
 			p := deviceProvider(t, map[string]string{"FAKE_DEVICE_STREAM": stream, "FAKE_LOGIN_KEY": "k-device"})
 			var relayed codes
-			err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(func(DeviceCode) { approve(t, p) }))
+			err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(func(DeviceCode) { approve(t, p) }), wanted)
 			if err != nil {
 				t.Fatalf("DeviceLogin: %v", err)
 			}
@@ -176,6 +180,151 @@ func TestADeviceSignInRelaysItsCodeOnceAndAnApprovalSignsIn(t *testing.T) {
 	}
 }
 
+// A LOGIN THAT MAY NOT BE KEPT LEAVES NOTHING BEHIND, however its harness ended: whoever
+// may say so is asked once it has written it and before the entry has it. Refused, the
+// entry keeps the login it had, and no later command finds one to carry out.
+//
+// Mutations: ask for a harness that signed in alone; leave the login home as it is; ask
+// once it was carried out.
+func TestALoginThatMayNotBeKeptLeavesNothing(t *testing.T) {
+	t.Parallel()
+	notTheirs := errors.New("whoever asked is signed out")
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		says string
+	}{
+		"signed in": {says: notTheirs.Error()},
+		"failed after it": {says: "without printing a device code", env: map[string]string{
+			"FAKE_DEVICE_PRINT": "none", "FAKE_EXIT": "1", "FAKE_DEVICE_WRITE": "1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := deviceProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-held"})
+			signsIn := func(keep func(context.Context) error) error {
+				return DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { approve(t, p) }, keep)
+			}
+			if err := signsIn(wanted); err != nil {
+				t.Fatalf("sign the entry in: %v", err)
+			}
+			for k, v := range tc.env {
+				p.env[k] = v
+			}
+			p.env["FAKE_LOGIN_KEY"] = "k-unwanted"
+			written, asked := filepath.Join(p.ws.loginHome(), ".fake", "creds.json"), 0
+			err := signsIn(func(ctx context.Context) error {
+				asked++
+				if raw, err := os.ReadFile(written); err != nil || string(raw) != `{"token":"k-unwanted"}` {
+					t.Errorf("asked while the harness has written %q (%v), want the new login", raw, err)
+				}
+				if creds := readCreds(t, p); creds != `{"token":"k-held"}` {
+					t.Errorf("asked while the entry's login is %q, want the one before", creds)
+				}
+				return errors.Join(notTheirs, ctx.Err())
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.says) || asked != 1 {
+				t.Errorf("DeviceLogin = %v after asking %d times, want %q after once", err, asked, tc.says)
+			}
+			if creds := readCreds(t, p); creds != `{"token":"k-held"}` {
+				t.Errorf("the entry's login is %q, want the one it had", creds)
+			}
+			for _, left := range []string{written, filepath.Join(p.ws.Root(), loginGenerationFile)} {
+				if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is left (%v): the next command carries that login out", left, err)
+				}
+			}
+		})
+	}
+}
+
+// NOR DOES ONE THAT NOBODY HAD SAID YES TO as its process was killed: the next command finds it
+// in the login home and drops it. One that somebody had said yes to is carried out then.
+//
+// Mutations: carry out whatever is found; have the record say nothing of it; leave the record as
+// it was after the yes.
+func TestALoginLeftBeforeAnybodyAllowedItIsDropped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		allowed bool
+		want    string
+	}{
+		"killed before the yes": {want: `{"token":"k-held"}`},
+		"killed after the yes":  {allowed: true, want: `{"token":"k-new"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := deviceProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-held"})
+			p.profile.StatusArgs = []string{"-test.run=TestFakeHarness", "store-list"}
+			signsIn := func(keep func(context.Context) error) error {
+				return DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { approve(t, p) }, keep)
+			}
+			if err := signsIn(wanted); err != nil {
+				t.Fatalf("sign the entry in: %v", err)
+			}
+			p.env["FAKE_LOGIN_KEY"] = "k-new"
+			written, record := filepath.Join(p.ws.loginHome(), ".fake", "creds.json"), filepath.Join(p.ws.Root(), loginGenerationFile)
+			// left is what a process that is killed now leaves on disk.
+			left, killed := map[string][]byte{}, make(chan struct{})
+			kill := func() {
+				defer close(killed)
+				for _, path := range []string{written, record} {
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Error(err)
+					}
+					left[path] = raw
+				}
+			}
+			err := signsIn(func(ctx context.Context) error {
+				if !tc.allowed {
+					kill()
+					return errors.New("its process is gone")
+				}
+				// The carry waits for this lock, so it is killed after the yes and before that.
+				unlock, err := p.ws.lockShared(ctx)
+				go func() {
+					defer unlock()
+					defer kill()
+					for limit := time.After(20 * time.Second); ; { //fixedwait:liveness
+						if gen, open, err := readGeneration(record); err == nil && open && !gen.Asks {
+							return
+						}
+						select {
+						case <-time.After(5 * time.Millisecond): //fixedwait:liveness
+						case <-limit:
+							t.Error("the record of the home never said that the login may be kept")
+							return
+						}
+					}
+				}()
+				return err
+			})
+			if <-killed; (err == nil) != tc.allowed {
+				t.Fatalf("DeviceLogin = %v", err)
+			}
+			writeCreds(t, p, `{"token":"k-held"}`)
+			if err := os.MkdirAll(filepath.Dir(written), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for path, raw := range left {
+				if err := os.WriteFile(path, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.Status(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+				t.Fatalf("Status: %v", err)
+			}
+			if creds := readCreds(t, p); creds != tc.want {
+				t.Errorf("the entry's login is %q once a later command ran, want %q", creds, tc.want)
+			}
+			for _, path := range []string{written, record} {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is still there (%v)", path, err)
+				}
+			}
+		})
+	}
+}
+
 // A CODE THAT LAPSES STOPS THE SIGN-IN, its process group with it, and signs
 // nothing in: the deadline is the lifetime the harness printed plus the grace.
 //
@@ -191,7 +340,7 @@ func TestADeviceCodeThatLapsesStopsTheSignIn(t *testing.T) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	err := deviceLogin(ctx, p, ownTime, relayed.relay(nil), timing)
+	err := deviceLogin(ctx, p, ownTime, relayed.relay(nil), wanted, timing)
 	if !errors.Is(err, ErrDeviceCodeExpired) {
 		t.Fatalf("DeviceLogin with a lapsed code = %v, want ErrDeviceCodeExpired", err)
 	}
@@ -243,7 +392,7 @@ func TestACodeRelayedAsTheWaitForItRunsOutIsNotExpired(t *testing.T) {
 			t.Error("the sign-in never waited on the relayed code's own lifetime")
 		}
 		approve(t, p)
-	}), timing)
+	}), wanted, timing)
 	if err != nil {
 		t.Fatalf("DeviceLogin: %v", err)
 	}
@@ -269,7 +418,7 @@ func TestADeviceSignInEndedOverItsOutputSaysSo(t *testing.T) {
 		}
 		return nil
 	}}}
-	err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {})
+	err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, wanted)
 	if err == nil {
 		t.Fatal("a sign-in whose room was refused succeeded")
 	}
@@ -284,10 +433,11 @@ func TestADeviceSignInEndedOverItsOutputSaysSo(t *testing.T) {
 }
 
 // A CANCELLED SIGN-IN KILLS ITS HARNESS and answers the cancellation, so a person
-// who cancels from the dashboard leaves no process polling the vendor.
+// who cancels from the dashboard leaves no process polling the vendor. Who says whether
+// its login may be kept is told that it is over, so that nobody waits for them.
 //
-// Mutation: start the harness on a context the cancellation does not reach, and
-// the call waits on the harness for the fake's whole bound here.
+// Mutations: start the harness on a context the cancellation does not reach, and
+// the call waits on the harness for the fake's whole bound here; ask on such a one.
 func TestACancelledDeviceSignInKillsItsHarness(t *testing.T) {
 	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "pid")
@@ -296,9 +446,13 @@ func TestACancelledDeviceSignInKillsItsHarness(t *testing.T) {
 	defer cancel()
 	var relayed codes
 	started := time.Now()
-	err := DeviceLogin(ctx, p, ownTime, relayed.relay(func(DeviceCode) { cancel() }))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("DeviceLogin cancelled = %v, want context.Canceled", err)
+	var asked error
+	err := DeviceLogin(ctx, p, ownTime, relayed.relay(func(DeviceCode) { cancel() }), func(ctx context.Context) error {
+		asked = ctx.Err()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(asked, context.Canceled) {
+		t.Fatalf("DeviceLogin cancelled = %v, whether to keep its login asked on %v; want context.Canceled twice", err, asked)
 	}
 	if took := time.Since(started); took > termGrace+5*time.Second {
 		t.Errorf("the cancelled sign-in returned after %s, want once its harness was stopped", took)
@@ -339,7 +493,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		t.Parallel()
 		p := deviceProvider(t, map[string]string{"FAKE_DEVICE_PRINT": "none", "FAKE_EXIT": "1"})
 		var relayed codes
-		err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(nil))
+		err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(nil), wanted)
 		if err == nil || !strings.Contains(err.Error(), "without printing a device code") ||
 			!strings.Contains(err.Error(), "503") {
 			t.Errorf("DeviceLogin = %v, want a failure naming the missing code and what the harness said", err)
@@ -353,7 +507,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		// Even one that left a login: nobody was shown a code to approve.
 		p := deviceProvider(t, map[string]string{"FAKE_DEVICE_PRINT": "none", "FAKE_EXIT": "0",
 			"FAKE_DEVICE_WRITE": "1", "FAKE_LOGIN_KEY": "k-unshown"})
-		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}); err == nil {
+		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, wanted); err == nil {
 			t.Error("a harness that exited 0 without a code was taken as approved")
 		}
 	})
@@ -363,7 +517,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		timing := deviceLoginTimingDefault
 		timing.codeWait = 200 * time.Millisecond
 		started := time.Now()
-		err := deviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, timing)
+		err := deviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, wanted, timing)
 		if err == nil || !strings.Contains(err.Error(), "printed no device code within") {
 			t.Errorf("DeviceLogin = %v, want the code's wait reported", err)
 		}
@@ -383,7 +537,7 @@ func TestADeviceSignInIsRefusedWhereNoLoginIsRead(t *testing.T) {
 	t.Run("no device sign-in", func(t *testing.T) {
 		t.Parallel()
 		p := fileProvider(t, nil)
-		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}); !errors.Is(err, ErrNoLoginCommand) {
+		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, wanted); !errors.Is(err, ErrNoLoginCommand) {
 			t.Errorf("DeviceLogin on a harness with none = %v, want ErrNoLoginCommand", err)
 		}
 	})
@@ -392,7 +546,7 @@ func TestADeviceSignInIsRefusedWhereNoLoginIsRead(t *testing.T) {
 			t.Parallel()
 			p := deviceProvider(t, nil)
 			p.auth = Auth{Mode: mode, APIKey: "sk-entry"}
-			err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { t.Error("a refused sign-in relayed a code") })
+			err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { t.Error("a refused sign-in relayed a code") }, wanted)
 			if err == nil || !strings.Contains(err.Error(), "not signed in by a login") {
 				t.Errorf("DeviceLogin under %s = %v, want it refused as reading no login", mode, err)
 			}

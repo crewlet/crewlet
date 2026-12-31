@@ -120,7 +120,8 @@ updates.
   under the fleet keyring, whose holder can already sign any state-log record,
   open every sealed name, address, password digest and seed, and sign session cookies. Protect
   the keyring as the root of trust; a stolen identity log, snapshot or backup
-  without it computes no link.
+  without it computes no link. If somebody else may have it, follow
+  [these steps](docs/concepts/secret-store.md#where-somebody-else-may-have-a-key).
 - **Every API route requires a credential, reads included.**
   `allow_anonymous_read` is gone: it served `/events` and `/ws/stream` (full
   LLM transcripts, the roster) without

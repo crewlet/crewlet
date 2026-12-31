@@ -77,6 +77,14 @@ type MCPServer struct {
 	// their bundles).
 	CallTimeout time.Duration
 
+	// StartTimeout is how long the harness gives the server to start: to answer
+	// its handshake, and to list its tools. Zero leaves the harness its own.
+	//
+	// SET ON A BOX'S OWN SERVERS ALONE ([MCPServer.InBox]), to the server's
+	// `startup_timeout_seconds`: the engine's own are there before the run is,
+	// so each runner gives them a wait of its own.
+	StartTimeout time.Duration
+
 	// Tools are the tools the server lists as the run starts, by name, where
 	// the engine knows them: the bridge's own server's
 	// (internal/api/mcpbridge's Listed). A runner whose harness reports what
@@ -87,6 +95,11 @@ type MCPServer struct {
 	// server whose list is its own to give.
 	Tools []string
 }
+
+// InBox reports whether the server is one of the box's own, which the harness
+// starts or reaches by itself, rather than one the bridge serves: the ones with
+// a limit on their start ([MCPServer.StartTimeout]).
+func (s MCPServer) InBox() bool { return s.StartTimeout > 0 }
 
 // Transport is how the in-box agent reaches one server.
 //

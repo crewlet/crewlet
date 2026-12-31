@@ -184,6 +184,12 @@ func (s *refreshingSink) Record(ctx context.Context, name, value string) error {
 	return nil
 }
 
+// Replace is Record with a way back ([fleetsecrets.Store.Replace]).
+func (s *refreshingSink) Replace(ctx context.Context, name, value string) (func(context.Context) error, error) {
+	s.changed = true
+	return s.store.Replace(ctx, name, value, s.author, secrets.SourceProvision, time.Now().UTC())
+}
+
 // Forget implements [provision.TokenSink], and marks the snapshot stale: a
 // value cleared from the store still resolves from the snapshot until it is
 // refreshed, and a seat turned off would go on starting its tool with the

@@ -134,6 +134,10 @@ type NodeStatusRecord struct {
 	// Files is how far this node has come with where the company's files are. Nil is a node
 	// that doesn't say. ON THE RECORD, since whoever moves the files waits for every node.
 	Files *FilesStatus
+
+	// Keys is which of the fleet's keys this node has. Nil is a node that doesn't say. ON THE
+	// RECORD, since a key comes into use only once every node has it.
+	Keys *KeysStatus
 }
 
 // NodeError is one name a node logged at error within the last hour, and how often.

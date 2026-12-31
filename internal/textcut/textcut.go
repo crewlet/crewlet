@@ -174,12 +174,13 @@ func Size(n int) string {
 // its place saying how much was left out and where the whole is read: the
 // start, up to a quarter of the budget, holds what the text set out to say or
 // was asked, and the end, the rest, where it concluded. Text within budget is
-// returned as it is. It keeps WHOLE LINES where the text has them, so no kept
-// line reads as a whole one it is not; within one line too long for its share,
-// whole words, and runes only for a run with no space at all. The note is
-// outside the budget, which bounds content; where names where the reader finds
-// the whole ("open the turn"), or is "" where nothing holds it. Why a note and
-// never a bare cut: the package doc.
+// returned as it is. It keeps WHOLE LINES, and cuts inside one only where the
+// line would leave more than half of its share empty: at a word, and at a rune
+// only in a run with no space. A file pasted in one line under the question
+// about it is what the reader was asked about. The note then stands inside the
+// line, so neither part reads as a whole one, and outside the budget, which
+// bounds content; where names where the reader finds the whole ("open the
+// turn"), or is "" where nothing holds it. Why a note: the package doc.
 func Middle(text string, budget int, where string) string {
 	if len(text) <= budget {
 		return text
@@ -193,11 +194,12 @@ func Middle(text string, budget int, where string) string {
 		note += ": " + where
 	}
 	note += ")"
-	return head + sep(head) + note + sepAfter(tail) + tail
+	return head + sep(head) + note + sepAfter(text, tail) + tail
 }
 
 // keepStart is the longest start of text within n bytes ending on a line's
-// end, else a word's, else a rune boundary.
+// end, else a word's, else a rune boundary: the first that leaves no more than
+// half of n empty.
 func keepStart(text string, n int) string {
 	if n <= 0 {
 		return ""
@@ -206,16 +208,15 @@ func keepStart(text string, n int) string {
 		return text
 	}
 	cut := Bytes(text, n)
-	if i := strings.LastIndexByte(cut, '\n'); i >= 0 {
-		return cut[:i+1]
-	}
-	if i := strings.LastIndexByte(cut, ' '); i > 0 {
-		return cut[:i+1]
+	for _, end := range []byte{'\n', ' '} {
+		if at := strings.LastIndexByte(cut, end) + 1; at > 0 && 2*at >= len(cut) {
+			return cut[:at]
+		}
 	}
 	return cut
 }
 
-// keepEnd is the longest end of text within n bytes starting on a line's
+// keepEnd is [keepStart] for the longest end of text, which starts on a line's
 // start, else a word's, else a rune boundary.
 func keepEnd(text string, n int) string {
 	if n <= 0 {
@@ -229,20 +230,19 @@ func keepEnd(text string, n int) string {
 		start++
 	}
 	end := text[start:]
-	if start > 0 && text[start-1] == '\n' {
-		return end
-	}
-	if i := strings.IndexByte(end, '\n'); i >= 0 && i+1 < len(end) {
-		return end[i+1:]
-	}
-	if i := strings.IndexByte(end, ' '); i >= 0 && i+1 < len(end) {
-		return end[i+1:]
+	for _, before := range []byte{'\n', ' '} {
+		if start > 0 && text[start-1] == before {
+			return end
+		}
+		if at := strings.IndexByte(end, before) + 1; at > 0 && 2*(len(end)-at) >= len(end) {
+			return end[at:]
+		}
 	}
 	return end
 }
 
-// sep and sepAfter set the note on a line of its own where its neighbours are
-// lines, and inline with a space where they are words.
+// sep and sepAfter set the note on a line of its own where what stands before it,
+// or after it, is whole lines, and inside the line, with a space, where it is not.
 func sep(head string) string {
 	if head == "" || head[len(head)-1] == '\n' {
 		return ""
@@ -250,11 +250,11 @@ func sep(head string) string {
 	return " "
 }
 
-func sepAfter(tail string) string {
-	switch {
+func sepAfter(text, tail string) string {
+	switch at := len(text) - len(tail); {
 	case tail == "":
 		return ""
-	case strings.IndexByte(tail, '\n') >= 0:
+	case at == 0 || text[at-1] == '\n':
 		return "\n"
 	default:
 		return " "

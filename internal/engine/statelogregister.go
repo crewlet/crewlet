@@ -335,7 +335,8 @@ func register() []registration {
 			Barrier: iamdomain.EncodeBarrier,
 			Trimmed: iamdomain.EncodeTrimmed,
 			// ZERO, COUNTED: no seat's read appends a barrier here. The
-			// engine's own checks for the log's end do, counted apart
+			// engine's own checks for the log's end do, and so does what is
+			// decided on the whole log, counted apart
 			// ([Engine.backgroundBarriers]). [iamdomain.Reader]
 			// answers from this node's rows with their lag, and an unapplied
 			// session is waited for at its bearer's stated position.

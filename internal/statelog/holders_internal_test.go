@@ -115,11 +115,13 @@ func TestTwoNodesThatLackDifferentRecordsNameTheSameOne(t *testing.T) {
 // Where they hold it, or both stand in one generation, the other one simply holds more.
 //
 // Mutations: say it whatever the other holds; say a loss where nobody can tell; say it within one generation; take what a trim
-// may have removed for lost.
+// may have removed for lost; compare a deleted log's numbers with where the live one begins.
 func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tail := HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 6, StoredAt: live.Add(time.Minute)}
+	gone := tail
+	gone.StreamCreatedAt = live.Add(-time.Hour)
 	by := func(proven bool) []LostHolder {
 		return []LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: proven}}
 	}
@@ -137,6 +139,7 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 		"nobody can tell":                             {&LostRecord{Held: tail, Holders: by(false)}, 2, 1, may},
 		"they lack it, or a trim took it":             {&LostRecord{Held: tail}, 2, 7, may},
 		"the other is further in the same generation": {&LostRecord{Held: tail, Holders: by(false)}, 1, 1, more},
+		"it is a deleted log's, wherever this begins": {&LostRecord{Held: gone}, 2, 7, sure},
 	} {
 		peer := GivenUp{Node: "node-b", Generation: tc.gen, Seq: 9, StoredAt: live.Add(time.Hour)}
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live,
@@ -229,7 +232,8 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		"it holds it":                                    {at(2), holds(true), 1, false, false},
 		"its rows are of this generation":                {at(1), nil, 1, false, false},
 	} {
-		in := ReanchorInputs{Node: "node-a", Generation: 1, FirstSeq: tc.first, ReanchoredPeers: []string{"node-b"}, Peers: tc.peers,
+		in := ReanchorInputs{Node: "node-a", StreamCreatedAt: held.StreamCreatedAt, Generation: 1, FirstSeq: tc.first,
+			ReanchoredPeers: []string{"node-b"}, Peers: tc.peers,
 			OwnTail: &LostRecord{Held: held, Holders: tc.holders}}
 		if own, sure := in.tailLostTo("node-b"); (own != nil) != tc.lacks || sure != tc.sure {
 			t.Errorf("where %s: lost %v, for sure %v, want %v and %v", name, own != nil, sure, tc.lacks, tc.sure)
@@ -346,6 +350,38 @@ func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 		}
 		if said, _ := Tell(in.beside([]string{"node-d"}, nil, "node-d holds more")); !strings.Contains(said, `evict "node-d" `+tc.on) {
 			t.Errorf("beside %+v it says %q, want node-d evicted %q", tc.peers, said, tc.on)
+		}
+	}
+}
+
+// ON A LOG THAT WAS BUILT AGAIN a node keeps rows of the old one that nobody is known to have, and the answer beside a node that
+// re-anchored the new one says so. Whoever is told that it takes that one's snapshot by itself waits for what never comes.
+//
+// Mutation: send it to the snapshot whatever its rows hold.
+func TestANodeWithRowsOfADeletedLogIsToldThatItKeepsThem(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tail := HeldRecord{StreamCreatedAt: live.Add(-time.Hour), Seq: 6, StoredAt: live.Add(-time.Minute)}
+	const adopts, keeps = "does so by itself", "doesn't adopt"
+	for name, tc := range map[string]struct {
+		holders []LostHolder
+		gone    RowsGivenUp
+		says    string
+	}{
+		"nobody has them":               {nil, RowsGivenUp{}, keeps},
+		"nobody can tell":               {[]LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}}}, RowsGivenUp{}, keeps},
+		"the other has them":            {[]LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: true}}, RowsGivenUp{}, adopts},
+		"somebody gave these rows up":   {nil, RowsGivenUp{By: []string{"node-b"}}, adopts},
+		"an eviction of it is in force": {nil, RowsGivenUp{Evicted: true}, adopts},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: tail.StreamCreatedAt,
+			Position: 6, FirstSeq: 1, LastSeq: 9, RegisterReadable: true, ReanchoredPeers: []string{"node-b"},
+			OwnTail: &LostRecord{Held: tail, Holders: tc.holders}, TailGivenUp: tc.gone,
+			Peers: []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: live.Add(time.Hour)}, Live: true}}}
+		said := in.splittingPassed(ReanchorRecreated).Error()
+		if kept := strings.Contains(said, keeps) && strings.Contains(said, tail.String()); kept != (tc.says == keeps) ||
+			strings.Contains(said, adopts) == kept {
+			t.Errorf("where %s: %s, want it to say %q", name, said, tc.says)
 		}
 	}
 }

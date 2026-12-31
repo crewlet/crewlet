@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -78,12 +79,8 @@ func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offere
 	if got != title {
 		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerStands(e))
 	}
-	s := e.core.Load().log
-	waitUntil(t, saidWithin, "the node to say which records keep it from adopting", func() bool {
-		s.publishPositions(t.Context())
-		halt, stands := s.Domain(worklet.Domain{}.Name()).runner.Halted(time.Now())
-		return stands && halt.Cause == cause &&
-			strings.Contains(halt.Kept, "records of "+worklet.Domain{}.Stream().Name+" up to ")
+	saysItIsKeptOut(t, e.core.Load().log, cause, "the node to say which records keep it from adopting", func(kept string) bool {
+		return strings.Contains(kept, "records of "+worklet.Domain{}.Stream().Name+" up to ")
 	})
 }
 
@@ -364,7 +361,7 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 		if floor.RemovedFrom.IsZero() {
 			floor.RemovedFrom = running.runner.StreamCreatedAt()
 		}
-		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, floor); err != nil {
 			t.Fatalf("%s: publish the floor: %v", when, err)
 		}
 		if _, err := e.core.Load().log.consumedNames()[name](t.Context()); err != nil {

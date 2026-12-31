@@ -5,17 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
 const (
@@ -40,9 +39,8 @@ const (
 	// unfinished ends the name of a directory not all blocks are in yet.
 	unfinished = ".part"
 
-	// blocksDir and blockSuffix are nats-server's: a stream's messages, in files
-	// numbered from 1.
-	blocksDir, blockSuffix = "msgs", ".blk"
+	// blocksDir is nats-server's: a stream's messages.
+	blocksDir = lastwhole.BlocksDir
 
 	// roomLeft is what a volume keeps free beside a copy taken anew: a full one
 	// stops every stream of the member. What a backup leaves free too.
@@ -57,8 +55,13 @@ const (
 	// outage, in which nobody looks for what is missing.
 	awayFor = time.Hour
 
-	// noteEvery is how often the note follows the looks: what a restart loses of
-	// them has to stay well within awayFor.
+	// looksFile, in a member's store directory, holds what the looks found of each
+	// directory below AsideDir ([looked]): one file, since after a rolling restart there
+	// are hundreds of those, and it follows the looks.
+	looksFile = "set-aside.json"
+
+	// noteEvery is how often it does: what a restart loses of them has to stay well
+	// within awayFor.
 	noteEvery = awayFor / 6
 )
 
@@ -75,6 +78,9 @@ const (
 	// log, after a crash while that one was let go, or since the log couldn't be moved
 	// ([aside.takeLog]). It says nothing of the volume's files, so it doesn't count as a try.
 	outcomeCut outcome = "cut"
+	// outcomeUntold is no copy taken anew, but blocks this member had when all copies were last whole, of which
+	// nobody can tell why they went ([mender.renews]).
+	outcomeUntold outcome = "untold"
 )
 
 // aside is a copy set aside, and what its note says.
@@ -95,20 +101,27 @@ type aside struct {
 	Members roster    `json:"members"`
 	Held    *counts   `json:"held,omitempty"`
 	Outcome outcome   `json:"outcome"`
+	// Gap is whether the server had each of these blocks still when they were set aside, but too few messages ([wholes.mayLack]).
+	// They are the least likely to hold what somebody misses, so they go first where the volume runs out of room.
+	Gap bool `json:"gap,omitempty"`
 	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
 	// ([finishHalves]).
 	Emptying bool `json:"emptying,omitempty"`
-	// Whole is since when the looks found the stream's group whole, Seen the last
-	// one that did.
-	Whole time.Time `json:"whole"`
-	Seen  time.Time `json:"seen"`
+	looked
 
 	dir string
 	// used is whether the server still keeps the copy ([aside.left]).
 	used bool
-	// noted is Seen as the note has it.
-	noted time.Time
 }
+
+// looked is since when the looks found a stream's group whole, and the last one that did.
+type looked struct {
+	Whole time.Time `json:"whole"`
+	Seen  time.Time `json:"seen"`
+}
+
+// name is a's in [looksFile].
+func (a *aside) name() string { return filepath.Join(a.Stream, filepath.Base(a.dir)) }
 
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
@@ -119,20 +132,22 @@ func (a *aside) short() Short {
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.
-// THE BLOCKS OF AN OLDER STREAM OF THAT NAME say nothing of this one, whose copy is is.
+// NO TRY is what was set aside of whole copies ([outcomeUntold]), nor are the blocks of an
+// older stream of that name, which say nothing of this one, whose copy is is.
 func refusal(kept []*aside, is streamCopy) string {
-	cut := 0
+	tries := 0
 	for _, a := range kept {
 		switch {
-		case a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
-			cut++
+		case a.Outcome == outcomeUntold, a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
 		case a.used:
 			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
 		case a.Outcome == outcomeWhole:
 			return fmt.Sprintf("it was refilled within the last days and the old blocks are still in %s, so this volume keeps losing files", a.dir)
+		default:
+			tries++
 		}
 	}
-	if tries := len(kept) - cut; tries > 1 {
+	if tries > 1 {
 		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then copy %s elsewhere and remove it here to have it tried again",
 			tries, filepath.Dir(kept[0].dir))
 	}
@@ -154,14 +169,25 @@ func (a *aside) look(state groupState, now time.Time) (over bool) {
 	case groupShort:
 		a.Whole = time.Time{}
 	case groupWhole:
-		// A time to come is a clock that has been set back since.
-		if a.Whole.IsZero() || now.Sub(a.Seen) > awayFor || a.Whole.After(now) {
-			a.Whole = now
-		}
-		a.Seen = now
-		return now.Sub(a.Whole) >= keepFor
+		return longEnough(&a.Whole, &a.Seen, now)
 	}
 	return false
+}
+
+// letGo is whether a is blocks of a whole copy whose messages somebody had the stream let go of since, as is, the copy there is now,
+// says ([streamCopy.letGo]). NOT OF A COPY TAKEN ANEW: what it held is noted as of a look, and it may have got more after that.
+func (a *aside) letGo(is streamCopy) bool {
+	return a.Outcome == outcomeUntold && a.Held != nil && a.Held.Messages > 0 && !is.remade(a.Group, a.Created) && is.letGo(a.Held.Last)
+}
+
+// longEnough takes a look into since when something is so and when it was last seen, and answers whether that is [keepFor].
+func longEnough(since, seen *time.Time, now time.Time) bool {
+	// A time to come is a clock that has been set back since.
+	if since.IsZero() || now.Sub(*seen) > awayFor || since.After(now) {
+		*since = now
+	}
+	*seen = now
+	return now.Sub(*since) >= keepFor
 }
 
 // note writes the note, whole or not at all.
@@ -170,11 +196,7 @@ func (a *aside) note() error {
 	if err != nil {
 		return err
 	}
-	if err := hostbox.ReplaceFile(filepath.Join(a.dir, noteFile), bytes.NewReader(body)); err != nil {
-		return err
-	}
-	a.noted = a.Seen
-	return nil
+	return hostbox.ReplaceFile(filepath.Join(a.dir, noteFile), bytes.NewReader(body))
 }
 
 // inUse is whether the server at storeDir still keeps the copy these blocks are
@@ -246,7 +268,7 @@ func (a *aside) known() known {
 // anew.
 func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 	from := filepath.Join(streamDir(storeDir, k.Stream), blocksDir)
-	blocks, last, err := blocksIn(from)
+	blocks, last, err := lastwhole.BlocksIn(from)
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", k.Stream, err)
 	}
@@ -263,12 +285,7 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 		}
 	}
 	if err == nil {
-		err = os.Rename(part.dir, a.dir)
-	}
-	for _, dir := range []string{filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir} {
-		if err == nil {
-			err = hostbox.SyncDir(dir)
-		}
+		err = part.named(storeDir, a.dir)
 	}
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", k.Stream, err),
@@ -276,6 +293,17 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 	}
 	a.Bytes = part.Bytes
 	return a, nil
+}
+
+// named gives a's directory, which has all its blocks, the name dir.
+func (a *aside) named(storeDir, dir string) error {
+	err := os.Rename(a.dir, dir)
+	for _, in := range []string{filepath.Dir(dir), filepath.Join(storeDir, AsideDir), storeDir} {
+		if err == nil {
+			err = hostbox.SyncDir(in)
+		}
+	}
+	return err
 }
 
 func (a *aside) fill(from string, blocks []string, last string) error {
@@ -287,7 +315,7 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 		at := filepath.Join(from, name)
 		var err error
 		if name == last {
-			err = copyFile(at, filepath.Join(to, name))
+			err = lastwhole.CopyBlock(at, filepath.Join(to, name))
 		} else {
 			err = os.Link(at, filepath.Join(to, name))
 		}
@@ -309,51 +337,15 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 	return errors.Join(hostbox.SyncDir(to), hostbox.SyncDir(a.dir))
 }
 
-func copyFile(from, to string) (err error) {
-	in, err := os.Open(from) //nolint:gosec // the node's own store directory
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // likewise
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, out.Close()) }()
-	if _, err = io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Sync()
-}
-
-// blocksIn is the block files of a directory, and the last of them: the one with
-// the highest number.
-func blocksIn(dir string) (names []string, last string, err error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, "", err
-	}
-	highest := uint64(0)
-	for _, e := range entries {
-		number, isBlock := strings.CutSuffix(e.Name(), blockSuffix)
-		n, err := strconv.ParseUint(number, 10, 64)
-		if !isBlock || err != nil {
-			continue
-		}
-		names = append(names, e.Name())
-		if last == "" || n > highest {
-			highest, last = n, e.Name()
-		}
-	}
-	return names, last, nil
-}
-
 // setAsideIn reads what a member has set aside, and removes what one that stopped
 // halfway left: a directory without all its blocks, or after againAfter one whose
 // copy the server still uses, unless its stream is lowered. Until then what the
 // last try sent may still let that copy go. A directory without a note is somebody
 // else's. Only the one that sets aside may call it.
-func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
+//
+// ONE OF BEFORE, by directory, that no copy is on its way for is answered as it was, since its note says no more from
+// then on: a look every few seconds took 0.3 s to read those of 300.
+func setAsideIn(storeDir string, before map[string]*aside, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
 	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
 	if err != nil {
 		return nil, err
@@ -361,6 +353,10 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 	var out []*aside
 	var errs []error
 	for _, dir := range dirs {
+		if was := before[dir]; was != nil && was.Outcome != outcomeOpen && !was.used {
+			out = append(out, was)
+			continue
+		}
 		a := &aside{dir: dir}
 		if strings.HasSuffix(dir, unfinished) {
 			errs = append(errs, a.remove())
@@ -377,7 +373,6 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 			errs = append(errs, err)
 			continue
 		}
-		a.noted = a.Seen
 		if a.used && !lowered(a.Stream) && now.Sub(a.At).Abs() >= againAfter {
 			errs = append(errs, a.discard(storeDir))
 			continue
@@ -385,6 +380,25 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 		out = append(out, a)
 	}
 	return out, errors.Join(errs...)
+}
+
+// untoldIn is what a member keeps set aside of blocks that nobody can tell why its server dropped them. IT CHANGES NOTHING, so
+// whoever only sizes the volume may ask too.
+func untoldIn(storeDir string) ([]*aside, error) {
+	notes, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*", noteFile))
+	var out []*aside
+	for _, note := range notes {
+		a := &aside{dir: filepath.Dir(note)}
+		body, unread := os.ReadFile(note) //nolint:gosec // the node's own store directory
+		if unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+			err = errors.Join(err, unread)
+		}
+		if unread == nil && json.Unmarshal(body, a) == nil && a.Outcome == outcomeUntold && !strings.HasSuffix(a.dir, unfinished) &&
+			a.Stream == filepath.Base(filepath.Dir(a.dir)) {
+			out = append(out, a)
+		}
+	}
+	return out, err
 }
 
 // discard removes the blocks of a copy that never left, then its mark: the other

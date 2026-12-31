@@ -283,15 +283,11 @@ func (s *Service) signedOutByChange(w http.ResponseWriter, adm admission) {
 func (s *Service) mayChangeOwnPassword(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal) bool {
 
-	clock := s.signer.Clock()
 	proving := principal
 	// THE CEILING A PROOF TAKEN NOW EARNS ON THIS NODE, as the guard stamps
 	// one from a session's proof: on the fleet's time, never honoured late.
-	proving.ReauthAt = clock.Proved().Lapse(s.policy().StepUp)
-	d := authz.Decide(r.Context(), proving, authz.ActionCredentialProof,
-		authz.Object{Kind: authz.KindPerson, Owner: principal.ID.String()},
-		authz.NoChart{}, clock)
-	if d.Unknown() || !d.Allowed {
+	proving.ReauthAt = s.signer.Clock().Proved().Lapse(s.policy().StepUp)
+	if d := s.mayProve(r.Context(), proving); d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{}, d)
 		return false
 	}

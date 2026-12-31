@@ -191,6 +191,12 @@ const (
 	// is read at [TrustExternal], naming the requesting seat.
 	SourceDelegatedRequest Source = "delegated_request"
 
+	// SourceServerCommand is the command for a server within such a request, and
+	// what it is given on its standard input. A source of its own, read as the
+	// request is, since no record of the delegate's turn keeps its words: the
+	// servers' audit does (ADR-0107).
+	SourceServerCommand Source = "server_command"
+
 	// SourceDelegatedAnswer is why delegates denied a request (ADR-0125), as the
 	// run that asked is told it: agents' words, read as colleagues', since each
 	// read a request that an outsider's words may stand in.
@@ -253,7 +259,8 @@ var Sources = []Source{
 	SourcePageContext,
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
-	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceDelegatedAnswer, SourceAtlas, SourceWebPage,
+	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceServerCommand, SourceDelegatedAnswer,
+	SourceAtlas, SourceWebPage,
 	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
 	SourceEmail, SourceEmailDraft,
 }
@@ -541,6 +548,35 @@ func Passages(text string, src Source) []Passage {
 		}
 		text = text[size:]
 	}
+}
+
+// BoundaryOf is the token of the first whole fence of src in text, "" where it holds
+// none. FOR A TEXT THE ENGINE COMPOSED, which up to that fence holds nobody else's words
+// but fenced or neutralised, so the first fence of src in it is the engine's own.
+func BoundaryOf(text string, src Source) Boundary {
+	held := Passages(text, src)
+	if len(held) == 0 {
+		return ""
+	}
+	return Boundary(held[0].Fence[len("["+markerWord+":"):][:boundaryLen])
+}
+
+// Without is text with mark in place of the words of every whole fence of src under b,
+// each fence's own two lines and all else as it stands: what a record shows of a prompt
+// whose passages of src it does not keep. A FENCE UNDER ANY OTHER BOUNDARY STANDS WHOLE:
+// it is only text shaped like one, and were it left out too, whoever wrote it would
+// choose what no reader is shown. Nothing is left out under an invalid b.
+func Without(text string, b Boundary, src Source, mark string) string {
+	labels := "[" + markerWord + ":" + string(b) + " source=" + string(src) + " "
+	for _, fence := range Fences(text, b) {
+		if !strings.HasPrefix(fence, labels) {
+			continue
+		}
+		opening, _, _ := strings.Cut(fence, "\n")
+		closing := fence[strings.LastIndexByte(fence, '\n')+1:]
+		text = strings.Replace(text, fence, opening+"\n"+mark+"\n"+closing, 1)
+	}
+	return text
 }
 
 // labelSeat is the seat an opening line's labels name as the author ([authorLabel]),
@@ -1060,6 +1096,14 @@ func DelegatedRequest(requester string) Label {
 		writers = []Author{{Kind: iam.ActorAgent, Seat: requester}}
 	}
 	return Label{Source: SourceDelegatedRequest, Trust: TrustExternal, Authors: writers}
+}
+
+// ServerCommand is the label of the command for a server in such a request, and of
+// what it is given: read as the request is, under the source no record keeps.
+func ServerCommand(requester string) Label {
+	label := DelegatedRequest(requester)
+	label.Source = SourceServerCommand
+	return label
 }
 
 // DelegatedAnswer is the label of why delegates denied a request (ADR-0125), as the

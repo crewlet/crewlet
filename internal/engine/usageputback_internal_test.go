@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -92,7 +93,7 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 					stats.FirstSeq, stands, held)
 			}
 			offered := snapshotOf(t, b, "node-b")
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: usage.Domain{}.Name(), Generation: 1,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: usage.Domain{}.Name(), Generation: 1,
 				At: time.Now().UTC(), RemovedFrom: stats.CreatedAt.UTC(), Removed: stats.LastSeq + 50,
 				RemovedAt: time.Now().UTC().Add(-time.Hour)}); err != nil {
 				t.Fatal(err)
@@ -119,6 +120,44 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 				t.Errorf("node B holds %d of the %d days", held, lost)
 			}
 		})
+	}
+}
+
+// AND THE SNAPSHOT THAT A NODE TAKES WHERE NOBODY CAN TELL WHAT A TRIM REMOVED: its rows alone hold the days that the restored
+// log lost, it was never re-anchored, and without the trim's row it counts as lacking some and takes node B's by itself.
+//
+// Mutation: no save before the install.
+func TestTheDaysOneNodeStillHeldOutliveASnapshotTakenOnAGuess(t *testing.T) {
+	t.Parallel()
+	const lost = 6
+	d := stageRestoredUsage(t, true, true, false)
+	b, back := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, b))
+	quietRetention(t, b)
+	days := b.core.Load().log.Domain(usageName)
+	trimBelow(t, back, days, d.since+2)
+	waitApplied(t, days)
+	if held := tailDays(t, b); held != 0 {
+		t.Fatalf("the premise: node B holds %d of the days", held)
+	}
+	offered := snapshotOf(t, b, d.b.Node.ID)
+	removesRow(t, back, usageName)
+	b.Stop(context.Background())
+	back.Close(context.Background())
+
+	a, _ := adoptsAtBoot(t, &d.a, d.cfg, offered)
+	if countRows(t, a, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'since-only' AND turns = ?`, restoredDay, turnsSince) != 1 {
+		t.Error("node A took the snapshot and lacks the day that only node B wrote")
+	}
+	waitUntil(t, 60*time.Second, "node A to put the days back", func() bool {
+		if p := a.core.Load().log.usagePublisher.Load(); p != nil {
+			p.Nudge()
+		}
+		return len(owedDays(t, a.backends.Store)) == 0
+	})
+	waitApplied(t, a.core.Load().log.Domain(usageName))
+	if held := tailDays(t, a); held != lost {
+		t.Errorf("node A holds %d of the %d days that it alone had", held, lost)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
@@ -260,6 +261,46 @@ func TestAValueIsSealedOnlyAfterItsTestPasses(t *testing.T) {
 	}
 	if row := audit.last(t); row.Outcome != types.AuditApplied || row.Key != "Authorization" {
 		t.Errorf("the store audited %+v", row)
+	}
+}
+
+// leavingChecker is a test during which whoever asked for it goes.
+type leavingChecker struct {
+	mcpapi.Checker
+	leave func()
+}
+
+func (c leavingChecker) CheckServer(ctx context.Context, req mcpapi.CheckRequest) (mcpapi.Check, error) {
+	c.leave()
+	return c.Checker.CheckServer(ctx, req)
+}
+
+// WHOEVER IS SIGNED OUT WHILE THEIR VALUE IS TRIED LEAVES IT NOWHERE, though the server takes
+// it: a test goes on for minutes. The CONTROL is one who stays signed in.
+//
+// Mutation: ask nothing once the test is over.
+func TestAValueIsKeptOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	for _, leaves := range []bool{true, false} {
+		person := authtest.SignIn(t)
+		leave := func() {}
+		if leaves {
+			leave = person.SignOut
+		}
+		docs, store := newDocuments(t), valueStore(t)
+		mux := http.NewServeMux()
+		if err := valueSurface(t, leavingChecker{&valueChecker{}, leave}, docs, store, &recordedAudit{}).Routes(mux); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		person.Through(mux).ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/mcp-servers/sentry/values/Authorization",
+			strings.NewReader(valueBody(theValue))))
+		rows, err := store.List(t.Context())
+		if kept := len(rows) != 0; err != nil || kept == leaves || (w.Code == http.StatusUnauthorized) != leaves ||
+			(len(docs.pointed) != 0) == leaves {
+			t.Errorf("signed out meanwhile = %v: answered %d %s, kept = %v and pointed at %v (%v)", leaves, w.Code, w.Body, kept,
+				docs.pointed, err)
+		}
 	}
 }
 

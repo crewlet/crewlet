@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -59,6 +60,13 @@ type oauthVendor struct {
 	// none named, the request granted as asked).
 	registered, granted string
 	scopes              []string
+	// exchanging is what happens while a code is exchanged, and revoking while a grant is
+	// revoked, or nil.
+	exchanging, revoking func()
+	// renewed is what happens, once, between a renewal and its answer, or nil.
+	renewed func()
+	// keeps is how it revokes nothing: "refuses" to, or "offers none". "" where it does.
+	keeps string
 }
 
 func newOAuthVendor(t *testing.T) *oauthVendor {
@@ -85,13 +93,17 @@ func newOAuthVendor(t *testing.T) *oauthVendor {
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
 		base := "http://" + r.Host
 		v.mu.Lock()
-		authorize := cmp.Or(v.authorizeAt, base+"/authorize")
+		authorize, offers := cmp.Or(v.authorizeAt, base+"/authorize"), v.keeps != "offers none"
 		v.mu.Unlock()
-		writeJSONBody(w, map[string]any{"issuer": base, "authorization_endpoint": authorize,
+		metadata := map[string]any{"issuer": base, "authorization_endpoint": authorize,
 			"token_endpoint": base + "/token", "registration_endpoint": base + "/register",
-			"revocation_endpoint": base + "/revoke", "client_id_metadata_document_supported": true,
+			"client_id_metadata_document_supported":          true,
 			"code_challenge_methods_supported":               []string{"S256"},
-			"authorization_response_iss_parameter_supported": true})
+			"authorization_response_iss_parameter_supported": true}
+		if offers {
+			metadata["revocation_endpoint"] = base + "/revoke"
+		}
+		writeJSONBody(w, metadata)
 	})
 	mux.HandleFunc("/register", func(w http.ResponseWriter, _ *http.Request) {
 		v.mu.Lock()
@@ -100,13 +112,39 @@ func newOAuthVendor(t *testing.T) *oauthVendor {
 		w.WriteHeader(http.StatusCreated)
 		writeJSONBody(w, map[string]any{"client_id": registered})
 	})
-	mux.HandleFunc("/token", v.token)
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		answer := httptest.NewRecorder()
+		v.token(answer, r)
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			v.mu.Lock()
+			meanwhile := v.renewed
+			v.renewed = nil
+			v.mu.Unlock()
+			if meanwhile != nil {
+				meanwhile()
+			}
+		}
+		maps.Copy(w.Header(), answer.Header())
+		w.WriteHeader(answer.Code)
+		_, _ = w.Write(answer.Body.Bytes())
+	})
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		v.mu.Lock()
+		revoking := v.revoking
+		v.mu.Unlock()
+		if revoking != nil {
+			revoking()
+		}
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.keeps == "refuses" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeJSONBody(w, map[string]string{"error": "temporarily_unavailable", "error_description": "come back later"})
+			return
+		}
 		v.revoked = append(v.revoked, r.PostForm.Get("token"))
 		v.family = false
-		v.mu.Unlock()
 	})
 	v.srv = httptest.NewServer(mux)
 	t.Cleanup(v.srv.Close)
@@ -140,6 +178,12 @@ func (v *oauthVendor) authorize(t *testing.T, address string) (code, state strin
 
 func (v *oauthVendor) token(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	v.mu.Lock()
+	exchanging := v.exchanging
+	v.mu.Unlock()
+	if exchanging != nil && r.PostForm.Get("grant_type") == "authorization_code" {
+		exchanging()
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	refuse := func(code string) {
@@ -224,7 +268,9 @@ mcp_servers:
 	return node("node-a"), node("node-b")
 }
 
-var signingJane = iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: "session:jane"}
+// signingJane acts through a token of a node's file: the engines here have no rows to say
+// whether a session stands.
+var signingJane = iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: iam.TokenLoginPrefix + "jane"}
 
 // signIn signs the company in to the vendor through a, finishing through b.
 func signIn(t *testing.T, v *oauthVendor, a, b *Engine) {
@@ -434,6 +480,148 @@ func TestTwoRenewersCannotStrandAToken(t *testing.T) {
 	if grant.Refresh != current {
 		t.Fatalf("the kept refresh token is %q, and the vendor renews %q alone: the grant is stranded",
 			grant.Refresh, current)
+	}
+}
+
+// keptGrant is what is sealed of the vendor's grant, zero for none.
+func keptGrant(t *testing.T, e *Engine) (sealedGrant, fleetsecrets.Held) {
+	t.Helper()
+	held, found, err := fleetsecrets.New(e.backends.Fleet, e.cipher).Estate().Held(t.Context(), grantRow(coord.MCPGrantFamily, "vendor"))
+	var grant sealedGrant
+	if err == nil && found {
+		err = json.Unmarshal([]byte(held.Value), &grant)
+	}
+	if err != nil {
+		t.Errorf("read what is sealed: %v", err)
+	}
+	return grant, held
+}
+
+// A RENEWAL THAT MEETS SOMEBODY ELSE LOSES NO TOKEN. Its vendor has issued a new refresh token by
+// then, and retired the one before. A row that a rekey moved is still this grant's and is written
+// over, and so it is where whoever asked has given up. Where somebody has signed in again, or out,
+// the new token is revoked, since nobody else knows it, and whoever asked is told to sign in.
+//
+// Mutations: give up where the row has moved; write over whoever signed in; leave the new token at
+// the vendor; hand out what came with it; renew in the time of whoever asked.
+func TestARenewalThatMeetsSomebodyElseLosesNoToken(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		meanwhile func(t *testing.T, v *oauthVendor, e *Engine, giveUp func())
+		ended     bool // its grant is over, and the new token is revoked after the one before
+		keeps     bool // a grant is kept, the one that the vendor issued last
+	}{
+		"a rekey": {meanwhile: func(t *testing.T, _ *oauthVendor, e *Engine, _ func()) {
+			_, held := keptGrant(t, e)
+			if moved, err := fleetsecrets.New(e.backends.Fleet, e.cipher).Estate().Swap(t.Context(), grantRow(coord.MCPGrantFamily, "vendor"), held.Value,
+				held.Version, secrets.Author{Name: "node-c", Kind: string(iam.ActorSystem)}, mcpGrants{}.source(), time.Now()); err != nil || !moved {
+				t.Errorf("the row is sealed anew = %t, %v", moved, err)
+			}
+		}, keeps: true},
+		"whoever asked gives up":  {meanwhile: func(_ *testing.T, _ *oauthVendor, _ *Engine, giveUp func()) { giveUp() }, keeps: true},
+		"somebody signs in again": {meanwhile: func(t *testing.T, v *oauthVendor, e *Engine, _ func()) { signIn(t, v, e, e) }, ended: true, keeps: true},
+		"somebody signs out": {meanwhile: func(t *testing.T, _ *oauthVendor, e *Engine, _ func()) {
+			if _, err := e.SignOutMCPServer(t.Context(), "vendor", signingJane); err != nil {
+				t.Errorf("the sign-out: %v", err)
+			}
+		}, ended: true},
+	} {
+		v := newOAuthVendor(t)
+		v.accessLife = 30 // shorter than the renewal's lead, so every ask renews
+		a, b := oauthNodes(t, v, "dcr")
+		signIn(t, v, a, b)
+		first, _ := keptGrant(t, a)
+		source, needed := a.bearerFor(t.Context(), "vendor")
+		if needed != nil {
+			t.Fatalf("a signed-in server needs a sign-in: %v", needed)
+		}
+		var renewed string
+		asked, giveUp := context.WithCancel(t.Context())
+		v.mu.Lock()
+		v.renewed = func() {
+			v.mu.Lock()
+			renewed = v.current
+			v.mu.Unlock()
+			tc.meanwhile(t, v, b, giveUp)
+		}
+		v.mu.Unlock()
+		token, err := source.Token(asked)
+		giveUp()
+		if over := errors.As(err, &needed); over != tc.ended || (err != nil) != tc.ended || (token == "") != tc.ended {
+			t.Errorf("%s: the renewal answers %q, %v", name, token, err)
+		}
+		kept, _ := keptGrant(t, a)
+		var revoked []string
+		if tc.ended {
+			revoked = []string{first.Refresh, renewed}
+		}
+		v.mu.Lock()
+		if !slices.Equal(v.revoked, revoked) || (kept.Refresh == v.current) != tc.keeps || (kept.Refresh == "") == tc.keeps {
+			t.Errorf("%s: %q is revoked, want %q, and %q is kept while the vendor renews %q", name, v.revoked, revoked, kept.Refresh, v.current)
+		}
+		v.mu.Unlock()
+		if !tc.ended {
+			if _, err := source.Token(t.Context()); err != nil {
+				t.Errorf("%s: the next renewal: %v", name, err)
+			}
+		}
+	}
+}
+
+// A SIGN-OUT REVOKES WHAT A RENEWAL MOVED THE GRANT ON TO while the vendor was asked, and not only
+// what it began with: renewing retires that, and a vendor may end nothing by it.
+//
+// Mutation: delete what was renewed without a word to the vendor.
+func TestASignOutRevokesWhatWasRenewedMeanwhile(t *testing.T) {
+	t.Parallel()
+	v := newOAuthVendor(t)
+	v.accessLife = 30
+	a, b := oauthNodes(t, v, "dcr")
+	signIn(t, v, a, b)
+	first, _ := keptGrant(t, a)
+	source, needed := a.bearerFor(t.Context(), "vendor")
+	if needed != nil {
+		t.Fatalf("a signed-in server needs a sign-in: %v", needed)
+	}
+	v.mu.Lock()
+	v.revoking = func() {
+		v.mu.Lock()
+		v.revoking = nil
+		v.mu.Unlock()
+		if _, err := source.Token(t.Context()); err != nil {
+			t.Errorf("the renewal: %v", err)
+		}
+	}
+	v.mu.Unlock()
+	if out, err := b.SignOutMCPServer(t.Context(), "vendor", signingJane); err != nil || out.Revocation != RevokedAtVendor {
+		t.Fatalf("SignOutMCPServer = %+v, %v", out, err)
+	}
+	kept, _ := keptGrant(t, a)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if first.Refresh == v.current || !slices.Equal(v.revoked, []string{first.Refresh, v.current}) || kept.Refresh != "" {
+		t.Errorf("%q is revoked and %q kept, want %q and what it was renewed to, %q, revoked and nothing kept",
+			v.revoked, kept.Refresh, first.Refresh, v.current)
+	}
+}
+
+// A GRANT IS REVOKED IN TIME OF ITS OWN, whatever is left to what asks for it: the one that a
+// sign-in replaces comes last, and nobody could end it afterwards.
+//
+// Mutation: ask the vendor in the caller's time.
+func TestAGrantIsRevokedInTimeOfItsOwn(t *testing.T) {
+	t.Parallel()
+	v := newOAuthVendor(t)
+	a, b := oauthNodes(t, v, "dcr")
+	signIn(t, v, a, b)
+	_, held := keptGrant(t, a)
+	over, end := context.WithCancel(t.Context())
+	end()
+	out := a.revokeHeld(over, mcpGrants{}, "vendor", held.Value, func(g grantClient) (oauth.Client, error) { return mcpGrants{}.client(a, "vendor", g) })
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if out.Revocation != RevokedAtVendor || !slices.Equal(v.revoked, []string{v.current}) {
+		t.Errorf("with no time left the grant is %+v, and %q revoked, want %q", out, v.revoked, v.current)
 	}
 }
 

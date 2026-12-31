@@ -301,7 +301,7 @@ func asRead(m email.Message) emailRead {
 	}
 	switch {
 	case !m.Out:
-		e.Address, e.Name, e.Subject = m.Party.Address.String(), m.Party.Name, m.Subject
+		e.Address, e.Name, e.Subject = m.Party.Address.String(), m.Party.Name, m.About()
 		if e.Doubt = notShown(m); m.Party.Who == email.WhoPerson {
 			e.Colleague = m.Party.Seat
 		}

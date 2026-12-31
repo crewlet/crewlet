@@ -28,6 +28,7 @@ func TestOnlyTheRuntimeReachesTheReplicatedEstate(t *testing.T) {
 	// THE MATCHER, ON INPUT WHOSE VERDICT IS KNOWN.
 	for _, positive := range []string{
 		`node.OpenReplicated(ctx, logs)`,
+		`node.OpenReplicated(ctx, logs, prepare)`,
 		`s.db.CloseReplicated()`,
 		`db, err := node.ReplicatedDB()`,
 		`r := node.Replicated().Reader()`,
@@ -140,7 +141,7 @@ func reachAllowanceFor(file string) (string, bool) {
 }
 
 // replicatedReachMethods are the store's replicated-estate methods, with the
-// argument count each takes: the count is what tells the store's
+// argument count each takes at least (`OpenReplicated` alone takes more): the count is what tells the store's
 // `ReplicatedDB()` from a same-named method of another type the walk cannot
 // resolve — a test helper's `ReplicatedDB(t, h)` among them.
 var replicatedReachMethods = map[string]int{
@@ -181,7 +182,7 @@ func replicatedReachAt(n ast.Node, f fileNames) (string, bool) {
 			return "", false
 		}
 	}
-	if want, ok := replicatedReachMethods[name]; ok && len(call.Args) == want {
+	if want, ok := replicatedReachMethods[name]; ok && (len(call.Args) == want || name == "OpenReplicated" && len(call.Args) > want) {
 		return "." + name, true
 	}
 	return "", false

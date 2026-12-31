@@ -306,8 +306,8 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 			if strings.HasSuffix(name, "no layers read") {
 				out = "\n" + codexRequirementsMark + "\n" + tc.requirements
 			}
-			answer, requirements, _ := codexGuardAnswers(out)
-			off := codexHooksSwitchedOff(codexConfigAnswer(answer), requirements, "/home/box/.codex/config.toml")
+			answered := codexGuardAnswers(out)
+			off := codexHooksSwitchedOff(codexConfigAnswer(answered.own), answered.requirements, "/home/box/.codex/config.toml")
 			if (len(off) > 0) != tc.off {
 				t.Fatalf("switched off by %q, want %t", off, tc.off)
 			}
@@ -318,9 +318,91 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 	}
 }
 
+// WHAT THE HOME'S SETTINGS NAME BESIDE THEM, CODEX FINDS WHERE IT IS ASKED ABOUT THEM, or it refuses
+// every run in the box over a file that is there: in their folder, in a directory of it, among its
+// skills or plugins, under a name with a dot, and beside the folder, a link to one too. Nothing they don't name
+// is there, and whatever they name, nothing that Codex writes there itself, its sign-in above all.
+// The home stays as it was, and the directory is gone.
+//
+// Mutations, each red: move the settings alone; leave out what lies around the folder, or look for it
+// around the link; link what they don't name; link one of Codex's own, by the folder's list or by its
+// dot; link its skills' or its plugins' directory whole, or what is Codex's own in either.
+func TestCodexFindsWhatTheHomesSettingsNameWhereItIsAskedAboutThem(t *testing.T) {
+	t.Parallel()
+	codexs, persons := codexHomeNames(t)
+	for name, folder := range map[string]string{"a folder": codexFolder, "a link to one": "dotfiles/codex"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, record := shortPathBox(t), t.TempDir()
+			paths := PathsFor(box)
+			at := filepath.Join(paths.Home, folder)
+			put(t, filepath.Dir(at), "my notes/n.md", "around ")
+			put(t, filepath.Dir(at), "unnamed/n.md", "")
+			named := []string{`"mine.md"`, `"sub/c.md"`, `".prompts/p.md"`, `"skills/house/voice.md"`, `"plugins/near/voice.md"`,
+				`"../my notes/n.md"`}
+			for path, text := range map[string]string{"mine.md": "mine ", "sub/c.md": "below ", ".prompts/p.md": "dotted ",
+				"skills/house/voice.md": "house ", "plugins/near/voice.md": "near ", "plugins/unnamed/f": "", "unnamed.md": ""} {
+				put(t, at, path, text)
+			}
+			if at != paths.CodexHome() {
+				link(t, folder, paths.CodexHome())
+			}
+			// What its home holds, and what each directory of it that Codex writes in too does.
+			holds := map[string][]string{"there": {".prompts", "config.toml", "mine.md", "skills", "plugins", "sub"},
+				"skills": {"house"}, "plugins": {"near"}}
+			for _, path := range slices.Concat(codexs, persons) {
+				put(t, at, path, "")
+				named = append(named, `"`+path+`"`)
+			}
+			for _, path := range persons {
+				in, name, _ := strings.Cut(path, "/")
+				if _, shared := holds[in]; !shared {
+					in, name = "there", path
+				}
+				name, _, _ = strings.Cut(name, "/")
+				holds[in] = append(holds[in], name)
+			}
+			writeHostProgram(t, paths.BinDir()+"/codex", []byte("#!/bin/sh\nrec="+shellword.Quote(record)+`
+cd "$CODEX_HOME" || exit 4
+pwd -P > "$rec/home"; ls -A > "$rec/there"; ls -A .. > "$rec/around"; ls -A skills > "$rec/skills"; ls -A plugins > "$rec/plugins"
+cat mine.md sub/c.md .prompts/p.md skills/house/voice.md plugins/near/voice.md "../my notes/n.md" > "$rec/read" 2>&1
+mkdir -p skills/.system plugins/cache; echo written | tee state_5.sqlite skills/.system/written plugins/cache/written > auth.json
+i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
+echo '{"id":2,"result":{"config":{},"layers":[]}}'
+`), 0o700)
+			before := treeOf(t, at)
+			req := sandbox.RunRequest{Env: map[string]string{codexKeyEnv: "k"}} // no sign-in to ask under
+			if _, err := codexGuard(t.Context(), box, req, paths, "names = ["+strings.Join(named, ", ")+"]\n"); err != nil {
+				t.Fatal(err)
+			}
+			listed := func(file string) []string {
+				return slices.Sorted(strings.SplitSeq(strings.TrimSpace(readBoxFile(record, file)), "\n"))
+			}
+			if got := readBoxFile(record, "read"); got != "mine below dotted house near around " {
+				t.Errorf("from its home Codex reads %q", got)
+			}
+			for file, want := range holds {
+				slices.Sort(want)
+				if got, want := listed(file), slices.Compact(want); !slices.Equal(got, want) {
+					t.Errorf("%s: its home holds\n%q, want\n%q", file, got, want)
+				}
+			}
+			if got := listed("around"); !slices.Contains(got, "my notes") || slices.Contains(got, "unnamed") {
+				t.Errorf("around it is %q, want what the settings name there alone", got)
+			}
+			if after := treeOf(t, at); !maps.Equal(after, before) {
+				t.Errorf("the box's own folder is changed:\n%q, before\n%q", after, before)
+			}
+			if _, err := os.Stat(strings.TrimSpace(readBoxFile(record, "home"))); !os.IsNotExist(err) {
+				t.Errorf("the home it was asked in is still there (%v)", err)
+			}
+		})
+	}
+}
+
 // A REFUSAL READS AS THE PERSON'S FILE: each of Codex 0.171.0's (measured) on
 // one line, naming the key Codex names, else the table at the place it names in
-// the guard's copy, and quoting no value.
+// the guard's copy or the file it doesn't find, and quoting no value.
 //
 // Mutations, each red: leave a value in; name the guard's own home or its
 // lines; drop the key.
@@ -328,13 +410,88 @@ func TestCodexsRefusalNamesThePersonsFileAndNoValue(t *testing.T) {
 	t.Parallel()
 	const config = "model = \"m\"\n\n[shell_environment_policy]\n  exclude = \"s3cret\"\n"
 	for message, want := range map[string]string{
-		"failed to read configuration layers: /tmp/tmp.Ab3dEfGh1J/config.toml:3:1: invalid type: string \"s3cret\", expected a sequence":  "failed to read configuration layers: ~/.codex/config.toml, [shell_environment_policy]: invalid type: string …, expected a sequence",
-		"failed to read configuration layers: /box/t/tmp.Ab3dEf/config.toml:1:9: unexpected":                                              "failed to read configuration layers: ~/.codex/config.toml: unexpected",
-		"invalid configuration: unknown variant `s3cret`, expected one of `core`, `all`, `none`\nin `shell_environment_policy.inherit`\n": "invalid configuration: unknown variant …, expected one of `core`, `all`, `none` in `shell_environment_policy.inherit`",
-		"invalid configuration: invalid type: integer `73`, expected a string\nin `developer_instructions`\n":                             "invalid configuration: invalid type: integer …, expected a string in `developer_instructions`",
+		"failed to read configuration layers: /tmp/tmp.Ab3dEfGh1J/box/.codex/config.toml:3:1: invalid type: string \"s3cret\", expected a sequence": "failed to read configuration layers: ~/.codex/config.toml, [shell_environment_policy]: invalid type: string …, expected a sequence",
+		"failed to read configuration layers: /box/t/tmp.Ab3dEf/box/.codex/config.toml:1:9: unexpected":                                             "failed to read configuration layers: ~/.codex/config.toml: unexpected",
+		"invalid configuration: unknown variant `s3cret`, expected one of `core`, `all`, `none`\nin `shell_environment_policy.inherit`\n":           "invalid configuration: unknown variant …, expected one of `core`, `all`, `none` in `shell_environment_policy.inherit`",
+		"invalid configuration: invalid type: integer `73`, expected a string\nin `developer_instructions`\n":                                       "invalid configuration: invalid type: integer …, expected a string in `developer_instructions`",
+		"failed to read model instructions file /tmp/tmp.Ab3dEf/box/.codex/mine.md: No such file or directory":                                      "failed to read model instructions file ~/.codex/mine.md: No such file or directory",
 	} {
 		if got := codexSaid(message, config); got != want {
 			t.Errorf("%q reads\n%s\nwant\n%s", message, got, want)
 		}
+	}
+}
+
+// SETTINGS CODEX DOES NOT LOAD KEEP NO RUN FROM STARTING, whatever their kind. It hands the file of a directory it
+// does not trust over as it is written (measured, 0.180.0), and the one where a run starts any run can write: what
+// one leaves there would otherwise refuse every later launch in its box, in words that name another cause.
+//
+// Mutations, each red: read the features, the hooks, a hook's states or the servers as what Codex would load.
+func TestSettingsCodexDoesNotLoadRefuseNoRun(t *testing.T) {
+	t.Parallel()
+	answer := func(held string) string {
+		return `{"id":2,"result":{"config":{"project_doc_max_bytes":7},"layers":[{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":` +
+			held + `,"disabledReason":"no"},{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_max_bytes":7}}]}}`
+	}
+	for _, held := range []string{`{"features":5}`, `{"features":{"hooks":"no"}}`, `{"hooks":3}`, `{"hooks":{"state":4}}`,
+		`{"hooks":{"state":{"` + codexNestedHookKey + `":5}}}`, `{"mcp_servers":"x"}`, `{"mcp_servers":{"crewlet":7}}`} {
+		read := codexConfigAnswer(answer(held))
+		if err := codexGuardVerdict(read, []string{"crewlet"}); err != nil || read.docLimit() != 7 {
+			t.Errorf("beside %s the run is refused (%v), or takes %d bytes of a repository's instructions, want 7", held, err, read.docLimit())
+		}
+		if off := codexHooksSwitchedOff(read, "", "~/.codex/config.toml"); len(off) > 0 {
+			t.Errorf("beside %s the run goes without its own hook: %q", held, off)
+		}
+	}
+	box, paths, _ := codexLoginBox(t, false, false, answer(`{"features":5,"hooks":3,"mcp_servers":"x"}`), "")
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if guarded, err := codexGuard(t.Context(), box, sandbox.RunRequest{}, paths, ""); err != nil || guarded.docLimit != 7 {
+		t.Errorf("the launch beside them ends with %v and %d bytes, want 7", err, guarded.docLimit)
+	}
+}
+
+// A RUN WHOSE INSTRUCTIONS ANOTHER FILE'S STAND IN THE PLACE OF IS REFUSED, naming the file: Codex ranks a project
+// its home trusts, and a machine's managed file, over the home's configuration, where a launch writes them, and
+// takes one text of the two (measured, 0.180.0), so its agent would not know who it is, and nothing would say so.
+// What ranks below the home, the home's own (which a launch puts its run's behind) and what is not loaded refuse none.
+//
+// Mutations, each red: refuse none; look below the home, or at what is not loaded; name no file.
+func TestACodexRunWhoseInstructionsAnotherFileReplacesIsRefused(t *testing.T) {
+	t.Parallel()
+	const mine = `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":"Mine."}},`
+	const user = `{"name":{"type":"user","file":"/h/config.toml"},"config":{"developer_instructions":"Theirs."}}`
+	for name, tc := range map[string]struct{ over, under, file string }{
+		"the home's own":            {},
+		"a project its home trusts": {file: "/w/.codex/config.toml", over: mine},
+		"one it does not": {
+			over: `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":"Mine."},"disabledReason":"no"},`},
+		"a project that sets none": {
+			over: `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":null,"model":"x"}},`},
+		"a managed file": {file: "/etc/codex/managed_config.toml",
+			over: `{"name":{"type":"legacyManagedConfigTomlFromFile","file":"/etc/codex/managed_config.toml"},"config":{"developer_instructions":""}},`},
+		"the machine's, under the home's": {
+			under: `,{"name":{"type":"system","file":"/etc/codex/config.toml"},"config":{"developer_instructions":"Theirs."}}`},
+	} {
+		read := codexConfigAnswer(`{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},` +
+			tc.over + user + tc.under + `]}}`)
+		switch err := codexInstructed(read); {
+		case read.Result == nil:
+			t.Fatalf("%s: the answer does not read", name)
+		case (err != nil) != (tc.file != ""), err != nil && !strings.Contains(err.Error(), tc.file+" sets developer_instructions"):
+			t.Errorf("%s: the run is refused by %v, want it named %q", name, err, tc.file)
+		}
+	}
+	if err := codexInstructed(codexConfigRead{}); err != nil {
+		t.Errorf("with no answer to go by the run is refused: %v", err)
+	}
+
+	box, paths, _ := codexLoginBox(t, false, false, `{"id":2,"result":{"config":{},"layers":[`+mine+user+`]}}`, "")
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := codexGuard(t.Context(), box, sandbox.RunRequest{}, paths, ""); err == nil || !strings.Contains(err.Error(), "developer_instructions") {
+		t.Errorf("the launch starts a run whose instructions are replaced: %v", err)
 	}
 }

@@ -135,6 +135,11 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		// by mistake is a panic rather than a write nobody counts.
 		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
 	}
+	if opts.Account == nil {
+		// WHOEVER A CASE SIGNS IN STAYS SIGNED IN, unless it says otherwise.
+		behalf := opts.Behalf
+		opts.Account = func(p iam.Principal) authapi.AccountWriter { return behalf(p) }
+	}
 	if opts.OutOfService == nil {
 		opts.OutOfService = func(context.Context) bool { return false }
 	}

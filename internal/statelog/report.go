@@ -80,14 +80,31 @@ type Report struct {
 	// compare for ten minutes; each absent when there is none.
 	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
 	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
+
+	// LastWhole is the files that broker keeps of copies as they were when all were last whole. Absent
+	// while every one of them is its own.
+	LastWhole *LastWholeReport `json:"last_whole,omitempty"`
+}
+
+// LastWholeReport is files that are kept beside the broker's own, blocks that it dropped and copies, all of them in
+// one sum: of how many streams, how much room they take and where they are. KeptUntil is the earliest the last of
+// those set aside is removed, absent where none is, or all of them on a node that runs alone. GivenUp is of how many
+// streams nothing is kept for want of room.
+type LastWholeReport struct {
+	Streams   int        `json:"streams"`
+	Bytes     int64      `json:"bytes"`
+	Dirs      []string   `json:"dirs"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
+	GivenUp   int        `json:"given_up"`
 }
 
 // SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
-// removed, which is later where a copy of the stream is found short until then.
+// removed, which is later where a copy of the stream is found short until then. Nil is on a node
+// that runs alone, where they stay until a person removes them.
 type SetAsideReport struct {
-	Stream    string    `json:"stream"`
-	Dir       string    `json:"dir"`
-	KeptUntil time.Time `json:"kept_until"`
+	Stream    string     `json:"stream"`
+	Dir       string     `json:"dir"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
 }
 
 // UncomparedReport is a stream of which nobody could hold this node's copy against Beside's since
@@ -441,6 +458,9 @@ type NodeReport struct {
 
 	// Evicted is its tombstone, when it has one.
 	Evicted *EvictionReport `json:"evicted,omitempty"`
+
+	// EvictedOn is each log that it is evicted from where that isn't all of them: those drop what it writes, and the others don't.
+	EvictedOn []string `json:"evicted_on,omitempty"`
 }
 
 // NodeAwayReport is what a node that takes no work is doing, in the words of its
@@ -788,9 +808,15 @@ type ReportInputs struct {
 
 	Replica ReplicaReport
 
-	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	// Copies is what the node's embedded broker says of its copies beside its alarms.
+	Copies BrokerCopies
+}
+
+// BrokerCopies is [Report.SetAside], [Report.Uncompared] and [Report.LastWhole].
+type BrokerCopies struct {
 	SetAside   []SetAsideReport
 	Uncompared []UncomparedReport
+	LastWhole  *LastWholeReport
 }
 
 // NewReport assembles the answer.
@@ -801,8 +827,9 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
-		SetAside:         in.SetAside,
-		Uncompared:       in.Uncompared,
+		SetAside:         in.Copies.SetAside,
+		Uncompared:       in.Copies.Uncompared,
+		LastWhole:        in.Copies.LastWhole,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}
@@ -1150,10 +1177,22 @@ func (in ReportInputs) nodes() []NodeReport {
 				// log's trim still waits for.
 				Effective: !pending[id],
 			}
+		} else {
+			row.EvictedOn = in.evictedOn(id)
 		}
 		out = append(out, row)
 	}
 	return out
+}
+
+// evictedOn is each log whose own evictions hold node.
+func (in ReportInputs) evictedOn(node string) (logs []string) {
+	for _, d := range in.Domains {
+		if slices.ContainsFunc(d.Tombstones, func(t Tombstone) bool { return t.NodeID == node }) {
+			logs = append(logs, d.Domain)
+		}
+	}
+	return logs
 }
 
 // snapshots builds the register's view of who can donate.

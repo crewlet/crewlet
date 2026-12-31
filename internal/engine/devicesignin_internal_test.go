@@ -32,20 +32,27 @@ func wallStarted(d time.Duration) fleettime.Started   { return wallClock(d).Star
 func wallDeadline(d time.Duration) fleettime.Deadline { return wallClock(d).DeadlineIn(0) }
 
 // fakeDeviceLogin is a harness's device login a case drives: it prints its code at
-// once and waits for the case to end it or for its context to.
+// once and waits for the case to end it or for its context to, and then asks whether
+// what it wrote may be kept, as [harness.DeviceLogin] does.
 type fakeDeviceLogin struct {
 	finish chan error
 }
 
-func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
+func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode),
+	keep func(context.Context) error) error {
+
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 		Lifetime: 15 * time.Minute})
+	var ended error
 	select {
-	case err := <-f.finish:
-		return err
+	case ended = <-f.finish:
 	case <-ctx.Done():
-		return ctx.Err()
+		ended = ctx.Err()
 	}
+	if err := keep(ctx); err != nil && ended == nil {
+		return err
+	}
+	return ended
 }
 
 // signInNode is one node of a fleet sharing fleet, named node, running a codex

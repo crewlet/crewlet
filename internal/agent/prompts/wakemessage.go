@@ -210,10 +210,10 @@ func wakeHandle(w steer.Wake) string {
 }
 
 // wakeStanding is the engine's statements on w's writer, each a sentence: their
-// relation to this turn (w.Relation), whom they wrote for (w.WritesFor), and
-// whose permissions the run holds (w.RunsFor). A seat writing for the requester
-// under this run's pin is stamped the requester's, yet is not them, and is said
-// to write for them.
+// relation to this turn ([steer.Wake.WriterIs]), whom they wrote for (w.WritesFor),
+// and whose permissions the run holds (w.RunsFor). THE STAMPED RELATION IS THAT OF
+// WHOM THEY WROTE FOR, but under another pin: a seat writing for the requester, or for
+// a lead, is not them, and is said to write for them.
 func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 	carried := w.WritesForAnother()
 	var said []string
@@ -225,12 +225,15 @@ func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 	case steer.RelationOwnRun:
 		said = append(said, writer+" is this same agent in a session of its own, and not whom this turn works for.")
 	default:
-		of := w.Relation.Said(writer)
+		is := w.WriterIs()
+		of := is.Said(writer)
 		switch {
 		case ownOutsider(w):
 			of = writer + " is outside the company, and is whom this turn works for."
 		case w.Relation == steer.RelationRequester && carried:
 			of = writer + " wrote it for whom this turn works for, under this run's permissions."
+		case is == steer.RelationRequester && carried:
+			of = writer + " is whom this turn works for, but did not write it for themselves."
 		}
 		if of != "" {
 			said = append(said, of)
@@ -241,6 +244,8 @@ func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 		said = append(said, writer+" wrote it for whom this turn works for, under other permissions than "+
 			"this run's.")
 	case w.Relation == steer.RelationRequester && carried:
+	case w.Relation == steer.RelationLead && carried:
+		said = append(said, writer+" wrote it "+wrote+", who leads this seat.")
 	case wrote != "":
 		said = append(said, writer+" wrote it "+wrote+".")
 	}

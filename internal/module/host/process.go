@@ -145,13 +145,15 @@ func (p *process) converse(began time.Time) error {
 	status := cmd.Wait()
 	p.tell(nil)
 	<-written
-	switch {
+	switch filtered := walled.Filtered(cmd.ProcessState); {
 	case !errors.Is(err, io.EOF):
 		return err
 	case walled.OutOfMemory(p.said.String()) && !isClosed(p.ready):
 		return fmt.Errorf("loading it takes more than the %d MiB a node has for that", h.limits.program>>20)
 	case walled.OutOfMemory(p.said.String()):
 		return errors.New("it took more memory than its module's runs may have together")
+	case filtered != nil && !isClosed(p.ready):
+		return filtered
 	case status != nil:
 		return status
 	}

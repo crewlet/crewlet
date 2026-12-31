@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -743,6 +744,14 @@ func (m memoryRead) listed() map[string]bool {
 		out[p] = true
 	}
 	return out
+}
+
+// passOver has the listing name p as one it read nothing of, whatever stands there.
+func (m *memoryRead) passOver(p string) {
+	is := func(at string) bool { return at == p }
+	delete(m.files, p)
+	m.tooLarge = slices.DeleteFunc(m.tooLarge, is)
+	m.unread = append(slices.DeleteFunc(m.unread, is), p)
 }
 
 // asLeft is what is at p as a setup's listing keeps it.
@@ -1761,10 +1770,8 @@ type priorMemory struct {
 // `.git` the run has since removed making nothing there the seat's. EVERY LAUNCH LOOKS,
 // whether or not the seat's memory was read, since its run may be the one to remove it,
 // and what it finds is kept before that run starts, for whichever harness is next
-// ([Paths.memoryCheckouts]). It looks at each scope's directory and above it, a placed
-// one's where one of places has it. The file is the run's to break, as the box's other
-// records are: one that does not read is none kept, and what it names outside the
-// workspace is nothing.
+// ([repositoriesFound]). It looks at each scope's directory and above it, a placed
+// one's where one of places has it.
 func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	places ...map[string]string) (repoScopes, error) {
 	ws := path.Join(paths.Home, sandbox.WorkspaceSubdir)
@@ -1786,18 +1793,9 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 	if len(looks) == 0 {
 		return repoScopes{}, nil
 	}
-	at := paths.memoryCheckouts()
-	raw, err := box.ReadFile(ctx, at)
-	if err != nil && !setupRecordRefused(err) {
-		return repoScopes{}, fmt.Errorf("executor: reading which of the box's directories are a repository's: %w", err)
-	}
-	var kept []string
-	_ = json.Unmarshal(raw, &kept)
-	var repos repoScopes
-	for _, dir := range kept {
-		if within(dir, ws) {
-			repos.dirs = append(repos.dirs, dir)
-		}
+	repos, err := repositoriesFound(ctx, box, paths)
+	if err != nil {
+		return repoScopes{}, err
 	}
 	var cmd strings.Builder
 	for _, dir := range looks {
@@ -1832,7 +1830,9 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 	if len(repos.dirs) == known {
 		return repos, nil
 	}
-	if raw, err = json.Marshal(repos.dirs); err != nil {
+	at := paths.memoryCheckouts()
+	raw, err := json.Marshal(repos.dirs)
+	if err != nil {
 		return repoScopes{}, err
 	}
 	if err = execOK(ctx, box, clearLaunchFiles(paths.WorkDir(), at), "clearing "+path.Base(at)); err != nil {
@@ -1842,6 +1842,22 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 		return repoScopes{}, fmt.Errorf("executor: keeping which of the box's directories are a repository's: %w", err)
 	}
 	return repos, nil
+}
+
+// repositoriesFound is each directory of the workspace that a launch in this box found to be a checkout
+// ([Paths.memoryCheckouts]), its launch's own among them once [Runner.clearMemory] has looked. The file is the
+// run's to break, as the box's other records are: one that does not read is none kept, and what it names
+// outside the workspace is nothing.
+func repositoriesFound(ctx context.Context, box sandbox.Sandbox, paths Paths) (repoScopes, error) {
+	raw, err := box.ReadFile(ctx, paths.memoryCheckouts())
+	if err != nil && !setupRecordRefused(err) {
+		return repoScopes{}, fmt.Errorf("executor: reading which of the box's directories are a repository's: %w", err)
+	}
+	var kept []string
+	_ = json.Unmarshal(raw, &kept)
+	return repoScopes{dirs: slices.DeleteFunc(kept, func(dir string) bool {
+		return !within(dir, path.Join(paths.Home, sandbox.WorkspaceSubdir))
+	})}, nil
 }
 
 // memoryLaunchFiles is what a launch's memory setup clears once it has read
@@ -2209,6 +2225,20 @@ func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what stri
 	return nil
 }
 
+// agedCommands gives each file, by its path in the box, the time the seat last wrote it: a
+// launch writes every one anew, and a harness goes by that time. NEVER A LAUNCH'S FAILURE: a
+// file whose time is not known, or that the box's touch cannot set, stays as new as the launch.
+func agedCommands(written map[string]time.Time) []string {
+	var cmds []string
+	for _, at := range slices.Sorted(maps.Keys(written)) {
+		if when := written[at]; !when.IsZero() {
+			cmds = append(cmds, "{ TZ=UTC0 touch -c -t "+when.UTC().Format("200601021504.05")+" -- "+
+				shellword.Quote(at)+" 2> /dev/null || :; }")
+		}
+	}
+	return cmds
+}
+
 // judgeSetup judges each file setup lists against the box, never by its path
 // alone, since a job continuing in the box may have changed it. One is kept
 // where found, the clear's listing of the shared scopes, names it at its own
@@ -2422,7 +2452,6 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
-	laid := map[string]string{} // each layered file as the box gets it, by its stored path
 	dirs := map[string]bool{}
 	var boxPaths []string
 	closed := slices.Concat(slices.Collect(maps.Keys(passed)), delivered.inCheckout, delivered.unlisted)
@@ -2430,7 +2459,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if err != nil {
 		return "", err
 	}
-	for _, f := range mem.Files {
+	for _, f := range row.askedLast(mem.Files) {
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, placing.places)
 		if s := scope.stored(); in && !slices.Contains(rec.HeldBack, s) &&
@@ -2446,13 +2475,6 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		if !in || !placed || blocked[f.Path] || runs || row.toStored(at, placing.places) != f.Path ||
 			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
-		}
-		if _, layered := row.Layered[f.Path]; layered {
-			var whole string
-			if f, whole = r.lay(ctx, paths, row, &rec, f, delivered.files, mem.Files); whole == "" {
-				continue
-			}
-			laid[f.Path] = whole
 		}
 		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
 		dirs[path.Dir(path.Join(root, at))] = true
@@ -2475,6 +2497,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	var runnable []string
+	written := map[string]time.Time{}
 	for i, f := range files {
 		if f.Store != nil {
 			if err = restoreStore(ctx, box, f, boxPaths[i]); err != nil {
@@ -2495,8 +2518,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			continue
 		}
 		content := f.Content
-		if whole, layered := laid[f.Path]; layered {
-			content = whole
+		_, layered := row.Layered[f.Path]
+		if layered {
+			if f, content = r.lay(ctx, box, paths, row, &rec, f, delivered.files, mem.Files); content == "" {
+				continue
+			}
 		}
 		// AS THE BOX HOLDS IT before an index is cut, whose harness counts what it reads.
 		content = paths.laid(content)
@@ -2507,7 +2533,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 				if err = box.WriteFile(ctx, at, []byte(rest)); err != nil {
 					return "", fmt.Errorf("executor: restoring the rest of the seat's memory index %q: %w", f.Path, err)
 				}
-				rec.More = setIn(rec.More, f.Path, rest)
+				rec.More, written[at] = setIn(rec.More, f.Path, rest), f.WrittenAt
 			}
 			rec.First = setIn(rec.First, f.Path, content)
 		}
@@ -2515,6 +2541,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			err = s.putPart(ctx, box, paths, delivered.partOf[f.Path], content)
 		} else {
 			err = box.WriteFile(ctx, boxPaths[i], []byte(content))
+			if !layered { // which holds more than the seat's, and a home file's hold goes by its time ([heldReapBy])
+				written[boxPaths[i]] = f.WrittenAt
+			}
 		}
 		if err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
@@ -2535,6 +2564,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
+		return "", err
+	}
+	if err = execEach(ctx, box, agedCommands(written), "giving the seat's memory files their age"); err != nil {
 		return "", err
 	}
 	if row.Threads != nil {
@@ -3179,9 +3211,20 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	// THE SETTINGS FILE A RUN'S OWN STOOD IN THE PLACE OF is read once it is the home's again, and else not
+	// at all: named as one that was not taken, whatever the run removed of it staying.
+	notBack := ""
+	if p, settings := row.composed(paths); p != "" {
+		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, paths, settings, room != nil) {
+			notBack = p
+		}
+	}
 	read, err := listTaken(ctx, box, paths, row, places, linked.read, skipped, outside)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
+	}
+	if notBack != "" {
+		read.passOver(notBack)
 	}
 	read.unread = slices.DeleteFunc(read.unread, func(p string) bool { return linked.doubles[p] })
 	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
@@ -3480,8 +3523,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 	}
 	for _, p := range read.unread {
+		why := cmp.Or(linked.refused[p], executorkeep.LeftBadPath)
+		if p == notBack {
+			why = executorkeep.LeftUntaken
+		}
 		if !others(p) {
-			leave(p, cmp.Or(linked.refused[p], executorkeep.LeftBadPath))
+			leave(p, why)
 		}
 	}
 	seats := func(p string) bool {

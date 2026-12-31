@@ -23,8 +23,6 @@ func AAD(handle, commandID string) string {
 // Sealer seals and opens command and verdict texts under the fleet keyring.
 type Sealer struct {
 	cipher secrets.Cipher
-	// active is the keyring key the cipher seals under.
-	active string
 }
 
 // NewSealer builds one over the fleet keyring. A nil cipher is refused: it
@@ -38,11 +36,10 @@ func NewSealer(cipher secrets.Cipher) (*Sealer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("accessdomain: the keyring cannot seal: %w", err)
 	}
-	active, ok := secrets.EnvelopeKeyID(probe)
-	if !ok {
+	if !secrets.IsEnvelope(probe) {
 		return nil, errors.New("accessdomain: the keyring sealed a value that names no key")
 	}
-	return &Sealer{cipher: cipher, active: active}, nil
+	return &Sealer{cipher: cipher}, nil
 }
 
 // SealedCommand is a command's text sealed to its record, and the keyring key
@@ -98,19 +95,19 @@ func (s *Sealer) SealVerdict(handle, verdictID, subject, reason string,
 	if err != nil {
 		return SealedVerdict{}, fmt.Errorf("accessdomain: encode a verdict's words: %w", err)
 	}
-	sealedSubject, key, err := s.Seal(subject, verdictAAD(handle, verdictID, verdictSubjectPart))
-	if err != nil {
-		return SealedVerdict{}, err
+	for {
+		sealedSubject, key, err := s.Seal(subject, verdictAAD(handle, verdictID, verdictSubjectPart))
+		if err != nil {
+			return SealedVerdict{}, err
+		}
+		sealedWords, wordsKey, err := s.Seal(string(words), verdictAAD(handle, verdictID, verdictWordsPart))
+		if err != nil {
+			return SealedVerdict{}, err
+		}
+		if wordsKey == key { // Else another key came into use between the two.
+			return SealedVerdict{Subject: sealedSubject, Words: sealedWords, Key: key}, nil
+		}
 	}
-	sealedWords, wordsKey, err := s.Seal(string(words), verdictAAD(handle, verdictID, verdictWordsPart))
-	if err != nil {
-		return SealedVerdict{}, err
-	}
-	if wordsKey != key {
-		return SealedVerdict{}, errors.New("accessdomain: the keyring moved its active key between " +
-			"a verdict's two texts; seal it again")
-	}
-	return SealedVerdict{Subject: sealedSubject, Words: sealedWords, Key: key}, nil
 }
 
 // openVerdict opens a verdict's two texts sealed to seat handle's verdictID.

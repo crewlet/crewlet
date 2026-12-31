@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -39,6 +42,25 @@ func TestADelegatesDenialIsLabelledAsTheirs(t *testing.T) {
 		}
 		if asked.By != c.words.By || string(asked.ByKind) != c.words.ByKind {
 			t.Errorf("%s: given by %q, which is %q, want %q and %q", name, asked.By, asked.ByKind, c.words.By, c.words.ByKind)
+		}
+	}
+}
+
+// A CALL IS PUT TO DELEGATES ONLY WITH THE CODE THEY ANSWER WITH, within its bound: held
+// without one, a verdict that repeats none would be of the call it was shown.
+//
+// Mutation: admit a delegation that carries no code.
+func TestACallIsPutToDelegatesOnlyWithTheirCode(t *testing.T) {
+	t.Parallel()
+	for code, admitted := range map[string]bool{"": false, "KRRJAWRR3VQFQPYIXAFM6ZOPVE": true,
+		strings.Repeat("K", maxHeldCodeBytes+1): false} {
+		held := HeldCall{Act: string(delegated.KindSSHOperate), Delegation: &HeldDelegation{Rule: 1,
+			Delegates: []string{"security"}, Digest: strings.Repeat("d", heldDigestBytes), Code: code}}
+		refused := slices.ContainsFunc(held.validate(nil), func(err error) bool {
+			return strings.HasPrefix(err.Error(), "held_call.delegation ")
+		})
+		if refused == admitted {
+			t.Errorf("a delegation with the code %q is refused: %v, want %v", code, refused, !admitted)
 		}
 	}
 }

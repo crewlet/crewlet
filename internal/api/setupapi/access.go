@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/trips"
@@ -79,9 +80,10 @@ type Access interface {
 	SetOut(ctx context.Context, q AccessQuery, t trips.Trip, state string) (trips.Way, error)
 
 	// CameBack has it see to what somebody came back from t with, and seals what
-	// that brings, as by. That nothing came of it is an [*seataccess.Refusal],
-	// which changed nothing here; any other error may have left something sealed.
-	CameBack(ctx context.Context, q AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error)
+	// that brings, as by, while the session that they set out in stands. That
+	// nothing came of it is an [*seataccess.Refusal], which changed nothing here;
+	// any other error may have left something sealed.
+	CameBack(ctx context.Context, q AccessQuery, t trips.Trip, query url.Values, by iam.Actor, session string) (connection.Landed, error)
 
 	// GrantRequest is one agent's stored request for a grant, or
 	// [seataccess.ErrNoRequest] where it lapsed or was settled.
@@ -454,6 +456,9 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 			Warnings: checked.Warnings})
 		return
 	}
+	if !auth.StillIn(w, r) { // the vendor said in its own time what it offers
+		return
+	}
 	applied, err := s.config.ApplySeats(r.Context(), req)
 	if err != nil {
 		s.refuse(w, r, err, setup.Result{}, changed...)
@@ -615,6 +620,9 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	sync := AccessSync{Kind: kind, Revision: q.Revision,
 		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r)}
 	sync.Then = s.recheckAfter(sync)
+	if !auth.StillIn(w, r) { // as for a save
+		return
+	}
 	err := s.access.Sync(r.Context(), sync)
 	if errors.Is(err, seataccess.ErrStillOn) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeSeatStillOn, map[string]string{
@@ -675,6 +683,9 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	}
 	change := accessChange{handle: seat.Handle, name: seat.Name, lane: lane,
 		before: held.Desired, after: kept}
+	if !auth.StillIn(w, r) { // as for a save
+		return
+	}
 	applied, err := s.config.ApplySeats(r.Context(), configapi.ApplySeatsRequest{
 		Seats: []configapi.SeatEdit{{Handle: seat.Handle, Edit: func(role *config.Role) error {
 			return seataccess.SetDesired(role, lane, kept)

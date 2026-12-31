@@ -511,7 +511,8 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 // WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to take a snapshot, or
 // whoever runs it goes looking for the nodes that would have to take this one's snapshot.
 //
-// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
+// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, that email is stopped,
+// or where this node is still evicted.
 func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	t.Parallel()
 	node := newFakeReanchorNode(t)
@@ -554,6 +555,11 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||
 		!strings.Contains(stdout, "take and send no email until") {
 		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
+	}
+	node.reanchorMore["still_evicted"] = engine.StillEvicted{Logs: []string{"pages"}, Back: "Readmit it on another"}
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "still evicted from pages") ||
+		!strings.Contains(stdout, "Readmit it on another.\n") {
+		t.Errorf("still evicted from another log it answers %v and says:\n%s", err, stdout)
 	}
 }
 
@@ -616,6 +622,10 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"take and send no email until an administrator lifts the stop"}, not: "was stopped already"},
 		"in the open one, with email stopped before": {more: map[string]any{"email_stopped": true, "email_stopped_already": true},
 			says: []string{"was stopped already", "has to look anew before it is lifted"}, not: "comes back"},
+		"in the open one, evicted from others still": {more: map[string]any{"still_evicted": engine.StillEvicted{
+			Logs: []string{"iam", "pages"}, Unread: []string{"chat"}, Back: "Readmit it on another"}},
+			says: []string{"still evicted from iam and pages, so every node drops what it writes there",
+				"Whether it is still evicted from chat couldn't be read. Readmit it on another.\n"}, not: "comes back"},
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},

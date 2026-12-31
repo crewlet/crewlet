@@ -349,6 +349,9 @@ func (in ReanchorInputs) apart() error {
 	if keep := cmp.Or(in.furthest(others), in.besideAnotherLog(others)); keep != "" {
 		own, sure := in.tailLostTo(keep)
 		another := in.onAnotherLog(keep)
+		if another { // which says it of all that these rows hold
+			own = nil
+		}
 		if gives, some := in.EachWay[keep]; some || another { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
 			takes := "takes"
 			if len(others) > 1 {
@@ -398,10 +401,10 @@ func (in ReanchorInputs) apart() error {
 	}
 	where := "on this node"
 	switch cannot := slices.ContainsFunc(others, func(node string) bool { return !in.evicts(node) }); {
-	case in.FloorUnread != nil && (!cannot || themselves):
+	case untold(in.FloorUnread) && (!cannot || themselves):
 		return refuseReanchor("%s. %s. One of them has to be evicted for that, and the floor that the trim published "+
-			"couldn't be read, so nothing says which node can still write an eviction there. %s.%s %s",
-			none, keeps, askAgain(damagedFloor(in.Stream, in.FloorUnread)), instead, stale)
+			"couldn't be read, so nothing says which node can still write an eviction there. "+inAMinute+".%s %s",
+			none, keeps, instead, stale)
 	case cannot && themselves:
 		where = "on " + words.And(others) + " itself"
 		if len(others) > 1 {
@@ -414,25 +417,37 @@ func (in ReanchorInputs) apart() error {
 			instead, stale)
 	}
 	return refuseReanchor("%s. %s: evict %s %s (`crewlet "+
-		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
-		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
-		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
+		"retention evict %s -confirm %s -force`%s) and re-run here. %s this node's snapshot, which gives up what only "+
+		"the replaced rows hold. Then readmit %s here (`crewlet retention readmit %s -confirm %s`%s).%s %s", none, keeps,
+		words.And(others), where, named, named, each, it, words.And(others), named, named, each, instead, stale)
 }
 
 // tailLostTo is this node's own tail where the log lost it and going on with node's rows gives it up, nil where they hold it.
 // NOT sure where nobody can tell: whether they do, or whether the log lost it or a trim took it. ONLY BESIDE A LATER GENERATION:
 // within one, whose rows reach further went through it, or that node's own answer says that they parted ([ReanchorInputs.parted]).
+// THE NUMBERS OF A DELETED LOG compare with none of the live one's, so any node that stands on that is beside a later one.
 func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	t := in.OwnTail
-	stands := in.standing(node)
-	if t == nil || stands != nil && stands.Generation <= in.Generation {
+	at := in.standing(node)
+	if t == nil {
 		return nil, false
 	}
-	at := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
-	if at >= 0 && t.Holders[at].Proven {
+	deleted := !SameRecord(t.Held.StreamCreatedAt, in.StreamCreatedAt)
+	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
-	return t, at < 0 && stands != nil && t.Held.Seq >= in.FirstSeq
+	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
+	if holds >= 0 && t.Holders[holds].Proven {
+		return nil, false
+	}
+	return t, holds < 0 && at != nil && in.tailLost()
+}
+
+// tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
+// number says nothing about where the live one begins.
+func (in ReanchorInputs) tailLost() bool {
+	held := in.OwnTail.Held
+	return held.Seq >= in.FirstSeq || !SameRecord(held.StreamCreatedAt, in.StreamCreatedAt)
 }
 
 // apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction

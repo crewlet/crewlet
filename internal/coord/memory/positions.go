@@ -112,30 +112,35 @@ func (f *Fleet) ReleaseHold(_ context.Context, owner string) error {
 	return nil
 }
 
-// PutFloor writes one domain's published trim floor. See the KV backend for
-// why it lives in the same register as the positions and the holds.
-func (f *Fleet) PutFloor(_ context.Context, floor coord.TrimFloor) error {
+// PutFloor writes one domain's published trim floor over the row read at its
+// version. See the KV backend for why it lives in the same register as the
+// positions and the holds.
+func (f *Fleet) PutFloor(_ context.Context, floor coord.TrimFloor) (bool, error) {
 	if err := floor.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	if err := holdRecord(coord.FloorKey(floor.Domain), floor, coord.SmallValueBytes); err != nil {
-		return err
+		return false, err
 	}
 	if floor.At.IsZero() {
 		floor.At = time.Now().UTC()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.floors[floor.Domain].Version != floor.Version {
+		return false, nil
+	}
 	if f.floors == nil {
 		f.floors = map[string]coord.TrimFloor{}
 	}
+	f.version++
 	// CLONED ON THE WAY IN, for the reason the other two rows are: the
 	// terms are a slice the caller keeps, and a shared one is the aliasing
 	// bug only a twin can have.
 	row := floor
-	row.Terms = slices.Clone(floor.Terms)
+	row.Terms, row.Version = slices.Clone(floor.Terms), f.version
 	f.floors[floor.Domain] = row
-	return nil
+	return true, nil
 }
 
 // Floor reads one domain's row, cloned on the way out for the reason every

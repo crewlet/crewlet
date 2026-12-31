@@ -71,6 +71,10 @@ func store(versions ...string) fstest.MapFS {
 // engine refuses is named, beside what is wrong with the list itself.
 func TestEveryVersionThisEngineRefusesIsNamed(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, everyVersionThisEngineRefusesIsNamed)
+}
+
+func everyVersionThisEngineRefusesIsNamed(t *testing.T) {
 	s := newShelf()
 	folder := store(
 		"1.4.0", s.published(t, "1.4.0"),
@@ -145,60 +149,81 @@ func (a *answering) Fetch(context.Context, registry.Reference, string) ([]byte, 
 	return nil, a.err
 }
 
-// A REGISTRY'S NO IS A FAULT OF THE LIST: it would say the same again, so nobody is told
-// to try again, and the engine has no part in it.
+// A REGISTRY'S NO IS A FAULT OF THE LIST: nobody is told to run it again, and the engine
+// has no part in it. Not found is that once the patience is spent, and other bytes at once.
 func TestWhatARegistryDoesNotHaveIsTheListsFault(t *testing.T) {
 	t.Parallel()
 	digest := "sha256:" + strings.Repeat("0", 64)
-	for no, says := range map[error]string{
-		registry.ErrNotFound: "tracker.yaml: version 1.4.0: " + registry.ErrNotFound.Error() + " with the digest " + digest +
-			": correct the digest (crewlet module push prints it), or make the package public",
-		registry.ErrOtherBytes: "tracker.yaml: version 1.4.0: " + registry.ErrOtherBytes.Error(),
+	missing := func(version, answered string) string {
+		return "tracker.yaml: version " + version + ": " + registry.ErrNotFound.Error() + " with the digest " + digest + answered +
+			": correct the digest (crewlet module push prints it), or make the package public"
+	}
+	for _, c := range []struct {
+		no     error
+		says   string
+		asked  int
+		waited time.Duration
+	}{
+		// ONE PATIENCE FOR THE LIST: the second version is asked for once.
+		{&registry.NotFound{Answer: "404"}, missing("1.5.0", " (it answered 404)") + "\n" + missing("1.4.0", " (it answered 404)"), 5, time.Minute},
+		{registry.ErrNotFound, missing("1.5.0", "") + "\n" + missing("1.4.0", ""), 5, time.Minute},
+		{registry.ErrOtherBytes, "tracker.yaml: version 1.5.0: " + registry.ErrOtherBytes.Error() + "\n" +
+			"tracker.yaml: version 1.4.0: " + registry.ErrOtherBytes.Error(), 2, 0},
 	} {
-		from := &answering{shelf: newShelf(), err: no}
-		_, err := storeindex.Build(t.Context(), store("1.4.0", digest), from, programs{}, monday)
-		if err == nil || err.Error() != says || from.asked != 1 {
-			t.Errorf("asked %d times, it says %v, want %q at once", from.asked, err, says)
-		}
-		away, refused := (*storeindex.Unfetched)(nil), (*storeindex.Refusal)(nil)
-		if errors.As(err, &away) || errors.As(err, &refused) {
-			t.Errorf("%v is taken for a registry that is away, or for the engine's refusal", err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			from, began := &answering{shelf: newShelf(), err: c.no}, time.Now()
+			_, err := storeindex.Build(t.Context(), store("1.5.0", digest, "1.4.0", digest), from, programs{}, monday)
+			if err == nil || err.Error() != c.says {
+				t.Errorf("it says %v, want %q", err, c.says)
+			}
+			if waited := time.Since(began); from.asked != c.asked || waited != c.waited {
+				t.Errorf("%v: it asked %d times in %s, want %d in %s", c.no, from.asked, waited, c.asked, c.waited)
+			}
+			away, refused := (*storeindex.Unfetched)(nil), (*storeindex.Refusal)(nil)
+			if errors.As(err, &away) || errors.As(err, &refused) {
+				t.Errorf("%v is taken for a registry that is away, or for the engine's refusal", err)
+			}
+		})
 	}
 }
 
-// flaky is a registry that is away for its first few questions.
+// flaky is a registry that answers its first few questions with says.
 type flaky struct {
 	*shelf
+	says        error
 	away, asked int
 }
 
 func (f *flaky) Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error) {
 	if f.asked++; f.asked <= f.away {
-		return nil, errors.New("the registry answered 503")
+		return nil, f.says
 	}
 	return f.shelf.Fetch(ctx, r, digest)
 }
 
-// A REGISTRY THAT DOES NOT ANSWER is asked again, for a while that the whole build
-// shares: one that is away is not waited for anew at each version.
+// A REGISTRY THAT DOES NOT ANSWER, or says for a moment that it has no such package,
+// is asked again, for a while that the whole build shares: one that is away is not
+// waited for anew at each version.
 func TestARegistryThatIsAwayIsAskedAgain(t *testing.T) {
 	t.Parallel()
+	down := errors.New("the registry answered 503")
 	for _, c := range []struct {
 		name        string
+		no          error
 		away, asked int
 		waited      time.Duration
 		says        string
 	}{
-		{"it comes back", 2, 4, 20 * time.Second, ""},
-		{"it stays away", 99, 5, time.Minute, "could not fetch tracker 1.4.0: the registry answered 503"},
+		{"it comes back", down, 2, 4, 20 * time.Second, ""},
+		{"it has the package after all", &registry.NotFound{Answer: "404"}, 1, 3, 5 * time.Second, ""},
+		{"it stays away", down, 99, 5, time.Minute, "could not fetch tracker 1.4.0: the registry answered 503"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s := newShelf()
 				folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
-				from, began := &flaky{shelf: s, away: c.away}, time.Now()
+				from, began := &flaky{shelf: s, says: c.no, away: c.away}, time.Now()
 				_, err := storeindex.Build(t.Context(), folder, from, programs{}, monday)
 				if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
 					t.Errorf("it says %v, want %q", err, c.says)

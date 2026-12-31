@@ -146,7 +146,7 @@ func (p *Pages) Land(w http.ResponseWriter, r *http.Request) {
 		p.again(w, r, "it was used before")
 		return
 	}
-	then, err := t.leg.CameBack(ctx, r.URL.Query(), auth.AttributionOf(ctx))
+	then, err := t.leg.CameBack(ctx, r.URL.Query(), auth.AttributionOf(ctx), t.Session)
 	if err != nil {
 		p.failed(w, r, t, t.leg.App+" is not set up for "+t.leg.Agent, err)
 		return
@@ -155,7 +155,7 @@ func (p *Pages) Land(w http.ResponseWriter, r *http.Request) {
 		"by", auth.AttributionOf(ctx).Name)
 	to := p.row(t.Trip)
 	if then != "" {
-		next, err := p.Start(ctx, Trip{Connection: t.Connection, Agent: t.Agent, Name: then}, t.person.ID)
+		next, err := p.Start(ctx, Trip{Connection: t.Connection, Agent: t.Agent, Name: then}, t.person)
 		if err == nil {
 			to = next
 		} else {
@@ -194,6 +194,17 @@ func (p *Pages) admit(w http.ResponseWriter, r *http.Request) (traveller, bool) 
 	var err error
 	if t.state, err = p.open(r.URL.Query().Get("state"), r.PathValue("connection"), person.ID); err != nil {
 		p.again(w, r, err.Error())
+		return t, false
+	}
+	// OF THE SESSION THAT THEY SET OUT IN, which needn't be this one: they may be back in
+	// another browser of theirs.
+	stands, err := p.Stands(r.Context(), t.Session)
+	switch {
+	case err != nil:
+		wait(w, r, err)
+		return t, false
+	case !stands:
+		p.again(w, r, "the session that it was made in has ended")
 		return t, false
 	}
 	for _, asked := range []authz.Action{authz.ActionSetupConnect, authz.ActionSecretWrite} {
@@ -249,7 +260,7 @@ func (p *Pages) again(w http.ResponseWriter, r *http.Request, why string) {
 	show(w, r, http.StatusBadRequest, view{
 		Title: "Begin again in Crewlet",
 		Says: []string{
-			"This page works once, within ten minutes, and only for whoever pressed the button in Crewlet.",
+			"This page works once, within ten minutes, and only for whoever pressed the button in Crewlet and is still signed in there.",
 			"If the agent's row there still has the button, press it again.",
 			deleteIt,
 		},

@@ -226,7 +226,8 @@ const (
 
 	// ReasonBehind — a snapshot here would decide from a state below a
 	// position the write needs: the caller's own previous write, a peer's
-	// write the broker has already accepted, or — at an expectation of
+	// write the broker has already accepted, the log's end for a
+	// [Request.WholeLog] (no Position where no barrier proved it), or — at an expectation of
 	// zero ([ZeroFence]) — the published trim floor, while the log still
 	// holds every record this node lacks and it is replaying them, the
 	// state [FloorReplaying] names on the read path. Position is the
@@ -354,6 +355,11 @@ const (
 	// of its own reanchor). Same word as the read refusal.
 	ReasonWrongStream Reason = "wrong_stream"
 
+	// ReasonStoreUnreadable — this node's database can't say how far its rows have the
+	// log ([TakePlaces]), so nothing can be decided from them. It clears once the applier
+	// reads it, and another node can make the write meanwhile. Same word as the read refusal.
+	ReasonStoreUnreadable Reason = "store_unreadable"
+
 	// ReasonSuperseded — this operation's record landed, and a later record
 	// on the same object has undone or replaced it since, so a retry of the
 	// operation is not a new write of it and cannot be answered as though
@@ -382,7 +388,7 @@ func Reasons() []Reason {
 		ReasonBelowFloor, ReasonFloorUnknown, ReasonUsageUnknown, ReasonDeleted,
 		ReasonAbandoned, ReasonOvertaken, ReasonLogFull, ReasonRecordTooLarge,
 		ReasonBrokerRefused, ReasonSkew, ReasonOpReused, ReasonLogTruncated,
-		ReasonWrongStream, ReasonSuperseded, ReasonRowLost,
+		ReasonWrongStream, ReasonSuperseded, ReasonRowLost, ReasonStoreUnreadable,
 	}
 }
 
@@ -393,9 +399,9 @@ func (r Reason) Valid() bool { return slices.Contains(Reasons(), r) }
 // Retryable reports whether this refusal clears on THIS node without anybody
 // doing anything — the write-side twin of [ReadRefusal.Retryable].
 //
-// FIVE CLEAR ON THEIR OWN: a node BEHIND the caller's previous write applies
+// SIX CLEAR ON THEIR OWN: a node BEHIND the caller's previous write applies
 // it, a node BELOW the trim floor catches up or adopts a snapshot, and an
-// unreadable floor, eviction state or log usage is read again.
+// unreadable floor, eviction state, log usage or place of the rows is read again.
 // [ReasonDeferred] is not one: ANOTHER node can serve the write, this one not
 // until upgraded. Nor is a refusal whose remedy is a NEW operation or an
 // operator's gesture. A reason spelled like a [ReadRefusal] AGREES WITH ITS
@@ -404,7 +410,7 @@ func (r Reason) Valid() bool { return slices.Contains(Reasons(), r) }
 func (r Reason) Retryable() bool {
 	switch r {
 	case ReasonBehind, ReasonBelowFloor, ReasonFloorUnknown, ReasonEvictionUnknown,
-		ReasonUsageUnknown:
+		ReasonUsageUnknown, ReasonStoreUnreadable:
 		return true
 	}
 	return false

@@ -98,6 +98,10 @@ func (r *Report) Close() {
 func Probe(exe string, bound time.Duration) (gap string, err error) {
 	argv := Argv(exe, time.Second, "", []string{"/bin/sh", "-c", ":"})
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:noctx // bounded by its report, and killed past it
+	// NOTHING OF THE ENGINE'S ENVIRONMENT, which holds its secrets: a command that
+	// does nothing needs none. Empty, never nil, which [childpipe.Give] takes for
+	// this process's own.
+	cmd.Env = []string{}
 	procgroup.Set(cmd)
 	report, err := Listen(cmd)
 	if err != nil {

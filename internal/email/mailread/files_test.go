@@ -605,6 +605,13 @@ func TestEachKindOfFileIsSaid(t *testing.T) {
 		if _, m := readFile(t, "a", c.data); !strings.Contains(m.Text, fmt.Sprintf("\u27e6file 1, %d bytes, %s, not read%s\u27e7 a (application/octet-stream)", len(c.data), c.about, c.because)) {
 			t.Errorf("it is not said to be %s:\n%s", c.about, m.Text)
 		}
+		// The text of a message may be a file too, as a page is that has a name.
+		for _, stated := range []string{"text/plain", "text/html"} {
+			m := mailread.Read([]byte("Content-Type: " + stated + "; name=a\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(c.data))))
+			if err := m.Validate(); err != nil || !strings.Contains(m.Text, ", which is shown as text\u27e7 a ("+stated+")") {
+				t.Errorf("%s as the %s of a message: %v\n%s", c.about, stated, err, m.Text)
+			}
+		}
 	}
 	m := mailread.Read([]byte("Content-Type: text/plain; name=a.txt\r\n\r\nhello"))
 	if m.Text != "\u27e6subject, which is empty\u27e7\n\u27e6file 1, 5 bytes, a text, which is shown as text\u27e7 a.txt (text/plain)\n\n\u27e6text\u27e7\nhello" {

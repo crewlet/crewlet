@@ -94,22 +94,29 @@ type try struct {
 // mender is what only the mending goroutine holds.
 type mender struct {
 	w *Watch
+	// refills is whether it takes short copies anew, too ([Watch.mends]).
+	refills bool
 	// tried is the last try to refill a stream that failed.
 	tried map[string]try
 	// lowered is when a stream led here was first seen lowered, short when a set
 	// aside stream's group was first seen short.
 	lowered, short map[string]time.Time
 	ends           ends
-	// heard is when everyone was last asked for a judgement here, keeping whether
-	// old blocks were kept at the last look.
-	heard   time.Time
-	keeping bool
+	// heard is when everyone was last asked for a judgement here.
+	heard time.Time
 	// warned is when the room the old blocks take was last warned about.
 	warned time.Time
+	// aside is what the look before found set aside, by directory, looks what the looks found of each until then, by its name,
+	// and looksNoted when the disk was last told ([looksFile]).
+	aside      map[string]*aside
+	looks      map[string]looked
+	looksNoted time.Time
+	// untold is the old blocks that are no copy's taken anew ([outcomeUntold]), by stream.
+	untold map[string][]*aside
 }
 
 func newMender(w *Watch) *mender {
-	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{},
+	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{}, untold: map[string][]*aside{},
 		short: map[string]time.Time{}, ends: ends{map[string]uint64{}, map[string]uint64{}}}
 }
 
@@ -155,26 +162,41 @@ func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 			w.record.settled = settled
 			w.mu.Unlock()
 		}
-		running, stop := context.WithCancel(context.WithoutCancel(ctx))
-		w.stopMending = stop
-		w.mending.Go(func() {
-			m := newMender(w)
-			tick := time.NewTicker(relookEvery)
-			defer tick.Stop()
-			for {
-				select {
-				case <-running.Done():
-					return
-				case <-tick.C:
-					m.mend(running, time.Now())
-				}
-			}
-		})
+		w.mends(ctx, true)
 	})
 }
 
-// mend does what one tick finds to do: put a lowered stream's count back, judge
-// what is set aside, and take one short copy anew.
+// mends begins the one loop that judges what is set aside and sees to what whole copies hold ([mender.renews]), in the place of
+// the one before it. FROM THE WATCH'S START ON: the engine has it refill only once it has started, which can take as long as its
+// state logs take to be read, and until then the volume can fill up too. refills is whether it takes copies anew.
+func (w *Watch) mends(ctx context.Context, refills bool) {
+	if w.storeDir == "" {
+		return
+	}
+	if w.stopMending != nil {
+		w.stopMending()
+		w.mending.Wait()
+	}
+	running, stop := context.WithCancel(context.WithoutCancel(ctx))
+	w.stopMending = stop
+	w.mending.Go(func() {
+		m := newMender(w)
+		m.refills = refills
+		tick := time.NewTicker(relookEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-running.Done():
+				return
+			case <-tick.C:
+				m.mend(running, time.Now())
+			}
+		}
+	})
+}
+
+// mend does what one tick finds to do: judge what is set aside, renew the sets, and
+// where it refills put a lowered stream's count back and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
 	now = m.hears(ctx, len(m.w.Short()) > 0, now)
 	own, err := m.w.ownCopies()
@@ -183,13 +205,19 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	}
 	if err != nil {
 		m.halts(nil, now) // What the others say of a stream still holds.
+		m.looksAtNone(ctx, now)
 		return
 	}
 	m.ends.next()
-	m.raiseLeft(ctx, own, now)
+	if m.refills {
+		m.raiseLeft(ctx, own, now)
+	}
 	kept, err := m.keep(ctx, own, now)
+	m.renews(ctx, own, now)
 	m.halts(own, now)
-	m.takeNext(ctx, own, kept, err, now)
+	if m.refills {
+		m.takeNext(ctx, own, kept, err, now)
+	}
 }
 
 // hears asks everyone where it is time to ([mender.asks]), and answers what time it is then.
@@ -304,10 +332,11 @@ func (m *mender) filling() string {
 }
 
 // asks is whether to judge by new answers: always while a copy is short or filling, and
-// once a minute for what is set aside. The answers to the watch's own question can be as
-// old as the ends they are held against, and a stream in use would seldom look whole.
+// once a minute for what is set aside and what whole copies hold ([mender.renews]). The answers
+// to the watch's own question can be as old as the ends they are held against, and seconds older
+// than what this member reads of its own copy, so a stream in use would seldom look whole.
 func (m *mender) asks(short bool, now time.Time) bool {
-	return short || m.keeping && now.Sub(m.heard) >= lookEvery
+	return short || now.Sub(m.heard) >= lookEvery
 }
 
 // hear asks every member for its counts and waits for the answers ([record.awaits]), those
@@ -738,6 +767,7 @@ func (w *Watch) lacksRoom(leader streamCopy) string {
 		return "the volume's free space can't be read: " + err.Error()
 	}
 	if needs := int64(leader.bytes) + roomLeft; free < needs {
+		w.wholes.wanted = max(w.wholes.wanted, needs)
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	return ""
@@ -888,51 +918,49 @@ func (w *Watch) leaveLowered(ctx context.Context, stream string) error {
 // lower takes one off the stream's replica count, and marks the stream with the
 // count it goes back to.
 func (w *Watch) lower(ctx context.Context, stream string) error {
-	cfg, err := w.config(ctx, stream)
-	if err != nil {
-		return err
-	}
-	if _, already := cfg.Metadata[jsprovision.RefillCopies]; already || cfg.Replicas < 2 {
-		return errors.New("another member of the group is taking its copy anew")
-	}
-	cfg.Metadata = maps.Clone(cfg.Metadata)
-	if cfg.Metadata == nil {
-		cfg.Metadata = map[string]string{}
-	}
-	cfg.Metadata[jsprovision.RefillCopies] = fmt.Sprint(cfg.Replicas)
-	cfg.Replicas--
-	return w.update(ctx, cfg)
+	mine := "" // what the last request marked it with, which is done where the stream says so
+	return w.change(ctx, stream, func(cfg *jetstream.StreamConfig) (bool, error) {
+		mark, already := cfg.Metadata[jsprovision.RefillCopies]
+		if already && mark == mine {
+			return false, nil
+		}
+		if already || cfg.Replicas < 2 {
+			return false, errors.New("another member of the group is taking its copy anew")
+		}
+		mine = fmt.Sprint(cfg.Replicas)
+		cfg.Metadata[jsprovision.RefillCopies] = mine
+		cfg.Replicas--
+		return true, nil
+	})
 }
 
 // raise puts a lowered stream's replica count back, from its configuration as it is
 // now: what somebody else changed meanwhile stays.
 func (w *Watch) raise(ctx context.Context, stream string) error {
-	cfg, err := w.config(ctx, stream)
-	if err != nil {
-		return err
-	}
-	if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; !lowered {
-		return nil
-	}
-	cfg.Replicas = jsprovision.Copies(cfg.Replicas, cfg.Metadata)
-	cfg.Metadata = maps.Clone(cfg.Metadata)
-	delete(cfg.Metadata, jsprovision.RefillCopies)
-	return w.update(ctx, cfg)
+	return w.change(ctx, stream, func(cfg *jetstream.StreamConfig) (bool, error) {
+		_, lowered := cfg.Metadata[jsprovision.RefillCopies]
+		cfg.Replicas = jsprovision.Copies(cfg.Replicas, cfg.Metadata)
+		delete(cfg.Metadata, jsprovision.RefillCopies)
+		return lowered, nil
+	})
 }
 
-func (w *Watch) config(ctx context.Context, stream string) (jetstream.StreamConfig, error) {
-	info, err := jsapi.LookupStream(ctx, w.streams, stream)
-	if err != nil {
-		return jetstream.StreamConfig{}, err
-	}
-	return info.Config, nil
-}
-
-func (w *Watch) update(ctx context.Context, cfg jetstream.StreamConfig) error {
-	return jsprovision.Clustered(true).Timing().Write(ctx, func(ctx context.Context) error {
-		_, err := w.streams.UpdateStream(ctx, cfg)
-		return err
-	}, nil)
+// change sets the stream to what set makes of its configuration, read anew for each request
+// ([jsapi.TryChangeSettings]), unless set answers false.
+func (w *Watch) change(ctx context.Context, stream string, set func(cfg *jetstream.StreamConfig) (bool, error)) error {
+	return jsapi.TryChangeSettings(ctx, jsprovision.Clustered(true).Timing(), w.streams, stream,
+		func(ctx context.Context, is *jetstream.StreamInfo) error {
+			cfg := is.Config
+			if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
+				cfg.Metadata = map[string]string{}
+			}
+			if needed, err := set(&cfg); err != nil || !needed {
+				return err
+			}
+			//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
+			_, err := w.streams.UpdateStream(ctx, cfg)
+			return err
+		})
 }
 
 var (
@@ -1004,12 +1032,16 @@ func (m *mender) raiseLeft(ctx context.Context, own map[string]streamCopy, now t
 // this member included.
 func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.Time) (map[string][]*aside, error) {
 	log := logging.Get("shortcopy")
-	all, err := setAsideIn(m.w.storeDir, func(stream string) bool { return own[stream].lowered }, now)
+	all, err := m.setAside(own, now)
 	if err != nil {
 		log.Warn("stream_blocks_unread", "error", err, "detail", "what is set aside on this member can't be read or cleaned up; tried again in a few seconds")
 	}
-	out, filling := map[string][]*aside{}, map[string]Short{}
+	out, untold, filling := map[string][]*aside{}, map[string][]*aside{}, map[string]Short{}
 	for _, a := range all {
+		into := out
+		if a.Outcome == outcomeUntold {
+			into = untold
+		}
 		state := m.groupOf(ctx, a.Stream, own, now)
 		switch since, seen := m.short[a.Stream]; {
 		case state != groupShort:
@@ -1021,27 +1053,36 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		case now.Sub(since) < lookEvery:
 			state = groupUnknown // Whole copies differ for a moment too.
 		}
-		was, open := a.Whole, a.Outcome == outcomeOpen && !a.used
+		open := a.Outcome == outcomeOpen && !a.used
 		if open {
 			a.Outcome = m.outcome(a, state, own, now)
 		}
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
 		}
-		if a.look(state, now) {
+		goes := ""
+		switch is, held := own[a.Stream]; {
+		case a.look(state, now):
+			goes = "every copy of the stream has been whole for three days, so the blocks this member set aside are gone"
+		case held && a.letGo(is):
+			goes = "somebody had the stream let go of all that it held then, so the blocks this member set aside are gone"
+		}
+		if goes != "" {
 			if removeErr := a.remove(); removeErr != nil {
 				log.Warn("stream_blocks_unread", "error", removeErr)
-				out[a.Stream] = append(out[a.Stream], a)
+				into[a.Stream] = append(into[a.Stream], a)
 				continue
 			}
-			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
-				"detail", "every copy of the stream has been whole for three days, so the blocks this member set aside are gone")
+			delete(m.aside, a.dir)
+			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes, "detail", goes)
 			continue
 		}
-		out[a.Stream] = append(out[a.Stream], a)
-		if !a.Whole.Equal(was) || a.Seen.Sub(a.noted) >= noteEvery || open && a.Outcome != outcomeOpen {
+		into[a.Stream] = append(into[a.Stream], a)
+		if open && a.Outcome != outcomeOpen {
 			if noteErr := a.note(); noteErr != nil {
 				log.Warn("stream_blocks_unread", "stream", a.Stream, "error", noteErr)
+				again := *a
+				again.Outcome, m.aside[a.dir] = outcomeOpen, &again // Judged at the next look too, until its note says so.
 			}
 		}
 	}
@@ -1056,8 +1097,11 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()
-	m.keeping = len(out) > 0
-	if m.keeping && now.Sub(m.warned) >= awayFor {
+	m.untold = untold
+	if noteErr := m.notesLooks(err == nil, now); noteErr != nil {
+		log.Warn("stream_blocks_unread", "error", noteErr)
+	}
+	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now
 			log.Warn("stream_blocks_hold_space", "dir", filepath.Join(m.w.storeDir, AsideDir), "streams", len(out), "free_bytes", free,
@@ -1065,6 +1109,49 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	return out, err
+}
+
+// setAside is [setAsideIn] with what the looks found of each until now. What a last run found and can't be read counts anew.
+func (m *mender) setAside(own map[string]streamCopy, now time.Time) ([]*aside, error) {
+	all, err := setAsideIn(m.w.storeDir, m.aside, func(stream string) bool { return own[stream].lowered }, now)
+	if m.looks == nil {
+		m.looks = map[string]looked{}
+		err = errors.Join(err, readState(m.w.storeDir, looksFile, &m.looks))
+	}
+	m.aside = map[string]*aside{}
+	for _, a := range all {
+		a.looked = m.looks[a.name()]
+		m.aside[a.dir] = a
+	}
+	return all, err
+}
+
+// notesLooks keeps what this look found of all that is set aside, on the disk too where that is news: since when a group is
+// whole, or that it still is [noteEvery] after the last time. all is whether the look could read all of it.
+func (m *mender) notesLooks(all bool, now time.Time) error {
+	looks := map[string]looked{}
+	if !all {
+		looks = maps.Clone(m.looks)
+	}
+	for _, a := range m.aside {
+		looks[a.name()] = a.looked
+	}
+	news := !maps.EqualFunc(looks, m.looks, func(a, b looked) bool { return a.Whole.Equal(b.Whole) })
+	m.looks = looks
+	if !news && (len(looks) == 0 || now.Sub(m.looksNoted) < noteEvery) {
+		return nil
+	}
+	m.looksNoted = time.Time{} // Tried again at the next look, unless this one can.
+	var err error
+	if len(looks) == 0 {
+		err = removeState(m.w.storeDir, looksFile)
+	} else {
+		err = writeState(m.w.storeDir, looksFile, looks)
+	}
+	if err == nil {
+		m.looksNoted = now
+	}
+	return err
 }
 
 // settle drops what was known of copies that are being filled, and of ones that the
@@ -1126,6 +1213,6 @@ func (w *Watch) deleted(ctx context.Context, stream string, own map[string]strea
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerWait)
 	defer cancel()
-	_, err := w.config(ctx, stream)
+	_, err := jsapi.LookupStream(ctx, w.streams, stream)
 	return errors.Is(err, jetstream.ErrStreamNotFound)
 }

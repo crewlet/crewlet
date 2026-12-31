@@ -9,7 +9,7 @@ import (
 // the fraction num/den: over every rule, what its shortest occurrence becomes
 // over that occurrence's own bytes. A token's rule writes its marker for its
 // whole match, or for its bytes before a key it ran into ([cutGrowth]); a
-// key's rule (a password's, an AWS secret's) keeps its key and separator and
+// key's rule (a password's, an AWS secret's, an address's) keeps its key and separator and
 // writes its marker for the shortest value it takes, and again for each piece
 // of a value read on across an escaped break, the break kept ([valuePiece]);
 // a private key's block is its marker for both armour lines. A reader holding
@@ -35,7 +35,7 @@ func GrowthBound() (num, den int) {
 		}
 		most(len(r.with), short)
 		for _, k := range rules() {
-			if k.value != nil {
+			if k.keyHead != nil {
 				most(cutGrowth(r, k))
 			}
 		}
@@ -51,12 +51,12 @@ func valuePiece(r rule, b string) (out, in int) {
 	return len(b) + len(r.with), len(b) + 1
 }
 
-// valueCrosses reports whether a key's rule r's value can hold the escaped
-// break b: a value [valueEnd] reads, which runs on across one, or a run of
-// bytes ([rule.valueIn]) that admits every byte of b.
+// valueCrosses reports whether a rule r's value can hold the escaped break b:
+// a password's, which [valueEnd] reads on across one, or a run of bytes
+// ([rule.valueIn]) that admits every byte of b; and an address's none.
 func valueCrosses(r rule, b string) bool {
 	if r.valueIn == nil {
-		return true
+		return r.read
 	}
 	for i := range len(b) {
 		if !r.valueIn(b[i]) {

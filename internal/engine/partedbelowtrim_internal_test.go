@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -45,7 +46,7 @@ func TestADonorRightBelowATrimOnAnotherRecordIsNotTaken(t *testing.T) {
 			if parted {
 				took = took.Add(time.Second) // what stood there once the log was restored
 			}
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: last, Floor: last,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: running.domain.Name(), TrimTo: last, Floor: last,
 				Removed: last, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took, LeftAt: left,
 				At: time.Now().UTC(), By: "right-below"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)
@@ -121,7 +122,7 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 			if err := log.Purge(t.Context(), at.Seq+1); err != nil {
 				t.Fatalf("purge: %v", err)
 			}
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: at.Seq + 1,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: running.domain.Name(), TrimTo: at.Seq + 1,
 				Floor: at.Seq + 1, Removed: at.Seq + 1, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took,
 				LeftAt: left, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)

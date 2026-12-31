@@ -220,8 +220,10 @@ type surface struct {
 	// from, a fake a case scripts.
 	access *fakeAccess
 
-	// claims is where the states that go through a vendor are kept.
-	claims *gatedClaims
+	// claims is where the states that go through a vendor are kept, and signedOut the
+	// one session, by name, that doesn't stand.
+	claims    *gatedClaims
+	signedOut string
 
 	// onAtlas is what the desk's connection has on the atlas, and atlasDown that
 	// nobody can read it.
@@ -376,9 +378,19 @@ func (c *gatedClaims) ClaimSpend(ctx context.Context, key string, ttl time.Durat
 	return c.Fleet.ClaimSpend(ctx, key, ttl)
 }
 
+func (c *gatedClaims) SpendClaimed(ctx context.Context, key string) (bool, error) {
+	if c.down.Load() {
+		return false, fmt.Errorf("%w: no leader", coord.ErrUnavailable)
+	}
+	return c.Fleet.SpendClaimed(ctx, key)
+}
+
 // oneListener is the Tier A key a one-listener deployment's vendor address
 // is read from.
 const oneListener = "api.external_url"
+
+// everybodyStands is every session standing.
+func everybodyStands(context.Context, string) (bool, error) { return true, nil }
 
 func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	t.Helper()
@@ -424,6 +436,9 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.StateCipher == nil {
 		opts.StateCipher = testCipher(t)
 	}
+	if opts.Stands == nil {
+		opts.Stands = everybodyStands
+	}
 	if opts.WebhookBaseKey == "" {
 		opts.WebhookBaseKey = oneListener
 	}
@@ -467,6 +482,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			NextLook:       nextLook,
 			StateCipher:    testCipher(t),
 			StateClaims:    coordmemory.NewFleet(),
+			Stands:         everybodyStands,
 			WebhookBaseKey: oneListener,
 			Access:         &fakeAccess{},
 			SSHTests:       coordmemory.NewFleet(),
@@ -488,6 +504,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"NextLook":       func(o *setupapi.Options) { o.NextLook = nil },
 		"StateCipher":    func(o *setupapi.Options) { o.StateCipher = nil },
 		"StateClaims":    func(o *setupapi.Options) { o.StateClaims = nil },
+		"Stands":         func(o *setupapi.Options) { o.Stands = nil },
 		"WebhookBaseKey": func(o *setupapi.Options) { o.WebhookBaseKey = "" },
 		"Access":         func(o *setupapi.Options) { o.Access = nil },
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
@@ -536,6 +553,7 @@ func buildSurface(t *testing.T, webhookBase, webhookBaseKey string, writers ...s
 	}
 	s.setup = newService(t, setupapi.Options{
 		Config: cfg, Secrets: v, Access: s.access, StateClaims: s.claims, ExternalBase: externalBase,
+		Stands: func(_ context.Context, name string) (bool, error) { return name != s.signedOut, nil },
 		OnAtlas: func(_ context.Context, c *connection.Connection) (connection.OnAtlas, error) {
 			if s.atlasDown || c.Name != "desk" {
 				return nil, errors.New("the atlas is catching up")

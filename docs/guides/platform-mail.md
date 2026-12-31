@@ -101,7 +101,7 @@ The engine checks every field against its rule before it queues the mail, so a n
 
 ## Queueing and retries
 
-An invitation's mail is queued before the invitation's answer is sent, in the coordination store every node shares, sealed under the fleet keyring (`secrets.keys`), so neither the address nor the link is held in the clear. A restart, a node lost or a hook that is down delays the mail; it does not lose it.
+An invitation's mail is queued before the invitation's answer is sent, in the coordination store every node shares, sealed under [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own), so neither the address nor the link is held in the clear. A restart, a node lost or a hook that is down delays the mail; it does not lose it.
 
 - **Attempts.** The node that queued a mail makes the first attempt at once. A failed attempt waits 5 seconds, doubling to 5 minutes, with a fifth of jitter, or the hook's `Retry-After` where that is longer, up to the same 5 minutes. Each attempt is claimed by one node, and a node that stops mid-attempt hands the mail on within about a minute.
 - **One refusal per backlog.** An attempt the hook could not take (a `429`, a `503`, no answer) holds that node's other attempts off the hook for the same wait, so a backlog after an outage meets one `429` rather than one per mail, and is sent once the wait has passed. Each node holds its own attempts: a fleet's sweeping nodes ask once each.
@@ -121,7 +121,7 @@ Four metrics follow the queue ([Metrics](../reference/metrics.md)): `crewlet.pla
 | `platform_mail_refused` | error | The hook refused it; it will not be sent. |
 | `platform_mail_expired` | error | Its link expired before the hook took it. |
 | `platform_mail_withdrawn` | info | Its invitation was cancelled before the hook took it. |
-| `platform_mail_unopened` | error | This node's keyring could not open it: the nodes' `secrets.keys` differ. |
+| `platform_mail_unopened` | error | This node could not open it. Its warning `fleet_key_shut` names the key that its `secrets.keys` needs. |
 | `platform_mail_unread`, `platform_mail_unclaimed`, `platform_mail_unsettled` | warn | The coordination store did not answer; the mail stays queued. |
 
 A log line names a mail by its key and template, never its address, names or link.

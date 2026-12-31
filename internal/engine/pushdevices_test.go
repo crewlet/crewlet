@@ -12,9 +12,11 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/personpush"
 	"github.com/crewlet/crewlet/internal/pushdevice"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/webpush"
@@ -65,7 +67,8 @@ func TestABrowserIsToldOfUntilItsPersonSignsOutEverywhere(t *testing.T) {
 	}
 	// A SESSION THAT HAS RUN OUT, whose row is gone from a node that covers it.
 	caller := pushdevice.Caller{Person: uuid.MustParse(person), Proved: true, Session: coord.PushSession{
-		Lineage: lineage.String(), Epoch: now.Person.Epoch, Generation: now.Generation, Start: now.Applied}}
+		Lineage: lineage.String(), Epoch: now.Person.Epoch, Generation: now.Generation, Start: now.Applied,
+		KeyTag: runtoken.KeyTag(session.SigningDomain, peersCipher(t, boot, e.Backends().Fleet).ActiveKeyID())}}
 	b := webpushtest.NewBrowser(t, "https://push.example.net/ada")
 	kept, err := devices.Keep(t.Context(), caller, pushdevice.Stated{ServerKey: key,
 		Groups:       []personpush.Group{personpush.GroupNeedsYou},

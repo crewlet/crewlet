@@ -534,10 +534,12 @@ func TestAClaudeRunIsHandedItsAddressAtItsStart(t *testing.T) {
 
 // THE QUESTION WHERE A SESSION COMPACTS IS ASKED AT THE RUN'S ADDRESS, as its
 // run is: signed in by its environment or a login its launch put into the home,
-// and naming none where the launch brings no sign-in.
+// and naming none where the launch brings no sign-in. Its telemetry is off
+// whichever it is, over what a settings file says of that, so that it is told of a
+// smaller window its session goes by later.
 //
-// Mutation: leave the addresses out of the question's settings, or the login out
-// of what they are judged by, and it goes red.
+// Mutation: leave the addresses out of the question's settings, the login out of
+// what they are judged by, or its telemetry on, and it goes red.
 func TestTheClaudeCodePointIsAskedAtTheRunsAddress(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -545,9 +547,9 @@ func TestTheClaudeCodePointIsAskedAtTheRunsAddress(t *testing.T) {
 		want string
 	}{
 		"a key": {ask: sandbox.PointAsk{Env: map[string]string{"ANTHROPIC_API_KEY": "k",
-			"ANTHROPIC_BASE_URL": "https://gateway.example.com"}}, want: `"ANTHROPIC_BASE_URL": "https://gateway.example.com"`},
-		"a login":    {ask: sandbox.PointAsk{SeededLogin: true}, want: `"ANTHROPIC_BASE_URL": "` + anthropics + `"`},
-		"no sign-in": {want: `"env":{}`},
+			"ANTHROPIC_BASE_URL": "https://gateway.example.com"}}, want: "https://gateway.example.com"},
+		"a login":    {ask: sandbox.PointAsk{SeededLogin: true}, want: anthropics},
+		"no sign-in": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -556,8 +558,15 @@ func TestTheClaudeCodePointIsAskedAtTheRunsAddress(t *testing.T) {
 			if err != nil || point.Tokens != 167_000 {
 				t.Fatalf("the point reads %+v, %v", point, err)
 			}
-			if args := boxFile(t, box, box.Home()+"/args"); !strings.Contains(args, tc.want) {
-				t.Errorf("the question was asked as %q, without %s", args, tc.want)
+			args := boxFile(t, box, box.Home()+"/args")
+			_, raw, _ := strings.Cut(args, "--settings ")
+			raw, _, _ = strings.Cut(raw, " --strict-mcp-config")
+			var asked struct{ Env map[string]string }
+			if err = json.Unmarshal([]byte(raw), &asked); err != nil {
+				t.Fatalf("the question's settings do not read: %v\n%s", err, args)
+			}
+			if asked.Env["ANTHROPIC_BASE_URL"] != tc.want || asked.Env["DISABLE_TELEMETRY"] != "1" {
+				t.Errorf("the question was asked under %v, want the address %q and its telemetry off", asked.Env, tc.want)
 			}
 		})
 	}

@@ -218,7 +218,7 @@ func (w *liveWords) runningCalls(calls []toolloop.RunningCall) []types.RunningCa
 	for i, c := range calls {
 		r, ok := w.running[c.ID]
 		if !ok || !sameArgs(r.was, c.Args) {
-			r = liveRunning{was: c.Args, arguments: encodeArgs(redact.Args(c.Args))}
+			r = liveRunning{was: c.Args, arguments: encodeArgs(c.Name, redact.Args(c.Args))}
 		}
 		out[i] = types.RunningCall{
 			ID: c.ID, Round: c.Round, Name: c.Name, Arguments: r.arguments, StartedAt: c.StartedAt.UTC(),

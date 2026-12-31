@@ -87,8 +87,8 @@ func foldedShortest(re *syntax.Regexp) int {
 // ([valueRead.lines]), so no two of its words decide by one line. (c) No
 // spelling of any word's key, case-folded, holds a backslash or a quote, or
 // can overlap another in a text: none holds another, and no non-empty proper
-// suffix of one is a prefix of another. An AWS secret's key needs no stop:
-// its word holds nothing beside it and its key's bytes are its own by (c).
+// suffix of one is a prefix of another. An AWS secret's word needs no stop, as
+// it holds nothing beside it; TestAnAddressesWordSharesItsBytes reads another.
 //
 // Mutation: give an AWS secret's rule a read; stop the read at no key; spell
 // a key with a quote, or overlapping another.
@@ -102,6 +102,7 @@ func TestNoWordsKeysOverlap(t *testing.T) {
 			t.Errorf("rule %d, %s, reads its values but claims none by the reads stage", i, r.pattern)
 		case r.read:
 			spellings = append(spellings, r.keyed.words...)
+		case r.keyed == addressRule():
 		case r.value != nil:
 			if aws >= len(awsSecretKeys) || r.pattern.String() != awsSecret(awsSecretKeys[aws].key, awsSecretKeys[aws].what).pattern.String() {
 				t.Fatalf("rule %d, %s, claims words but is no AWS secret's: spell its keys here", i, r.pattern)

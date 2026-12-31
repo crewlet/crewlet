@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"slices"
 
@@ -25,10 +24,14 @@ type Trip struct {
 	Fleet  fleettime.Clock    // judges which of its grants still run
 }
 
-// Unsealer is a [Sealer] that can take back what it sealed.
+// Unsealer is a [Sealer] whose writes can be taken back.
 type Unsealer interface {
 	Sealer
-	Forget(ctx context.Context, names ...string) error
+
+	// Replace is Record, and undo has what stood under name before stand there again,
+	// unless somebody else has sealed something there since. It comes back beside an error
+	// too where something may be sealed.
+	Replace(ctx context.Context, name, value string) (undo func(context.Context) error, err error)
 }
 
 // Landed is what came of a trip.
@@ -71,40 +74,58 @@ func (c *Connection) SetOut(ctx context.Context, reads Reads, t Trip, state stri
 	return answer, nil
 }
 
-// CameBack has the module's program see to what somebody came back from t with, and seals
-// what it brings.
+// CameBack seals what the module's program makes of what somebody came back from t with.
 //
-// WHAT IS REFUSED CHANGES NOTHING HERE. Which app was approved may show only in the answer
-// that brings its token, and by then another agent's is sealed as this one's. So what
-// stood there before stands there again, and only then does the engine read any of it.
-// Where that fails it is no refusal but a fault, since it did change something. A run that
-// ends without an answer leaves what it sealed, which may be all there is of an app that
-// was made.
-func (c *Connection) CameBack(ctx context.Context, reads Reads, seal Unsealer, t Trip, query url.Values) (Landed, error) {
+// WHOEVER SET OUT MAY BE SIGNED OUT MEANWHILE, since the program has a minute for it. stands
+// says so of each answer that brings something, and its error refuses the trip as the
+// program would, whatever else they bring.
+//
+// WHAT IS REFUSED CHANGES NOTHING HERE: which app was approved may show only in the answer
+// that brings its token, sealed by then. So what stood there stands there again, unless
+// somebody else has sealed something there since, and only then does the engine read any of
+// it. Where that fails it is a fault and no refusal. A run that ends without an answer
+// leaves what it sealed, which may be all there is of an app that was made.
+func (c *Connection) CameBack(ctx context.Context, reads Reads, seal Unsealer, t Trip, query url.Values,
+	stands func(context.Context) error) (Landed, error) {
+
 	agent, err := c.traveller(ctx, reads, t)
 	if err != nil {
 		return Landed{}, err
 	}
-	stood := standing{seal: seal, was: map[string]string{}}
-	answer, err := reads.Asker.TripBack(ctx, t.Name, agent, query, func(ctx context.Context, agent, name, value string) error {
+	stood := standing{seal: seal}
+	var over error // what stands said once it wouldn't have it kept
+	answer, err := reads.Asker.TripBack(ctx, t.Name, agent, query, func(ctx context.Context) error {
+		if over == nil {
+			over = stands(ctx)
+		}
+		return over
+	}, func(ctx context.Context, agent, name, value string) error {
 		return stood.replace(ctx, c.SecretName(name, agent), value)
 	})
 	if err != nil {
 		answer = &ask.TripBackAnswer{}
 	}
+	var refusal *seataccess.Refusal
+	switch {
+	case over != nil:
+		refusal = &seataccess.Refusal{Said: over.Error(), Actor: seataccess.ByYou,
+			Remedy: "If you just made an app there, delete it, then press the button on the agent's row again"}
+	case answer.Refused != nil:
+		refusal = c.refusal(answer.Refused)
+	}
 	ended := context.WithoutCancel(ctx)
 	var lost error
-	if answer.Refused != nil {
+	if refusal != nil {
 		lost = stood.restore(ended)
 	}
-	if len(stood.was) > 0 {
+	if len(stood.made) > 0 {
 		lost = errors.Join(lost, seal.Flush(ended))
 	}
 	switch {
-	case answer.Refused != nil && lost == nil:
-		return Landed{}, c.refusal(answer.Refused)
-	case answer.Refused != nil:
-		err = fmt.Errorf("%s, and %w", unstopped(answer.Refused.Said), lost)
+	case refusal != nil && lost == nil:
+		return Landed{}, refusal
+	case refusal != nil:
+		err = fmt.Errorf("%s, and %w", refusal.Said, lost)
 	default:
 		err = errors.Join(err, lost)
 	}
@@ -113,42 +134,41 @@ func (c *Connection) CameBack(ctx context.Context, reads Reads, seal Unsealer, t
 	}
 	out := Landed{Then: answer.Then}
 	if c.Module.Agent.Brings() {
-		_, out.Brought = stood.was[c.SecretName(vendor{c}.sealedFields()[0], t.Agent.Handle)]
+		signsIn := c.SecretName(vendor{c}.sealedFields()[0], t.Agent.Handle)
+		out.Brought = slices.ContainsFunc(stood.made, func(m replaced) bool { return m.name == signsIn })
 	}
 	return out, err
 }
 
-// standing is what was sealed under each name before a trip brought something else.
+// standing is what a trip sealed, in order, each with the way back to what stood there.
 type standing struct {
 	seal Unsealer
-	was  map[string]string // empty for a name under which nothing was
+	made []replaced
 }
 
-// replace seals value under name, once it is known what stood there.
+type replaced struct {
+	name string
+	undo func(context.Context) error
+}
+
+// replace seals value under name.
 func (s *standing) replace(ctx context.Context, name, value string) error {
-	if _, known := s.was[name]; !known {
-		before, _, err := s.seal.Value(ctx, name)
-		if err != nil {
-			return fmt.Errorf("reading %s: %w", name, err)
-		}
-		s.was[name] = before
+	undo, err := s.seal.Replace(ctx, name, value)
+	if undo != nil {
+		s.made = append(s.made, replaced{name, undo})
 	}
-	if err := s.seal.Record(ctx, name, value); err != nil {
+	if err != nil {
 		return fmt.Errorf("keeping %s: %w", name, err)
 	}
 	return nil
 }
 
-// restore puts back what stood there.
+// restore puts back what stood there, the last one first: a trip may bring two under a name.
 func (s *standing) restore(ctx context.Context) error {
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(s.was)) {
-		put := func() error { return s.seal.Forget(ctx, name) }
-		if before := s.was[name]; before != "" {
-			put = func() error { return s.seal.Record(ctx, name, before) }
-		}
-		if err := put(); err != nil {
-			errs = append(errs, fmt.Errorf("putting back %s: %w", name, err))
+	for _, m := range slices.Backward(s.made) {
+		if err := m.undo(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("putting back %s: %w", m.name, err))
 		}
 	}
 	return errors.Join(errs...)

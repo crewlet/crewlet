@@ -288,7 +288,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 		}
 		req := engine.GateRequest{
 			Node: node, OpID: opID, By: caller,
-			Force: evict && r.URL.Query().Get("force") == "true",
+			Force: r.URL.Query().Get("force") == "true",
 		}
 		var result engine.GateResult
 		var err error
@@ -550,6 +550,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.Then > 0 {
 		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
 		answer["then"] = plan.Then
+	}
+	if plan.StillEvicted != nil {
+		// THE OTHER LOGS GO ON REFUSING IT, which this answer is the first to say.
+		answer["still_evicted"] = plan.StillEvicted
 	}
 	if plan.EmailStopped {
 		answer["email_stopped"] = true

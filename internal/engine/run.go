@@ -453,6 +453,10 @@ type Engine struct {
 	// signIns is the device sign-ins this node runs, and the watch that hears
 	// their cancels ([deviceSignIns]).
 	signIns deviceSignIns
+	// starterAsks is [Engine.starterStands] outside a test, and landingWait, how long a
+	// browser waits while this node can't tell, [oauthStoreBudget].
+	starterAsks func(ctx context.Context, name string) error
+	landingWait time.Duration
 	// modelChecks is the model checks this node runs on its own time
 	// (modelcheckrun.go).
 	modelChecks modelChecks
@@ -973,8 +977,12 @@ type Engine struct {
 	// ONE per process keeps a row this node wrote readable.
 	keys   fleetKeys
 	cipher secrets.Cipher
-	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]).
+	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]), and keysMoved is woken once it has read them.
 	keysFollowed *loop
+	keysMoved    *wakeful
+	// keysRenewal is this node's part in renewing them ([Engine.startKeysRenewal]), and keysWaits what that waits for while it has the duty.
+	keysRenewal *keysRenewal
+	keysWaits   atomic.Pointer[keysWait]
 
 	// profile is what this node declared it does: claims seats, serves inbound
 	// traffic, runs the fleet's singleton duties. The duty gate reads it on
@@ -2446,6 +2454,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.buildBackups(); err != nil {
 		return nil, fmt.Errorf("engine: backups: %w", err)
 	}
+	e.limitLastWholeCopies()
 
 	// Every mailbox a wake travels through, before anything below can send one:
 	// each seat's inbox and priority lane, and the inbound edge's durable. Both
@@ -2548,6 +2557,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startFleetSettings(ctx)
 	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
 	e.startNodeRemovals(ctx)
+	// And the renewal of the fleet's own keys, whose holder writes to the identity log and the access log.
+	e.startKeysRenewal(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3299,6 +3310,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMachineHistory()
 	e.stopFleetSettings()
 	e.stopNodeRemovals()
+	e.stopKeysRenewal()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache
@@ -4191,9 +4203,9 @@ func (e *Engine) BoxTokens() *host.BoxTokens { return e.boxTokens }
 // never nil, exposed for [Engine.BoxTokens]' reason.
 func (e *Engine) CheckTokens() *host.CheckTokens { return e.checkTokens }
 
-// TokenKeys is what every token of the fleet is signed under but the logs' records: what a surface built beside this engine mints and
-// verifies its own with.
-func (e *Engine) TokenKeys() runtoken.Source { return e.keys.Tokens() }
+// SignInKeys is what lets a person in is signed under: what a surface built beside this engine signs sessions with, and whatever else acts as
+// somebody. Once everybody is signed out nothing counts that it signed before ([FleetKeyring.SignOut]).
+func (e *Engine) SignInKeys() runtoken.Source { return e.keys.SignIns() }
 
 // observe publishes an engine-side observability event, best effort: a failed
 // publish is logged and swallowed, as failing real work to keep a feed row is

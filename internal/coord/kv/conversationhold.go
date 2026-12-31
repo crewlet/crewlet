@@ -72,7 +72,7 @@ func (f *FleetStore) DeleteConversationHold(ctx context.Context, seat uuid.UUID,
 	if seat == uuid.Nil || conversation == "" || revision == 0 {
 		return false, errors.New("coord/kv: a conversation hold is lifted at the revision it was read at")
 	}
-	err := f.positions.Purge(ctx, coord.ConversationHoldKey(seat, conversation), jetstream.LastRevision(revision))
+	err := f.positions.Purge(ctx, coord.ConversationHoldKey(seat, conversation), lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

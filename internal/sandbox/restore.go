@@ -2131,6 +2131,9 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 		j.read = true
 		j.ask.Model, j.ask.Anchor, j.ask.Env = req.Model, j.anchor, withHomePaths(req.Spec.Env, req, box)
 		j.ask.SeededLogin = launchSeeded(req, box)
+		if j.ask.MemorySetup = req.memorySetup; req.Memory != nil {
+			j.ask.Memory = req.Memory(ctx)
+		}
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
 	return j.point.SendsWhole(j.count, j.anchor, brief)

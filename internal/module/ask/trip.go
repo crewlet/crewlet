@@ -162,8 +162,11 @@ func (t *TripAnswer) holds(state string) bool {
 }
 
 // TripBack has the program see what came of agent's trip. query is what stands in the
-// address the person came back to, and keep seals what the program brings.
-func (a *Asker) TripBack(ctx context.Context, trip string, agent Member, query url.Values, keep Keeper) (*TripBackAnswer, error) {
+// address the person came back to. keep seals what the program brings, once stands has said
+// of the answer that it is in that the person may still have it kept. Nil asks nobody.
+func (a *Asker) TripBack(ctx context.Context, trip string, agent Member, query url.Values,
+	stands func(ctx context.Context) error, keep Keeper) (*TripBackAnswer, error) {
+
 	asked, err := a.question(ctx, DoTripBack, tripBackWithin)
 	if err != nil {
 		return nil, err
@@ -184,7 +187,7 @@ func (a *Asker) TripBack(ctx context.Context, trip string, agent Member, query u
 		}
 	}
 	may := allowed{
-		agents: []string{agent.Handle}, writes: true, records: true, keep: keep, within: tripBackWithin,
+		agents: []string{agent.Handle}, writes: true, records: true, keep: keep, stands: stands, within: tripBackWithin,
 		unsaid: redact.NewKnown(codes, math.MaxInt),
 	}
 	answer := &TripBackAnswer{from: trip}

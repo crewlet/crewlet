@@ -58,7 +58,7 @@ func EstateInstance(ctx context.Context, tx *sql.Tx) (string, error) {
 // THE MIGRATIONS CAN'T: every store seeded from one migrated image would share the
 // name. And left unnamed, a file that replaced one moved aside by an operator reads
 // as the file it replaced, so nothing derived from the old rows is derived again.
-func NameEstate(ctx context.Context, db store.ReplicatedHandle, at time.Time) error {
+func NameEstate(ctx context.Context, db *store.DB, at time.Time) error {
 	if err := db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, estateNameStatement, uuid.NewString(), store.EncodeTime(at.UTC()))
 		return err

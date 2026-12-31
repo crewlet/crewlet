@@ -70,6 +70,7 @@ type fakeStateLog struct {
 	// emailStopped is what the reanchor says of the agents' email, also where it fails.
 	emailStopped bool
 	emailStood   bool
+	stillEvicted *engine.StillEvicted
 
 	// gestureErr, where set, is what a reanchor answers instead of its plan.
 	gestureErr error
@@ -144,7 +145,8 @@ func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
 	if f.plan.Case == "" { // one beside a node that serves the log opens no generation
 		return engine.Reanchored{}, errors.New("not exercised here")
 	}
-	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
+	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood,
+		StillEvicted: f.stillEvicted}, nil
 }
 
 // ackApp mounts the retention routes over the two seams the ack needs.
@@ -690,7 +692,7 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		t.Errorf("hint = %q, want the refusal's remedy", hint)
 	}
 	// WHAT TO DO, AS A VALUE A SURFACE SWITCHES ON: waiting for the node to
-	// catch up — never forcing, which a readmission has no meaning for.
+	// catch up — never forcing, which gets nothing back that a trim took.
 	if got := actionsOf(body); len(got) != 1 || got[0] != string(statelog.GateWait) {
 		t.Errorf("actions = %v, want only wait", got)
 	}
@@ -701,6 +703,33 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		if body[field] != want {
 			t.Errorf("%s = %v, want %v", field, body[field], want)
 		}
+	}
+
+	if _, there := body["also"]; there {
+		t.Errorf("a refusal over one log names others: %v", body["also"])
+	}
+
+	// EVERY LOG THAT THE FLAG WOULD GO PAST IS IN THE BODY, not only the one whose numbers it has.
+	back := *refusal
+	back.Generation = 1
+	other := back
+	other.Domain = "pages"
+	back.Also = []*statelog.ReadmissionRefusal{&other}
+	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &back)
+	_, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
+	if also := fmt.Sprint(body["also"]); also != "[pages]" || body["domain"] != "tracker" ||
+		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "its last position in pages") ||
+		!strings.Contains(fmt.Sprint(body["hint"]), "pages") {
+		t.Errorf("a refusal over two logs that the flag goes past = %v, want both named", body)
+	}
+
+	// WHO FORCES AT ONCE IS TOLD THE SAME, by the answer of the readmission. Mutation: leave it out there.
+	forced := api.RenderGate(false, engine.GateResult{Node: "node-4", WentPast: &back})
+	if !strings.Contains(forced.GivesUp, back.Tell()) || !strings.Contains(forced.GivesUp, back.Remedy().Detail) {
+		t.Errorf("a readmission forced past two logs says %q, want what the refusal says", forced.GivesUp)
+	}
+	if plain := api.RenderGate(false, engine.GateResult{Node: "node-4"}); plain.GivesUp != "" {
+		t.Errorf("a readmission that went past nothing says %q", plain.GivesUp)
 	}
 
 	// AND A JUDGEMENT NOBODY COULD MAKE IS NOT A REFUSAL OF THE NODE: it is
@@ -727,7 +756,7 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 
 // AN EVICTION OF A NODE STILL HOLDING ITS PRESENCE LEASE IS A 409, and
 // `force=true` is what the engine is asked to override it with — never
-// assumed, and never sent on a readmission.
+// assumed, and sent on a readmission alike.
 //
 // The judgement existed and nothing called it: the route evicted whatever node
 // id it was given, so a mistyped id took a running machine out of the fleet.
@@ -762,10 +791,11 @@ func TestAnEvictionOfALiveNodeIsRefusedAsAnAnswer(t *testing.T) {
 	if !gate.asked[1].Force {
 		t.Fatal("force=true never reached the engine")
 	}
-	if code, _ := postAck(t, a,
-		"/worklet/retention/readmit/node-4?confirm=node-4&force=true"); code != http.StatusOK ||
-		gate.asked[2].Force {
-		t.Fatalf("a readmission carried force (%+v), which it has no meaning for", gate.asked[2])
+	for i, query := range []string{"&force=true", ""} {
+		if code, _ := postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4"+query); code != http.StatusOK ||
+			gate.asked[2+i].Force != (query != "") {
+			t.Fatalf("a readmission sent with %q answered %d and reached the engine as %+v", query, code, gate.asked[2+i])
+		}
 	}
 }
 
@@ -1180,6 +1210,24 @@ func TestAReanchorSaysThatEmailIsStopped(t *testing.T) {
 			if rec.Code != tc.code || says != stood.stopped || already != stood.already || strings.Contains(body, "..") {
 				t.Errorf("%s, with email stopped as %+v, answers %d: %s", name, stood, rec.Code, body)
 			}
+		}
+	}
+}
+
+// A REANCHOR NAMES THE LOGS THAT GO ON REFUSING THE NODE and what ends that, or the node counts as back while every other node
+// drops what it writes there. One that is evicted from none says nothing of it.
+//
+// Mutation: leave it out of the answer.
+func TestAReanchorSaysWhereItsNodeIsStillEvicted(t *testing.T) {
+	t.Parallel()
+	for _, still := range []*engine.StillEvicted{nil, {Logs: []string{"pages"}, Unread: []string{"chat"}, Back: "Readmit it"}} {
+		node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}, stillEvicted: still,
+			plan: statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorRestored}}
+		code, body := postAck(t, ackApp(t, &fakeBackupRegister{}, node), "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+			"&confirm=2023-11-14T22:13:20Z")
+		want := map[string]any{"logs": []any{"pages"}, "unread": []any{"chat"}, "back": "Readmit it"}
+		if got, said := body["still_evicted"]; code != http.StatusOK || said != (still != nil) || said && !reflect.DeepEqual(got, any(want)) {
+			t.Errorf("still evicted as %+v, it answers %d: %v", still, code, body)
 		}
 	}
 }

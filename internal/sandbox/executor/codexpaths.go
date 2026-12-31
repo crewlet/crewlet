@@ -46,6 +46,14 @@ func (p Paths) CodexHooksOffBy() string { return p.WorkDir() + "/codex-hooks-off
 // started with it, empty where not ([codexGuarded]).
 func (p Paths) CodexMemoryPin() string { return p.WorkDir() + "/codex-memory-pin" }
 
+// CodexStartTrusted is the setting by which the run's server trusts the
+// directory it starts in ([codexTrusts]), empty where it does not.
+func (p Paths) CodexStartTrusted() string { return p.WorkDir() + "/codex-start-trusted" }
+
+// CodexPlugins is what the note helper brings the run's plugins by
+// ([codexPluginsConfig]), empty where its settings switch none on.
+func (p Paths) CodexPlugins() string { return p.WorkDir() + "/codex-plugins.json" }
+
 // CodexLogHandedBack is which of [codexServerLogNames] the script hands the
 // model's commands at the box's own value, one a line ([codexLogHandedBack]).
 func (p Paths) CodexLogHandedBack() string { return p.WorkDir() + "/codex-log-handed-back" }

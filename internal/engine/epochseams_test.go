@@ -170,11 +170,12 @@ var classified = map[string]struct {
 		"log, which reads no revision"},
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
 		"and its log, which read no revision"},
-	"estate.Backend.Reached": {seamNone, "the applier's position"},
-	"estate.Backend.Beyond":  {seamNone, "the end of the log the applier follows"},
-	"estate.Backend.Answers": {seamNone, "the copy's distance from its log"},
-	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
-	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},
+	"estate.Backend.Replaced": {seamNone, "whether the replicated file was opened again"},
+	"estate.Backend.Reached":  {seamNone, "the applier's position"},
+	"estate.Backend.Beyond":   {seamNone, "the end of the log the applier follows"},
+	"estate.Backend.Answers":  {seamNone, "the copy's distance from its log"},
+	"estate.Backend.Admits":   {seamNone, "the copy's establishment, for a seat's admission"},
+	"estate.Backend.Current":  {seamGate, "whether this node serves the company's configuration"},
 	"estate.Backend.verifiers": {seamNone, "the keys a machine token's narrowed answer is MAC'd " +
 		"under, derived from the fleet's keys, never from the company's configuration"},
 	"estate.Backend.pageBytes": {seamNone, "how much of a paged read one answer carries"},
@@ -343,6 +344,8 @@ var classified = map[string]struct {
 		"instant of the log it is on"},
 	"iamdomain.ReaderOptions.Lag":   {seamNone, "the applier's distance from its log"},
 	"iamdomain.ReaderOptions.Await": {seamNone, "the applier's wait for a position"},
+	"iamdomain.ReaderOptions.Unread": {seamNone, "why the replicated file can't say where the " +
+		"identity rows stand in their log"},
 
 	"artifactsdomain.ReaderOptions.DB":  {seamNone, "the replicated rows an artifact read answers from"},
 	"artifactsdomain.ReaderOptions.Log": {seamNone, "the artifacts log's read authority"},

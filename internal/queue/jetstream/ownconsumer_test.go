@@ -33,8 +33,8 @@ type ownReader struct {
 	read func(ctx context.Context) error
 }
 
-// ownReaders is every one the queue has, over q's probe log, its events stream
-// and its dead letters, each holding something to read.
+// ownReaders is every one the queue has and gives up itself, over q's probe log and
+// its events stream, each holding something to read.
 func ownReaders(t *testing.T, q *Queue) []ownReader {
 	t.Helper()
 	ctx, spec := t.Context(), probeDomain()
@@ -44,17 +44,9 @@ func ownReaders(t *testing.T, q *Queue) []ownReader {
 	}
 	appendHeard(t, log, "crewlet.probe.log.repo.a")
 	publishType(ctx, t, q, "own")
-	letters := topics.DeadLetter("own.letters", "grp")
-	if _, err := q.KeepDeadLetter(ctx, letters, "an entry", []byte(`{"v":1}`), []byte("frame")); err != nil {
-		t.Fatalf("KeepDeadLetter: %v", err)
-	}
 	return []ownReader{
 		{name: "a peek", stream: spec.Name, kind: "peek", read: func(ctx context.Context) error {
 			_, err := q.peek(ctx, spec.Name, spec.Subjects, 1, 1)
-			return err
-		}},
-		{name: "a listing of dead letters", stream: streamDeadLetter, kind: "peek", read: func(ctx context.Context) error {
-			_, err := q.DeadLettersOn(ctx, letters)
 			return err
 		}},
 		{name: "a log's newest records", stream: spec.Name, kind: "newest", read: func(ctx context.Context) error {
@@ -136,7 +128,17 @@ func TestAReaderWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 func TestAReadersOwnConsumerSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	ns, q := accountQueue(t, probeDomain())
-	for _, r := range ownReaders(t, q) {
+	letters := topics.DeadLetter("own.letters", "grp")
+	if _, err := q.KeepDeadLetter(t.Context(), letters, "an entry", []byte(`{"v":1}`), []byte("frame")); err != nil {
+		t.Fatalf("KeepDeadLetter: %v", err)
+	}
+	// Its consumer goes by itself, as every pass's does.
+	listing := ownReader{name: "a listing of dead letters", stream: streamDeadLetter, kind: "pass",
+		read: func(ctx context.Context) error {
+			_, err := q.DeadLettersOn(ctx, letters)
+			return err
+		}}
+	for _, r := range append(ownReaders(t, q), listing) {
 		t.Run(r.name, func(t *testing.T) {
 			creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(r.stream), nats.Token(leaderReadsToken))
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

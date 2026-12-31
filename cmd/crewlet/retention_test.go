@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -314,6 +315,10 @@ func TestANodesLastColumnSaysThatItsRowCantBeRead(t *testing.T) {
 	x := retentionNode{NodeID: "node-x", Counted: true, RowUnreadable: true}
 	if got := noteOrStamp(x); got != "row can't be read" {
 		t.Errorf("node-x's last column says %q", got)
+	}
+	x.EvictedOn = []string{"pages", "iam"}
+	if got := noteOrStamp(x); got != "evicted on pages, iam" {
+		t.Errorf("evicted on two logs, node-x's last column says %q", got)
 	}
 	x.Evicted = &retentionEviction{By: "ops", Effective: true}
 	if got := noteOrStamp(x); !strings.HasPrefix(got, "evicted by ops") {
@@ -1291,7 +1296,7 @@ func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 	// THE FLEET MOVED ON WITHOUT IT: the trim published a floor at the log's
 	// end while node-away's last heartbeat said it had applied nothing.
 	fleet := e.Backends().Fleet
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{
 		Domain: "tracker", Generation: tracker.Generation,
 		TrimTo: tracker.LastSeq, Floor: tracker.LastSeq,
 		At: time.Now().UTC(), By: "peer",
@@ -1351,6 +1356,30 @@ func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 		t.Fatalf("retention status against a real node: %v\n%s", err, stdout)
 	} else if !strings.Contains(stdout, "node-away") {
 		t.Errorf("retention status against a real node never lists node-away:\n%s", stdout)
+	}
+
+	// ONE WHOSE ROWS ARE OF A DELETED LOG IS READMITTED WITH THE FLAG, and the refusal without it says both ways. Mutations: send
+	// the flag for an eviction alone, in the verb or in the route; say the eviction's words.
+	if _, _, err := cli(t, append([]string{"retention", "evict", "node-away", "-confirm", "node-away"}, node...)...); err != nil {
+		t.Fatalf("evict node-away once more: %v", err)
+	}
+	if err := fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-away", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{"tracker": {Generation: tracker.Generation, Seq: tracker.LastSeq,
+			StreamCreatedAt: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)}}}); err != nil {
+		t.Fatalf("publish node-away's position on a deleted log: %v", err)
+	}
+	_, _, err = cli(t, readmit...)
+	if err == nil {
+		t.Fatal("a node with rows of a deleted log was readmitted without the flag")
+	}
+	for _, want := range []string{"readmission_refused", "of a stream that was deleted", "take the snapshot of a node",
+		"readmit it with -force and re-anchor there"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal never says %q:\n%v", want, err)
+		}
+	}
+	if stdout, _, err = cli(t, append(readmit, "-force")...); err != nil || !strings.Contains(stdout, "tracker: applied") {
+		t.Errorf("the forced readmission answered %v:\n%s", err, stdout)
 	}
 }
 
@@ -1422,15 +1451,17 @@ func TestRetentionStatusSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 		}
 		return stdout
 	}
-	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "NOT COMPARED") {
+	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "LAST WHOLE") || strings.Contains(out, "NOT COMPARED") {
 		t.Errorf("a node that has nothing to say of its broker's copies says it:\n%s", out)
 	}
 	at := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
-	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: at}}
+	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: &at}, {Stream: "OLD", Dir: "/data/set-aside/OLD/1"}}
 	node.report.Uncompared = []statelog.UncomparedReport{{Stream: "POST", Beside: "node-2", Since: at, Why: "member node-2 is stopped"}}
+	node.report.LastWhole = &statelog.LastWholeReport{Streams: 2, Bytes: 3 << 30, Dirs: []string{"/data/last-whole", "/data/set-aside"}, KeptUntil: &at, GivenUp: 1}
 	out := strings.Join(strings.Fields(status()), " ")
-	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z",
-		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped"} {
+	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z OLD /data/set-aside/OLD/1 - LAST WHOLE",
+		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped",
+		"KEPT AT LEAST UNTIL 2 stream(s) 3.0 GiB 1 /data/last-whole, /data/set-aside 2031-04-02T03:14:00Z"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it doesn't say %q:\n%s", want, out)
 		}

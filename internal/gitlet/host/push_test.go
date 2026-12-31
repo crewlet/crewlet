@@ -1288,6 +1288,43 @@ func TestALoanIsRepaidBeforeThePushsUpload(t *testing.T) {
 	}
 }
 
+// A PUSH LANDS ONLY WHILE WHOEVER SENT IT IS LET IN, however long its pack was in coming:
+// they are asked for once it is stored, just before it is proposed.
+//
+// Mutations: ask nothing; ask before the pack is stored; land where nobody can tell.
+func TestAPushLandsOnlyWhileItsPusherIsLetIn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		why  error
+		says string
+	}{
+		{"their seat has gone", nil, "not_permitted"},
+		{"nobody can tell", errors.New("the org can't be read"), "the engine could not check this push"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := gitlettest.SoloNode(t, gitlettest.SoloOptions{})
+			f.Declare(t, gitlet.Declared{Name: gitlettest.RepoName, Settings: gitlettest.Settings()})
+			c := &gitlettest.Case{T: t, Fleet: f, Ctx: t.Context()}
+			p := gitlettest.NewPerson(t, c.Fleet, "ceo")
+			work := p.Init()
+			p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
+			held, reached := make(chan struct{}), make(chan struct{})
+			f.Faults().Arm(gitletfault.HostAfterUpload, gitletfault.Action{Once: true, Block: held, Reached: reached})
+			pushed := make(chan gitlettest.Pushed, 1)
+			go func() { pushed <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
+			reachedFirst(t, reached, pushed)
+			f.Credentials().Unseat("ceo", tc.why)
+			close(held)
+			if res := <-pushed; res.OK("refs/heads/main") || !strings.Contains(res.String(), tc.says) {
+				t.Errorf("a push whose pusher isn't let in any more: %s; want %q", res, tc.says)
+			}
+			if at, moved := c.Rows().Refs["refs/heads/main"]; moved {
+				t.Errorf("main is at %s: it was pushed by somebody who isn't let in any more", at)
+			}
+		})
+	}
+}
+
 // A PUSH WHOSE CLIENT HANGS UP AFTER ITS PROPOSAL is recorded as its session
 // concluded it — the committer runs a batch under its own lifetime, so the
 // push may have landed — never as failed; and a client that hung up is no code

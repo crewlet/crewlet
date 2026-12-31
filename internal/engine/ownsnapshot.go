@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,6 +66,11 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	}
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	for _, each := range s.running() { // it replaces the rows of them all
+		if err = each.unheld(); err != nil {
+			return OwnSnapshot{}, err
+		}
+	}
 	s.haltAppliers()
 	replaced := false
 	defer func() {
@@ -208,7 +214,7 @@ func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutco
 // for one again from there on. By what the join and the beat ask, or a node goes back that asks at its next beat as before.
 // What can't be read counts as no help.
 func (s *stateLog) helps(ctx context.Context, taken statelog.Manifest, places map[string]statelog.Placement, need joinNeed) error {
-	floors := s.readFloors(ctx)
+	floors, _ := s.readFloors(ctx).unsaid()
 	var still []words.Said
 	var unread []error
 	for _, name := range slices.Concat(need.behind, need.passed) {
@@ -293,7 +299,7 @@ func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelo
 			At:      statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 			KeyedTo: at.StreamCreatedAt, StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
 		}, stats.CreatedAt)
-		if err != nil {
+		if err != nil && !errors.Is(err, statelog.ErrRemovedUnstated) {
 			return "", err
 		}
 		lacks = from.lacks
@@ -534,7 +540,7 @@ func (s *stateLog) snapshotReadsMore(ctx context.Context, running *runningLog, t
 // begins no lower than a trim has said that it will leave it.
 func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map[string]time.Time, error) {
 	logs, created := map[string]statelog.OwnLog{}, map[string]time.Time{}
-	floors := s.readFloors(ctx)
+	floors, _ := s.readFloors(ctx).unsaid()
 	for _, running := range s.running() {
 		stats, err := running.log.Stats(ctx)
 		if err != nil {
@@ -561,9 +567,12 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 			logs[name] = own
 			continue
 		}
-		if own.Generation, err = s.openGeneration(ctx, running, created[name]); err != nil {
+		// THE ROWS' OWN GENERATION COUNTS, whether or not a restore took its record: this is for the snapshot of these rows.
+		open := statelog.ReadmissionBound{StreamCreatedAt: created[name]}
+		if err := s.openGeneration(ctx, running, statelog.TrimSaid{First: math.MaxUint64}, &open); err != nil {
 			return nil, nil, fmt.Errorf("engine: read which generation %s is in: %w", running.spec.Name, err)
 		}
+		own.Generation = open.Generation
 		if lost := running.runner.LostRead(); lost != nil {
 			own.Generation = max(own.Generation, lost.Read.Generation)
 		}

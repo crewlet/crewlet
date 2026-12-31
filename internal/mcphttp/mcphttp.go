@@ -7,7 +7,9 @@
 //
 // A harness that reads its servers from a person's settings file is given a
 // program to start there, and what the company set for the server stands in the
-// run's own file ([Server]), which goes with the run.
+// run's own file ([Server]), which goes with the run. And a harness whose own
+// client drops an answer that stays away five minutes reaches a server that
+// may take longer through one.
 //
 // # It hands messages on as they are
 //

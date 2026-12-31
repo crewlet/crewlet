@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -107,6 +108,9 @@ type retentionReport struct {
 	// Uncompared its copies that nobody could compare for ten minutes.
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
 	Uncompared []statelog.UncomparedReport `json:"uncompared"`
+
+	// LastWhole is the files that the node keeps of copies as they were when all were last whole.
+	LastWhole *statelog.LastWholeReport `json:"last_whole"`
 }
 
 // retentionDomain is one registered domain's row.
@@ -204,6 +208,9 @@ type retentionNode struct {
 
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
+
+	// EvictedOn is the logs that it is evicted from where that isn't all of them.
+	EvictedOn []string `json:"evicted_on"`
 
 	// RowUnreadable is that its row can't be read, so that nobody can tell where it stands.
 	RowUnreadable bool `json:"row_unreadable"`
@@ -613,14 +620,24 @@ func retentionReplica(w io.Writer, report retentionReport) {
 }
 
 // retentionCopies prints what the node's broker says of its copies of streams beside its alarms, and
-// nothing where it has nothing to say. NEITHER IS AN ALARM: the old blocks are kept in case somebody misses
-// what only they hold, and a copy nobody could compare isn't known to lack anything.
+// nothing where it has nothing to say. NONE IS AN ALARM: the old blocks, and those of the last whole copies, are
+// kept in case somebody misses what only they hold, and a copy nobody could compare isn't known to lack anything.
 func retentionCopies(w io.Writer, report retentionReport) {
+	until := func(at *time.Time) string {
+		if at == nil {
+			return "-"
+		}
+		return at.UTC().Format(time.RFC3339)
+	}
 	if len(report.SetAside) > 0 {
 		fmt.Fprintf(w, "\nOLD BLOCKS (%s)\tDIRECTORY\tKEPT AT LEAST UNTIL\n", report.NodeID)
 		for _, s := range report.SetAside {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, s.KeptUntil.UTC().Format(time.RFC3339))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, until(s.KeptUntil))
 		}
+	}
+	if last := report.LastWhole; last != nil {
+		fmt.Fprintf(w, "\nLAST WHOLE (%s)\tSIZE\tGIVEN UP\tDIRECTORY\tKEPT AT LEAST UNTIL\n%d stream(s)\t%s\t%d\t%s\t%s\n",
+			report.NodeID, last.Streams, humanBytes(last.Bytes), last.GivenUp, cmp.Or(strings.Join(last.Dirs, ", "), "-"), until(last.KeptUntil))
 	}
 	if len(report.Uncompared) > 0 {
 		fmt.Fprintf(w, "\nNOT COMPARED (%s)\tBESIDE\tSINCE\tWHY\n", report.NodeID)
@@ -819,6 +836,12 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 					"stop, or isn't coming back), or one this node cannot look for "+
 					"(503 eviction_unjudged); only when you know it is gone, or on "+
 					"the node itself, to give up its rows")
+		} else {
+			force = fs.Bool("force", false,
+				"readmit a node whose rows are of an earlier generation of a log, of "+
+					"one that a restore took from it, or of a log that was deleted, to "+
+					"keep what only they hold: re-anchor the log on it then. The refusal "+
+					"without this says what that costs")
 		}
 	})
 	if err != nil {
@@ -848,7 +871,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	forced := force != nil && *force
+	forced := *force
 	// THE COMMAND THAT FINISHES THIS GESTURE, with the flags that decide it:
 	// -force carried, because a retry without it is judged again against
 	// the very lease the operator overrode, and refused.
@@ -1128,7 +1151,12 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 		case statelog.GateNewGesture:
 			out = append(out, "run it again without -op-id, so it takes a fresh one")
 		case statelog.GateForce:
-			if !c.forced && !c.readmit {
+			switch {
+			case c.forced:
+			case c.readmit:
+				out = append(out, "or, to keep what only "+c.node+"'s rows hold, readmit it with -force and "+
+					"re-anchor there: `crewlet retention reanchor` on "+c.node+" says what that gives up")
+			default:
 				out = append(out, "or, if you know "+c.node+" is gone, evict it with "+
 					"-force")
 			}
@@ -1276,6 +1304,9 @@ func noteOrStamp(n retentionNode) string {
 		}
 		return fmt.Sprintf("evicted by %s, effective %s", n.Evicted.By,
 			stampOrDash(n.Evicted.EffectiveAt))
+	}
+	if len(n.EvictedOn) > 0 {
+		return "evicted on " + strings.Join(n.EvictedOn, ", ")
 	}
 	if n.RowUnreadable {
 		return "row can't be read"

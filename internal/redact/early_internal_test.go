@@ -403,9 +403,10 @@ type refusingLayout struct {
 }
 
 // refusingLayouts is each layout a key's BEGIN or a gutter makes beside a
-// password's key, with a run past the lag after it, and neighbours that read
-// the run in time: the same lines less the password's key, or less its
-// BEGIN, or with the key's value on its own line, or the block closed.
+// password's key, or a key on its BEGIN's line beside an address's user, with
+// a run past the lag after it, and neighbours that read the run in time: the
+// same lines less the password's key, or less its BEGIN, or with the key's
+// value on its own line, or the block closed.
 func refusingLayouts(r *rand.Rand) []refusingLayout {
 	run := pastTheLag(r)
 	begin, end := "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
@@ -417,6 +418,7 @@ func refusingLayouts(r *rand.Rand) []refusingLayout {
 		{"a password's key, its value's line and an END under a gutter", "7\u2192pwd=\n7\u2192" + testKeyLine + "\n7\u2192" + end + "\n", true},
 		{"a password's key between a BEGIN, its key's line and the run", begin + "\n" + testKeyLine + "\n\npassword: \n", true},
 		{"a BEGIN, then the run", begin + "\n", false},
+		{"a BEGIN, then an address and its password", begin + "\nhttps://tom:hunter2x9@git.example.com\n", false},
 		{"a BEGIN and its key's lines, then the run", begin + "\n" + testKeyLine + "\n" + testKeyLine + "\n", false},
 		{"a password's key, then a BEGIN", "password: \n" + begin + "\n", false},
 		{"a BEGIN, then a password's key and its value", begin + "\npassword: hunter2x9\n", false},
@@ -426,7 +428,11 @@ func refusingLayouts(r *rand.Rand) []refusingLayout {
 	for i := range layouts {
 		layouts[i].text += run
 	}
-	return layouts
+	user, password := " https://"+testKeyLine+":", strings.Replace(run, "\n", "@git.example.com\n", 1)
+	return append(layouts,
+		refusingLayout{"a BEGIN, its key and an address of a user like it on one line, its password the run", begin + " " + testKeyLine + user + password, true},
+		refusingLayout{"a BEGIN, its key and that address, a / in its password before the run", begin + " " + testKeyLine + user + "ab/" + password, true},
+		refusingLayout{"a BEGIN and its key on one line, then that address", begin + " " + testKeyLine + "\n" + user + password, false})
 }
 
 // A STREAM THAT DECIDES EARLY SAYS SO: Close answers nil, and the stream wrote

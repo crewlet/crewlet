@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
@@ -646,7 +647,8 @@ func undeclared(tool tools.Callable, args map[string]any) []string {
 
 // undeclaredRefusal is what a call carrying unread arguments is answered:
 // every one named, and what the tool does read, so one round fixes all of
-// them.
+// them. NONE IS NAMED for a tool whose record leaves words out
+// ([kept.Arguments]): what a model wrote as a name may be those words.
 func undeclaredRefusal(tool tools.Callable, unread []string) mcp.Result {
 	properties, _ := tool.Parameters()["properties"].(map[string]any)
 	takes := slices.Sorted(maps.Keys(properties))
@@ -658,14 +660,17 @@ func undeclaredRefusal(tool tools.Callable, unread []string) mcp.Result {
 	for i, name := range unread {
 		quoted[i] = fmt.Sprintf("%q", name)
 	}
-	names := strings.Join(quoted, ", ")
+	names := "argument " + strings.Join(quoted, ", ")
+	if kept.LeavesOut(tool.Name()) {
+		unread, names = []string{kept.OtherArgument}, kept.OtherArgument
+	}
 	return mcp.Result{
 		Failed: true,
 		// INVALID, beneath the sentinel: the request is the caller's to
 		// change, and a surface answering in status codes reads both.
 		Cause: mcp.Classify(mcp.RefusalInvalid,
 			&UndeclaredArguments{Tool: tool.Name(), Names: unread}),
-		Output: fmt.Sprintf("%s takes no argument %s — it reads %s, and one it "+
+		Output: fmt.Sprintf("%s takes no %s — it reads %s, and one it "+
 			"does not read is refused rather than ignored, because ignoring it "+
 			"answers a different request from the one you sent", tool.Name(),
 			names, reads),

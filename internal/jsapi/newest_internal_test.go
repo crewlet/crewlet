@@ -102,10 +102,7 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p, silence := Pass{Quiet: time.Minute, UpTo: tc.upTo}, strings.HasPrefix(tc.name, "silence")
-			if silence {
-				p.Quiet = time.Millisecond
-			}
+			p, silence := Pass{UpTo: tc.upTo}, strings.HasPrefix(tc.name, "silence")
 			// The count a pass begins with may be a second server's, so it ends none by itself.
 			counts := []uint64{all}
 			if tc.lost == "" {
@@ -113,10 +110,9 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 			}
 			for _, counted := range counts {
 				sent := slices.Clone(tc.sent)
-				next := func(ctx context.Context) (*nats.Msg, error) {
+				next := func(context.Context) (*nats.Msg, error) {
 					if len(sent) == 0 {
-						<-ctx.Done()
-						return nil, ctx.Err()
+						return nil, context.DeadlineExceeded
 					}
 					msg := sent[0]
 					sent = sent[1:]
@@ -132,7 +128,7 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 				case tc.lost != "" && (err == nil || !strings.Contains(err.Error(), tc.lost)):
 					t.Errorf("the pass = %v, want it cut short with %q", err, tc.lost)
 				case silence && !errors.Is(err, context.DeadlineExceeded):
-					t.Errorf("the pass = %v, want its quiet run out", err)
+					t.Errorf("the pass = %v, want the end of its wait", err)
 				case errors.Is(err, ErrLedBefore) != strings.Contains(tc.lost, "led before"):
 					t.Errorf("the pass = %v, and whether a server that led before answered is read off it", err)
 				}
@@ -145,13 +141,84 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	}
 }
 
+// A CONSUMER THAT SAYS NOTHING IS GONE ONCE THE LEADER SHOWS THAT NOTHING IS ON ITS WAY, and no
+// sooner: across a link, and between two members too, a message of megabytes can take longer than any
+// silence means. A consumer that is gone is found out in five seconds where the leader answers at
+// once. Where it never does, the wait has an end. A pass whose messages are all small waits five
+// seconds, and nobody is asked.
+//
+// Mutations: in word wait the whole time whatever the leader answers; take its answer for the
+// consumer's end at once; give up while the leader has not answered; ask it before anything is
+// late, or where nothing large may be crossing.
+func TestAConsumerIsGoneOnceNothingIsOnItsWay(t *testing.T) {
+	t.Parallel()
+	const crossing = PassIdle + 4*time.Minute
+	const late = PassIdle - jsprovision.ReadTerm
+	for _, tc := range []struct {
+		name   string
+		quiet  time.Duration
+		at     time.Duration // when the word arrives, 0 for never
+		answer time.Duration // how long the leader takes to answer, 0 for never
+		asked  bool
+		took   time.Duration
+	}{
+		{"soon", PassIdle, time.Second, time.Second, false, time.Second},
+		{"soon, where a large one may be crossing", crossing, late - time.Second, time.Second, false, late - time.Second},
+		{"a large one crossing, the answer behind it", crossing, 3 * time.Minute, 3 * time.Minute, true, 3 * time.Minute},
+		{"a beat just behind the answer", crossing, late + 1500*time.Millisecond, time.Second, true, late + 1500*time.Millisecond},
+		{"its consumer gone", crossing, 0, time.Millisecond, true, PassIdle + time.Millisecond},
+		{"its consumer gone, the leader slower to answer", crossing, 0, 2 * time.Second, true, PassIdle + 2*time.Second},
+		{"nobody answers", crossing, 0, 0, true, crossing},
+		{"nothing large, never", PassIdle, 0, time.Second, false, PassIdle},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			want, put, began := &nats.Msg{}, false, time.Now()
+			arrives := make(chan *nats.Msg, 1)
+			if tc.at > 0 {
+				time.AfterFunc(tc.at, func() { arrives <- want })
+			}
+			got, err := word(t.Context(), tc.quiet, func(ctx context.Context) (*nats.Msg, error) {
+				select {
+				case msg := <-arrives:
+					return msg, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}, func(ctx context.Context) error {
+				put = true
+				var answered <-chan time.Time
+				if tc.answer > 0 {
+					answered = time.After(tc.answer)
+				}
+				select {
+				case <-answered:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			if took := time.Since(began); took != tc.took || put != tc.asked {
+				t.Errorf("%s: it took %v and asked %t, want %v and %t", tc.name, took, put, tc.took, tc.asked)
+			}
+			if ended := errors.Is(err, errNoWord); ended != (tc.took == crossing) {
+				t.Errorf("%s: %v, want it said that nothing came in all that time: %t", tc.name, err, tc.took == crossing)
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v, which says that somebody called it off", tc.name, err)
+			}
+			if tc.at > 0 && (got != want || err != nil) || tc.at == 0 && err == nil {
+				t.Errorf("%s: got %v, %v", tc.name, got, err)
+			}
+		})
+	}
+}
+
 // A LEADER THAT HEARS FROM NO MAJORITY OF ITS GROUP LEADS NOTHING, as far as it can say: cut
 // off, it goes on answering from its own copy for up to twenty seconds, and the others elect
-// another after four. AND UNTIL IT HEARS FROM EVERY MEMBER one that is away may answer as the
-// leader it was, whatever has passed since the election: its disk hangs, and it does not know.
+// another after four.
 //
 // Mutation: in heard count a peer that was never heard from, or none that was heard from as
-// the leader answered; in settled ask for a majority, or for nobody.
+// the leader answered.
 func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 	t.Parallel()
 	lately, silent := &server.PeerInfo{Active: time.Second, Current: true}, &server.PeerInfo{Active: 5 * time.Second, Current: true}
@@ -161,32 +228,29 @@ func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 		return &server.ClusterInfo{Leader: "a", Replicas: others}
 	}
 	for _, tc := range []struct {
-		name           string
-		cluster        *server.ClusterInfo
-		leads, settled bool
+		name    string
+		cluster *server.ClusterInfo
+		leads   bool
 	}{
-		{"no cluster", nil, true, true},
-		{"one copy", group(), true, true},
-		{"three", group(lately, lately), true, true},
-		{"three, one heard from as it answers", group(asItAnswers, lately), true, true},
-		{"three, one behind", group(behind, lately), true, true},
-		{"three, one silent", group(silent, lately), true, false},
-		{"three, one never heard from", group(never, lately), true, false},
-		{"three, one heard from as it answers and one silent", group(asItAnswers, silent), true, false},
-		{"three, and one pending", group(lately, lately, pending), true, false},
-		{"three, cut off", group(silent, silent), false, false},
-		{"three, one silent and one never heard from", group(never, silent), false, false},
-		{"three, none heard from yet", group(never, never), false, false},
-		{"five", group(lately, lately, asItAnswers, lately), true, true},
-		{"five, one silent", group(lately, lately, silent, lately), true, false},
-		{"five, two silent", group(silent, lately, silent, lately), true, false},
-		{"five, three silent", group(silent, lately, silent, silent), false, false},
+		{"no cluster", nil, true},
+		{"one copy", group(), true},
+		{"three", group(lately, lately), true},
+		{"three, one heard from as it answers", group(asItAnswers, lately), true},
+		{"three, one behind", group(behind, lately), true},
+		{"three, one silent", group(silent, lately), true},
+		{"three, one never heard from", group(never, lately), true},
+		{"three, one heard from as it answers and one silent", group(asItAnswers, silent), true},
+		{"three, and one pending", group(lately, lately, pending), true},
+		{"three, cut off", group(silent, silent), false},
+		{"three, one silent and one never heard from", group(never, silent), false},
+		{"three, none heard from yet", group(never, never), false},
+		{"five", group(lately, lately, asItAnswers, lately), true},
+		{"five, one silent", group(lately, lately, silent, lately), true},
+		{"five, two silent", group(silent, lately, silent, lately), true},
+		{"five, three silent", group(silent, lately, silent, silent), false},
 	} {
 		if got := leads(tc.cluster); got != tc.leads {
 			t.Errorf("%s: believed %t, want %t", tc.name, got, tc.leads)
-		}
-		if got := settled(tc.cluster); got != tc.settled {
-			t.Errorf("%s: settled %t, want %t", tc.name, got, tc.settled)
 		}
 	}
 }
@@ -261,4 +325,46 @@ func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
 			})
 		})
 	}
+}
+
+// WHAT FOLLOWS ON A STREAM OF LARGE MESSAGES IS WAITED FOR AS A PASS OVER THEM IS: one of them can be crossing
+// ahead of the answer.
+//
+// Mutation: have a reader that carries them wait [PassIdle].
+func TestAReaderOfLargeMessagesGivesItsPassesTheirCrossing(t *testing.T) {
+	t.Parallel()
+	for pace, want := range map[time.Duration]time.Duration{0: 37 * time.Second, 30 * time.Second: 245 * time.Second} {
+		if got := new(Leader).Carrying(8<<20, pace).quiet.Round(time.Second); got != want {
+			t.Errorf("at %v a mebibyte a pass of messages of 8 MiB is lost after %v without a word, want %v", pace, got, want)
+		}
+	}
+}
+
+// THE LEADER'S WORD IS WAITED FOR LONGER EACH TIME: one given up sooner than what is ahead of it has
+// crossed never comes, however often it is asked for.
+//
+// Mutation: wait as long each time.
+func TestTheLeadersWordIsGivenLongerEachTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const crossing = 3 * PassIdle // more than the first two are given
+		var given []time.Duration
+		if err := patiently(t.Context(), func(ctx context.Context) (*nats.Msg, error) {
+			until, _ := ctx.Deadline()
+			if given = append(given, time.Until(until)); len(given) > 3 {
+				return &nats.Msg{}, nil // It would never come.
+			}
+			select {
+			case <-time.After(crossing):
+				return &nats.Msg{}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []time.Duration{PassIdle, 2 * PassIdle, 4 * PassIdle}; !slices.Equal(given, want) {
+			t.Errorf("a word was waited for as long as %v, want %v", given, want)
+		}
+	})
 }

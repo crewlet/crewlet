@@ -511,14 +511,15 @@ func stoodAs(stats jetstream.LogStats) logStood {
 }
 
 // openedBy is where nodes stand on domain's log by the generations past above that they opened, for nodes whose row can't
-// be read. ASKED OF THE LOG FOR THOSE ALONE: a register that reads costs a start nothing here.
+// be read, and where any node does with anyone, for a trim's row that can't. ASKED OF THE LOG FOR THOSE ALONE: a register
+// that reads costs a start nothing here.
 //
 // AND AGAIN ONLY ONCE THE LOG CHANGED, by stats: such a row may stay unreadable for good, and each heartbeat goes by it, on
 // every node.
 func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on statelog.StandingLog, stats jetstream.LogStats, above uint32,
-	nodes []string) ([]standsAt, error) {
+	nodes []string, anyone bool) ([]standsAt, error) {
 
-	if len(nodes) == 0 || !domain.ClaimsIdentity() {
+	if len(nodes) == 0 && !anyone || !domain.ClaimsIdentity() {
 		return nil, nil
 	}
 	s.rowsRead.Lock()
@@ -531,8 +532,11 @@ func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on stat
 		}
 		by, err := statelog.GenerationOpeners(ctx, domain, domain.Stream(), enc, on, 0)
 		if err != nil {
-			return nil, fmt.Errorf("engine: read who opened the generations of %s, since the positions row of %s can't be read: %w",
-				domain.Name(), words.And(nodes), err)
+			why := "the trim's row for it is damaged"
+			if len(nodes) > 0 {
+				why = fmt.Sprintf("the positions row of %s can't be read", words.And(nodes))
+			}
+			return nil, fmt.Errorf("engine: read who opened the generations of %s, since %s: %w", domain.Name(), why, err)
 		}
 		read = openersRead{stood, by}
 		s.rowsRead.Lock()
@@ -544,7 +548,7 @@ func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on stat
 	}
 	var out []standsAt
 	for generation, writer := range read.by {
-		if generation > above && slices.Contains(nodes, writer) {
+		if generation > above && (anyone || slices.Contains(nodes, writer)) {
 			out = append(out, standsAt{writer, coord.DomainPosition{Generation: generation, StreamCreatedAt: stats.CreatedAt}, byRecord})
 		}
 	}

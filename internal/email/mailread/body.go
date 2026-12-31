@@ -119,10 +119,11 @@ func (s *sheet) show(p *part) {
 	data, long := withoutFiles(data)
 	s.uncounted += long
 	data = s.head(data, maxSource)
-	if set == "" {
+	named := set != ""
+	if !named {
 		set = statedSet(data)
 	}
-	s.showPage(s.r.decode(set, data))
+	s.showPage(s.r.decode(set, data), named)
 }
 
 // head is the first length bytes of data, without a character that would be cut: text in
@@ -165,7 +166,8 @@ func (r *reader) decode(set string, text []byte) string {
 }
 
 // statedSet is the character set that a page itself says it is in, in one of its <meta>
-// elements, or nothing where it says none (HTML, section 13.2.3.2).
+// elements, or nothing where it says none (HTML, section 13.2.3.2). It passes over a name that
+// no browser knows, as they do, and [page.passOver] counts it.
 func statedSet(page []byte) string {
 	_, name, _ := charset.DetermineEncoding(page, "")
 	if name == "windows-1252" { // which is also what is meant by a page that says nothing

@@ -15,14 +15,15 @@ import (
 // bringsWhatItWrote holds a harness whose own folder is the seat's ([rig.ownFiles]), and the one
 // where its runs start, to what keeping them goes by. Everything a run finds there afterwards that
 // nobody wrote is known for the harness's own, or every later run of the seat would start with it.
-// What one run wrote there, or an installer linked there, the next loads in another box, less the
-// one setting or file the harness says it can't read, for which it would load none; and what a run adds
+// What one run wrote there, or an installer linked there, the next loads in another box, less each
+// setting or file the harness says it can't read, for which it would load none; and what a run adds
 // to a file the harness keeps more in ([rig.ownAdds]) is taken of it alone, and is in that box too. All
 // of it is written once the run is over, where its take finds it as it would the run's.
 //
 // Mutations, each red: drop a name the harness writes from executor's claudeFolderScope or
 // codexFolderScope; hand the next run none of the take's files; keep what the harness can't read; take a
-// file it keeps more in whole; lay it where it isn't read; keep nothing of where a run starts.
+// file it keeps more in whole; lay it where it isn't read; keep nothing of where a run starts, or have a
+// Codex run not trust it.
 func (f *fact) bringsWhatItWrote(t *testing.T) {
 	c, first, made := f.check, f.check.box(t), sandbox.MemorySetup{Made: true}
 	run := c.run(t, first, "own-folder", sandbox.RunRequest{Brief: firstBrief, Memory: &sandbox.HarnessMemory{},
@@ -47,21 +48,23 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 		f.broke("what the run wrote for itself could not be taken from its box: %v", err)
 		return
 	}
-	if !slices.Equal(take.LeftOut.Files, []executorkeep.LeftOut{c.rig.ownFault}) {
+	if !slices.Equal(take.LeftOut.Files, c.rig.ownFaults) {
 		f.broke("the take of a run that wrote %q for itself names %+v left out, want %+v alone, which the harness says itself "+
-			"it can't read (claudeFaults and codexFaults in internal/sandbox/executor)",
-			slices.Sorted(maps.Keys(c.rig.ownFiles)), take.LeftOut.Files, c.rig.ownFault)
+			"it can't read (claudeFaults, codexFaults and codexConfigFaultsOf in internal/sandbox/executor)",
+			slices.Sorted(maps.Keys(c.rig.ownFiles)), take.LeftOut.Files, c.rig.ownFaults)
 	}
 	next, kept := &sandbox.HarnessMemory{}, maps.Clone(c.rig.ownFiles)
-	if c.rig.ownFault.Entry == "" {
-		delete(kept, c.rig.ownFault.Path) // Left out whole.
+	for _, fault := range c.rig.ownFaults {
+		if fault.Entry == "" {
+			delete(kept, fault.Path) // Left out whole.
+		}
 	}
 	for _, change := range take.Changes {
 		_, wrote := kept[change.Path]
 		adds, added := c.rig.ownAdds[change.Path]
 		if !wrote && !added || change.Captured == nil {
 			f.broke("nobody wrote %s, and the seat's every later run would start with it: name it as the harness's own "+
-				"(claudeFolderScope, claudeWorkFolderScope, codexFolderScope in internal/sandbox/executor)", change.Path)
+				"(claudeFolderScope, claudeWorkFolderScope, codexFolderScope, codexWorkFolderScope in internal/sandbox/executor)", change.Path)
 			continue
 		}
 		if added {

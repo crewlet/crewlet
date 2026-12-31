@@ -166,18 +166,55 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog); err != nil {
 		return err
 	}
-	return count.each(ctx, lost, lines.of[newest].rows, in.Kept)
+	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
+		return err
+	}
+	in.Voids = in.voids(lost)
+	return nil
 }
 
-// ownTail is the record that these rows end at where their log doesn't hold it, judged as any other that a log lost.
+// voids is [ReanchorInputs.Voids], those of Kept whose generation this reanchor goes past. lost is Kept's, in its order: what the newest
+// generation and each one it stands after were opened over. NOT WHAT ONE WAS THAT THE NEWEST LEFT: who opened it gave that up then.
+func (in ReanchorInputs) voids(lost []ReanchoredRows) (voids []LostRecord) {
+	if in.served() {
+		return nil
+	}
+	if _, _, err := in.Case(); err != nil {
+		return nil // nothing is re-anchored, so nothing goes void
+	}
+	for i, r := range in.Kept {
+		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
+		if !in.goesPast(in.StreamCreatedAt, lost[i].Opened) || slices.ContainsFunc(voids, is) ||
+			in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) ||
+			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven }) {
+			continue
+		}
+		voids = append(voids, r)
+	}
+	return voids
+}
+
+// recordsOf is lost as an answer lists it.
+func recordsOf(lost []LostRecord) HeldRecords {
+	var held HeldRecords
+	for _, r := range lost {
+		held = append(held, r.Held)
+	}
+	return held
+}
+
+// ownTail is the record that these rows end at where the log doesn't hold it, judged as any other that a log lost. A LOG THAT WAS
+// DELETED LOST ALL OF ITS OWN: the join keeps such rows too until somebody gives them up, so no answer may say otherwise.
 func ownTail(ctx context.Context, held HeldRecord, register []RegisterRow, lines openedLines,
 	onLog func(context.Context, HeldRecord) (bool, error)) (*LostRecord, error) {
 
-	if held.nothing() || !SameRecord(held.StreamCreatedAt, lines.live) {
+	if held.nothing() {
 		return nil, nil
 	}
-	if there, err := onLog(ctx, held); err != nil || there {
-		return nil, err
+	if SameRecord(held.StreamCreatedAt, lines.live) {
+		if there, err := onLog(ctx, held); err != nil || there {
+			return nil, err
+		}
 	}
 	of, err := lostRecords(ctx, []ReanchoredRows{{Held: held}}, register, lines, onLog)
 	if err != nil {
@@ -468,11 +505,12 @@ func (in ReanchorInputs) byGate(nodes []string) (groups [][]string) {
 // joint, ELSEWHERE WHERE NO GATE FROM THESE ROWS LANDS, with what is left where no other node can. A node with no rows can only
 // while the log holds its beginning.
 func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string {
-	node := "<node>"
-	if len(nodes) == 1 {
-		node = nodes[0]
+	verb, can := in.readmitVerb(nodes...)
+	if !can {
+		return joint + "let this node take its snapshot: it can't be readmitted before it has taken one itself, since records that " +
+			"it lacks are gone from the log."
 	}
-	verb := fmt.Sprintf(" (`crewlet retention readmit %s -confirm %s`)", node, node)
+	verb = " (" + verb + ")"
 	const other = " on another node that isn't evicted and follows the log"
 	switch {
 	case in.evicts(nodes[0]):
@@ -529,7 +567,7 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 			left += " But "
 		}
 		left += fmt.Sprintf("nothing says now whether %s can read on, since what the trim took couldn't be read. %s. If it can, it "+
-			"counts again once it was started and has read on.", words.Or(unread), askAgain(nil))
+			"counts again once it was started and has read on.", words.Or(unread), askAgain(in.Stream, cause))
 	}
 	return left + " What no node that reads on holds, " + replaced + " keeps" + putBackKept
 }

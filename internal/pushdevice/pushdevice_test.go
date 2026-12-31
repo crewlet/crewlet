@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	rings "github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/personpush"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -40,15 +41,23 @@ const (
 	external   = "https://crewlet.example.com"
 	firefox    = "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0"
 
-	// startedAt is where the identity log recorded every session here.
+	// startedAt is where the identity log recorded every session here, and tag the
+	// key that each was signed under.
 	startedAt = 40
+	tag       = "tag-of-k"
 )
 
 // rows is this node's identity rows, every person and session alike until a
-// case says otherwise.
+// case says otherwise, and the keys that it has: whether each lets people in.
 type rows struct {
 	identity session.Identity
 	err      error
+	keys     map[string]bool
+}
+
+func (r *rows) KeyCounts(tag string) (counts, known bool) {
+	counts, known = r.keys[tag]
+	return counts, known
 }
 
 func (r *rows) Resolve(context.Context, string, string) (session.Identity, error) {
@@ -56,7 +65,7 @@ func (r *rows) Resolve(context.Context, string, string) (session.Identity, error
 }
 
 func signedIn() *rows {
-	return &rows{identity: session.Identity{Applied: startedAt + 10, Generation: 1,
+	return &rows{keys: map[string]bool{tag: true}, identity: session.Identity{Applied: startedAt + 10, Generation: 1,
 		Person:  session.PersonRow{Found: true, Epoch: 3, Stage: iam.StageActive},
 		Session: session.LineageRow{Found: true, Epoch: 3}}}
 }
@@ -77,7 +86,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, fleet: memory.NewFleet(), rows: signedIn(),
 		service: &webpushtest.Service{Status: http.StatusCreated}}
-	w.options = Options{Records: w.fleet, Identity: w.rows, Cipher: keyring(t, "k1", "k1"), External: external,
+	w.options = Options{Records: w.fleet, Identity: w.rows, KeyCounts: w.rows.KeyCounts, Cipher: keyring(t, "k1", "k1"), External: external,
 		Client: httpxtest.InProcess(t, w.service), Secret: func(context.Context) (string, error) {
 			w.secret++
 			return pushSecret, nil
@@ -99,11 +108,21 @@ func (w *world) build() {
 
 func keyring(t *testing.T, active string, ids ...string) secrets.Cipher {
 	t.Helper()
+	return cipherOver(t, ringOf(active, ids...))
+}
+
+// ringOf is a keyring of ids that seals under active.
+func ringOf(active string, ids ...string) secrets.Keyring {
 	ring := secrets.Keyring{ActiveID: active, Keys: map[string][]byte{}}
 	for _, id := range ids {
 		key := []byte(strings.Repeat(id, 32))
 		ring.Keys[id] = key[:32]
 	}
+	return ring
+}
+
+func cipherOver(t *testing.T, ring rings.Source[secrets.Keyring]) secrets.Cipher {
+	t.Helper()
 	cipher, err := secrets.NewCipher(ring)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +142,7 @@ func publicKey(t *testing.T) string {
 // caller is person signed in through lineage, on a proof already old.
 func caller(person, lineage uuid.UUID) Caller {
 	return Caller{Person: person, Session: coord.PushSession{Lineage: lineage.String(), Epoch: 3, Generation: 1,
-		Start: startedAt}}
+		Start: startedAt, KeyTag: tag}}
 }
 
 func proved(c Caller) Caller {
@@ -614,7 +633,8 @@ func TestAPersonHasSoManyDevicesAtMost(t *testing.T) {
 // Mutation: read a session that is gone as ended, and every phone goes quiet a
 // week after its last sign-in; read a node behind as an end, and a restart ends
 // every device in the company; or send where it cannot say, and a phone signed
-// out of is told what the company says until this node hears of it.
+// out of is told what the company says until this node hears of it. Leave the key
+// out, and whoever had it is told as well, under a number that no end reaches.
 func TestADeviceEndsWithItsSessionAndNotWithItsDeadline(t *testing.T) {
 	t.Parallel()
 	const on, over, unsaid = webpush.Delivered, webpush.Gone, webpush.Retry
@@ -632,6 +652,7 @@ func TestADeviceEndsWithItsSessionAndNotWithItsDeadline(t *testing.T) {
 			r.identity.Person.Epoch, r.identity.Session = 4, session.LineageRow{}
 		}, over},
 		"every session of the company ended": {func(r *rows) { r.identity.Generation = 2 }, over},
+		"the key of its session ended":       {func(r *rows) { r.keys[tag] = false }, over},
 		"the person suspended":               {func(r *rows) { r.identity.Person.Stage = iam.StageSuspended }, over},
 		"the person removed": {func(r *rows) {
 			r.identity.Person, r.identity.Session = session.PersonRow{}, session.LineageRow{}
@@ -642,6 +663,7 @@ func TestADeviceEndsWithItsSessionAndNotWithItsDeadline(t *testing.T) {
 		"a node that has not applied the person": {func(r *rows) {
 			r.identity = session.Identity{Applied: startedAt - 1}
 		}, unsaid},
+		"a node without the key of its session": {func(r *rows) { delete(r.keys, tag) }, unsaid},
 		"a node stalled": {func(r *rows) {
 			r.identity.Session.Ended, r.identity.Lag = true, statelog.StallGrace+time.Second
 		}, unsaid},
@@ -744,8 +766,10 @@ func TestTheSweepSealsEveryDeviceUnderTheActiveKey(t *testing.T) {
 		t.Fatal("a node without its key wrote the device")
 	}
 
-	w.options.Cipher = keyring(t, "k2", "k1", "k2")
+	ring := rings.NewLive(ringOf("k1", "k1"))
+	w.options.Cipher = cipherOver(t, ring)
 	w.build()
+	ring.Replace(ringOf("k2", "k1", "k2")) // The node runs on as the next key comes into use.
 	if ended := w.sweep(); ended != 0 {
 		t.Fatalf("sealing again ended %d", ended)
 	}

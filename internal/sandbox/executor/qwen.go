@@ -320,6 +320,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		system = withNoteInstruction(system, q.NoteInstruction())
 	}
 	files := map[string][]byte{
+		paths.mcpStart():   []byte(pidScript),
 		paths.System():     []byte(system),
 		paths.QwenHelper(): qwenHelperScript,
 		paths.HoldClient(): holdClient,
@@ -444,6 +445,12 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		"ui":          map[string]any{"enableFollowupSuggestions": false},
 		"privacy":     map[string]any{"usageStatisticsEnabled": false},
 		"permissions": map[string]any{"deny": qwenDenied},
+		// NO TIMER OF ITS OWN ON A CALL, which gives up one that has said nothing
+		// for five minutes, or for as long as the home's settings have it, however
+		// long the server may take (measured on 0.35.1, read on 0.28.4): each
+		// server's `timeout` holds its calls ([qwenMCP]), and ten minutes those of
+		// one that states none (read).
+		"mcp": map[string]any{"toolIdleTimeoutMs": 0},
 		// A SUBAGENT ANSWERS INLINE UNLESS ITS CALL ASKS FOR THE BACKGROUND,
 		// where the run waits for it to report (qwen_helper.mjs, settle).
 		"agents": map[string]any{"defaultBackground": false},
@@ -467,6 +474,9 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	if len(req.MCPServers) > 0 {
 		servers := make(map[string]any, len(req.MCPServers))
 		for name, s := range req.MCPServers {
+			if s.Transport == sandbox.TransportStdio {
+				s.Command, s.Args = "/bin/sh", slices.Concat([]string{paths.mcpStart(), paths.mcpServerPid(name), s.Command}, s.Args)
+			}
 			servers[name] = qwenMCP(s)
 		}
 		settings["mcpServers"] = servers
@@ -545,6 +555,9 @@ func qwenMCP(s sandbox.MCPServer) map[string]any {
 	if ms := waitMillis(s.CallTimeout); ms > 0 {
 		out["timeout"] = ms
 	}
+	if ms := waitMillis(s.StartTimeout); ms > 0 {
+		out["discoveryTimeoutMs"] = ms
+	}
 	if s.AlwaysLoaded {
 		out["alwaysLoadTools"] = true
 	}
@@ -577,6 +590,9 @@ type qwenHelperConfig struct {
 	// tool's, [harnessprofile.BridgeToolName]).
 	BridgeURL string `json:"bridgeURL,omitempty"`
 	MCPWaitMs int64  `json:"mcpWaitMs"`
+	// Starts is how the helper waits for each server with a start limit; any
+	// other, the bridge among them, is given MCPWaitMs.
+	Starts map[string]qwenStart `json:"starts,omitempty"`
 	// Notes is the run's notes route, Skills its skill route, each "" for none.
 	Notes     string `json:"notes,omitempty"`
 	Skills    string `json:"skills,omitempty"`
@@ -624,12 +640,29 @@ type qwenHelperConfig struct {
 	LimitRecordMs int64 `json:"limitRecordMs"`
 }
 
-// qwenMCPWait bounds the wait for the run's MCP servers to connect before its
-// prompt goes in: a server the settings name connected 0.3 s after
-// session/new (measured on 0.28.4), and sixty seconds is the room an OpenCode
-// run's servers get for the same bridge (openCodeMCPWait), short of holding a
-// seat for a bridge that is not coming.
+// qwenMCPWait bounds the wait for the bridge to connect before the run's prompt
+// goes in, each other server's wait being its own limit's (Starts): it
+// connected 0.3 s after session/new (measured on 0.28.4), and sixty seconds is
+// the least an OpenCode run gives the same bridge (openCodeMCPWait), short of
+// holding a seat for a bridge that is not coming.
 const qwenMCPWait = 60 * time.Second
+
+// qwenStart is how the helper waits for one server to start: WaitMs at the
+// most, and no longer than the process whose id is in the file Pid runs, "" for
+// a server at an address.
+type qwenStart struct {
+	WaitMs int64  `json:"waitMs"`
+	Pid    string `json:"pid,omitempty"`
+}
+
+// qwenStartMost is the most Qwen Code gives a server to start, whatever its
+// discoveryTimeoutMs says (read: 0.35.0's clamp), and qwenStartRoom the time
+// past a server's limit for Qwen Code to begin its start and to say it is
+// connected (0.5 s, measured on 0.35.1).
+const (
+	qwenStartMost = 5 * time.Minute
+	qwenStartRoom = 2 * time.Second
+)
 
 // qwenMemoryChain is the longest Qwen Code's memory agents run past the turn,
 // which a closed stdin cuts off (measured on 0.28.4 and 0.30.9), where its
@@ -730,6 +763,20 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
 		Finishing:       paths.Finishing(),
 		PassesEnded:     paths.PassesEnded(),
+	}
+	for name, s := range req.MCPServers {
+		limit := min(s.StartTimeout, qwenStartMost)
+		if limit <= 0 || s.AlwaysLoaded {
+			continue
+		}
+		if c.Starts == nil {
+			c.Starts = map[string]qwenStart{}
+		}
+		start := qwenStart{WaitMs: (limit + qwenStartRoom).Milliseconds()}
+		if s.Transport == sandbox.TransportStdio {
+			start.Pid = paths.mcpServerPid(name)
+		}
+		c.Starts[name] = start
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL

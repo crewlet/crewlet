@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
 
@@ -27,8 +27,17 @@ type FleetKey struct {
 	Rank int `json:"rank"`
 
 	// MadeAt is when it was made, and By which node made it.
-	MadeAt time.Time `json:"made_at"`
-	By     string    `json:"by"`
+	MadeAt fleettime.Started `json:"made_at"`
+	By     string            `json:"by"`
+
+	// SignsOut is the operation that signed everybody out and had the key made for it, "" for any other key. ONCE IT IS IN USE, OR ONE
+	// THAT CAME AFTER IT, NOTHING COUNTS THAT ANY OTHER SIGNED FOR A PERSON. It names the operation, so that one that is asked for
+	// again signs nobody out who has signed in since.
+	SignsOut string `json:"signs_out,omitempty"`
+
+	// After names the last such key of those that whoever made this one had read, "" where there was none. THE RANK DOESN'T SAY what
+	// came after it: a node that was away may bring one of a higher rank that was there before.
+	After string `json:"after,omitempty"`
 
 	// Use is zero in the entry of a key itself, and in one that says that it came into use the number of that use, from 1. THE
 	// STORE TAKES ONE UNDER EACH NUMBER, and nothing writes over it, so nodes that each bring a key at once come to go by the
@@ -37,7 +46,11 @@ type FleetKey struct {
 	Use int `json:"use,omitempty"`
 
 	// UsedSince is when it did, zero where Use is.
-	UsedSince time.Time `json:"used_since,omitzero"`
+	UsedSince fleettime.Started `json:"used_since,omitzero"`
+
+	// Store is the store that a use was written for, by the name that the first one there drew ([ValidFleetKeyID]). ONE THAT NAMES
+	// ANOTHER COUNTS FOR NOTHING: it was written for a store that was lost since, whose nodes are not the ones that run here.
+	Store string `json:"store,omitempty"`
 
 	// Sealed is its material, once under each key that a node's file held for it, so that any one of them opens it.
 	Sealed []string `json:"sealed"`
@@ -55,6 +68,10 @@ const (
 	MaxFleetKeySeals     = 32
 	MaxFleetKeySealBytes = 384
 )
+
+// MaxFleetKeySignsOutBytes is the longest [FleetKey.SignsOut]. The longest id that such an operation has is 165 bytes: a caller's own
+// key of 128, and which request it is for.
+const MaxFleetKeySignsOutBytes = 192
 
 var fleetKeyFields = jsoncarry.Names(FleetKey{})
 
@@ -89,9 +106,17 @@ func (k FleetKey) Validate() error {
 		return fmt.Errorf("%w: %s has rank %d, and the first is 1", ErrInvalidFleetKey, k.ID, k.Rank)
 	case k.By == "" || !plainWithin(k.By, MaxNodeIDBytes) || k.MadeAt.IsZero():
 		return fmt.Errorf("%w: %s needs which node made it, and when", ErrInvalidFleetKey, k.ID)
+	case !plainWithin(k.SignsOut, MaxFleetKeySignsOutBytes):
+		return fmt.Errorf("%w: %s signs everybody out for an operation of %d bytes, which have to be plain, and at most %d",
+			ErrInvalidFleetKey, k.ID, len(k.SignsOut), MaxFleetKeySignsOutBytes)
+	case k.After != "" && (!ValidFleetKeyID(k.After) || k.After == k.ID):
+		return fmt.Errorf("%w: %s says that it came after %q, which names no other key", ErrInvalidFleetKey, k.ID, k.After)
 	case k.Use < 0 || (k.Use == 0) != k.UsedSince.IsZero():
 		return fmt.Errorf("%w: %s says use %d of it, and since %s: it needs a number from 1 and when that was, or neither",
-			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince)
+			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince.Shown())
+	case (k.Use > 0) != ValidFleetKeyID(k.Store) || k.Use == 0 && k.Store != "":
+		return fmt.Errorf("%w: %s says use %d of it, for the store %q: a use names the store that it is for, by 12 hexadecimal digits, "+
+			"and nothing else does", ErrInvalidFleetKey, k.ID, k.Use, k.Store)
 	case len(k.Sealed) == 0 || len(k.Sealed) > MaxFleetKeySeals:
 		return fmt.Errorf("%w: %s is sealed %d times, which has to be once, and at most %d times", ErrInvalidFleetKey, k.ID,
 			len(k.Sealed), MaxFleetKeySeals)
@@ -114,15 +139,14 @@ func (k FleetKey) ValidateChange() error {
 	return k.Validate()
 }
 
-// Clone is k with nothing of what it holds shared, its instants in UTC as the store keeps them.
+// Clone is k with nothing of what it holds shared.
 func (k FleetKey) Clone() FleetKey {
-	k.MadeAt, k.UsedSince = k.MadeAt.UTC(), k.UsedSince.UTC()
 	k.Sealed, k.Extra = slices.Clone(k.Sealed), maps.Clone(k.Extra)
 	return k
 }
 
-// ValidFleetKeyID reports whether id could name one: 12 hexadecimal digits, all of one length, since what is sealed under a
-// key holds its name.
+// ValidFleetKeyID reports whether id could name one, or the store that they are in: 12 hexadecimal digits, all of one length, since
+// what is sealed under a key holds its name.
 func ValidFleetKeyID(id string) bool {
 	return len(id) == 12 && strings.Trim(id, "0123456789abcdef") == ""
 }

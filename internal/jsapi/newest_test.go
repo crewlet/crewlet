@@ -527,8 +527,9 @@ func TestAPassLeavesNoConsumer(t *testing.T) {
 			t.Fatalf("the broker's own count: %+v, %v", detail, err)
 		}
 		for _, consumer := range detail.Streams[0].DirectConsumer {
-			if stays := consumer.Config.InactiveThreshold; stays <= 0 || stays >= server.JsDeleteWaitTimeDefault {
-				t.Fatalf("a consumer nobody listens to stays for %v, want less than the server's own %v", stays, server.JsDeleteWaitTimeDefault)
+			if stays := consumer.Config.InactiveThreshold; stays < time.Second || stays >= server.JsDeleteWaitTimeDefault {
+				t.Fatalf("a consumer nobody listens to stays for %v, want a second at the least, and less than the server's own %v",
+					stays, server.JsDeleteWaitTimeDefault)
 			}
 		}
 		return len(detail.Streams[0].DirectConsumer)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -408,11 +409,13 @@ func (d *grokEvents) endedOn(text string) bool {
 
 // grokSaidCut is what Grok ends a message with that it told its hooks cut, past 32,768
 // characters (measured on 2.0.15 and 2.0.30).
-var grokSaidCut = regexp.MustCompile(`… \[\+[0-9]+ chars\]$`)
+var grokSaidCut = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`… \[\+[0-9]+ chars\]$`)
+})
 
 // grokSaidOf reports whether text is the whole message said is the cut words of.
 func grokSaidOf(said, text string) bool {
-	cut := grokSaidCut.FindStringIndex(said)
+	cut := grokSaidCut().FindStringIndex(said)
 	return cut != nil && strings.HasPrefix(text, strings.TrimRight(said[:cut[0]], "\ufffd \t\r\n"))
 }
 
@@ -422,6 +425,9 @@ const (
 	grokSpawn       = "spawn_subagent"
 	grokRecordSpawn = "Task"
 )
+
+// grokUseTool is the tool a model calls an MCP server's tool through, naming it.
+const grokUseTool = "use_tool"
 
 // grokSpawned is how a sub-agent's call returned: not yet, with the sub-agent's
 // end, or leaving it at work in the background, as one asked for does at once
@@ -555,7 +561,7 @@ func (d *grokEvents) started(e grokEvent) {
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
 	subject, given := compactInput(e.RawInput), e.RawInput
-	if tool == "use_tool" && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
+	if tool == grokUseTool && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
 		tool, subject, given = input.ToolName, compactInput(input.ToolInput), input.ToolInput
 	} else if s := kimiSubject(e.RawInput); s != "" {
 		subject = s

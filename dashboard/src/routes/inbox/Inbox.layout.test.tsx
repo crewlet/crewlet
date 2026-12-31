@@ -295,6 +295,13 @@ function heldRun() {
       act: "ssh_operate",
       delegation: null,
     },
+    may_answer: true,
+    held_arguments: {
+      host: "api-1",
+      command: `tar --create --file=${"/srv/releases/nightly-backup-volume".repeat(11)}.tar /srv/old`,
+      stdin: `${"/srv/releases/2026-11-08/build-artifacts/".repeat(10)}\n`,
+      reason: "The nightly backup fails without the room.",
+    },
     started_at: at,
     updated_at: at,
   };
@@ -312,13 +319,15 @@ function waiting(run: { updated_at: string }): Record<string, unknown> {
 /**
  * What a run's pane draws past the reading column, past a box of it that `holds` names, or wide
  * enough to scroll it sideways, at a laptop's, a wide screen's and a phone's width. `ready` holds
- * once what is measured stands, and `listed` is what the engine lists of the run.
+ * once what is measured stands, `listed` is what the engine lists of the run, and `titled` the
+ * pane's title, a held call's own where it is shown what the call would send.
  */
 async function pastTheColumn(
   run: { turn_id: string; question: string; updated_at: string },
   holds: string,
   ready: () => void,
   listed = waiting(run),
+  titled = run.question,
 ): Promise<string[]> {
   const answers = { ...ANSWERS, ...listed };
   location.hash = `#/inbox/run/${run.turn_id}`;
@@ -340,7 +349,7 @@ async function pastTheColumn(
         </LayoutClient>,
       ),
     );
-    await eventually(() => expect(title()?.textContent).toBe(run.question));
+    await eventually(() => expect(title()?.textContent).toBe(titled));
     await eventually(ready);
     await document.fonts.ready;
     const column = document.querySelector(".crewlet-reading-pane__column")!;
@@ -376,9 +385,14 @@ async function pastTheColumn(
 }
 
 test("a held call's 400-character command and reason stay inside the reading column, and nothing scrolls sideways", async () => {
-  const code = ".crewlet-reading-pane__lead pre";
-  const outside = await pastTheColumn(heldRun(), code, () =>
-    expect(document.querySelector(code)).not.toBeNull(),
+  const code = ".crewlet-reading-pane__column pre";
+  const run = heldRun();
+  const outside = await pastTheColumn(
+    run,
+    code,
+    () => expect(document.querySelectorAll(code)).toHaveLength(2),
+    waiting(run),
+    "Run a command on api-1?",
   );
   expect(outside).toEqual([]);
 });

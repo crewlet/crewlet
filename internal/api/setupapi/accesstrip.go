@@ -88,7 +88,7 @@ func (s *Service) accessTrip(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	address, err := s.trips.Start(r.Context(), trips.Trip{Connection: string(kind), Agent: seat.Handle, Name: req.Trip}, person.ID)
+	address, err := s.trips.Start(r.Context(), trips.Trip{Connection: string(kind), Agent: seat.Handle, Name: req.Trip}, person)
 	if err != nil {
 		log.WarnContext(r.Context(), "setup_access_trip_unrecorded", "kind", kind, "seat", seat.Handle, "trip", req.Trip,
 			"error", err.Error())
@@ -169,8 +169,8 @@ func (s *Service) leg(ctx context.Context, t trips.Trip) (trips.Leg, error) {
 		},
 		// FOR AN AGENT THAT IS OFF BY NOW AS WELL, or whose integration is being
 		// disconnected: what they made for it is recorded, so that it can be taken away.
-		CameBack: func(ctx context.Context, query url.Values, by iam.Actor) (string, error) {
-			landed, err := s.access.CameBack(ctx, q, t, query, by)
+		CameBack: func(ctx context.Context, query url.Values, by iam.Actor, session string) (string, error) {
+			landed, err := s.access.CameBack(ctx, q, t, query, by, session)
 			s.startSync(ctx, AccessSync{
 				Kind: kind, By: by, Handles: []string{t.Agent}, AfterSave: true,
 				Asks: []SeatAsk{{Handle: t.Agent, Lane: seataccess.Lane(kind), Ask: seataccess.Ask{Back: true, Brought: landed.Brought}}},

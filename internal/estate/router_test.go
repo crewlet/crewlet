@@ -86,6 +86,10 @@ type fakeNode struct {
 	// notAdmitting is a copy that serves requests and admits no seat.
 	notAdmitting bool
 
+	// openings counts the openings of this node's replicated file, and swaps is how many more
+	// there will be, each as an operation is about to run.
+	openings, swaps int
+
 	// waits counts the floor waits this node began behind with time left to
 	// spend; a floor whose wait already ran out is waited for no time.
 	waits int
@@ -538,6 +542,11 @@ func (f *fakeNode) halves() Backend {
 		Reached: func(ctx context.Context, at statelog.Position) error {
 			f.mu.Lock()
 			f.floors = append(f.floors, at)
+			defer func() {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.swapped()
+			}()
 			behind, abandoned, release := f.behind, f.abandoned, f.release
 			behind = behind || (f.behindOn != "" && at.Stream == f.behindOn)
 			if behind && ctx.Err() == nil {
@@ -576,6 +585,27 @@ func (f *fakeNode) halves() Backend {
 			defer f.mu.Unlock()
 			return !f.behindConfig
 		},
+		Replaced: f.replacedSince(),
+	}
+}
+
+// replacedSince is whether this node's replicated file was opened again since ([Backend.Replaced]).
+func (f *fakeNode) replacedSince() func() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	from := f.openings
+	return func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.openings != from
+	}
+}
+
+// swapped is a snapshot put in place just now, where the case has one left.
+func (f *fakeNode) swapped() {
+	if f.swaps > 0 {
+		f.swaps--
+		f.openings++
 	}
 }
 
@@ -2261,6 +2291,58 @@ func TestALocalCopyBehindItsFloorAsksAnotherHolder(t *testing.T) {
 		t.Fatalf("the peer ran %v and waited for %v, want the read held to %v",
 			peer.asked, peer.floors, floor)
 	}
+}
+
+// A FILE REPLACED BETWEEN THE FLOOR AND THE ANSWER MAKES THE ANSWER NONE, on this node and on a
+// peer: the new rows can end before the floor the last ones had reached. Another data node is asked.
+// A WRITE IS NEVER ANSWERED SO, since it may have run.
+//
+// Mutation: compare no count after the read in [Router.runLocal], or in the server's answer, and
+// that node's own answer is taken; judge every class by it, and the write is sent twice.
+func TestAnAnswerIsOfTheFileItsFloorWasReachedIn(t *testing.T) {
+	t.Parallel()
+	floor := statelog.Position{Stream: trackerStream, Generation: 1, Seq: 42}
+	t.Run("a read here", func(t *testing.T) {
+		t.Parallel()
+		f := newFleet(t, "data-a")
+		local := &fakeNode{name: "data-self", units: chartOf("self"), swaps: 1}
+		r := f.router(t, "data-self", local)
+		r.Observe(floor)
+		if _, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if !local.askedFor("tasks") || !f.nodes["data-a"].askedFor("tasks") {
+			t.Errorf("it was asked here %v and there %v, want there after here",
+				local.askedFor("tasks"), f.nodes["data-a"].askedFor("tasks"))
+		}
+	})
+	t.Run("a read on a peer", func(t *testing.T) {
+		t.Parallel()
+		f := newFleet(t, "data-a", "data-b")
+		f.client.Observe(floor)
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.asked, n.swaps = nil, 1 })
+		second := f.other(first)
+		if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if !first.askedFor("tasks") || !second.askedFor("tasks") {
+			t.Errorf("the first was asked %v and the second %v, want both", first.askedFor("tasks"), second.askedFor("tasks"))
+		}
+	})
+	t.Run("a write", func(t *testing.T) {
+		t.Parallel()
+		f := newFleet(t, "data-a")
+		local := &fakeNode{name: "data-self", units: chartOf("self"), swaps: 1}
+		r := f.router(t, "data-self", local)
+		r.Observe(floor)
+		if _, err := r.WriterAs(swe).CreateTask(t.Context(), "op-7", worklet.Task{Project: "ENG"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(local.created) != 1 || len(f.nodes["data-a"].created) != 0 {
+			t.Errorf("made %d here and %d there, want one here", len(local.created), len(f.nodes["data-a"].created))
+		}
+	})
 }
 
 // A COPY THAT LAGS ITS LOGS IS A WORSE HOLDER, NEVER NO HOLDER.

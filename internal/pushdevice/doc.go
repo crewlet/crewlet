@@ -19,6 +19,12 @@
 // row goes; a row that is gone is a session that ran out. A node that cannot say
 // (it is behind, its rows cannot be read) ends nothing.
 //
+// That table believes what the bearer stated, which whoever has a key of the
+// fleet's can write. So the record keeps which key signed it as well, and the
+// device ends once everybody is signed out with another: also one that was turned
+// on, under the company's newest number, on a node that hadn't heard of that key
+// yet.
+//
 // Because a device outlives the session, turning one on asks a fresh proof of
 // who the person is, as minting a token does: a stolen cookie must not leave
 // behind something that goes on telling its thief what the company says.

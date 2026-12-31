@@ -15,13 +15,15 @@ import (
 // first Subject and, where there are several, the last: some programs show the one, some
 // the other.
 func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
-	subjects = []string{r.line(h, "Subject")}
+	subject, _ := h.First("Subject")
+	subject = mailtext.Words(subject)
+	subjects = []string{textcut.Bytes(r.path(subject), maxLine)}
 	if all := h.All("Subject"); len(all) > 1 {
 		subjects = append(subjects, textcut.Bytes(r.words(all[len(all)-1]), maxLine))
 		r.sign(SignSecondSubject, len(all)-1, subjects[1])
 	}
 	head = Header{
-		InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h), Subject: subjects[0],
+		InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h), Subject: repeatable(subject),
 		AutoSubmitted: r.line(h, "Auto-Submitted"), Precedence: r.line(h, "Precedence"),
 		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"),
 	}
@@ -32,6 +34,11 @@ func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
 	head.To, head.ToUnread = r.recipients(h, "To", MaxRecipients, &room, &head.More)
 	head.Cc, head.CcUnread = r.recipients(h, "Cc", MaxRecipients-len(head.To), &room, &head.More)
 	return head, subjects
+}
+
+// repeatable is a subject for an answer to repeat ([Header].Subject).
+func repeatable(subject string) string {
+	return textcut.Bytes(strings.Join(strings.Fields(repeated(subject)), " "), maxLine)
 }
 
 // words is free text of a header line, as a person sees it.

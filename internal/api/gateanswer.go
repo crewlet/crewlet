@@ -36,7 +36,9 @@ type GateAnswer struct {
 
 	// GivesUp says of an eviction as of when it is known what the node had
 	// read, or that it isn't: what no log's own GivesUp can name is given up
-	// too. Absent on a readmission, and where no log took the eviction.
+	// too. Absent where no log took the eviction. Of a readmission it is the
+	// refusal that the force flag went past, which says what that costs, and
+	// absent where it went past nothing.
 	GivesUp string `json:"gives_up,omitempty"`
 
 	Domains []GateDomainAnswer `json:"domains"`
@@ -91,8 +93,11 @@ type GateDomainAnswer struct {
 	Hint    string                `json:"hint,omitempty"`
 }
 
-// readKnown is [GateAnswer.GivesUp] of result.
-func readKnown(result engine.GateResult) string {
+// givesUp is [GateAnswer.GivesUp] of result. WHO FORCES AT ONCE NEVER SAW THE REFUSAL, so it's told as it would have been.
+func givesUp(result engine.GateResult) string {
+	if past := result.WentPast; past != nil {
+		return fmt.Sprintf("Without the force flag the answer was: %s. What to do about it: %s", past.Tell(), past.Remedy().Detail)
+	}
 	switch known := result.ReadKnown; {
 	case known == nil:
 		return ""
@@ -114,7 +119,7 @@ func readKnown(result engine.GateResult) string {
 func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 	out := GateAnswer{
 		Node: result.Node, Evicted: evict, OpID: result.OpID,
-		Complete: result.Complete(), GivesUp: readKnown(result),
+		Complete: result.Complete(), GivesUp: givesUp(result),
 		Domains: make([]GateDomainAnswer, 0, len(result.Domains)),
 	}
 	for _, d := range result.Domains {
@@ -254,18 +259,22 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 		// operator told only "500 gate_failed" would read an engine problem
 		// where there is a node still catching up.
 		remedy := readmission.Remedy()
-		return GateRefusal{Status: http.StatusConflict,
-			Code: httpjson.CodeReadmissionRefused, Fields: httpjson.Detail{
-				"detail": readmission.Tell(),
-				"hint":   remedy.Detail, "actions": remedy.Actions,
-				"node": node, "op_id": opID, "domain": readmission.Domain,
-				"published":        readmission.Published,
-				"position":         readmission.Seq,
-				"generation":       readmission.Generation,
-				"floor":            readmission.Bound.Floor,
-				"first_seq":        readmission.Bound.First,
-				"floor_generation": readmission.Bound.Generation,
-			}}, true
+		fields := httpjson.Detail{
+			"detail": readmission.Tell(),
+			"hint":   remedy.Detail, "actions": remedy.Actions,
+			"node": node, "op_id": opID, "domain": readmission.Domain,
+			"published":        readmission.Published,
+			"position":         readmission.Seq,
+			"generation":       readmission.Generation,
+			"floor":            readmission.Bound.Floor,
+			"first_seq":        readmission.Bound.First,
+			"floor_generation": readmission.Bound.Generation,
+		}
+		// THE NUMBERS ARE ONE LOG'S, and the flag goes past these too.
+		if also := readmission.AlsoOver(); len(also) > 0 {
+			fields["also"] = also
+		}
+		return GateRefusal{Status: http.StatusConflict, Code: httpjson.CodeReadmissionRefused, Fields: fields}, true
 	case errors.As(err, &eviction):
 		// A NODE THAT STILL RUNS OR COMES BACK, and nothing was written
 		// anywhere.
@@ -308,7 +317,7 @@ func logGateRefusal(by iam.Actor, node string, err error) {
 			"error", readmissionUnjudged.Err)
 	case errors.As(err, &readmission):
 		log.Info("retention_readmission_refused", "by", by.Name,
-			"operator", by.OperatorID, "node", node, "domain", readmission.Domain,
+			"operator", by.OperatorID, "node", node, "domain", readmission.Domain, "also", readmission.AlsoOver(),
 			"position", readmission.Seq, "floor", readmission.Bound.Held())
 	case errors.As(err, &eviction):
 		log.Info("retention_eviction_refused", "by", by.Name,

@@ -299,6 +299,7 @@ describe("why a backup was not taken", () => {
     [409, "record_unverified", /does not hold/],
     [409, "log_recreated", /recreated/],
     [503, "log_gap", /take the backup again/],
+    [503, "log_gap_unknown", /only holds newer ones/],
   ])("a %i %s is said in the engine's hint, or its own sentence", (status, code, own) => {
     const hinted = backupRefusal(engine(status, { error: code, hint: "do the thing" }));
     expect(hinted.field).toBe(false);

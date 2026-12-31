@@ -88,6 +88,43 @@
 // crosses a leaf's link, which the far server closes whole ([ReplyBytes]), so
 // such a message is read raw from a consumer instead ([Leader.Leading]).
 //
+// # A read that a leader which was replaced can't answer
+//
+// Such a leader answers from its own copy as if it led: for up to twenty seconds where it was
+// cut off, for as long as its disk hangs where that is why, also once it was taken out of the
+// group and no answer names it. Nothing it says tells it from the leader. So [Leader.Proven]
+// takes a message for the newest on its subject only where A COPY SHOWS THAT IT REACHES the
+// stream's end, as a leader states it that lately heard from a majority ([Leader.Index]):
+//
+//   - THE MESSAGE ITSELF is at that end or past it.
+//   - ELSE ANY MEMBER IS ASKED FOR A NEWER ONE, by a direct read from the sequence after it,
+//     which sends that message or none and then where the copy ends (`multi_last`, though it
+//     names one subject). One request more, small whatever the message holds, and nothing left
+//     standing on a server. The value itself is not read so: a member behind would send a large
+//     one for nothing, and a silent one have it sent twice.
+//   - ELSE BY A PASS over the leader's copy ([Pass.UpTo]), beside the second question, for an
+//     account in which no member answers.
+//
+// The end is kept for half a second for every read of the stream ([Proof]), which is how old
+// an answer can be. NOTHING FOUND IS ABSENT BY THE NAMES ALONE, asked for by that read: a
+// message can go by its age while an old leader still has it.
+//
+// THE PROCESS'S OWN WRITES are an end as well ([Proof.Wrote]). One that was heard is held against
+// a leader that states less until it does so again after [lessFor], and against no other stream of
+// the name, told by when the broker made it ([Index.Made]).
+//
+// A stream's messages ([Leader.Messages]) are a pass held to the same: after an index, and up to
+// that index's end.
+//
+// ONE MESSAGE AT A SEQUENCE, or the next from it, is the same on every copy that has it, so
+// [Leader.At] and [Leader.Next] hold finding none alone to that. An info ([Leader.Info]) is taken
+// from a leader that heard from a majority, as the index is; a start alone goes by any copy's
+// ([Leader.AnyInfo]). Where a stream lets no member answer, the newest on a subject is read as a
+// listing is, by its place ([Leader.NewestOn]).
+//
+// WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
+// successor alone, or whose machine was paused, is believed for about two seconds.
+//
 // # A window across a link
 //
 // [WindowCrossing] sizes what a node's bulk transfers hold out across a link

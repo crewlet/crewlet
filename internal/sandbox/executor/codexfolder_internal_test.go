@@ -16,10 +16,25 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// codexRulesStandIn answers `codex execpolicy check` of a rules file by its first word: `broken`
-// is one Codex can't read, and to `silent` it says nothing it is known to. Each it is asked of is
-// noted in the home's `asked`.
-const codexRulesStandIn = `#!/bin/sh
+// codexAskedStandIn answers what Codex is asked of a seat's files. `codex execpolicy check` of a rules
+// file by its first word: `broken` is one Codex can't read, and to `silent` it says nothing it is known
+// to; each it is asked of is noted in the home's `asked`. And `codex features list` ([codexReadsLaid]): a
+// config.toml with the word `nonsense` in it Codex can't read, and over one with `dies`, or where the home
+// has a file `silent`, it says nothing it is known to; what it is asked about is kept in the home's
+// `questions`, each by its number, and how it was asked in `asked-env` and `asked-in`. Asked with the directory
+// it stands in trusted, that is the `.codex` there, over its home's, and `there` begins each of those names.
+const codexAskedStandIn = `#!/bin/sh
+if [ "$1 $2" = "features list" ]; then
+  at=$CODEX_HOME; to=$HOME/
+  if [ $# = 4 ] && [ "$3 $4" = '-c projects={"'"$(pwd -P)"'"={trust_level="trusted"}}' ]; then
+    at=.codex; to=$HOME/there-; cp "$CODEX_HOME/config.toml" "${to}over"; ls -A . .. "$CODEX_HOME" > "${to}around"
+  elif [ $# != 2 ]; then exit 9; fi
+  mkdir -p "${to}questions"; n=$(ls "${to}questions" | wc -l); cp "$at/config.toml" "${to}questions/$((n+100))"
+  env > "${to}asked-env"; { pwd -P; ls -A "$at"; } > "${to}asked-in"
+  [ ! -e "$HOME/silent" ] && ! grep -q dies "$at/config.toml" || exit 7
+  ! grep -q nonsense "$CODEX_HOME/config.toml" "$at/config.toml" || { echo "Error: unknown variant nonsense" >&2; exit 1; }
+  exit 0
+fi
 [ "$1 $2 $3 $5 $6 $#" = "execpolicy check --rules -- true 6" ] || exit 9
 printf '%s\n' "$4" >> "$HOME/asked"
 read -r word _ < "$4"
@@ -27,13 +42,13 @@ case $word in broken) exit 1;; silent) exit 7;; esac
 exit 0
 `
 
-// codexFolderBox is a real box on the engine host whose `codex` is [codexRulesStandIn], a Codex
+// codexFolderBox is a real box on the engine host whose `codex` is [codexAskedStandIn], a Codex
 // runner, and the box's home.
 func codexFolderBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	_, box, _ := memoryBox(t)
 	paths := PathsFor(box)
-	writeHostProgram(t, filepath.Join(paths.BinDir(), "codex"), []byte(codexRulesStandIn), 0o755)
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "codex"), []byte(codexAskedStandIn), 0o755)
 	return NewCodex(), box, paths.Home
 }
 
@@ -52,26 +67,29 @@ func codexHomeNames(t *testing.T) (codexs, persons []string) {
 	return list.Codexs, list.Persons
 }
 
-// WHAT A CODEX RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in its folder, the
-// skills of `~/.agents`, and what Codex reads where a run starts, each by its kind and with its
-// executable bit; and one the run deletes is gone from it. NEVER WHAT CODEX KEEPS THERE FOR ITSELF,
+// WHAT A CODEX RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in its folder, in the
+// home and where a run starts, the skills of `~/.agents`, and what Codex reads where a run starts, each by its
+// kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT CODEX KEEPS THERE FOR ITSELF,
 // which no take names either, a closed directory of its among them; nor a repository's skill, which
-// the run's script copied there and a killed run left; nor the rest of the directory a run starts
-// in, its work and its repositories.
+// the run's script copied there and a killed run left; nor a settings text kept beside its file, before
+// the launch or since; nor the rest of the directory a run starts in, its work and its repositories.
 //
 // Mutations, each red: drop any one of codexMemoryScopes; keep its instructions as configuration;
-// walk a directory of Codex's own, which the closed one fails; take a copied skill for the seat's.
+// walk a directory of Codex's own, which the closed one fails; take a copied skill for the seat's; or a kept text.
 func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	t.Parallel()
 	r, box, home := codexFolderBox(t)
+	put(t, home, ".codex/config.toml"+heldAside+"-0a1b2c3d", "{}\n")
 	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 	codexs, persons := codexHomeNames(t)
 	seats := map[string]executorkeep.FileKind{}
-	for _, p := range append([]string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", "workspace/AGENTS.md",
-		"workspace/AGENTS.override.md", "workspace/.codex/skills/here/SKILL.md", "workspace/.agents/skills/there/SKILL.md"},
-		under(codexFolder, persons)...) {
+	for _, p := range append([]string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md",
+		".agents/plugins/marketplace.json", ".agents/plugins/near/skills/a/SKILL.md", "workspace/AGENTS.md",
+		"workspace/AGENTS.override.md", "workspace/.codex/skills/here/SKILL.md", "workspace/.agents/skills/there/SKILL.md",
+		"workspace/.codex/agents/a.toml", "workspace/.codex/hooks.json", "workspace/.codex/rules/mine.rules",
+		"workspace/.codex/prompts/deep/x.md", "workspace/.codex/.gitignore"}, under(codexFolder, persons)...) {
 		switch {
-		case strings.Contains(p, "/skills/"):
+		case strings.Contains(p, "/skills/") && !strings.Contains(p, "/plugins/"):
 			seats[p] = executorkeep.FileSkill
 		case strings.HasPrefix(path.Base(p), "AGENTS."):
 			seats[p] = executorkeep.FileInstructions
@@ -82,9 +100,10 @@ func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	}
 	for _, p := range slices.Concat(under(codexFolder, codexs), []string{".codex/hooks/__pycache__/format.pyc",
 		".codex/skills/mine/__pycache__/x.pyc", ".codex/skills/repo:lint/SKILL.md", ".codex/skills" + heldShared + ".lock",
-		".codex/skills" + heldShared + ".d/0a1b", ".codex/config.toml" + heldShared + ".d/0a1b", "workspace/notes.txt",
-		"workspace/repo/AGENTS.md", "workspace/repo/.codex/skills/lint/SKILL.md", "workspace/.codex/config.toml",
-		"workspace/.codex/agents/a.toml", ".agents/plugins/marketplace.json"}) {
+		".codex/skills" + heldShared + ".d/0a1b", "workspace/notes.txt", ".codex/config.toml" + heldAside + "-4e5f6a7b",
+		".codex/config.toml" + heldAside, ".codex/shared/mine.toml" + heldAside + "-8c9d0e1f",
+		"workspace/repo/AGENTS.md", "workspace/repo/.codex/skills/lint/SKILL.md", "workspace/repo/.codex/agents/a.toml",
+		"workspace/.codex/hooks/__pycache__/format.pyc", ".agents/plugins/near/hooks/__pycache__/x.pyc"}) {
 		put(t, home, p, "{}\n")
 	}
 	put(t, home, ".codex/skills"+copyLists+"/repo:lint", copyListOf("f SKILL.md", "{}\n"))
@@ -138,8 +157,8 @@ func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 }
 
 // WHAT IS LEFT OUT OF CODEX'S FOLDER IS WHAT ITS PROGRAM KEEPS THERE, no name of it the seat's and every
-// other name; and nothing is left out beside it but the copies a run's script holds and what Python
-// makes again.
+// other name; and nothing is left out beside it but what a run's script holds or sets aside there and
+// what Python makes again.
 //
 // Mutations, each red: drop a name of the folder's own; add one; widen one until it holds a
 // person's (`state_*`).
@@ -163,7 +182,7 @@ func TestTheNamesCodexKeepsForItselfAreItsPrograms(t *testing.T) {
 	}
 	for _, own := range codexFolderScope.Folder.Own {
 		one := &memoryFolder{Own: []string{own}}
-		if own != "**/__pycache__" && !strings.Contains(own, heldShared) && !slices.ContainsFunc(codexs, one.own) {
+		if own != "**/__pycache__" && !strings.Contains(own, heldShared) && !strings.Contains(own, heldAside) && !slices.ContainsFunc(codexs, one.own) {
 			t.Errorf("%s is left out as Codex's own, which its program does not keep there", own)
 		}
 	}
@@ -185,6 +204,8 @@ func TestWhatCodexReadsInARepositoryIsTheRepositorys(t *testing.T) {
 	mem := memoryOfFiles(homes, sandbox.HarnessMemoryFile{Path: "workspace/AGENTS.md", Content: "the seat's\n"},
 		sandbox.HarnessMemoryFile{Path: "workspace/AGENTS.override.md", Content: "the seat's\n"},
 		sandbox.HarnessMemoryFile{Path: "workspace/.codex/skills/mine/SKILL.md", Content: hermesSkill("mine")},
+		sandbox.HarnessMemoryFile{Path: "workspace/.codex/agents/mine.toml", Content: "name = \"mine\"\n"},
+		sandbox.HarnessMemoryFile{Path: codexWorkConfigStored, Content: "model = \"mine\"\n"},
 		sandbox.HarnessMemoryFile{Path: "workspace/.agents/skills/lint/SKILL.md", Content: hermesSkill("mine")})
 	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
 	if after := treeOf(t, filepath.Join(home, sandbox.WorkspaceSubdir)); !maps.Equal(after, before) {
@@ -197,7 +218,8 @@ func TestWhatCodexReadsInARepositoryIsTheRepositorys(t *testing.T) {
 	put(t, home, "workspace/.agents/skills/lint/more.md", "theirs, added\n")
 	const in = executorkeep.LeftInCheckout
 	if got, left := memoryTaken(t, r, box); len(got) != 0 || !maps.Equal(left, map[string]executorkeep.LeftOutReason{
-		"workspace/AGENTS.md": in, "workspace/AGENTS.override.md": in, "workspace/.codex/skills": in, "workspace/.agents/skills": in}) {
+		"workspace/AGENTS.md": in, "workspace/AGENTS.override.md": in, "workspace/.codex/skills": in, "workspace/.codex": in,
+		"workspace/.agents/skills": in}) {
 		t.Errorf("the take hands back %v and leaves out %v, want what the repository has and what the seat has of it", got, left)
 	}
 }
@@ -268,10 +290,11 @@ func TestACodexSkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 
 // A RULES FILE CODEX CAN'T READ IS NOT KEPT, and named: one of them costs a run every rule, its company's
 // guard in the image too. The seat's stored one stays as it was. Codex is asked of each rules file the
-// run changed and of no other file; one it does not answer for is kept, and costs no other its answer.
+// run changed and of no other file, those where a run starts too; one it does not answer for is kept, and
+// costs no other its answer.
 //
-// Mutations, each red: ask of none; keep what it refuses; keep none it does not answer for; stop at
-// the first it does not answer for; ask of a file it reads no rules from.
+// Mutations, each red: ask of none, or of the home's alone; keep what it refuses; keep none it does not answer
+// for; stop at the first it does not answer for; ask of a file it reads no rules from.
 func TestARulesFileCodexCannotReadIsNotKept(t *testing.T) {
 	t.Parallel()
 	r, box, home := codexFolderBox(t)
@@ -286,23 +309,27 @@ func TestARulesFileCodexCannotReadIsNotKept(t *testing.T) {
 		put(t, home, rules+name, content)
 	}
 	put(t, home, ".codex/hooks/rm.rules", "broken\n")
+	put(t, home, codexWorkFolder+"/rules/here.rules", "broken\n")
+	put(t, home, codexWorkFolder+"/rules/fine.rules", "fine\n")
 	if err := os.Remove(filepath.Join(home, rules+"removed.rules")); err != nil {
 		t.Fatal(err)
 	}
 	got, left := taken(t, r, box)
 	if want := []string{".codex/hooks/rm.rules", rules + "README.md", rules + "a silent one.rules", rules + "deep/below.rules",
-		rules + "it's fine.rules", rules + "removed.rules"}; !slices.Equal(keysOf(got), want) {
+		rules + "it's fine.rules", rules + "removed.rules", codexWorkFolder + "/rules/fine.rules"}; !slices.Equal(keysOf(got), want) {
 		t.Errorf("the take hands back %q, want %q", keysOf(got), want)
 	}
 	if want := []executorkeep.LeftOut{{Path: rules + "broken.rules", Why: executorkeep.LeftInvalid, Config: true},
-		{Path: rules + "older.rules", Why: executorkeep.LeftInvalid, Config: true}}; !slices.Equal(left.Files, want) || left.More != 0 {
+		{Path: rules + "older.rules", Why: executorkeep.LeftInvalid, Config: true},
+		{Path: codexWorkFolder + "/rules/here.rules", Why: executorkeep.LeftInvalid, Config: true}}; !slices.Equal(left.Files, want) || left.More != 0 {
 		t.Errorf("the take leaves out %+v, want %+v", left, want)
 	}
 	var asked []string
 	for p := range strings.Lines(readBoxFile(home, "asked")) {
-		asked = append(asked, strings.TrimPrefix(strings.TrimSpace(p), filepath.Join(home, rules)+"/"))
+		asked = append(asked, strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(p), filepath.Join(home, rules)+"/"), home+"/"))
 	}
-	if slices.Sort(asked); !slices.Equal(asked, []string{"a silent one.rules", "broken.rules", "it's fine.rules", "older.rules"}) {
+	if slices.Sort(asked); !slices.Equal(asked, []string{"a silent one.rules", "broken.rules", "it's fine.rules", "older.rules",
+		codexWorkFolder + "/rules/fine.rules", codexWorkFolder + "/rules/here.rules"}) {
 		t.Errorf("Codex was asked of %q, want each rules file the run changed, once", asked)
 	}
 }

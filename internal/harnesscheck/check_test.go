@@ -289,8 +289,17 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.ownFiles != nil {
 		c.fact(t, "own-folder", func(f *fact) { f.bringsWhatItWrote(t) })
 	}
-	if c.rig.installs != "" {
+	if c.rig.promptHooks != "" {
+		c.fact(t, "kept-by-a-hook", func(f *fact) { f.namesWhatAHookKept(t) })
+	}
+	if c.rig.installs != nil {
 		c.fact(t, "installed-plugins", func(f *fact) { f.keepsItsPlugins(t) })
+	}
+	if c.rig.writes != nil {
+		c.fact(t, "written-plugin", func(f *fact) { f.bringsThePluginItWrote(t) })
+	}
+	if c.rig.vendors != nil {
+		c.fact(t, "vendors-plugins", func(f *fact) { f.bringsItsVendorsPlugins(t) })
 	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
@@ -930,6 +939,9 @@ type ran struct {
 	// said is what its script and the engine's helpers say on its error stream,
 	// each line something the run went without.
 	said []string
+	// memory is the digest of what its launch recorded of the seat's files, by which a
+	// later one in its box tells them from the box's own ([sandbox.MemorySetup]).
+	memory string
 }
 
 // env is what the engine starts a job in box with: the entry's own variables and
@@ -974,6 +986,7 @@ func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequ
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
 	defer stop()
 	handle, err := c.runner.Start(ctx, box, req)
+	out.memory = handle.MemoryLaunch
 	if err == nil {
 		if err = c.over(ctx, box, handle); err == nil {
 			// As the engine's row of the run hands it over ([sandbox.PendingRun.Handle]).
@@ -1060,6 +1073,12 @@ func tail(raw []byte, most int) []byte { return raw[max(0, len(raw)-most):] }
 // out: it holds what the agent did and was told, for a model that is not the agent's.
 func (r ran) held(words string) bool {
 	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return !asksReview(a.Request) && a.Request.Holds(words) })
+}
+
+// beganWith reports whether the first request of the run's agent held words.
+func (r ran) beganWith(words string) bool {
+	begun := slices.IndexFunc(r.asked, func(a wiretest.Asked) bool { return ofItsAgent(a.Request) })
+	return begun >= 0 && r.asked[begun].Request.Holds(words)
 }
 
 // heldChanged reports whether any request held the standing instructions in

@@ -29,9 +29,11 @@ func (v hasSent) Counts(scope, name string) ([]Count, error) {
 // THE PAGES SAY WHAT ONE FIRM MAY SEND WHILE THE MAIL DOMAIN IS YOUNG: what that begins with, each step, the day
 // from which a company without a budget has its whole fifth, and the one from which a larger budget counts in full.
 // Whoever writes a larger budget for one customer goes by these figures, and would look for a fault that isn't there.
+// And how few addresses use up what all new writers have on its first day, by which an operator knows how far it reaches.
 //
 // Mutation: change what a young domain begins with, how often that rises or where it ends, a domain's part of
-// the day, what its new writers have, or one of the figures on a page; or never end the slow start.
+// the day, what its new writers have, what one outsider or all new writers have, or one of the figures on a
+// page; or never end the slow start.
 func TestThePagesSayWhatOneFirmMaySend(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.December, 7, 9, 0, 0, 0, time.UTC)
@@ -68,8 +70,10 @@ func TestThePagesSayWhatOneFirmMaySend(t *testing.T) {
 		}
 	}
 	first, _ := slowly(0)
-	last, words := len(steps)-1, map[int64]string{2: "two", 3: "three", 4: "four", 10: "ten"}
+	last, words := len(steps)-1, map[int64]string{2: "two", 3: "three", 4: "four", 5: "five", 10: "ten"}
 	every, young := words[days/int64(len(steps))], words[int64(firm(0, received, sent))]
+	half := ShareNew.Of(int64(first)) // what all new writers have on the first day
+	addresses, domains := words[partOf(half, 1, fromOutsider)], words[partOf(half, 1, fromUnknownDomain)]
 	for page, says := range map[string][]string{
 		"docs/concepts/email.md": {
 			fmt.Sprintf("| %d emails a day from writers no agent has answered yet.", fromUnknownDomain),
@@ -79,6 +83,8 @@ func TestThePagesSayWhatOneFirmMaySend(t *testing.T) {
 			fmt.Sprintf("has sent on %d days", days),
 			fmt.Sprintf(" %s and %s emails, the next after every %s days on which it sent", strings.Join(steps[:last], ", "), steps[last], every),
 			fmt.Sprintf("sets no budget it is %d from %d such days on", whole, wholeFrom),
+			fmt.Sprintf("that is %d emails, half of its %d, and %s addresses with %s emails each are enough: "+
+				"at a mail service such as Gmail, or at %s domains", half, first, addresses, words[fromOutsider], domains),
 		},
 		"docs/guides/email.md": {
 			fmt.Sprintf("begins with %d a day", first),

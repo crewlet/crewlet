@@ -32,7 +32,7 @@ const filesStayBehind = 24 * time.Hour
 type bucketBroker interface {
 	fleetStream
 	SetStreamSize(ctx context.Context, name string, bytes uint64, left bool) error
-	EmptyStream(ctx context.Context, name string, through uint64) error
+	EmptyStream(ctx context.Context, name string, through uint64, left bool) error
 }
 
 // brokersBucket is that bucket ([move.Own]), each question and write of it bounded ([filesMoveAsk]).
@@ -92,9 +92,9 @@ func (b *brokersBucket) Open(ctx context.Context) (objstore.Backend, error) {
 
 // Empty takes away what it got up to through.
 func (b *brokersBucket) Empty(ctx context.Context, through uint64) error {
-	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
-	defer cancel()
-	return b.broker.EmptyStream(ctx, natsobj.Stream, through)
+	return b.writes(ctx, func(ctx context.Context, left bool) error {
+		return b.broker.EmptyStream(ctx, natsobj.Stream, through, left)
+	})
 }
 
 // Rest has it keep no room for files. A server that may store less than its streams may take refuses even that, for its own copy or as the one
@@ -161,18 +161,24 @@ func (b *brokersBucket) size(ctx context.Context) (int64, error) {
 	return b.e.newBucketTakes(ctx), nil
 }
 
-// holds has it take so many bytes at most. It isn't written while a copy of it is taken anew ([jetstream.ErrCopyTakenAnew]), unless the mark of
+// holds has it take so many bytes at most.
+func (b *brokersBucket) holds(ctx context.Context, bytes int64) error {
+	return b.writes(ctx, func(ctx context.Context, left bool) error {
+		return b.broker.SetStreamSize(ctx, natsobj.Stream, uint64(bytes), left)
+	})
+}
+
+// writes has write change its settings. They aren't written while a copy of it is taken anew ([jetstream.ErrCopyTakenAnew]), unless the mark of
 // that has stood for so long that nobody will lift it, as the settings of the whole fleet go by it ([seenStream.left]). ONE THAT A WRITE MEETS
 // AFTER NONE WAS MADE FOR A WHILE may be another's: what was to be written wasn't any more, or another node held the duty.
-func (b *brokersBucket) holds(ctx context.Context, bytes int64) error {
+func (b *brokersBucket) writes(ctx context.Context, write func(ctx context.Context, left bool) error) error {
 	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
 	defer cancel()
 	now := time.Now()
 	if now.Sub(b.met) >= filesMoveDutyTTL {
 		b.marked = time.Time{}
 	}
-	left := !b.marked.IsZero() && now.Sub(b.marked) >= fleetSettingsQuiet
-	err := b.broker.SetStreamSize(ctx, natsobj.Stream, uint64(bytes), left)
+	err := write(ctx, !b.marked.IsZero() && now.Sub(b.marked) >= fleetSettingsQuiet)
 	if !errors.Is(err, jetstream.ErrCopyTakenAnew) {
 		b.marked = time.Time{}
 		return err
@@ -186,7 +192,7 @@ func (b *brokersBucket) holds(ctx context.Context, bytes int64) error {
 // newBucketTakes is how many bytes the bucket may take that this node would make.
 func (e *Engine) newBucketTakes(ctx context.Context) int64 {
 	bytes, _, _ := objectsReservation(ctx, e.boot, e.backends.Queue, func(dir string) (int64, error) {
-		return freeBesideBackups(ctx, e.boot, dir)
+		return freeBesideWhatGivesWay(ctx, e.boot, dir)
 	})
 	return bytes
 }

@@ -42,11 +42,14 @@ import (
 // (auth.SeatBindings).
 type Credentials struct {
 	tokens map[string]string // person → token; "" bound to nobody
+
+	mu   sync.Mutex
+	gone map[string]error // the seats that have gone since, with why nobody can tell of one
 }
 
 // NewCredentials mints a token for each of people and one bound to nobody.
 func NewCredentials(people []string) *Credentials {
-	c := &Credentials{tokens: map[string]string{"": newToken()}}
+	c := &Credentials{tokens: map[string]string{"": newToken()}, gone: map[string]error{}}
 	for _, p := range people {
 		c.tokens[p] = newToken()
 	}
@@ -110,11 +113,21 @@ func (c *Credentials) BoundSeat(_ context.Context, login string) (session.Person
 	return session.PersonRow{}, nil
 }
 
+// Unseat takes person's seat out of the org, or has nobody able to tell of it, for why.
+func (c *Credentials) Unseat(person string, why error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone[person] = why
+}
+
 // Seat is the running org a binding is resolved in (session.Chart): every
-// person's seat, as a human one.
+// person's seat, as a human one, but for those that have gone ([Credentials.Unseat]).
 func (c *Credentials) Seat(_ context.Context, handle string) (session.Seat, bool, error) {
-	if _, ok := c.tokens[handle]; !ok || handle == "" {
-		return session.Seat{}, false, nil
+	c.mu.Lock()
+	why, gone := c.gone[handle]
+	c.mu.Unlock()
+	if _, ok := c.tokens[handle]; !ok || handle == "" || gone {
+		return session.Seat{}, false, why
 	}
 	return session.Seat{Handle: handle, Kind: session.SeatKindHuman}, true, nil
 }

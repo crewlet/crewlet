@@ -125,7 +125,7 @@ func fileSite(t *testing.T) (*site, *fileStore) {
 		t.Fatal(err)
 	}
 	s.mux = http.NewServeMux()
-	if err := surface.Routes(s.mux); err != nil {
+	if err := surface.Routes(s.mux, forGood); err != nil {
 		t.Fatal(err)
 	}
 	s.surface = surface

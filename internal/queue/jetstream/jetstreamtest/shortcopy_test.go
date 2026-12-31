@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
 // A MEMBER WHOSE COPY LOST MESSAGES DOESN'T KEEP A STREAM'S LEAD. It rejoins with the last
@@ -213,24 +213,40 @@ func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int,
 // restartWithout is [restartShort] for a member that loses the first files block files.
 func restartWithout(t *testing.T, c *Cluster, api jetstream.JetStream, member, files int, streams ...string) {
 	t.Helper()
-	dir := c.Configs[member].StoreDir
-	stopEmptied(t, c, api, member, streams...)
-	for _, stream := range streams {
-		brokertest.LoseBlock(t, dir, stream, 1)
+	restartLosing(t, c, api, member, 1, func(stream string) {
+		brokertest.LoseBlock(t, c.Configs[member].StoreDir, stream, 1)
 		for range files - 1 {
 			removeFirstBlock(t, c, member, stream)
 		}
+	}, streams...)
+}
+
+// restartLosing is [restartShort] for a member that loses what loses removes of each stream, its block'th file from 1 among that.
+func restartLosing(t *testing.T, c *Cluster, api jetstream.JetStream, member, block int, loses func(stream string), streams ...string) {
+	t.Helper()
+	dir := c.Configs[member].StoreDir
+	stopEmptied(t, c, api, member, streams...)
+	for _, stream := range streams {
+		loses(stream)
 	}
 	// As after a crash: told by the stop's list of the lost file, the start would have the
 	// copy filled at once.
-	if err := shortcopy.Forget(dir); err != nil {
-		t.Fatal(err)
-	}
+	forgetsItsStop(t, dir)
 	c.restartServer(t, member)
 	settle(t, c, api, member, streams...)
 	for _, stream := range streams {
-		if brokertest.HasBlock(t, dir, stream, 1) {
-			t.Fatalf("member %d has the first block of %s again, so its copy was refilled as it started", member, stream)
+		if brokertest.HasBlock(t, dir, stream, block) {
+			t.Fatalf("member %d has block %d of %s again, so its copy was refilled as it started", member, block, stream)
+		}
+	}
+}
+
+// forgetsItsStop removes what a member's last run left for its next start of its copies, as a crash leaves none.
+func forgetsItsStop(t *testing.T, storeDir string) {
+	t.Helper()
+	for _, name := range []string{"stream-blocks.json", "short-copies.json"} { // As internal/shortcopy calls them.
+		if err := os.Remove(filepath.Join(storeDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
 		}
 	}
 }

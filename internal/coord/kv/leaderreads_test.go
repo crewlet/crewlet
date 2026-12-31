@@ -32,7 +32,7 @@ func TestAFloorReadAMemberDropsIsAskedAgain(t *testing.T) {
 	fleet := openFleetForTest(t, nc, prefix)
 	want := coord.TrimFloor{Domain: "tracker", Generation: 1, TrimTo: 40, Floor: 40,
 		At: time.Now().UTC().Truncate(time.Millisecond), By: "node-a"}
-	if err := fleet.PutFloor(t.Context(), want); err != nil {
+	if err := coordtest.SetFloor(t.Context(), fleet, want); err != nil {
 		t.Fatalf("PutFloor: %v", err)
 	}
 	held := jsapitest.DropFirst(t, ns, jsapitest.MsgGet("KV_"+prefix+positionsSuffix), 1)
