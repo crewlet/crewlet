@@ -301,10 +301,10 @@ func (u turningUp) Consumer(ctx context.Context, _, name string) (jetstream.Cons
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-time.After(time.Millisecond):
+	case <-time.After(time.Millisecond): //fixedwait:simulated the moment an answer takes
 	}
 	switch {
-	case time.Since(u.begins) >= u.after[name]:
+	case time.Since(u.begins) >= u.after[name]: //fixedwait:simulated a reader that turns up later
 		return standing{}, nil
 	case u.is != nil:
 		return nil, u.is
