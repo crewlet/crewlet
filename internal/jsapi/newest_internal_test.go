@@ -200,8 +200,11 @@ func TestAConsumerIsGoneOnceNothingIsOnItsWay(t *testing.T) {
 			if took := time.Since(began); took != tc.took || put != tc.asked {
 				t.Errorf("%s: it took %v and asked %t, want %v and %t", tc.name, took, put, tc.took, tc.asked)
 			}
-			if ended := err != nil && strings.Contains(err.Error(), "nothing arrived for"); ended != (tc.took == crossing) {
+			if ended := errors.Is(err, errNoWord); ended != (tc.took == crossing) {
 				t.Errorf("%s: %v, want it said that nothing came in all that time: %t", tc.name, err, tc.took == crossing)
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v, which says that somebody called it off", tc.name, err)
 			}
 			if tc.at > 0 && (got != want || err != nil) || tc.at == 0 && err == nil {
 				t.Errorf("%s: got %v, %v", tc.name, got, err)
@@ -322,4 +325,31 @@ func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
 			})
 		})
 	}
+}
+
+// THE LEADER'S WORD IS WAITED FOR LONGER EACH TIME: one given up sooner than what is ahead of it has
+// crossed never comes, however often it is asked for.
+//
+// Mutation: wait as long each time.
+func TestTheLeadersWordIsGivenLongerEachTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const crossing = 3 * PassIdle // more than the first two are given
+		var given []time.Duration
+		if err := patiently(t.Context(), func(ctx context.Context) (*nats.Msg, error) {
+			until, _ := ctx.Deadline()
+			given = append(given, time.Until(until))
+			select {
+			case <-time.After(crossing):
+				return &nats.Msg{}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []time.Duration{PassIdle, 2 * PassIdle, 4 * PassIdle}; !slices.Equal(given, want) {
+			t.Errorf("a word was waited for as long as %v, want %v", given, want)
+		}
+	})
 }

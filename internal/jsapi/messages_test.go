@@ -2,8 +2,10 @@ package jsapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // messagesOf is a reading of LOG by p, each message as "subject@sequence=data".
@@ -141,5 +144,54 @@ func TestTheLeadersNextWordIsAskedForAgain(t *testing.T) {
 	}
 	if err := <-spoken; err != nil {
 		t.Errorf("the leader's word = %v", err)
+	}
+}
+
+// AND WITH THE PASS'S OWN TERM: where an answer takes seconds, as across a long link, one given less never
+// comes, and a pass that was lost is waited for as long as the largest message may take.
+//
+// Its body is never asked for: what is waited for may be a link that is full.
+//
+// Mutations: give it a small answer's term; ask for the message whole.
+func TestTheLeadersNextWordHasThePassesOwnTerm(t *testing.T) {
+	t.Parallel()
+	srv, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const term = 3 * jsprovision.ReadTerm
+	ended := make(chan error, 1)
+	go func() {
+		ended <- leader.Newest(ctx, jsapi.Pass{Filters: []string{"log.>"}, Term: term, Quiet: time.Minute}, func(jsapi.Delivery) {})
+	}()
+	pass, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Made, and never heard of again.
+	if err := pass.Say([]byte(`{"config":{"direct":true},"num_pending":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	word, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatalf("no word was asked for: %v", err)
+	}
+	asked := time.Now()
+	if !strings.Contains(string(word.Request()), `"headers_only":true`) {
+		t.Errorf("the word is asked for with a message's whole body: %s", word.Request())
+	}
+	if _, err := creates.Next(ctx); err != nil {
+		t.Fatalf("the word that was not answered was not asked for again: %v", err)
+	}
+	if given := time.Since(asked); given < term-jsprovision.ReadTerm/2 { // from when it was seen, a moment after it was asked
+		t.Errorf("it was given up after %v, want the pass's own %v", given, term)
+	}
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("the pass ended with %v", err)
 	}
 }

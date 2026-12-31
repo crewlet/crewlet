@@ -26,12 +26,16 @@ import (
 // so nobody removes it: the leader drops it once unheard for [passStays].
 //
 // NEVER OVER A STREAM KEPT BY INTEREST. The leader alone counts it as a reader that wants the rest:
-// a message acknowledged while it stands goes from the leader's copy when it goes, and stays on
-// every other member's (measured on v2.15.4).
+// a message acknowledged while it stands goes from the leader's copy when it goes, and stays on the
+// others' where an older one lies before it (measured on v2.15.4).
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.
 var ErrPassLost = errors.New("jsapi: a pass of the leader's copy did not come to its end")
+
+// errNoWord is a pass lost ([ErrPassLost]) in whose whole [Pass.Quiet] not even a small word of the
+// leader arrived ([word]): what the leader sends does not get here, and another pass would wait as long.
+var errNoWord = errors.New("no word of the leader arrived either")
 
 // ErrLedBefore is a pass lost ([ErrPassLost]) to a server that led before and does not know
 // that it leads no more. IT ANSWERS WHATEVER THE LEADER IS ASKED, and shows itself in a pass by
@@ -92,8 +96,8 @@ const passBeat = 100 * time.Millisecond
 //
 // NO SHORTER THAN A SECOND: through a member that doesn't lead, word of the listener goes by
 // another connection than the request for the consumer, and behind whatever that member is sending
-// the leader. Behind an upload of 2 MiB at a time over 50 Mbit/s a quarter of a second lost every
-// pass, and a second none at 25 Mbit/s.
+// the leader. Behind an upload of 2 MiB at a time over 50 Mbit/s a quarter of a second lost each
+// listing a pass, and a second none at 25 Mbit/s.
 const passStays = time.Second
 
 // Newest hands visit the newest message of every subject under p's filters as the leader
@@ -161,7 +165,8 @@ func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, 
 		return err
 	}
 	resume := func(subject string) error { return l.nc().Publish(subject, nil) }
-	heard := func(ctx context.Context) (*nats.Msg, error) { return word(ctx, p.Quiet, next, l.spoken) }
+	says := func(ctx context.Context) error { return l.spoken(ctx, p.Term) }
+	heard := func(ctx context.Context) (*nats.Msg, error) { return word(ctx, p.Quiet, next, says) }
 	if err := deliveries(ctx, pending, p, heard, resume, visit); err != nil {
 		return l.lost(ctx, err)
 	}
@@ -174,7 +179,8 @@ func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, 
 // or the consumer is gone, as one is that a link lost for longer than [passStays]. So shortly
 // before, ask has the leader say another word, which comes behind all that it sent until then. A
 // consumer that is there says something every [passBeat]: one still silent a [jsprovision.ReadTerm]
-// after that word is gone.
+// after that word is gone. Where the word doesn't come either, it is [errNoWord]. A leader that took
+// over says nothing of what the one before it sent: that costs another pass.
 func word(ctx context.Context, quiet time.Duration, next func(context.Context) (*nats.Msg, error),
 	ask func(context.Context) error) (*nats.Msg, error) {
 
@@ -201,10 +207,15 @@ func word(ctx context.Context, quiet time.Duration, next func(context.Context) (
 			heard()
 		}
 	})
-	if msg, err = next(waiting); err != nil && bounded.Err() != nil && ctx.Err() == nil {
-		return nil, fmt.Errorf("nothing arrived for %v, nor did the leader's word that nothing is on its way: %w", quiet, err)
+	msg, err = next(waiting)
+	switch {
+	case err == nil, ctx.Err() != nil, waiting.Err() == nil:
+		return msg, err
+	case bounded.Err() != nil:
+		return nil, fmt.Errorf("nothing arrived for %v: %w: %w", quiet, errNoWord, err)
 	}
-	return msg, err
+	// Nobody called it off, so the end of waiting is not said as one.
+	return nil, fmt.Errorf("nothing arrived in the %v after the leader's word that nothing is on its way", jsprovision.ReadTerm)
 }
 
 // spoken returns once a word of the leader has arrived behind all that it had sent, or with why
@@ -214,10 +225,17 @@ func word(ctx context.Context, quiet time.Duration, next func(context.Context) (
 // account's connection between two members, and overtakes a message on the account's own
 // (nats-server route.go). One word may be lost, which says nothing of the pass, so another is asked
 // for after [PassIdle], and then at doubling waits: one given up sooner than what is ahead of it has
-// crossed says nothing either. ONE AT A TIME: the leader drops the one given up ([passStays]).
-func (l *Leader) spoken(ctx context.Context) error {
+// crossed says nothing either. ONE AT A TIME: the leader drops the one given up ([passStays]). term is
+// the pass's own ([Pass.Term]): what makes that consumer in time makes this one.
+func (l *Leader) spoken(ctx context.Context, term time.Duration) error {
+	return patiently(ctx, func(ctx context.Context) (*nats.Msg, error) { return l.firstWord(ctx, term) })
+}
+
+// patiently returns once first has a word, given longer each time ([Leader.spoken]), or with why ctx
+// ended.
+func patiently(ctx context.Context, first func(context.Context) (*nats.Msg, error)) error {
 	for patience := PassIdle; ; patience *= 2 {
-		if _, err := waited(ctx, patience, l.firstWord); err == nil {
+		if _, err := waited(ctx, patience, first); err == nil {
 			return nil
 		}
 		if err := pause(ctx); err != nil {
@@ -226,14 +244,15 @@ func (l *Leader) spoken(ctx context.Context) error {
 	}
 }
 
-// firstWord is the first word of a pass over the headers of the stream's newest message.
-func (l *Leader) firstWord(ctx context.Context) (*nats.Msg, error) {
+// firstWord is the first word of a pass over the headers of the stream's newest message: its body may
+// be megabytes, on the link that is waited for.
+func (l *Leader) firstWord(ctx context.Context, term time.Duration) (*nats.Msg, error) {
 	inbox, next, stop, err := openInbox(l.nc())
 	if err != nil {
 		return nil, err
 	}
 	defer stop()
-	if _, err := l.pass(ctx, inbox, server.DeliverLast, Pass{HeadersOnly: true, Term: jsprovision.ReadTerm}); err != nil {
+	if _, err := l.pass(ctx, inbox, server.DeliverLast, Pass{HeadersOnly: true, Term: term}); err != nil {
 		return nil, err
 	}
 	return next(ctx)
