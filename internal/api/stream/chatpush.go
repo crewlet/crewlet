@@ -975,6 +975,14 @@ func (h *ChatHub) watchReads(ctx context.Context) bool {
 		}
 		return false
 	}
+	// EACH WATCH BEGINS ANEW: its first answer is a whole listing, and a store
+	// that went back (coord/kv ends every watch of it then) restarts its
+	// revisions below what the last watch pushed, which pushRead would take for
+	// states already sent. So the revision last pushed per seat is forgotten
+	// here, and the fresh listing is pushed as it now stands.
+	h.mu.Lock()
+	clear(h.pushed)
+	h.mu.Unlock()
 	current := false
 	// ENDED BY ctx AS WELL AS BY THE CHANNEL, so the hub's stop never waits
 	// on the store to keep its half of the contract: a goroutine this hub
