@@ -296,6 +296,8 @@ func (r reader) copies(ofStream int) int {
 // restoreConsumersWait is how long the consumers of a restored stream may take from one that turns up to the next, and the first from the
 // question on: nats-server asks for one again every five seconds that isn't there yet (requestConsumerAssignment, v2.15.4), so this is six
 // tries of its own. FROM THE LAST ONE ON, as a cluster assigns them one after the other: two thousand take longer than this together.
+// LONGER WOULD SAVE NOTHING: with 500 agents, on two cores shared with 14 busy loops, 970 of 1,000 turned up at most 13.3 seconds apart,
+// and the rest not in four minutes, as the servers were busy electing.
 const restoreConsumersWait = 30 * time.Second
 
 // restoreLook is how long the first question for a consumer waits for its answer, and the next one twice as long where nobody turned up and
