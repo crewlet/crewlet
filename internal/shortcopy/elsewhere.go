@@ -32,7 +32,7 @@ const missingNamed = 3
 func (m Missing) String() string {
 	var says []string
 	if m.Answered < m.Servers {
-		says = append(says, fmt.Sprintf("%d of %s answers", m.Answered, words.Count(m.Servers, "other server", "other servers")))
+		says = append(says, fmt.Sprintf("%d of %s answered", m.Answered, words.Count(m.Servers, "other server", "other servers")))
 	}
 	if m.List {
 		says = append(says, "not all of them have the cluster's list of streams")

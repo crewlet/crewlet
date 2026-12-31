@@ -57,7 +57,7 @@ func TestACopyIsLetGoOnceEveryOtherServerHoldsItWhole(t *testing.T) {
 		says        string
 	}{
 		"both have it":              {now: whole},
-		"one doesn't answer":        {now: map[string]says{"b": whole["b"]}, says: "1 of 2 other servers answers"},
+		"one doesn't answer":        {now: map[string]says{"b": whole["b"]}, says: "1 of 2 other servers answered"},
 		"one has none of it":        {now: two(whole["b"], says{none: true}), says: `c hasn't all of "S"`},
 		"one fills":                 {now: two(whole["b"], says{copies: is(3, 1, 3)}), before: two(whole["b"], says{copies: is(2, 1, 2)}), says: `c hasn't all of "S"`},
 		"one has a hole":            {now: two(whole["b"], says{copies: is(4, 1, 5)}), before: whole, says: `c hasn't all of "S"`},
