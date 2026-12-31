@@ -156,6 +156,12 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
+import type {
+  EmailMessageAnswer,
+  EmailsAnswer,
+  EmailShareOf,
+  EmailStatusAnswer,
+} from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -254,6 +260,11 @@ export interface FeedRow {
    *  on each live row naming it, and the event log narrows to one meet
    *  (`meet=`). Absent on every event that is not a meet's. */
   meet_id?: string;
+  /** What the event's turn held of its agent's emails, absent where it held
+   *  none. A reader who may not read those is sent the row without its words,
+   *  its type's name in their place; what is drawn of one that has them is
+   *  marked as an email's words (`emailWords`). */
+  emails?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -297,6 +308,8 @@ export interface EventRecord {
   topic: string;
   payload?: Record<string, unknown>;
   tags?: Record<string, string>;
+  /** What its turn held of its agent's emails — see [FeedRow.emails]. */
+  emails?: string;
   /**
    * Whether the work this event reports failed, derived SERVER-SIDE from the
    * event type plus the stored `failed` tag (store.EventRecord.Failed). It has
@@ -343,6 +356,9 @@ export interface EventsPage {
   exhausted: boolean;
   /** Which nodes the page was merged from; a node that did not answer is named. */
   coverage?: Coverage;
+  /** Why rows of it come without their words: their turn held emails this
+   *  reader may not read. The engine's own sentence, absent where none does. */
+  emails_withheld?: string;
 }
 
 export interface TraceAnswer {
@@ -357,6 +373,8 @@ export interface TraceAnswer {
   truncated: boolean;
   /** Which nodes the trace was assembled from. */
   coverage?: Coverage;
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -372,6 +390,9 @@ export interface ErrorInfo {
    *  the company's model entries and carries what a vendor or a tool wrote
    *  (`livestate.Reach.Config`). */
   detail?: string;
+  /** What the turn that failed held of its agent's emails, which its words can
+   *  repeat — see [FeedRow.emails]. */
+  emails?: string;
   phase: string;
   turn_id: string;
   at: string;
@@ -671,7 +692,7 @@ export interface LiveCall {
    * a reader who may read that seat's trail: an admin, or the seat's lead.
    * Everybody else is sent the call's STATUS with every one of these keys
    * absent, every body version zero and [body_withheld] set — so each is
-   * optional here, and a screen draws a withheld one as "not shown to you",
+   * optional here, and a screen draws a withheld one as hidden (lib/access.ts),
    * never as an empty prompt.
    */
   trigger?: Record<string, unknown> | null;
@@ -785,6 +806,9 @@ export interface LiveCall {
    * Absent (or false) on a call sent whole.
    */
   body_withheld?: boolean;
+  /** What its turn holds of its agent's emails — see [FeedRow.emails]. The body
+   *  of such a call is sent to who may read those as well, and to nobody else. */
+  emails?: string;
 }
 
 /** A live call's heavy-field versions, keyed as `LIVE_CALL_DETAIL` is. */
@@ -807,6 +831,8 @@ export interface LiveCallAnswer {
    *  another call, and otherwise brings only the heavy fields it holds at a
    *  newer version (`Store.applyLiveCall`). */
   live_call_seq: number;
+  /** Why a call of it comes without its words — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** One calendar window of one scope's token counter — the day, the ISO week or
@@ -982,6 +1008,8 @@ export interface ExecutorEntry {
   paused_at?: string;
   /** The engine withheld the run's body (`task`) from this reader. */
   body_withheld?: boolean;
+  /** What the run holds of its agent's emails — see [LiveCall.emails]. */
+  emails?: string;
   /** The job the run is on. */
   launch_id?: string;
   /** The job that asked the question waiting on a person, which an answer names:
@@ -1258,6 +1286,12 @@ export interface ExecutorRow {
   bridge_calls_told?: ToldCall[];
   /** The engine withheld this run's body from this reader — see [task_description]. */
   body_withheld?: boolean;
+  /**
+   * What the run holds of its agent's emails, "" for none — see
+   * [LiveCall.emails]. A reader of the seat's trail who may not read those is
+   * sent the run's calls by their tools alone, with what became of each.
+   */
+  emails?: string;
 }
 
 /** Calls a run's record dropped from the middle of its log, by identity. */
@@ -1685,6 +1719,15 @@ export interface BudgetsAnswer {
    * nobody measured, and a screen draws no figure.
    */
   assistant: { counted: boolean; windows: BudgetWindow[] };
+  /**
+   * The ceiling on what checking the company's emails spends
+   * (`email.checks.token_budget`), and the parts of it that all outsiders have
+   * together and those of them no agent has answered yet, the larger first.
+   */
+  email_checks: {
+    windows: BudgetWindow[];
+    shares: { of: EmailShareOf; percent: number; windows: BudgetWindow[] }[];
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -5843,6 +5886,8 @@ export interface PhasesPage {
   exhausted: boolean;
   /** Which nodes the page was merged from. */
   coverage?: Coverage;
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** Every stored event of one RUN of a turn, ordered oldest first. */
@@ -5895,6 +5940,8 @@ export interface TurnAnswer {
    *  is held by the data node keeping its events in custody, which never ran
    *  it. Empty when no answering node held any of its events yet. */
   nodes: string[];
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /**
@@ -6416,6 +6463,8 @@ export interface AgentAnswer {
   llm_history: EventRecord[];
   /** The engine withheld this seat's trail from this reader. */
   body_withheld?: boolean;
+  /** Why its phases and calls come without some words — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
   /** Pass back as `before` to page further into the record. */
   next: string;
   /** Which data nodes the history came from — a seat's history is kept by
@@ -7429,6 +7478,9 @@ export interface TurnRow {
   models?: string;
   summary?: string;
   trigger?: string;
+  /** Whether the turn held emails of its agent, which its `summary` and what
+   *  failed of it can repeat: a reader who may not read those is sent neither. */
+  emails?: boolean;
   /** What started the turn: the object its earliest trigger named and why it
    *  reached the seat. Absent where no record names one, and withheld from a
    *  reader without the object's app. */
@@ -7489,6 +7541,8 @@ export interface TurnsAnswer {
   next: string | null;
   /** Which nodes the page was merged from. */
   coverage?: Coverage;
+  /** Why turns of it come without what they say — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** Who the engine resolved this caller to — see `lib/viewer.ts`. */
@@ -7926,6 +7980,9 @@ export interface AnsweredRunAsk {
   launch_id: string;
   /** The seat whose executor asked. */
   agent_handle: string;
+  /** What the run held of its agent's emails, which its question can repeat — see
+   *  [EventRecord.emails]. */
+  emails?: string;
   /** The question: the title of what the executor asked. */
   question: string;
   /** What the question says beside its title, as Markdown. Always sent, ""
@@ -9515,7 +9572,7 @@ export interface QueryMap {
   live_call: LiveCallAnswer;
   events: EventsPage;
   event_series: EventSeries;
-  event: EventRecord & { coverage: Coverage };
+  event: EventRecord & { coverage: Coverage; emails_withheld?: string };
   trace: TraceAnswer;
   turn: TurnAnswer;
   turns: TurnsAnswer;
@@ -9548,13 +9605,18 @@ export interface QueryMap {
   mcp_servers_status: McpServersStatusAnswer | McpMemberServersStatusAnswer;
   backups: BackupsAnswer;
   budgets: BudgetsAnswer;
+  /** How agents' email stands. */
+  email_status: EmailStatusAnswer;
+  /** What an agent got and sent by email, the newest first, and one of them with its text. */
+  email_messages: EmailsAnswer;
+  email_message: EmailMessageAnswer;
   schedules: SchedulesAnswer;
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
   /** What whatever runs the engine tells every member, open ones only. */
   operator_notices: OperatorNoticesAnswer;
-  executors: { runs: ExecutorRow[] };
+  executors: { runs: ExecutorRow[]; emails_withheld?: string };
   executor_tail: ExecutorTailAnswer;
   /** What state a launch's browser is in, with no word of the page — decided
    *  as a watch of it is, so its leads' and an admin's alone. */

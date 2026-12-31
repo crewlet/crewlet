@@ -29,7 +29,7 @@ func signingNode(t *testing.T, id string, fleet coord.Fleet, backend coord.Backe
 }
 
 func withMailDomain(domain string) *Company {
-	return &Company{Config: &config.Company{Name: "Acme", Email: config.Email{Domain: domain}}}
+	return &Company{Config: &config.Company{Name: "Acme", Email: config.Email{Domain: config.DomainName(domain)}}}
 }
 
 // storedEmailKey is the key in the fleet's store, nil where there is none.

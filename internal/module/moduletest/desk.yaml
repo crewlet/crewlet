@@ -56,6 +56,7 @@ webhook:
     signs: "{body}"
     secret: "{company.signing_secret}"
   id: header.X-Desk-Delivery
+  at: sent_at
   events:
     - when: {type: ticket}
       did: A ticket came in

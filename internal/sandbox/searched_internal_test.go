@@ -21,20 +21,22 @@ import (
 // searchedLog is the executor log as a search reads it, its archives streamed
 // from the store: every row of the harness but the launching conversation's,
 // in the order it holds them, whenever they were kept, as a data node of an
-// older build does, and cut, the turns a bound left out.
+// older build does, and cut, the turns a bound left out. None that sight does not
+// show, which every data node that answers holds it to.
 type searchedLog struct {
 	*keptRestore
-	order []string
-	cut   []string
-	asked []executorkeep.SearchedKept // the window of each read
+	order  []string
+	cut    []string
+	asked  []executorkeep.SearchedKept // the window of each read
+	sights []executorkeep.EmailSight   // and which emails it was to see
 }
 
 func (l *searchedLog) Searched(_ context.Context, _, conversationKey, harness string,
-	kept executorkeep.SearchedKept) (SearchedRows, error) {
-	l.asked = append(l.asked, kept)
+	kept executorkeep.SearchedKept, sight executorkeep.EmailSight) (SearchedRows, error) {
+	l.asked, l.sights = append(l.asked, kept), append(l.sights, sight)
 	out := SearchedRows{Cut: l.cut, CutUnread: 2}
 	for _, turn := range l.order {
-		if row := l.rows[turn]; row.Harness == harness && row.ConversationKey != conversationKey {
+		if row := l.rows[turn]; row.Harness == harness && row.ConversationKey != conversationKey && sight.Shows(turn, row.Emails) {
 			out.Rows = append(out.Rows, row)
 		}
 	}
@@ -253,7 +255,9 @@ type boundedLog struct {
 	reads int
 }
 
-func (l *boundedLog) Searched(_ context.Context, _, _, _ string, kept executorkeep.SearchedKept) (SearchedRows, error) {
+func (l *boundedLog) Searched(_ context.Context, _, _, _ string, kept executorkeep.SearchedKept,
+	sight executorkeep.EmailSight) (SearchedRows, error) {
+	l.sights = append(l.sights, sight)
 	if l.asked = append(l.asked, kept); len(l.asked) > l.reads {
 		return SearchedRows{}, errors.New("no data node answers")
 	}
@@ -559,6 +563,107 @@ func TestARunHandedTheSeatsSessionsCountsTheSeatAmongItsMemorysAuthors(t *testin
 	}
 }
 
+// heldRows is a run's rows that say what each run holds of emails, or refuse to.
+type heldRows struct {
+	PendingStore
+	held    map[string]executorkeep.EmailHeld
+	refuses error
+}
+
+func (h *heldRows) HoldEmails(_ context.Context, turn string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	if h.refuses != nil {
+		return executorkeep.EmailNone, h.refuses
+	}
+	h.held[turn] = h.held[turn].With(held)
+	return h.held[turn], nil
+}
+
+// A SEARCHING HARNESS IS HANDED NO SESSION WHOSE EMAILS ITS TURN MAY NOT SEE: it would find them in
+// its own store, where no tool is asked. A launch that does not say what its turn sees is handed
+// none of them, and NEITHER IS A HARNESS THAT WRITES NOTES FOR LATER TURNS, though the turn itself
+// may see every one, since those notes are read by whoever comes next. What is handed the run's row
+// says it holds, before the harness is started, and one that cannot say so is handed nothing.
+//
+// Mutations, each red: ask the log for all of them where the launch says nothing; pass over
+// ForLater; hand them with no word on the row; or hand them where the row refused it.
+func TestASearchingHarnessIsHandedNoEmailItsTurnMayNotSee(t *testing.T) {
+	t.Parallel()
+	const theirs, others = "email:018f3a3a-0000-7000-8000-000000000001", "email:018f3a3a-0000-7000-8000-000000000002"
+	world := func(t *testing.T) *searchedLog {
+		log := searchedWorld(t)
+		at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+		log.order, log.cut = nil, nil
+		for i, held := range []executorkeep.EmailHeld{executorkeep.EmailNone, theirs, others, executorkeep.EmailOfMany,
+			executorkeep.EmailOfSite, executorkeep.EmailWritten, "a word of a newer build"} {
+			row := log.rows["newest"]
+			key, body := objstore.KeyAt(at.Add(time.Duration(i)*time.Hour)), []byte("archive of t-"+strconv.Itoa(i))
+			row.Turn, row.SessionID, row.ConversationKey = "t-"+strconv.Itoa(i), "s-"+strconv.Itoa(i), "chat:"+strconv.Itoa(i)
+			row.Emails, row.Object = held, objstore.Object{Key: key, Hash: objstore.HashOf(body), Size: int64(len(body))}
+			log.rows[row.Turn], log.archives[key.String()] = row, body
+			log.order = append(log.order, row.Turn)
+		}
+		return log
+	}
+	all := executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: "t-now"}
+	for name, tc := range map[string]struct {
+		sees   executorkeep.EmailSight
+		search SessionSearch
+		want   []string
+		held   executorkeep.EmailHeld
+	}{
+		"a launch that says nothing": {want: []string{"s-0"}},
+		"a turn that sees none":      {sees: executorkeep.EmailSight{Scope: executorkeep.EmailsNone}, want: []string{"s-0"}},
+		"an email's own turn": {sees: executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread, Conversation: theirs},
+			want: []string{"s-0", "s-1"}, held: theirs},
+		"a turn that sees all":                        {sees: all, want: []string{"s-0", "s-1", "s-2", "s-3", "s-5"}, held: executorkeep.EmailOfMany},
+		"a harness that writes notes for later turns": {sees: all, search: SessionSearch{ForLater: true}, want: []string{"s-0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			log, rows := world(t), &heldRows{held: map[string]executorkeep.EmailHeld{}}
+			c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore, pending: rows}
+			req := searchedRequest
+			req.Turn.EmailSight = tc.sees
+			runner := searchingRunner{searches: true, search: tc.search}
+			if got := handedOf(t, c.searchedSessions(t.Context(), req, runner, nil, "")); !slices.Equal(got, tc.want) {
+				t.Errorf("the run is handed %v, want %v", got, tc.want)
+			}
+			if got := rows.held["t-now"]; got != tc.held {
+				t.Errorf("the run's row says that it holds %q, want %q", got, tc.held)
+			}
+			rows.refuses = errors.New("the run is gone")
+			set := c.searchedSessions(t.Context(), req, runner, nil, "")
+			if tc.held == executorkeep.EmailNone {
+				if got := handedOf(t, set); !slices.Equal(got, tc.want) {
+					t.Errorf("a run with nothing to say on its row is handed %v, want %v", got, tc.want)
+				}
+			} else if len(set.sessions) != 0 || set.record.Handed != 0 || !strings.Contains(set.record.Unsearched, "the run is gone") {
+				t.Errorf("a run whose row can't say what it holds is handed %d sessions, its launch saying %+v",
+					len(set.sessions), set.record)
+			}
+		})
+	}
+}
+
+// AN OLDER READ IS HELD TO THE SAME EMAILS as the first, where a harness had used what that answered.
+func TestAnOlderReadOfSearchedSessionsSeesNoMoreEmails(t *testing.T) {
+	t.Parallel()
+	log := searchedWorld(t)
+	used := searchingRunner{searches: true, learned: map[string]time.Time{"s-newest": log.rows["newest"].CapturedAt}}
+	req := searchedRequest
+	req.Turn.EmailSight = executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: "t-now"}
+	c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore}
+	c.searchedSessions(t.Context(), req, used, nil, "")
+	if len(log.sights) < 2 {
+		t.Fatalf("the log was read %d times, want an older read too", len(log.sights))
+	}
+	for i, sight := range log.sights {
+		if sight != req.Turn.EmailSight {
+			t.Errorf("read %d sees %+v, want %+v", i, sight, req.Turn.EmailSight)
+		}
+	}
+}
+
 // decidedSearches is a log of searched sessions that says, on its read,
 // whether the launch reading it had told its decision yet.
 type decidedSearches struct {
@@ -567,7 +672,7 @@ type decidedSearches struct {
 }
 
 func (d *decidedSearches) Searched(context.Context, string, string, string,
-	executorkeep.SearchedKept) (SearchedRows, error) {
+	executorkeep.SearchedKept, executorkeep.EmailSight) (SearchedRows, error) {
 	d.readsAfter = append(d.readsAfter, len(*d.decided))
 	return SearchedRows{}, nil
 }

@@ -198,9 +198,9 @@ export function RemoveNodeDialog({ node, answer, onTold, onClose }: Asked) {
       submitting={busy}
       onConfirm={give}
       onClose={onClose}
+      outcome={why && <OrderRefusal refused={why} />}
     >
       {checking && <Skeleton variant="text" rows={2} label="The engine is looking at it" />}
-      {why && <OrderRefusal refused={why} />}
     </ConfirmModal>
   );
 }
@@ -249,9 +249,8 @@ export function HaveBackDialog({ node, answer, onTold, onClose }: Asked) {
       submitting={busy}
       onConfirm={give}
       onClose={onClose}
-    >
-      {refused && <OrderRefusal refused={refused} />}
-    </ConfirmModal>
+      outcome={refused && <OrderRefusal refused={refused} />}
+    />
   );
 }
 

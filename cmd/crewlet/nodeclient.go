@@ -461,6 +461,8 @@ type nodeRefusal struct {
 	// Change is a change of a node's settings that only a person can make, for them to make.
 	Change *config.HandChange
 
+	// Problems is each rule of the company's settings that a change of them would break.
+	Problems []config.Problem
 	// Unless is what the removal of a node goes past what speaks against it by, where a loss does.
 	Unless coord.RemovalLoss
 
@@ -514,6 +516,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		Reason    string             `json:"reason"`
 		Node      string             `json:"node"`
 		Change    *config.HandChange `json:"change"`
+		Problems  []config.Problem   `json:"problems"`
 		Unless    coord.RemovalLoss  `json:"unless"`
 		Actions   []string           `json:"actions"`
 		OpID      string             `json:"op_id"`
@@ -525,7 +528,8 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Node: payload.Node, Change: payload.Change, Unless: payload.Unless, Actions: payload.Actions, OpID: payload.OpID,
+		Node: payload.Node, Change: payload.Change, Problems: payload.Problems, Unless: payload.Unless,
+		Actions: payload.Actions, OpID: payload.OpID,
 		Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}

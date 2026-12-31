@@ -50,6 +50,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 
 const place = (ref: EntityRef) => (ref.kind === "company" ? "Top level" : ref.name);
 const who = (ref: EntityRef | null) => (ref ? ref.name : "Nobody");
@@ -291,25 +292,23 @@ export function ReviewSaveDialog({
           </Button>
         </>
       }
+      // The engine's answer to the save this reader just asked for, so a refusal
+      // is announced. The body describes what a save WOULD do and is read when
+      // the dialog opens.
+      outcome={
+        phase.kind === "refused" ? (
+          <Refused>{phase.message}</Refused>
+        ) : phase.kind === "retry" ? (
+          <Callout variant="warning">{phase.message}</Callout>
+        ) : phase.kind === "settling" ? (
+          <Callout variant="warning">Checking whether the save was stored.</Callout>
+        ) : unknown ? (
+          <Callout variant="warning">
+            Couldn’t confirm the save. {phase.detail} Check again, or save again safely.
+          </Callout>
+        ) : null
+      }
     >
-      {/* The engine's answer to the save this reader just asked for, so it is
-          announced. The rest of this dialog describes what a save WOULD do and
-          is read when the dialog opens. */}
-      {phase.kind === "refused" && (
-        <Callout variant="danger" role="alert">
-          {phase.message}
-        </Callout>
-      )}
-      {phase.kind === "retry" && <Callout variant="warning">{phase.message}</Callout>}
-      {phase.kind === "settling" && (
-        <Callout variant="warning">Checking whether the save was stored.</Callout>
-      )}
-      {unknown && (
-        <Callout variant="warning">
-          Couldn’t confirm the save. {phase.detail} Check again, or save again safely.
-        </Callout>
-      )}
-
       {((rules.reason && !busy) || (status === "problems" && documentProblems.length > 0)) && (
         <Callout
           variant={status === "problems" ? "danger" : "warning"}

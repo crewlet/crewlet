@@ -61,12 +61,12 @@ func TestAnAddressIsTriedFromWhereAnAgentWould(t *testing.T) {
 }
 
 // ONLY WHAT GIT SAYS OF A CONNECTION IS AN ANSWER. It says its request once it has one, whatever
-// it hears then, and that it has none in words of its own; whatever else a box ends with, an
-// image without git among it, says nothing of the address, and is never taken for a way that
-// is shut. And only a refusal is one: a network that is down turns nobody away.
+// it hears then, and that it has none in words of its own; whatever else a box ends with says nothing
+// of the address, and is never taken for a way that is shut. And only a refusal is one: a network that is
+// down turns nobody away. An image without git is told from the rest, since no other try mends it.
 //
 // Mutation: go by the exit status, take what isn't understood for "unanswered", or a way that is
-// missing for one that is shut.
+// missing for one that is shut; or call each failure a missing git.
 func TestOnlyAConnectionDecidesWhatIsReached(t *testing.T) {
 	t.Parallel()
 	const asked = "packet: ls-remote> git-upload-pack /x\\0host=93.184.215.14:25\\0"
@@ -90,7 +90,7 @@ func TestOnlyAConnectionDecidesWhatIsReached(t *testing.T) {
 			t.Parallel()
 			l, _, _ := closedRuntime(t, map[string]string{"start": c.run})
 			got, err := l.TryAddress(t.Context(), elsewhere, time.Second)
-			if got != c.want || (err != nil) != (c.want == "") {
+			if got != c.want || (err != nil) != (c.want == "") || errors.Is(err, ErrNoGit) != (name == "no git") {
 				t.Errorf("it is %q, %v; want %q", got, err, c.want)
 			}
 		})

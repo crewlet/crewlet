@@ -9,6 +9,7 @@ import type { ComponentType } from "react";
 import { Tooltip } from "@crewlethq/ui";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import {
+  AtSignGlyph,
   CodeGlyph,
   LayoutGridGlyph,
   ListChecksGlyph,
@@ -16,9 +17,16 @@ import {
   type GlyphSize,
 } from "@crewlethq/icons/glyphs";
 import type { JobCategory } from "~/lib/modelUses.ts";
-import { ADVISOR_USE, ASSISTANT_USE, CATEGORY_WORDS, EVERYTHING, categoryTip } from "./words.ts";
+import {
+  ADVISOR_USE,
+  ASSISTANT_USE,
+  CATEGORY_WORDS,
+  EMAIL_USE,
+  EVERYTHING,
+  categoryTip,
+} from "./words.ts";
 
-export type Job = JobCategory | "assistant" | "advisor" | "everything";
+export type Job = JobCategory | "assistant" | "advisor" | "email" | "everything";
 
 const GLYPHS: Record<
   Exclude<Job, "assistant" | "advisor">,
@@ -27,6 +35,7 @@ const GLYPHS: Record<
   coding: CodeGlyph,
   reviews: ListChecksGlyph,
   routines: RefreshCwGlyph,
+  email: AtSignGlyph,
   everything: LayoutGridGlyph,
 };
 
@@ -37,24 +46,25 @@ export function JobGlyph({ job, size = "md" }: { job: Job; size?: GlyphSize }) {
   return <Glyph size={size} />;
 }
 
+/** A use's name, and which setting makes it. */
+function wordsOf(job: Job): { label: string; tip: string } {
+  switch (job) {
+    case "assistant":
+      return ASSISTANT_USE;
+    case "advisor":
+      return ADVISOR_USE;
+    case "email":
+      return EMAIL_USE;
+    case "everything":
+      return { label: EVERYTHING.label, tip: EVERYTHING.hint };
+    default:
+      return { label: CATEGORY_WORDS[job].label, tip: categoryTip(job) };
+  }
+}
+
 /** A use by its glyph and name, with the engine fields it sets in a tooltip: a column's head. */
-export function JobName({ job }: { job: JobCategory | "assistant" | "advisor" | "everything" }) {
-  const label =
-    job === "assistant"
-      ? ASSISTANT_USE.label
-      : job === "advisor"
-        ? ADVISOR_USE.label
-        : job === "everything"
-          ? EVERYTHING.label
-          : CATEGORY_WORDS[job].label;
-  const tip =
-    job === "assistant"
-      ? ASSISTANT_USE.tip
-      : job === "advisor"
-        ? ADVISOR_USE.tip
-        : job === "everything"
-          ? EVERYTHING.hint
-          : categoryTip(job);
+export function JobName({ job }: { job: Job }) {
+  const { label, tip } = wordsOf(job);
   return (
     <Tooltip content={tip} placement="top">
       <span className="models-job">

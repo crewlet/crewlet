@@ -892,8 +892,9 @@ func TestAChatDestructionSaysWhatGoesAndFromWhichRoom(t *testing.T) {
 	}
 }
 
-// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, by a date, what waits
-// to go out or everything, with the number that its route answered when it was asked to check.
+// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, a conversation, one
+// email, a date, what waits to go out or everything, with the number that its route answered when it
+// was asked to check.
 // The address itself is in the rows alone. What the route refuses is no card at all, such as an
 // erase that doesn't repeat how many emails go.
 //
@@ -924,6 +925,8 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		what string
 	}{
 		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
+		{map[string]any{"thread": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "every email of one conversation"},
+		{map[string]any{"id": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "one email"},
 		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031 that nobody waits for any more"},
 		{map[string]any{"waiting": true}, "the emails that wait to go out"},
 		{map[string]any{"all": true}, "every email of the company's agents"},

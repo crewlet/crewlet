@@ -7,13 +7,14 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
-// Telemetry is where a builtin's own lifecycle events go: a one-method
-// consumer interface, satisfied by the engine's queue.
+// Telemetry is where a builtin's own lifecycle events go: a small consumer
+// interface, satisfied by the engine over its queue.
 //
 // A skill sends one event per LOAD, never one per offer: that would fire for
 // every skill a prompt merely listed and put the catalogue's size into the
@@ -22,6 +23,11 @@ import (
 // `knowledge_read` through it too, naming the pages a call reached.
 type Telemetry interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
+
+	// EmailsHeld is what turn holds of its agent's emails now, which each of its
+	// events says ([events.Event.Emails]): what an agent searched for can be the
+	// words of an email it read just before.
+	EmailsHeld(ctx context.Context, turn *turnctx.Turn) executorkeep.EmailHeld
 }
 
 // note publishes one payload for a turn, best effort: every caller has
@@ -38,7 +44,7 @@ func note(ctx context.Context, out Telemetry, turn *turnctx.Turn, payload events
 	}
 	// The SEAT is the source: the activity feed groups on it, and an event
 	// attributed to the engine would sit outside its turn.
-	ev.Source = turn.Handle()
+	ev.Source, ev.Emails = turn.Handle(), out.EmailsHeld(ctx, turn)
 	if err := out.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "builtin_telemetry_not_published",
 			"type", ev.Type, "seat", turn.Handle(), "error", err)

@@ -6,14 +6,16 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHAT A SEAT DID WHILE ONE OF ITS RUNS WAITED, as that run's next brief tells
 // it (ADR-0176): each turn of the seat that ended since, whoever asked for it,
-// with its words and whom it worked for. A seat's own work is never withheld
-// from the seat: the run judges what of it to pass on.
+// with its words and whom it worked for. The run judges what of it to pass on.
+// Only a turn that holds an email of the seat's which the run may not see is no
+// part of it, nor counted (docs/concepts/email.md).
 
 // KeyMeanwhile keys the section [SeatMeanwhile] adds to a relaunch's fresh brief.
 const KeyMeanwhile = "seat_meanwhile"
@@ -56,6 +58,9 @@ type Meanwhile struct {
 	// this read tells through.
 	Briefed int64
 	Through int64
+
+	// Emails is what the run holds of its agent's emails once it is told of Turns.
+	Emails executorkeep.EmailHeld
 }
 
 // SinceBrief is m narrowed to the turns ended after the run's last brief: what
@@ -74,8 +79,8 @@ func (m Meanwhile) SinceBrief() Meanwhile {
 // meanwhileHeader opens the section.
 const meanwhileHeader = "## What your seat did while this work waited" +
 	"\nYour seat's other turns in this conversation or on this work item, oldest first. What they did took" +
-	" effect: build on it, and do not repeat or undo it unknowingly. All of it is shown, whoever asked: what" +
-	" to pass on to whom is yours to judge."
+	" effect: build on it, and do not repeat or undo it unknowingly. They are shown whoever asked: what to" +
+	" pass on to whom is yours to judge."
 
 // SeatMeanwhile is the section telling m under b, for the seat whose handle is
 // seat: "" for no turn. The newest are told while they fit [MeanwhileMaxBytes],

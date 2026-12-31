@@ -98,8 +98,6 @@ func (r *remote) Message(ctx context.Context, _ smtptalk.Envelope, message io.Re
 	return r.ask(ctx, talking{What: askedMessage}, message)
 }
 
-func (r *remote) Unheard(ctx context.Context) { r.ask(ctx, talking{What: askedUnheard}, nil) }
-
 // encryption is what this process encrypts all its talks with.
 var encryption struct {
 	once sync.Once

@@ -26,6 +26,22 @@ func shownCalls(calls []sandbox.BridgeCall) []sandbox.BridgeCall {
 	return out
 }
 
+// calledTools is a run's call log for a reader who may not read the emails the run holds: which tools it called, when,
+// and how each call went, without what one was asked or answered. A call's digest goes too, since a guess can be held
+// to it.
+func calledTools(calls sandbox.BridgeLog) ([]sandbox.BridgeCall, []sandbox.ElidedCall) {
+	called := make([]sandbox.BridgeCall, len(calls.Calls))
+	for i, c := range calls.Calls {
+		called[i] = sandbox.BridgeCall{Name: c.Name, Failed: c.Failed, CallID: c.CallID, At: c.At, Appended: c.Appended}
+	}
+	elided := nonNil(calls.Unlisted())
+	out := make([]sandbox.ElidedCall, len(elided))
+	for i, c := range elided {
+		out[i] = sandbox.ElidedCall{Name: c.Name, Calls: c.Calls, Failed: c.Failed}
+	}
+	return called, out
+}
+
 // shownArgs is a call's arguments as the log keeps them, JSON text, redacted
 // as values ([redact.Args]) and written again as the log writes them
 // ([tools.RecordArgs]) only where that changed one, so arguments with nothing

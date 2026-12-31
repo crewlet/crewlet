@@ -97,6 +97,8 @@ let engine: { seat: string; board: unknown; revision: number } = {
   board: null,
   revision: 0,
 };
+/** What the engine answers a save of the board with in place of keeping it, where it refuses. */
+let refusing: string | null = null;
 /** Every act the page sent, in order. */
 let posted: { tool: string; args: Record<string, unknown> }[] = [];
 
@@ -111,6 +113,7 @@ function actAnswer(url: string, init: RequestInit): Response {
     });
   if (tool !== "save_home_board")
     return json({ tool, outcome: "applied", position: null, receipt: {} });
+  if (refusing) return json({ error: "invalid", detail: refusing, tool }, 400);
   if (args.if_match !== engine.revision) return json({ error: "stale_version", tool }, 409);
   engine = { ...engine, board: args.board, revision: engine.revision + 1 };
   return json({
@@ -142,6 +145,7 @@ beforeEach(() => {
   noteReader(reader);
   engine = { seat: "jane", board: null, revision: 0 };
   posted = [];
+  refusing = null;
   // THE FRAME LEARNS WHO READS THE TAB from `GET /auth/session`, so the
   // session answers as this case's reader and the board is kept under them.
   vi.stubGlobal(
@@ -533,6 +537,26 @@ describe("Edit Home", () => {
     expect(engine.revision).toBe(5);
     expect(JSON.stringify(engine.board)).toContain('"kind":"note"');
     expect(screen.getByRole("button", { name: "Edit Home" })).toBeTruthy();
+  });
+
+  // A QUESTION THAT ANSWERS NOTHING is pressed again. Mutation: keep it open over the refusal.
+  test("a Replace the engine refuses goes back to the page, which says why", async () => {
+    engine = { seat: "jane", board: { widgets: [] }, revision: 3 };
+    mount();
+    await settle();
+    await editHome();
+    await addNote();
+    engine = { ...engine, revision: 4 };
+    fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
+    await settle();
+    await settle();
+    refusing = "The note is too long to keep.";
+    fireEvent.click(screen.getByRole("button", { name: "Replace it with mine" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByText(/The note is too long to keep\./).length).toBeGreaterThan(0);
+    expect(within(editBar()).getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(engine.revision).toBe(4);
   });
 
   // DONE IS PRESSED BY A READER WHO CANNOT SAVE: the write gate's reason is

@@ -321,3 +321,66 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 		}
 	}
 }
+
+// A CODE RECORD SAYS WHOSE WORDS ITS CHANGE'S TITLE IS (ADR-0109), whoever makes the record: an agent's at work
+// that came with an outsider's words, whether it opened the change, pushed it open or retitled it, until
+// somebody gives it another title. So a seat that ada's comment wakes takes the title for something it read.
+//
+// Mutations, each red: say it of who writes the record; keep it off the open's row, the push's or the edit's;
+// keep it when somebody else gives the change its title; or leave it off the notice.
+func TestACodeRecordSaysWhoseWordsItsChangesTitleIs(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	n.chart = testChart()
+	c, _ := committerOn(t, n, n.pub)
+	w, _ := writerOn(t, n, n.pub)
+	theirs := types.ForTurn(types.WithWords(nil, "dev", types.OutsiderOf(uuid.New()).Login))
+	says := func(what, repo, change string, want bool) {
+		t.Helper()
+		said := saying(repo, change, ada, "", "Look at the retry loop.")
+		said.Comment.Mentions = []string{"cto"}
+		_, _, routed := wakesOf(t, feedRecord(t, n, converse(t, w, said).Position))
+		if len(routed) == 0 {
+			t.Fatalf("%s: ada's comment wakes nobody, want whom she names", what)
+		}
+		for _, r := range routed {
+			if r.SubjectFromOutside != want {
+				t.Errorf("%s: %s hears of ada's comment that an outsider's words are in the title: %v, want %v", what, r.To.Handle,
+					r.SubjectFromOutside, want)
+			}
+		}
+	}
+	repo := changeRepo(t, n, "titled")
+	open := opening(repo, featureRef, mainRef, dev)
+	open.WrittenFor = theirs
+	opened, err := c.ProposeChange(t.Context(), open)
+	requireChanged(t, opened, err)
+	says("a change that dev opens at such work", repo, opened.ChangeID, true)
+	for _, by := range []struct {
+		what, title string
+		asker       gitlet.Principal
+		f           types.WrittenFor
+		want        bool
+	}{
+		{"ada's title", "Retry the upload once", ada, types.ForNobody(), false},
+		{"dev's next at such work", "Retry it, as Tom asks", dev, theirs, true},
+		{"dev's own, at clean work", "Retry the upload twice", dev, types.ForNobody(), false},
+	} {
+		edit := writing(by.asker, n.change(opened.ChangeID).version, func(p *gitlet.ChangeProposal) {
+			p.Edit = &gitlet.ChangeEdit{RepoID: repo, ChangeID: opened.ChangeID, Title: &by.title}
+		})
+		edit.WrittenFor = by.f
+		res, err := c.ProposeChange(t.Context(), edit)
+		requireChanged(t, res, err)
+		says(by.what, repo, opened.ChangeID, by.want)
+	}
+
+	pushed := changeRepo(t, n, "pushed")
+	push := proposal(pushed, update("refs/heads/ladder", gitlet.ZeroOID, oidOf("B")))
+	push.Principal = gitlet.Principal{Kind: gitlet.PrincipalAgent, Seat: "dev", Run: gitlet.RunProvenance{TurnID: uuid.NewString()}}
+	push.Via, push.WrittenFor = gitlet.ViaEngine, theirs
+	push.Change = &gitlet.ChangeOption{Title: "The ladder, as Tom asks"}
+	res, err := c.Propose(t.Context(), push)
+	requireOK(t, answer{res, err})
+	says("a change that dev's push opens at such work", pushed, gitlet.PushChangeID(push.PushID), true)
+}

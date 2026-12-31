@@ -62,7 +62,7 @@ Where a table says *value*, any of these may stand:
 - a text whose places are paths: `"{repository.full_name}#{issue.number}"`;
 - a list of up to six of either, of which the first that the message has counts.
 
-A moment (`at`, `expires`) is read as RFC 3339, the common ways without a zone (then UTC), an HTTP date, or a number since 1970 in seconds or thousandths of one. `expires` also takes a number of seconds from now.
+A moment (`at`, `expires`) is read as RFC 3339, the common ways without a zone (then UTC), an HTTP date, or a number since 1970 in seconds or thousandths of one. `expires` also takes a number of seconds from now, and a date alone, which says nothing as an `at`.
 
 ### Conditions
 
@@ -461,8 +461,8 @@ How the vendor says something else than HTTP does: 401 is refused, 403 forbidden
 | `proof` | *needed* | How a delivery is proven |
 | `handshakes` | | One or a list of at most 4: deliveries that only try the address |
 | `id` | *needed* | A *value*: the vendor's id of the event, the same in every try of it and at every address |
-| `at` | | A *value*: when it happened |
-| `events` | *needed* | At most 100. Every one whose `when` holds counts |
+| `at` | | A *value*: when it happened. Without it the arrival counts, and what an agent wrote in the app is held to [all that it worked on in the days before](../concepts/email.md#whose-words-came-with-the-work) |
+| `events` | *needed* | At most 100. A delivery is the first of them whose `when` holds |
 | `missed` | | How a delivery nobody took comes again |
 | `gives_up` | | That the vendor stops sending after failures |
 
@@ -503,13 +503,13 @@ A **handshake** is answered and never read as an event:
 | `by` | with `for` | A *value*: the account that acted, or `nobody`. Where an account is an id that says nothing to a reader, it is `account`, the same *value*, beside `name`, a *value* for what its owner goes by. An agent is told who acted: a colleague as the company knows them, and anybody else by that name, as somebody the company doesn't know. Where the message has nothing there, somebody unknown acted, and the event wakes all the same |
 | `about` | with `for` | A *value*: what it belongs to. Events about one thing are handled together. Not beside `chat` |
 | `title`, `link` | | *Values* |
-| `text`, `writer` | | *Values*: what somebody wrote, and who |
-| `whole` | | `true` where `text` is all of the thing's text again |
+| `text`, `writer` | | *Values*: what somebody wrote, and who. Only what whoever acted wrote can [order an email](../concepts/email.md#writing-first), and of an agent only a `comment` or a message in the `chat` |
+| `whole` | | `true` where `text` is all the text of what the event is `about`, as a ticket's description is, which each event on it may bring again. An agent that reads several events at once is shown only the last one's, so never for a comment, nor for one that was changed or deleted. The `writer` stands only in the event that opened the thing, since anybody may have changed it by a later one: one named there counts only where they are who acted |
 | `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. One that another account wrote, or that has no words, is told as an event, with what it is on. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
 | `facts` | | Short pairs shown with it, a *value* by its label, at most 12: `{Priority: ticket.priority}`. Not beside `chat` |
 | `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
-| `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Needs the job [`chat`](#jobs) |
+| `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Whoever acted is the `writer` where the event names none, so the event of a message that is only forwarded names one. Needs the job [`chat`](#jobs) |
 | `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
 | `tell_author` | | `true` where it is news to the agent that acted too |
 | `follows` | | For how long the agent that acted hears what else happens there: `1h` to `2160h`, which is what it is left out, or `false` |

@@ -45,6 +45,7 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	for i := range absorbs {
 		absorbs[i] = statelog.NewOpID(monday, "")
 	}
+	held := executorkeep.EmailHeld(worst(executorkeep.EmailHeldMaxBytes))
 	media := make([]CaptureMedia, executorkeep.MediaMaxCount)
 	for i := range media {
 		media[i] = CaptureMedia{Digest: fmt.Sprintf("%064x", i), Object: objstore.KeyAt(monday).String(),
@@ -66,8 +67,8 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 				WorkKey: worst(WorkKeyMaxBytes), AskExcerpt: worst(AskExcerptMaxBytes),
 				WorkItem: strings.Repeat("w", executorkeep.WorkItemMaxBytes),
 				WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(strings.Repeat("k", executorkeep.WordMaxBytes)),
-					Name: worst(executorkeep.ActorMaxBytes)},
-				Ending: ending, Served: served, SeenRemoval: 1 << 62}},
+					Name: worst(executorkeep.ActorMaxBytes), WordsOf: strings.Repeat("w", executorkeep.EmailHeldMaxBytes)},
+				Emails: held, Ending: ending, Served: served, SeenRemoval: 1 << 62}},
 		"a capture": {ConversationSubject(handle, conversation, turn), OpCapture, seatScope(handle),
 			Capture{Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), Harness: worst(executorkeep.HarnessMaxBytes),
@@ -80,13 +81,13 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 				Home: worst(executorkeep.PathMaxBytes), Workspace: worst(executorkeep.PathMaxBytes),
 				ContextTokens: 1 << 62, Interrupted: true, Trimmed: true, PlainBytes: 1 << 62,
 				ShedPlans:   &executorkeep.ShedPlans{Files: shed, More: 1 << 62, MoreBytes: 1 << 62},
-				ReadThrough: 1 << 62, Absorbs: absorbs, SeenRemoval: 1 << 62,
+				ReadThrough: 1 << 62, Absorbs: absorbs, Emails: held, SeenRemoval: 1 << 62,
 				SeatBudget: 1 << 62}},
 		"a begin": {ConversationSubject(handle, conversation, turn), OpBegin, ScopeSet{Subject: true},
 			Begin{Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), ReadThrough: 1 << 62, Absorbs: absorbs,
 				BaseTurn: absorbs[0], BaseObject: objstore.KeyAt(monday).String(),
-				BaseHash: strings.Repeat("f", 64), SeenRemoval: 1 << 62}},
+				BaseHash: strings.Repeat("f", 64), Emails: held, SeenRemoval: 1 << 62}},
 		"a delete": {ConversationSubject(handle, conversation, turn), OpDelete,
 			seatScope(handle), Delete{Handle: handle, Turn: turn,
 				ConversationKey: conversation, Cutoff: monday}},
@@ -212,7 +213,8 @@ func TestASessionRowAtEveryCapFitsItsBound(t *testing.T) {
 		PlansReset: PlanReset{Position: position, ByKind: worst(16), By: worst(iam.MaxLogin), At: monday},
 		CapturedAt: monday, ReadThrough: position, Absorbs: absorbs, BaseTurn: turn, RetiredBy: turn,
 		RetiredLoss: executorkeep.Loss(worst(executorkeep.WordMaxBytes)), EndedAt: monday,
-		EndedAtPosition: position, Ending: &ending, AskExcerpt: worst(AskExcerptMaxBytes)}
+		EndedAtPosition: position, Ending: &ending, AskExcerpt: worst(AskExcerptMaxBytes),
+		Emails: executorkeep.EmailHeld(worst(executorkeep.EmailHeldMaxBytes))}
 	raw, err := json.Marshal(SearchedHeads{Sessions: []Session{row}, Cut: []string{turn}, CutUnread: 1 << 30})
 	if err != nil {
 		t.Fatal(err)

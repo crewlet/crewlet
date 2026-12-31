@@ -32,6 +32,7 @@ import {
 // in `~/ui/Icon.tsx`, which is the one place a port of it moves every caller
 // at once - the same call `app/frame/cells.tsx` makes for the same reason.
 import { PhaseTag } from "~/ui/primitives.tsx";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href } from "~/app/router.tsx";
 import { fmtDateTime, fmtTime, relTime } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -153,11 +154,20 @@ export function StateBadge({ agent }: { agent: AgentRow | null | undefined }) {
  * admin alone, since it names the company's model entries, so for every other
  * reader there is nothing to draw.
  */
-export function TechnicalDetails({ text }: { text: string | null | undefined }) {
+export function TechnicalDetails({
+  text,
+  emails,
+}: {
+  text: string | null | undefined;
+  /** What the turn it is of held of its agent's emails, which it can repeat ([emailWords]). */
+  emails?: string | undefined;
+}) {
   if (!text) return null;
   return (
     <Disclosure title="Technical details" size="compact" headingLevel="none" lazy>
-      <CodeBlock plain selectable label="The engine's message" code={text} />
+      <div {...emailWords(emails)}>
+        <CodeBlock plain selectable label="The engine's message" code={text} />
+      </div>
     </Disclosure>
   );
 }
@@ -291,6 +301,7 @@ export function EventRow({ event, onOpen }: { event: FeedRow; onOpen?: () => voi
         href={href(["live", "events", event.id])}
         onClick={onOpen}
         aria-label={`${at} ${said}`}
+        {...emailWords(event.emails)}
       >
         <time
           className="feed-time"
@@ -309,7 +320,7 @@ export function EventRow({ event, onOpen }: { event: FeedRow; onOpen?: () => voi
           />
         )}
         <span className="feed-actor">{actor}</span>
-        <EngineLine text={rest} refs={event.refs} cut />
+        <EngineLine text={rest} refs={event.refs} cut emails={event.emails} />
       </span>
     </div>
   );

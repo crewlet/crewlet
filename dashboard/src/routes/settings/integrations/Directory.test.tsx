@@ -330,7 +330,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
       ];
     });
   expect(groups).toEqual([
-    ["Chat", ["Chatlet (Crewlet)"]],
+    ["Chat", ["Chatlet (Crewlet)", "Email (Crewlet)"]],
     ["Work tracking", ["Worklet (Crewlet)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)"]],
     ["Code", ["Gitlet (Crewlet)"]],

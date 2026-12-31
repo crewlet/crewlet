@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
@@ -121,8 +122,10 @@ type MCPStatusAnswer struct {
 	// (ADR-0077), the longest waiting first: each while its run waits on
 	// it, and once answered until the run carries on to its next job.
 	// ALWAYS A LIST, and the administrator's alone: what a held call would
-	// send is the seat's trail.
-	Approvals []MCPApproval `json:"approvals"`
+	// send is the seat's trail. EmailsWithheld says why one is without that,
+	// absent where none is ([emailWords]).
+	Approvals      []MCPApproval `json:"approvals"`
+	EmailsWithheld string        `json:"emails_withheld,omitempty"`
 	// Agents is every agent seat in the chart's order, each with the
 	// servers its grants reach and how many MCP tools they hand it
 	// ([MCPAgentTools]), and ToolBudget the count past which an agent is
@@ -161,8 +164,14 @@ type MCPApproval struct {
 	// Args are what the call would send, opened from their seal: as sent
 	// while it waits on an answer the reader may give, redacted otherwise
 	// ([sandbox.CallSeal.OpenArgumentsFor]); null where the seal does not
-	// open on this node.
+	// open on this node, and where ArgsWithheld.
 	Args map[string]any `json:"args"`
+	// Emails is what the run holds of its agent's emails
+	// ([sandbox.PendingRun.EmailsHeld]), absent for none, and ArgsWithheld that
+	// Args are left out for it: they can repeat an email that the reader may
+	// not read.
+	Emails       executorkeep.EmailHeld `json:"emails,omitempty"`
+	ArgsWithheld bool                   `json:"args_withheld,omitempty"` //wiregate:absent-is-false a mark the card draws only when set
 	// Status is `waiting` while the run waits on the answer, and
 	// `answered` once one is recorded and the run is carried on with it.
 	Status MCPApprovalStatus `json:"status"`
@@ -434,9 +443,11 @@ func (s Sources) mcpServersStatus(ctx context.Context, _ Params) (any, error) {
 		return MemberMCPStatus(status), nil
 	}
 	status.Alarms = s.mcpAlarms()
-	if status.Approvals, err = s.mcpApprovals(ctx); err != nil {
+	words := s.emailWords()
+	if status.Approvals, err = s.mcpApprovals(ctx, words); err != nil {
 		return nil, err
 	}
+	status.EmailsWithheld = words.note()
 	// THE ADMIN'S ALONE, as a seat's tool sources are on the org chart: which
 	// servers an agent holds is read off the configuration's grants.
 	status.Agents = s.mcpAgents(ctx, leases, status, builtins)
@@ -444,9 +455,10 @@ func (s Sources) mcpServersStatus(ctx context.Context, _ Params) (any, error) {
 }
 
 // mcpApprovals is every call the fleet's runs hold for a person's approval,
-// the longest waiting first, each as [MCPApproval] reads it; empty where this
-// node holds no run record.
-func (s Sources) mcpApprovals(ctx context.Context) ([]MCPApproval, error) {
+// the longest waiting first, each as [MCPApproval] reads it, and without what it
+// would send where words does not show that; empty where this node holds no run
+// record.
+func (s Sources) mcpApprovals(ctx context.Context, words *emailWords) ([]MCPApproval, error) {
 	out := []MCPApproval{}
 	if s.Sandbox == nil {
 		return out, nil
@@ -463,14 +475,15 @@ func (s Sources) mcpApprovals(ctx context.Context) ([]MCPApproval, error) {
 		}
 		row := MCPApproval{ID: held.ID, At: held.HeldAt, Server: held.Server, Tool: held.Tool,
 			Raw: held.Raw, Digest: held.Digest, Seat: run.AgentHandle, TurnID: run.TurnID,
-			LaunchID: run.LaunchID, WorkItem: run.WorkItem, Status: MCPApprovalWaiting, Acting: held.Acting}
+			LaunchID: run.LaunchID, WorkItem: run.WorkItem, Status: MCPApprovalWaiting, Acting: held.Acting,
+			Emails: run.EmailsHeld()}
 		if run.Answer != nil {
 			row.Status = MCPApprovalAnswered
 			at := run.Answer.RecordedAt
 			row.AnsweredAt = &at
 			if s.RunAnswers != nil {
-				if words, err := s.RunAnswers.Open(run); err == nil {
-					row.Answer, row.AnsweredBy = words.Choice, words.By
+				if given, err := s.RunAnswers.Open(run); err == nil {
+					row.Answer, row.AnsweredBy = given.Choice, given.By
 				}
 			}
 		} else if !slices.Contains(sandbox.Awaiting, run.Status) {
@@ -479,7 +492,9 @@ func (s Sources) mcpApprovals(ctx context.Context) ([]MCPApproval, error) {
 			// Not a call a person can answer yet, or any more.
 			continue
 		}
-		row.Args = s.approvalArgs(ctx, run)
+		if row.ArgsWithheld = !words.shown(ctx, run.AgentHandle, row.Emails); !row.ArgsWithheld {
+			row.Args = s.approvalArgs(ctx, run)
+		}
 		out = append(out, row)
 	}
 	slices.SortFunc(out, func(a, b MCPApproval) int {

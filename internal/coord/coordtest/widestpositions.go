@@ -872,6 +872,22 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	// A USE OF A KEY OF THE FLEET UNDER AS MANY OF THE FILES' AS IT MAY BE, each of the longest name.
+	key := coord.FleetKey{ID: strings.Repeat("f", 12), Rank: math.MaxInt, MadeAt: widestAt, By: plain(coord.MaxNodeIDBytes),
+		Use: math.MaxInt, UsedSince: widestAt, Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
+	add(PositionsWidest{Class: coord.FleetKeyClass, Key: coord.FleetKeyKey(key.Name()), Bound: coord.SmallValueBytes, Record: key,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.CreateFleetKey(ctx, key)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := key
+			past.Sealed = append(slices.Clone(key.Sealed), "a")
+			_, _, err := f.CreateFleetKey(ctx, past)
+			return err
+		},
+	})
+
 	// AS MANY MARKS AS A RECORD KEEPS, in a store with the longest name.
 	marks := coord.CollectorMarks{Store: escaped(coord.MaxObjectBackendBytes / 6), Marks: make([]uuid.UUID, coord.MaxCollectorMarks)}
 	for i := range marks.Marks {

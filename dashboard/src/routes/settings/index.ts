@@ -1,8 +1,9 @@
 /**
- * The chunk of the Company and Settings screens and their peeks, all but two
+ * The chunk of the Company and Settings screens and their peeks, all but three
  * sections', each a chunk of its own: `Access.tsx`'s (People, Service accounts
- * and API tokens, with the person peek) and `mcp-tools/`'s (MCP & tools, with
- * the tool peek). See `app/lazyScreen.ts`.
+ * and API tokens, with the person peek), `mcp-tools/`'s (MCP & tools, with the
+ * tool peek) and `integrations/`'s (Integrations, with the integration peek).
+ * See `app/lazyScreen.ts`.
  */
 
 export { AdvisorSettings } from "./Advisor.tsx";
@@ -18,8 +19,6 @@ export { Fleet, NodePeek } from "./Fleet.tsx";
 export { GitletSettings } from "./Gitlet.tsx";
 export { Principles } from "./principles/Principles.tsx";
 export { RepoConfigs } from "./RepoConfigs.tsx";
-export { IntegrationPeek } from "./integrations/catalogue.tsx";
-export { Integrations } from "./integrations/Directory.tsx";
 export { Limits } from "./Limits.tsx";
 export { Models } from "./models/Models.tsx";
 export { NodeSettingsScreen } from "./NodeSettings.tsx";

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
@@ -48,6 +49,9 @@ import (
 // [redact.Secrets] at this read (the row by [executordomain.Session.Redacted]).
 // A node decodes at most [executor.TranscriptReadsAtOnce] at once (each up to
 // [executor.TranscriptReadHeldBytes]); more wait for a slot as long as their caller waits.
+
+// Of a turn that held emails its reader may not read, the row and the entries come
+// without their words ([executordomain.Session.WithoutEmailWords], [emailWords]).
 
 // A live turn's row naming a session is `in_progress`: the newest its runs kept,
 // which the run may have gone past. An ended row kept up to a session its turn
@@ -257,6 +261,9 @@ type SessionRow struct {
 	// `brief`.
 	BaseTurn string `json:"base_turn,omitempty"`
 
+	// Emails is what the turn holds of its agent's emails, by which its words are shown too.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// ContinuedBy is the launch the rest is about ([sandbox.ContinuedBy]): a
 	// relaunch while the turn is live, its conversation's next turn once it has
 	// ended or is ending (`next_fire` for a schedule's), absent where none would
@@ -284,6 +291,10 @@ type SessionsAnswer struct {
 	// Next is the cursor of the page after this one, absent on the last: the
 	// key every cursor-paged answer of a state-log domain names it by.
 	Next string `json:"next_cursor,omitempty"`
+
+	// EmailsWithheld says why a row's words are missing, absent where none
+	// are ([emailWords]).
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 
 	// ReadLevel is the level the page was read at, Position where, and
 	// Complete false where a record of the log the answering copy could not
@@ -316,6 +327,10 @@ type SessionAnswer struct {
 	// absent where none follow.
 	Cut  executor.TranscriptCut `json:"cut,omitempty"`
 	Next string                 `json:"next_cursor,omitempty"`
+
+	// EmailsWithheld says why the row and the entries come without their words,
+	// absent where they have them ([emailWords]).
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 
 	// Bounds are what every read of a transcript is held to.
 	Bounds executor.TranscriptBounds `json:"bounds"`
@@ -372,15 +387,13 @@ func (s Sources) executorSessions(ctx context.Context, p Params) (any, error) {
 		pending = append(pending, s.relaunchRow(ctx, row, head, run, runErr, fresh, now))
 	}
 	runsNow := s.runsNow(ctx)
-	targets := s.relaunchTargets(ctx, seat, pending)
+	targets, words := s.relaunchTargets(ctx, seat, pending), s.emailWords()
 	rows := make([]SessionRow, 0, len(pending))
 	for i, c := range pending {
-		shown := sessionRowOf(c.row)
-		shown.ContinuedBy, shown.Continuable, shown.ContinuesIn, shown.NotContinuable = c.decide(targets[i],
-			runsNow, now)
-		rows = append(rows, shown)
+		shown, whole := words.session(ctx, c.row, c.held())
+		rows = append(rows, c.told(shown, targets[i], runsNow, now, whole))
 	}
-	return SessionsAnswer{Handle: seat.Handle, Sessions: rows, Next: page.Next,
+	return SessionsAnswer{Handle: seat.Handle, Sessions: rows, Next: page.Next, EmailsWithheld: words.note(),
 		ReadLevel: fresh.Level, Position: page.Position, Complete: page.Complete}, nil
 }
 
@@ -526,6 +539,26 @@ type rowContinuity struct {
 	undecided     string
 }
 
+// held is what the row's turn holds of its agent's emails: by the row, and by the record of its run, which can be
+// ahead of the row while the turn is live.
+func (c rowContinuity) held() executorkeep.EmailHeld {
+	if c.run == nil {
+		return c.row.Emails
+	}
+	return c.row.Emails.With(c.run.EmailsHeld())
+}
+
+// told is row with what is decided of its continuity, which can quote what refused a capture.
+func (c rowContinuity) told(row SessionRow, target sandbox.RelaunchTarget, runsNow coord.StoreNow[coord.InRuns],
+	now time.Time, words bool) SessionRow {
+
+	row.ContinuedBy, row.Continuable, row.ContinuesIn, row.NotContinuable = c.decide(target, runsNow, now)
+	if !words {
+		row.NotContinuable = types.ReasonLine(row.NotContinuable)
+	}
+	return row
+}
+
 // ask is what the row asks the node holding the seat ([sandbox.TargetAsk]), and
 // false where the row is decided by no member — or cannot be decided at all.
 func (c rowContinuity) ask() (sandbox.RelaunchAsk, bool) {
@@ -636,7 +669,11 @@ func (s Sources) executorSession(ctx context.Context, p Params) (any, error) {
 	if page.Reread {
 		level = executorread.ReadAgain()
 	}
-	shown := sessionRowOf(read.Session)
+	words := s.emailWords()
+	var (
+		shown SessionRow
+		whole bool
+	)
 	if cursor == "" {
 		// THE FIRST PAGE DECIDES IT, once — see the file comment — on the
 		// head the row's own read named.
@@ -644,15 +681,19 @@ func (s Sources) executorSession(ctx context.Context, p Params) (any, error) {
 		run, unread := s.liveRun(ctx, read.Session)
 		c := s.relaunchRow(ctx, read.Session, read.Head, run, unread, level, now)
 		runsNow := s.runsNow(ctx)
-		shown.ContinuedBy, shown.Continuable, shown.ContinuesIn, shown.NotContinuable = c.decide(
-			s.relaunchTargets(ctx, seat, []rowContinuity{c})[0], runsNow, now)
+		shown, whole = words.session(ctx, read.Session, c.held())
+		shown = c.told(shown, s.relaunchTargets(ctx, seat, []rowContinuity{c})[0], runsNow, now, whole)
 	} else {
+		shown, whole = words.session(ctx, read.Session, read.Session.Emails)
 		shown.NotContinuable = laterTranscriptPage
+	}
+	if !whole {
+		page.Why, page.Transcript.Entries = types.ReasonLine(page.Why), withoutTexts(page.Transcript.Entries)
 	}
 	return SessionAnswer{
 		Handle: seat.Handle, Session: shown, State: page.State, Why: page.Why,
 		Entries: page.Transcript.Entries, From: page.Transcript.From, Cut: page.Transcript.Cut,
-		Next: page.Next, Bounds: executor.TranscriptReadBounds(),
+		Next: page.Next, Bounds: executor.TranscriptReadBounds(), EmailsWithheld: words.note(),
 		ReadLevel: level.Level, Position: read.Position, Complete: read.Complete,
 	}, nil
 }
@@ -695,15 +736,37 @@ func executorRefusal(err error) error {
 	return refusedBy(err, errorTail(err, executordomain.ErrInvalid))
 }
 
-// sessionRowOf is a row as this surface shows it: through the row's one
-// redaction ([executordomain.Session.Redacted]), which every reader of a row
-// shows it through, so what the turn was asked and the ending's prose are
-// redacted here exactly as they are wherever else a row is shown — and what a
-// reader is told of the session it keeps is the domain's own sentences of that
-// form ([executordomain.Session.InProgressNote],
-// [executordomain.Session.WentOnNote]), as a seat's own reads are told them.
-func sessionRowOf(s executordomain.Session) SessionRow {
+// session is a row as its reader is shown it, and whether with its words: the turn holds held of its agent's
+// emails. Through the row's one redaction ([executordomain.Session.Redacted]), which every reader of a row shows it
+// through, so what the turn was asked and the ending's prose are redacted here as wherever else a row is shown.
+func (w *emailWords) session(ctx context.Context, s executordomain.Session, held executorkeep.EmailHeld) (SessionRow,
+	bool) {
+
 	s = s.Redacted()
+	whole := w.shown(ctx, s.Handle, held)
+	if !whole {
+		s = s.WithoutEmailWords()
+	}
+	row := redactedRow(s)
+	row.Emails = held
+	return row, whole
+}
+
+// withoutTexts is a transcript for a reader who may not read the emails in it: what each entry is, of which tool,
+// when, how large and whether it failed, a copy. The name of a subagent's thread goes with the texts, since the
+// box's agent wrote it.
+func withoutTexts(entries []executor.TranscriptEntry) []executor.TranscriptEntry {
+	out := slices.Clone(entries)
+	for i := range out {
+		out[i].Thread, out[i].Text = "", ""
+	}
+	return out
+}
+
+// redactedRow is a redacted row as this surface shows it. What a reader is told of the session it keeps is the
+// domain's own sentences ([executordomain.Session.InProgressNote], [executordomain.Session.WentOnNote]), as a
+// seat's own reads are told them.
+func redactedRow(s executordomain.Session) SessionRow {
 	row := SessionRow{
 		Turn: s.Turn, ConversationKey: s.ConversationKey, WorkKey: s.WorkKey,
 		Harness: s.Harness, HarnessVersion: s.HarnessVersion,
@@ -711,6 +774,7 @@ func sessionRowOf(s executordomain.Session) SessionRow {
 		AskExcerpt: s.AskExcerpt, Kept: s.HasObject(), BaseTurn: s.BaseTurn, Ending: s.Ending,
 		InProgress: s.InProgress(), InProgressNote: s.InProgressNote(), KeptNote: s.WentOnNote(),
 		NotContinuedNote: s.NotContinuedNote(), TrimmedNote: s.TrimmedNote(), ShedNote: s.ShedNote(),
+		Emails: s.Emails,
 	}
 	if row.Kept {
 		row.ObjectBytes, row.MediaBytes = s.Object.Size, s.MediaBytes()

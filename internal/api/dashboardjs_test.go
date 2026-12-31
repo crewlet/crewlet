@@ -509,12 +509,12 @@ func TestTheDesignSystemCascadesInOrder(t *testing.T) {
 //
 // A uilet component imports its own stylesheet as a side effect of its
 // module, so one reached only from a workspace takes its sheet into that
-// workspace's chunk, appended when the chunk loads, AFTER the dashboard's own.
-// Every one-class tie the dashboard's rules win against a component's is then
-// lost from the first open of that workspace on, which the source and a
-// first-paint screenshot cannot show. vite.config.ts's `designSystemSheet`
-// prevents it: the whole set in one sheet above ours, and every per-component
-// import answered empty.
+// workspace's chunk, linked in the head when the chunk loads, BEFORE the app's
+// sheet at the end of the body. The baseline in that sheet then wins every
+// one-class tie against the component, which the source and a first-paint
+// screenshot cannot show. vite.config.ts's `designSystemSheet` prevents it: the
+// whole set in one sheet above ours, and every per-component import answered
+// empty.
 func TestNoLazyStylesheetCarriesTheDesignSystem(t *testing.T) {
 	t.Parallel()
 	c := builtDashboard(t).crawl
@@ -539,7 +539,7 @@ func TestNoLazyStylesheetCarriesTheDesignSystem(t *testing.T) {
 		}
 		if at := componentRule.FindIndex(sheet.body); at != nil {
 			t.Errorf("%s, loaded with a lazy chunk (named by %s), carries a design system rule: %q. "+
-				"It is appended after the dashboard's own sheets and wins every tie they used to; "+
+				"It is linked before the app's sheet, whose baseline then wins every tie with it; "+
 				"vite.config.ts's designSystemSheet must answer that component's stylesheet import",
 				sheet.url, sheet.by, strings.TrimSpace(string(sheet.body[at[0]:min(len(sheet.body), at[0]+48)])))
 		}

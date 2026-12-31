@@ -15,6 +15,7 @@ import (
 // keptCases are about what is kept, listed and deleted.
 var keptCases = []suiteCase{
 	{"TheListFindsWhatAFilterNames", theListFindsWhatAFilterNames},
+	{"TheWayInIsSeenByAnEmailThatSPFProves", theWayInIsSeen},
 	{"AnErasedAddressIsNowhere", anErasedAddressIsNowhere},
 	{"ADeletionNamesSomething", aDeletionNamesSomething},
 	{"ACompanyWithoutEmailStillErases", aCompanyWithoutEmailStillErases},
@@ -30,7 +31,7 @@ func theListFindsWhatAFilterNames(w *world) {
 	w.pass(time.Minute)
 	large := w.mail(eve, "ben")
 	large.Copy += string(make([]byte, 5000))
-	large.SPF = false
+	large.SPF, large.Own = false, false
 	second := w.accepted(w.take(fine(large)))
 	w.pass(time.Minute)
 	refused := w.take(says(w.mail(eve, "maya"), email.WordSpam))
@@ -48,6 +49,8 @@ func theListFindsWhatAFilterNames(w *world) {
 		"an address, in any spelling":  {email.Filter{Address: address("Tom@Customer.example")}, []uuid.UUID{ours.ID, first.ID}},
 		"a state":                      {email.Filter{States: []email.State{email.StateDelivered, email.StateRefused}}, []uuid.UUID{refused.ID, ours.ID}},
 		"every state but one":          {email.Filter{States: most}, []uuid.UUID{second.ID, ours.ID, first.ID}},
+		"a kind":                       {email.Filter{Kinds: []email.Kind{email.KindAnswer}}, []uuid.UUID{ours.ID}},
+		"a kind of an agent's":         {email.Filter{Agent: "maya", Kinds: []email.Kind{email.KindMail, email.KindFirst}}, []uuid.UUID{refused.ID, first.ID}},
 		"older than":                   {email.Filter{Before: second.At}, []uuid.UUID{ours.ID, first.ID}},
 		"two things at once":           {email.Filter{Agent: "maya", Before: ours.At}, []uuid.UUID{first.ID}},
 		"a refusal by its signs":       {email.Filter{Ref: email.Ref(refused.ID)}, []uuid.UUID{refused.ID}},
@@ -88,6 +91,47 @@ func theListFindsWhatAFilterNames(w *world) {
 	}
 }
 
+// PORT 25 IS SEEN TO BE OPEN BY AN EMAIL THAT A SERVER OF ITS WRITER'S DOMAIN BROUGHT, also where it
+// can be a copy, and by one that a rule refused. Any server can bring a signed one, and an email of
+// an agent's shows nothing.
+func theWayInIsSeen(w *world) {
+	seen := func(what string, want time.Time) {
+		w.Helper()
+		last, err := w.book.WayIn(w.Context())
+		w.must(err, "way in")
+		if !last.Equal(want) {
+			w.Errorf("%s: a server outside was seen at %s, want %s", what, last, want)
+		}
+	}
+	seen("an empty book", time.Time{})
+	signed := func(from email.Party) email.Arrival {
+		a := w.mail(from, "maya")
+		a.SPF, a.Own = false, false
+		return a
+	}
+	w.accepted(w.take(fine(signed(eve))))
+	seen("a signature alone", time.Time{})
+	w.pass(time.Minute)
+	sentOn := w.mail(tom, "maya")
+	sentOn.Own = false
+	first := w.accepted(w.take(fine(sentOn)))
+	seen("SPF", first.At)
+	w.pass(time.Minute)
+	w.answered(first)
+	w.pass(time.Minute)
+	w.take(fine(signed(tom)))
+	seen("an answer and a signed one since", first.At)
+	w.pass(time.Minute)
+	refused := w.mail(eve, "maya")
+	refused.Rule = "bulk"
+	w.take(refused)
+	seen("one that a rule refused", w.time())
+	if _, err := w.book.Delete(w.Context(), email.Filter{Address: eve.Address}); err != nil {
+		w.Fatalf("erase: %v", err)
+	}
+	seen("that one is erased", first.At)
+}
+
 // One command erases somebody: every email to and from his address, with its text, and
 // nothing of anybody else's. That he wants no mail stays, which is what he asked for. The
 // budgets stay used up.
@@ -110,7 +154,7 @@ func anErasedAddressIsNowhere(w *world) {
 	w.must(w.book.Close(w.Context(), needless.ID, false), "close, which drops the draft")
 	w.take(says(w.mail(tom, "ben"), email.WordSpam))
 	w.take(ruled(w.mail(tom, "ben"), "macros"))
-	other := w.taken(outsider("tim@customer.example"), "maya")
+	other := w.taken(tim, "maya")
 	used, bytes := w.used("", book.CounterReceived, "day").Used, w.used("", book.CounterBytes, "").Used
 	n, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address})
 	if err != nil || n != 9 {
@@ -146,7 +190,7 @@ func anErasedAddressIsNowhere(w *world) {
 func aDeletionNamesSomething(w *world) {
 	in := w.taken(tom, "maya")
 	for _, f := range []email.Filter{{}, {Largest: true}, {States: []email.State{}}, {Before: time.Time{}.In(time.FixedZone("east", 3600))},
-		{States: []email.State{}, Largest: true}} {
+		{States: []email.State{}, Kinds: []email.Kind{}, Largest: true}} {
 		if n, err := w.book.Delete(w.Context(), f); !errors.Is(err, book.ErrNoFilter) || n != 0 {
 			w.Errorf("a deletion that names nothing took %d: %v", n, err)
 		}
@@ -221,10 +265,12 @@ func anAnswerOutlivesItsAgent(w *world) {
 		if list := w.list(email.Filter{Agent: "maya"}); len(list) != but {
 			w.Errorf("the next Maya has %d emails, and wrote %d", len(list), but)
 		}
-		for _, counter := range []string{book.CounterSent, book.CounterReceived} {
-			w.seat("maya", caps{received: day(9), sent: day(9)})
-			if u := w.used("maya", counter, "day"); u.Used != 0 || u.Held != 0 {
-				w.Errorf("the next Maya begins with %+v", u)
+		w.seat("maya", caps{received: day(9), sent: day(9)})
+		for _, share := range book.Shares() {
+			for _, counter := range []string{book.CounterSent, book.CounterReceived} {
+				if u := w.used("maya", share.Named(counter), "day"); u.Used != 0 || u.Held != 0 {
+					w.Errorf("the next Maya begins with %+v", u)
+				}
 			}
 		}
 	}

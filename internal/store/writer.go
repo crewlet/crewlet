@@ -119,6 +119,9 @@ var tagKeys = map[string]string{
 	// the ONLY record of which host's disk holds the copy, and the backup
 	// record deliberately leaves the node to the envelope.
 	"node": "node",
+	// WHAT ITS TURN HELD OF ITS AGENT'S EMAILS (events.Event.Emails), so that a
+	// listing, which has no payload, can say whose right the row's words ask.
+	EmailsTagKey: EmailsTagKey,
 	// The RUNTIME AUDIT's dimensions (types.OperatorActed and
 	// types.BackupRequested): the operator tool a call ran, the repository a
 	// git push named, the directory a backup was written to, and beside the
@@ -449,6 +452,10 @@ func ExtractTags(payload []byte) map[string]string {
 // WillRetryTagKey is the tag [ExtractTags] marks a failed turn under whose
 // messages went back to its seat's inbox.
 const WillRetryTagKey = "will_retry"
+
+// EmailsTagKey is the tag that says what the turn an event is about held of its
+// agent's emails ([events.Event.Emails]), absent where it held none.
+const EmailsTagKey = "emails"
 
 // OutsideUnlinkedTagKey is the tag [ExtractTags] writes an answer's unlinked
 // vendors under.

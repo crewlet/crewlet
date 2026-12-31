@@ -88,6 +88,7 @@ export function phaseRecord(over: Partial<PhaseRecord> = {}): PhaseRecord {
     runningCalls: [],
     runningElided: 0,
     bodyWithheld: false,
+    emails: "",
     steers: [],
     node: "",
     clockStart: "",

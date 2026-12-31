@@ -3,6 +3,7 @@ package kv
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,9 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			must(json.Marshal(ledgerRecord{Detail: widestText(coord.MaxLedgerDetailBytes), At: widestInstant}))},
 		{"a seen-through mark", ledgerHolding, seenKey("scope", "room"),
 			[]byte(strings.Repeat("m", coord.MaxSeenMarkBytes))},
+		{"a seat's runs that are over", ledgerHolding, runsOverKey(party), must(json.Marshal(coord.RunsOver{
+			Dropped: widestInstant, Runs: slices.Repeat([]coord.RunOver{{WordsOf: widestText(coord.MaxRunOverWordsBytes),
+				Began: widestInstant, Ended: widestInstant}}, coord.MaxRunsOver)}))},
 		{"an apply status", applyStatusHolding, encodeKey(node), must(json.Marshal(applyRecord{
 			Epoch: math.MinInt64, RevisionID: name, Applied: math.MinInt64, Serving: name, Boots: name,
 			Status: name, Error: coord.TruncateApplyError(widestText(6 * 4 * coord.MaxApplyErrorLength)),

@@ -111,9 +111,9 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		alarms.Runs = append(alarms.Runs, coord.AlarmRun{Kind: long, Entry: long, Since: widestInstant, Stands: true,
 			Settled: true})
 	}
-	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Address: long}
+	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Works: true, Sends: true, Address: long}
 	for range 4 * coord.MaxMailTests {
-		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long})
+		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long, Asked: widestInstant})
 	}
 	files := &coord.FilesStatus{Version: math.MaxUint64, Puts: math.MinInt, Signed: fleettime.StoredDeadline(widestInstant)}
 	for range 4 * coord.MaxObjectBackends {

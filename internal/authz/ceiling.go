@@ -65,6 +65,13 @@ type Ceiling struct {
 	// decides nothing, and rides whatever the turn hands on. Never a
 	// [Ceiling.Principal]: no part of the table is decided for an outsider.
 	Outsider string
+
+	// WordsOf is whose words the turn's work came with, for any kind, "" for
+	// nobody's (internal/events/types' WorkingFor.OutsidersWords), and Seat the
+	// turn's own seat beside it, whom a hand-on of its own work names then. Like
+	// Outsider they DECIDE NOTHING here and ride whatever the turn hands on.
+	WordsOf string
+	Seat    string
 }
 
 // Unbounded reports whether c bounds nothing beyond the agent's own authority: a turn

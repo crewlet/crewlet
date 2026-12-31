@@ -44,7 +44,7 @@ import {
   type SeatJob,
 } from "~/lib/modelUses.ts";
 import type { Seat } from "~/lib/seats.ts";
-import type { ModelUse } from "~/protocol/models.ts";
+import type { EmailCheckName, ModelUse } from "~/protocol/models.ts";
 import { HarnessMark, MARK_SIZE } from "./HarnessMark.tsx";
 import type { ModelsData, ModelView } from "./data.ts";
 import { failureWords, signInOf } from "./flows/TestDialog.tsx";
@@ -95,6 +95,8 @@ export interface WhoRuns {
   assistant: boolean;
   /** Whether the Advisor explains its findings with the model. */
   advisor: boolean;
+  /** The checks of email that run on the model, or fall back to it. */
+  email: EmailCheckName[];
   /** Every distinct seat on the model, at any position. */
   seats: number;
 }
@@ -148,6 +150,7 @@ export function whoRuns(usedBy: readonly ModelUse[]): WhoRuns {
     })).filter((c) => c.runs.length > 0 || c.backups.length > 0),
     assistant: usedBy.some((u) => u.assistant === "chat"),
     advisor: usedBy.some((u) => u.advisor === "findings"),
+    email: EMAIL_CHECKS.filter((check) => usedBy.some((u) => u.email === check)),
     seats: new Set(usedBy.flatMap((u) => (u.seat ? [u.seat] : []))).size,
   };
 }
@@ -173,6 +176,13 @@ function SeatChip({ seats, on }: { seats: readonly Seat[]; on: SeatOnCategory })
   );
 }
 
+/** What each check of email that runs on a model is said as, the one of every email first. */
+const EMAIL_LINES: Record<EmailCheckName, string> = {
+  check: "The check of every email runs on it.",
+  second_check: "The second check of an email runs on it.",
+};
+const EMAIL_CHECKS = Object.keys(EMAIL_LINES) as EmailCheckName[];
+
 /** The helpers that run on a model, a line each: Ask Crewlet and the Advisor are no seat's. */
 function helperLines(who: Pick<WhoRuns, "assistant" | "advisor">): string[] {
   return [
@@ -184,6 +194,7 @@ function helperLines(who: Pick<WhoRuns, "assistant" | "advisor">): string[] {
 function WhoRunsCard({ model, data }: { model: ModelView; data: ModelsData }) {
   const who = useMemo(() => whoRuns(model.entry.used_by), [model.entry.used_by]);
   const assistant = helperLines(who);
+  const email = who.email.map((check) => EMAIL_LINES[check]);
   return (
     <Card padding="none">
       <Card.Header count={who.seats}>
@@ -196,7 +207,7 @@ function WhoRunsCard({ model, data }: { model: ModelView; data: ModelsData }) {
             <Text as="p" variant="body" tone="secondary">
               No seat uses <span className="mono">{model.key}</span>.
             </Text>
-            {assistant.map((line) => (
+            {[...assistant, ...email].map((line) => (
               <Text key={line} as="p" variant="body">
                 {line}
               </Text>
@@ -254,6 +265,18 @@ function WhoRunsCard({ model, data }: { model: ModelView; data: ModelsData }) {
                 <JobName job="assistant" />
                 <div className="models-who__seats-col">
                   {assistant.map((line) => (
+                    <Text key={line} as="p" variant="body">
+                      {line}
+                    </Text>
+                  ))}
+                </div>
+              </li>
+            ) : null}
+            {email.length > 0 ? (
+              <li className="models-who__category">
+                <JobName job="email" />
+                <div className="models-who__seats-col">
+                  {email.map((line) => (
                     <Text key={line} as="p" variant="body">
                       {line}
                     </Text>

@@ -123,6 +123,7 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 			// exactly this: an entry this process never saw announced is
 			// named as the one it did see would have been.
 			Task:      run.Label,
+			Emails:    run.EmailsHeld(),
 			Status:    status,
 			StartedAt: isoOrEmpty(started),
 			Question:  run.Question, QuestionContext: run.QuestionContext,

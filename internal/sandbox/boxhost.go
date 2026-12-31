@@ -107,8 +107,9 @@ var ErrBoxHostSilent = errors.New("sandbox: the node whose host the box is on di
 // ErrStoreSilent is a step a collection cannot go on without that the
 // coordination store did not answer: the host's read of the row, the log watch,
 // the session retirements, the record of a job lost with its host, the park's
-// record, and the claim, or this node's refusal of a claim while a release is
-// owed ([Coordinator.claimCompletion]); each wraps the store's error in it
+// record, the resume's read of what its turn holds of emails, and the claim, or
+// this node's refusal of a claim while a release is owed
+// ([Coordinator.claimCompletion]); each wraps the store's error in it
 // ([storeSilent]). It is the node's failure, never the message's
 // (internal/engine's controlOutcome), and neither the box's nor its host's: the
 // claim goes back uncounted, bounded by the box host's clock ([hostUnsettled])

@@ -4,9 +4,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -17,6 +20,12 @@ import (
 func TestAThousandLinesADayAreEnough(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, func(_ *testing.T, l func() book.Limits) Book { return New(l) })
+	ours := w.answered(w.taken(eve, "maya"))
+	two := w.written(w.draft(w.taken(eve, "maya"))) // copies left, of which one was not answered
+	w.check(two, email.WordSend)
+	w.leaves(two, email.Outcome{Unsure: true})
+	w.pass(5 * time.Minute)
+	w.leaves(two, email.Outcome{State: email.StateDelivered})
 	known := w.mail(tom, "maya")
 	w.take(silent(known))
 	b := w.book.(*twin)
@@ -28,6 +37,25 @@ func TestAThousandLinesADayAreEnough(t *testing.T) {
 	last := w.take(ruled(w.mail(eve, "maya", "ben"), "macros")) // for two agents, of whom the second has no room
 	if rows := w.list(email.Filter{States: []email.State{email.StateRefused}}); len(rows) != 1 || rows[0].ID != last.ID {
 		t.Fatalf("the thousandth line: %d are kept", len(rows))
+	}
+	// But a notice that took back a copy is kept, or the same one, brought again, would take back the other copy as
+	// well. No stranger has that for free: there are two at most for an email of ours.
+	for _, c := range []struct {
+		id    uuid.UUID
+		state email.State
+		kept  bool
+	}{{ours.ID, email.StateUndelivered, true}, {ours.ID, email.StateUndelivered, false}, {two, email.StateUnsure, true}} {
+		notice := w.notice(c.id, email.Notice{Why: mailtext.InboxFull})
+		for range 2 {
+			s := w.take(notice)
+			if _, kept := w.find(s.ID); s.State != email.StateClosed || kept != c.kept {
+				t.Errorf("behind a thousand lines a notice is %s, and kept: %v", words(s), kept)
+			}
+			if m := w.message(c.id); m.State != c.state || m.Reason != book.ReasonFull {
+				t.Errorf("behind a thousand lines an email that came back is %s for %q, want %s", m.State, m.Reason, c.state)
+			}
+			notice = again(notice)
+		}
 	}
 	away := w.mail(eve, "maya")
 	away.Kind = email.KindAutomatic

@@ -139,7 +139,7 @@ type retention struct {
 
 	// email reads which emails wait for this mail server, and why
 	// ([Engine.emailReading]); nil (a test's retention) reads none.
-	email func(out *statelog.Reading)
+	email func(ctx context.Context, out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.

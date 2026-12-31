@@ -1108,6 +1108,10 @@ func TestAPersonsCreateHandsOutTheirFirstPasswordLink(t *testing.T) {
 	if got.body["kind"] != string(iam.KindPerson) || got.body["expires_at"] == nil {
 		t.Errorf("the answer is %v, want the kind and the link's expiry", got.body)
 	}
+	if detail, _ := got.body["detail"].(string); !strings.Contains(detail,
+		"Send it to them yourself (Crewlet doesn't email this link).") {
+		t.Errorf("the answer says %q, want who sends the link", detail)
+	}
 
 	machine := newRig(t)
 	got = machine.as(administrator(), http.MethodPost, "/iam/people", map[string]any{

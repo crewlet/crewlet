@@ -341,6 +341,16 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
 	}},
+	// An agent's list of its conversations by email: with whom, and about what.
+	"internal/agent/builtin/emaillist.go:CallForTurn": {vendor, []string{
+		"internal/agent/builtin.TestTheListOfConversationsSaysWhoseWordsItHolds",
+	}},
+	// What an agent wrote first and by whose order, in the wake of what came of it. Either can hold a
+	// stranger's words.
+	"internal/emailwake/prompt.go:fenced": {vendor, []string{
+		"internal/emailwake.TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote",
+		"internal/emailwake.TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt",
+	}},
 	// AN EMAIL, as the model that checks it reads it (ADR-3915): one that came in, whose writer is
 	// outside the engine whoever he is, and one an agent wrote, with the order and what it read,
 	// any of which may hold a stranger's words.

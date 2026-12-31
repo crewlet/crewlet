@@ -28,6 +28,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	n := newNode(t, broker(t), "node-a", &memFiles{}, func() book.Limits { return limitsAt(now) })
 	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
 		Limits: func(context.Context) (book.Limits, error) { return limitsAt(now), nil },
+		Room:   func(context.Context) (int64, error) { return 1 << 30, nil },
 		Keys: func(context.Context) (*emaildomain.Keys, error) {
 			t.Error("it asks for the company's keys")
 			return nil, errors.New("there are none")
@@ -94,7 +95,8 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	over("those before the stopped one", monday.Add(time.Minute), 9, true)
 	agents("with three emails", "maya")
 	size := func(a email.Arrival) int64 { return a.Size + int64(len(a.Copy)) }
-	if s, err := log.Space(t.Context()); err != nil || s.All <= s.New || s.New != size(stranger) ||
+	if s, err := log.Space(t.Context()); err != nil || s.Used[book.ShareAll] <= size(stranger) ||
+		s.Used[book.ShareOutsiders] != size(stranger) || s.Used[book.ShareNew] != size(stranger) ||
 		s.Largest != max(size(arrival(t, 1)), size(stranger), draftSize) || s.LargestOf != "maya" {
 		t.Errorf("of their files it says %+v, %v", s, err)
 	}
@@ -104,7 +106,8 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	}
 	over("after everything was erased", end, 9, false)
 	agents("with its numbers alone", "maya")
-	if s, err := log.Space(t.Context()); err != nil || s != (emaildomain.Space{}) {
+	if s, err := log.Space(t.Context()); err != nil || s.Used[book.ShareAll] != 0 || s.Used[book.ShareOutsiders] != 0 ||
+		s.Used[book.ShareNew] != 0 || s.Largest != 0 || s.LargestOf != "" {
 		t.Errorf("of no files it says %+v, %v", s, err)
 	}
 	if _, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); err != nil {
@@ -113,7 +116,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	agents("once the agent has gone")
 }
 
-// WHAT REACHED NOBODY GOES AFTER THIRTY DAYS, and everything else after a year. Somebody has said it
+// WHAT REACHED NOBODY GOES AFTER 37 DAYS, and everything else after a year. Somebody has said it
 // of every state and of every kind that an email may have, so a new one is red here. An automatic
 // reply and a notice of failure are of the first sort, since a stranger causes a thousand a day at no
 // cost. One that was brought again since it was found stays: it came only now.
@@ -121,7 +124,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 // Mutation: leave a state or a kind out of what Log.Over asks for, or give it to it; have each
 // question of Log.Over find as many as all of them may; or leave the date, the state or the kind out
 // of Log.Purge.
-func TestWhatReachedNobodyGoesAfterThirtyDays(t *testing.T) {
+func TestWhatReachedNobodyGoesSooner(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	states := map[email.State]bool{ // whether one that stands so has reached nobody
@@ -175,7 +178,7 @@ func TestWhatReachedNobodyGoesAfterThirtyDays(t *testing.T) {
 	found := over(later, 100, true)
 	for _, id := range all {
 		if got, want := slices.Contains(found, id), slices.Contains(nobody, id); got != want {
-			t.Errorf("one that is %s goes after thirty days: %v, want %v", stands[id], got, want)
+			t.Errorf("one that is %s goes after 37 days: %v, want %v", stands[id], got, want)
 		}
 	}
 	if len(found) != len(nobody) || !slices.Equal(over(later, 100, false), all) || len(over(monday, 100, true)) != 0 {

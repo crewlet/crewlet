@@ -43,6 +43,7 @@
 import { Children, createContext, useContext, useMemo, type ReactNode } from "react";
 import { ColorChip, Highlight, InlineCode, InlineRef, peelPunctuation } from "@crewlethq/ui";
 import { GlobeGlyph, MessageSquareGlyph, type GlyphSize } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href } from "~/app/router.tsx";
 import { AppMark } from "./AppMark.tsx";
 import { ArtifactLink, artifactAddress, artifactHref } from "./ArtifactLink.tsx";
@@ -189,24 +190,29 @@ export function TokenRun({
  * trigger, a wake's subject. ONE DRAWING for every surface that shows one, so
  * a work item, a change or a page reads and opens alike wherever its line is.
  * `links` is `text` inside a row that is itself a link, and `cut` says the
- * line is cut to one row ([CutLine]).
+ * line is cut to one row ([CutLine]). `emails` is the mark of the row the line
+ * is off, where it says one: the words of a turn that held an email are kept
+ * out of what goes along with a question to Ask Crewlet ([emailWords]).
  */
 export function EngineLine({
   text,
   refs,
   links = "checked",
   cut = false,
+  emails,
 }: {
   text: string;
   refs: readonly NamedRefWire[] | undefined;
   links?: LinkMode;
   cut?: boolean;
+  emails?: string | boolean | undefined;
 }) {
-  return (
+  const line = (
     <CutLine.Provider value={cut}>
       <TokenRun text={text} refs={refs} links={links} message={text} />
     </CutLine.Provider>
   );
+  return emails ? <span {...emailWords(emails)}>{line}</span> : line;
 }
 
 /** Punctuation that opens and closes around a token in its sentence (`peelPunctuation`). */

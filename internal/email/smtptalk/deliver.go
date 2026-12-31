@@ -35,6 +35,10 @@ type Delivery struct {
 	// Plain asks for no encryption even where it is offered, for the next try after
 	// [Result.EncryptionFailed].
 	Plain bool
+	// Ready is a talk that somebody else has begun: the other server waits for MAIL FROM, as a
+	// relay does behind [LogIn]. Neither a greeting nor a hello comes before that then, and
+	// the Result does not say that it is encrypted.
+	Ready bool
 }
 
 // Outcome is what became of a delivery.
@@ -79,7 +83,8 @@ const (
 	// StepRcpt is RCPT TO. A no here is about the recipient, or a late one about us:
 	// [Result.NoSuchAddress] tells the two apart.
 	StepRcpt Step = "rcpt"
-	// StepData is DATA. A no here is mostly a late one to an earlier step.
+	// StepData is DATA. A no here is mostly a late one to an earlier step, or at a relay one to an
+	// account that has sent all that it may.
 	StepData Step = "data"
 	// StepMessage is the message itself. A no here is mostly about its content.
 	StepMessage Step = "message"
@@ -109,7 +114,7 @@ type Result struct {
 }
 
 // NoSuchAddress reports whether the other server says that the recipient does not
-// exist, so that nothing should be sent there again. It takes more than a no: a server
+// exist, so that no agent writes there first any more. It takes more than a no: a server
 // that has something against us says so at RCPT too, and only the code of RFC 3463 tells
 // the two apart. Where a server gives none, as Exim does by itself, nobody can tell and
 // this is false. A no to MAIL is never one, whatever code it has.
@@ -117,15 +122,7 @@ func (r Result) NoSuchAddress() bool {
 	if !slices.Contains([]Step{StepRcpt, StepData, StepMessage}, r.Step) {
 		return false
 	}
-	switch r.Enhanced {
-	case "5.1.1", // no such mailbox
-		"5.1.2",  // no such domain
-		"5.1.3",  // no such address can be
-		"5.1.6",  // moved, nobody knows where to
-		"5.1.10": // the domain takes no mail at all (RFC 7505)
-		return true
-	}
-	return false
+	return mailtext.FailureOf(r.Enhanced) == mailtext.NoSuchAddress
 }
 
 // Valid reports whether r is one that [Deliver] or [Greet] can give: its answer is one a
@@ -225,13 +222,13 @@ func visit(ctx context.Context, conn net.Conn, called string, what func(*client)
 type client struct {
 	wire   *wire
 	name   string
-	offers bool   // the last answer had a line that offers STARTTLS
-	result Result // as it stands if the talk ends now
+	offers offered // in the last answer
+	result Result  // as it stands if the talk ends now
 }
 
 // deliver goes through the talk, and leaves the outcome in result.
 func (c *client) deliver(ctx context.Context, d Delivery) error {
-	if !c.greet() || c.offers && !d.Plain && !c.encrypt(ctx) {
+	if !d.Ready && (!c.greet() || c.offers.encryption && !d.Plain && !c.encrypt(ctx)) {
 		return nil
 	}
 	if !c.ask(StepMail, "MAIL FROM:<"+d.From.String()+">", 2, commandTime) ||
@@ -405,7 +402,7 @@ func (c *client) say(line string, most time.Duration) bool {
 // in a bare LF: whoever waits for a CR that does not come has the message sent twice.
 func (c *client) hear(most time.Duration) bool {
 	c.wire.readUntil(time.Now().Add(most))
-	c.offers = false
+	c.offers = offered{}
 	code, enhanced := 0, ""
 	var text strings.Builder
 	for left, more := maxAnswer, true; more; {
@@ -426,7 +423,9 @@ func (c *client) hear(most time.Duration) bool {
 			return false
 		}
 		words = strings.Trim(words, " ")
-		c.offers = c.offers || code != 0 && strings.EqualFold(words, "STARTTLS")
+		if code != 0 { // the first line has the server's name
+			c.offers.note(words)
+		}
 		code = number
 		found, words := cutEnhanced(code, words)
 		enhanced = cmp.Or(enhanced, found)

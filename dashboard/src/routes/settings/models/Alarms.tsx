@@ -189,7 +189,8 @@ function everyJobSeats(models: readonly ModelView[]): Set<string> {
 /**
  * Who the models stop, each seat once where it can be: "every job for QA",
  * then a clause per category for the seats that split their jobs ("coding
- * for PM and Designer"), and the Dashboard Assistant.
+ * for PM and Designer"), and what is the company's: Ask Crewlet, the Advisor
+ * and the checks of email.
  */
 function stopsOf(models: readonly ModelView[], seats: readonly Seat[]): string[] {
   const name = seatNamer(seats);
@@ -205,6 +206,7 @@ function stopsOf(models: readonly ModelView[], seats: readonly Seat[]): string[]
   }
   if (models.some((m) => m.uses.assistant)) out.push("Ask Crewlet");
   if (models.some((m) => m.uses.advisor)) out.push("the Advisor");
+  if (models.some((m) => m.uses.email)) out.push("the checks of agents’ email");
   return out;
 }
 

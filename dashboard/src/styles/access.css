@@ -47,8 +47,10 @@
 .agent-access-quiet {
   color: var(--color-text-secondary);
 }
-/* Why the engine refused one seat's control, under its row. */
+/* Why the engine refused one seat's control, under its row. Its size is said
+   here: beside `.t-caption`, whose sheet comes after this one, it was grey. */
 .agent-access-refused {
+  font-size: var(--font-size-xs);
   color: var(--color-feedback-danger-ink);
 }
 /* What a row is waiting on, and a quiet hint, in the row's accessory strip. */
@@ -100,6 +102,18 @@
   gap: var(--spacing-1);
   min-width: 0;
   max-width: 24rem;
+}
+/* The button that opens a choice. A refused one wears a ring where the button's
+   own border is, as the kit's button has no look for it: an outline, so forced
+   colours keep it. */
+.agent-access-opener {
+  display: flex;
+  flex: none;
+  border-radius: var(--radius-md);
+}
+.agent-access-opener[data-refused] {
+  outline: 1px solid var(--color-feedback-danger);
+  outline-offset: -1px;
 }
 /* A sentence that is pressed, so it wraps where a button's label would not. */
 .agent-access .agent-access-lead {

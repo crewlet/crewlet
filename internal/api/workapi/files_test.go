@@ -760,6 +760,46 @@ func TestARefusedPathIsToldInTheTrackersSentence(t *testing.T) {
 	}
 }
 
+// A FILE WRITE UNDER WHAT IS NO VERSION CHANGES NOTHING: it is `400 bad_if_match`, never
+// taken for a write that sent no If-Match, which replaces whatever is there.
+//
+// Mutation: read what is no version as none was sent, and every row lands.
+func TestAFileWriteUnderWhatIsNoVersionChangesNothing(t *testing.T) {
+	t.Parallel()
+	fake := newFakeFiles(t)
+	s := filesSurface(t, fake, chart{})
+	send := func(method, ifMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/worklet/files/ENG/reports/q3.bin", strings.NewReader("new"))
+		if ifMatch != "" {
+			req.Header.Set("If-Match", ifMatch)
+		}
+		rec := httptest.NewRecorder()
+		if aborted := s.serve(rec, req, admin("ana")); aborted != nil {
+			t.Fatal(aborted)
+		}
+		return rec
+	}
+	for _, ifMatch := range []string{"*", `"0"`, `""`, `"seven"`} {
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			if rec := send(method, ifMatch); rec.Code != http.StatusBadRequest ||
+				answerOf(t, rec)["error"] != string(httpjson.CodeBadIfMatch) {
+				t.Errorf("%s under If-Match: %s answered %d: %s", method, ifMatch, rec.Code, rec.Body)
+			}
+		}
+	}
+	if len(fake.puts) != 0 || len(fake.removals) != 0 {
+		t.Fatalf("under no version %d files were written and %v removed", len(fake.puts), fake.removals)
+	}
+	for _, ifMatch := range []string{"", `"7"`} {
+		if rec := send(http.MethodPut, ifMatch); rec.Code != http.StatusOK {
+			t.Fatalf("a write under If-Match: %s answered %d: %s", ifMatch, rec.Code, rec.Body)
+		}
+	}
+	if len(fake.puts) != 2 || fake.puts[0].IfMatch != worklet.NoIfMatch || fake.puts[1].IfMatch != 7 {
+		t.Errorf("the writes went by %+v, want none and then version 7", fake.puts)
+	}
+}
+
 // A RETRY UNDER THE SAME KEY IS THE SAME OPERATION ONLY FOR THE SAME BYTES.
 //
 // The byte routes take their operation from `Idempotency-Key`, bound to what

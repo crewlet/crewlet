@@ -53,6 +53,7 @@ import {
   type Run,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { DiffView, type DiffHunk } from "~/components/DiffView.tsx";
 import type {
   McpChangesPartial,
@@ -457,6 +458,8 @@ export function DriftDialog({
   const ordered = [...changes].sort((a, b) => Number(b.loosened) - Number(a.loosened));
   const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Why the last decision was not taken, or not whole. */
+  const [refused, setRefused] = useState<{ title?: string; words: string } | null>(null);
   // THE SECOND PRESS: a batch first lists what it would accept, FROZEN at the
   // first press, so a reading meanwhile changes neither what is listed nor
   // what is sent; the engine refuses whatever moved since.
@@ -485,6 +488,7 @@ export function DriftDialog({
 
   const send = async (decision: ChangesDecision, said: string, done: string, decided: number) => {
     setBusy(true);
+    setRefused(null);
     try {
       const answer = await reviewChanges(server.name, decision, said);
       if (answer.kind === "ok") {
@@ -511,11 +515,7 @@ export function DriftDialog({
         setOnList(false);
         onDone();
         void detail.reload({ quiet: true });
-        toast.show({
-          variant: "danger",
-          title: partialTitle(partial),
-          message: partialWords(partial),
-        });
+        setRefused({ title: partialTitle(partial), words: partialWords(partial) });
         return;
       }
       if (answer.code === "stale_version") {
@@ -525,11 +525,7 @@ export function DriftDialog({
         setConfirming(null);
         setOnList(false);
       }
-      toast.show({
-        variant: "danger",
-        title: "Nothing was changed",
-        message: refusedWords(answer),
-      });
+      setRefused({ words: refusedWords(answer) });
     } finally {
       setBusy(false);
     }
@@ -567,6 +563,7 @@ export function DriftDialog({
       </Modal>
     );
   }
+  const outcome = <Refused title={refused?.title}>{refused?.words}</Refused>;
   if (!current) {
     return (
       <Modal
@@ -575,6 +572,7 @@ export function DriftDialog({
         title="No changes to review"
         size="sm"
         footer={<Button onClick={onClose}>Close</Button>}
+        outcome={outcome}
       >
         <Text as="p">Every tool on {server.title} matches what was decided.</Text>
       </Modal>
@@ -587,6 +585,7 @@ export function DriftDialog({
       <Modal
         open
         onClose={onClose}
+        dismissable={!busy}
         title={
           kind === "all"
             ? `Accept all ${plural(items.length, "change")} on ${server.title}?`
@@ -612,6 +611,7 @@ export function DriftDialog({
             </Button>
           </>
         }
+        outcome={outcome}
       >
         <div className="mcp-stack">
           {loosened > 0 ? (
@@ -655,6 +655,7 @@ export function DriftDialog({
     <Modal
       open
       onClose={onClose}
+      dismissable={!busy}
       title={`Review ${server.title}'s tool changes`}
       subtitle={heldWords(changes)}
       // WIDE ENOUGH FOR THE RAIL: the kit folds it into a picker under 44rem
@@ -702,13 +703,17 @@ export function DriftDialog({
           </Button>
         </>
       }
+      outcome={outcome}
     >
       <RailList
         label="Changed tools"
         // A ROW IS THE TOOL ALONE: what moved is the parts' labels beside it.
         items={ordered.map((c) => ({ key: railKey(c), label: railLabel(c, ordered) }))}
         value={railKey(current)}
-        onChange={setChosen}
+        onChange={(key) => {
+          setChosen(key);
+          setRefused(null);
+        }}
       >
         <div className="mcp-stack mcp-drift">
           {current.loosened ? (

@@ -153,6 +153,7 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 		// event log narrows by too.
 		AgentID: tags["agent_id"],
 		MeetID:  tags["meet_id"],
+		Emails:  store.EventRecord{Tags: tags}.EmailsHeld(),
 	}, true
 }
 
@@ -238,5 +239,6 @@ func FeedRow(rec store.EventRecord) livestate.FeedRow {
 		// values [Envelope] reads off the tags.
 		AgentID: rec.AgentID,
 		MeetID:  rec.MeetID,
+		Emails:  rec.EmailsHeld(),
 	}
 }

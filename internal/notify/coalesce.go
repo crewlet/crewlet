@@ -38,11 +38,11 @@ func Coalesce(prompts Prompts, evs []types.ExternalNotification, at []time.Time)
 		return latest, true
 	}
 	prompt := prompts.For(latest.NotificationSource)
-	superseded := laterDuplicates(prompt, ordered)
+	shown := shownBy(ordered)
 
 	merged := latest
-	merged.Body = digest(prompt, ordered, superseded)
-	merged.SalientBody = mergedSalient(prompt, ordered, superseded)
+	merged.Body = digest(prompt, ordered, shown)
+	merged.SalientBody = mergedSalient(ordered, told(ordered, shown))
 	merged.Messages = constituents(ordered)
 	// CONSERVATIVE: a merge must not be able to launder a constraint.
 	// Addressed is any() across the constituents: one direct mention inside
@@ -118,7 +118,7 @@ func chronological(evs []types.ExternalNotification, at []time.Time) []constitue
 // built into that body. Rendering it once, from the most recent state, is
 // what keeps a five-event digest from repeating the same boilerplate five
 // times with progressively staler pointers in it.
-func digest(prompt Prompt, ordered []constituent, superseded map[int]bool) string {
+func digest(prompt Prompt, ordered []constituent, shown []int) string {
 	var b strings.Builder
 	b.WriteString("## Coalesced updates (" + strconv.Itoa(len(ordered)) +
 		" events in this conversation)\n")
@@ -129,14 +129,21 @@ func digest(prompt Prompt, ordered []constituent, superseded map[int]bool) strin
 	// event carries, so every earlier fence is moved onto it.
 	fence := provenance.Boundary(ordered[len(ordered)-1].event.FenceBoundary)
 	for i, c := range ordered[:len(ordered)-1] {
-		b.WriteString(digestLine(prompt, c, superseded[i], fence) + "\n")
+		again := ""
+		if by := shown[i]; by != i {
+			again = "(a later update has the text as it is now)"
+			if ordered[by].text() == c.text() {
+				again = "(the same as a later update)"
+			}
+		}
+		b.WriteString(digestLine(prompt, c, again, fence) + "\n")
 	}
 	b.WriteString("\n---\n\n")
 	b.WriteString(ordered[len(ordered)-1].event.Body)
 	return b.String()
 }
 
-// digestLine renders one earlier constituent as a bullet.
+// digestLine renders one earlier constituent as a bullet: again instead of its words, where a later one shows them.
 //
 // NO LENGTH CAP on the body: the seat reads the digest as its trigger, and the
 // line that mattered may be at the end. Continuation lines are indented so a
@@ -146,8 +153,9 @@ func digest(prompt Prompt, ordered []constituent, superseded map[int]bool) strin
 // what somebody said ([ChatPrompt]) put it in its own body under the
 // constituent's own token; the line carries those fences re-keyed onto fence,
 // the digest's token, since the raw message would hand the seat an earlier
-// speaker's words unlabelled beside a later one's fenced.
-func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.Boundary) string {
+// speaker's words unlabelled beside a later one's fenced. It begins at the
+// message itself ([fromTheMessage]).
+func digestLine(prompt Prompt, c constituent, again string, fence provenance.Boundary) string {
 	sender := c.event.Sender
 	if sender == "" {
 		sender = "(unknown sender)"
@@ -165,15 +173,15 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 	}
 	label += ")"
 
-	if duplicate {
-		return label + ": (the same as a later update)"
+	if again != "" {
+		return label + ": " + again
 	}
-	body := strings.TrimSpace(effectiveBody(prompt, c.event))
+	body := c.text()
 	if body == "" {
 		return label + ": (no message body)"
 	}
 	own := provenance.Boundary(c.event.FenceBoundary)
-	if fenced := provenance.Fences(c.event.Body, own); len(fenced) > 0 {
+	if fenced := fromTheMessage(provenance.Fences(c.event.Body, own), own, rawBody(c.event)); len(fenced) > 0 {
 		for i, f := range fenced {
 			fenced[i] = provenance.Rekey(f, own, fence)
 		}
@@ -182,21 +190,24 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 	return label + ": " + strings.ReplaceAll(body, "\n", "\n  ")
 }
 
-// effectiveBody is the body a constituent contributes, per the source's
-// supersede rule.
-//
-// ONE resolver for the digest and the merged salient text, so the trigger the
-// executor reads and the ask the turn records can never say different things
-// about what was said.
-func effectiveBody(prompt Prompt, ev types.ExternalNotification) string {
-	return prompt.DigestBody(eventTypeOf(ev), rawBody(ev))
+// fromTheMessage is fenced from the fence of the message itself on, and all of it
+// where none holds that. WHAT A PROMPT FENCES AHEAD OF THE MESSAGE is what the
+// conversation began with: the latest one tells it in full, under the sentences
+// that say what it is, and in an earlier line it would read as the sender's words.
+func fromTheMessage(fenced []string, own provenance.Boundary, message string) []string {
+	carried := provenance.Unfence(own, provenance.Label{}.Fence(own, message))
+	for i, f := range slices.Backward(fenced) {
+		if provenance.Unfence(own, f) == carried {
+			return fenced[i:]
+		}
+	}
+	return fenced
 }
 
 // eventTypeOf prefers the third-party app's own metadata over the envelope field.
 //
 // A parser that carries a finer-grained type in metadata knows more than the
-// envelope's coarse one, and the supersede rules are written against the finer
-// name.
+// envelope's coarse one.
 func eventTypeOf(ev types.ExternalNotification) string {
 	if kind := ev.Metadata["event_type"]; kind != "" {
 		return kind
@@ -218,62 +229,110 @@ func rawBody(ev types.ExternalNotification) string {
 	return ev.Body
 }
 
-// laterDuplicates finds constituents a later one from the same sender repeats.
+// text is what c says: its raw message ([rawBody]) without the space around it.
+func (c constituent) text() string { return strings.TrimSpace(rawBody(c.event)) }
+
+// shownBy is, by place, the constituent that shows the words of each: itself, or the last later one that has them.
 //
-// Webhook sources re-emit unchanged state on every event — a code host sends
-// the whole pull-request description each time a label moves — and rendering N
-// identical copies buries the one actionable line of the text the turn reads.
+// Webhook sources re-emit unchanged state on every event (a code host sends the whole pull-request description each
+// time a label moves), and N copies of it bury the one actionable line of the text the turn reads. A later one has them
+// where it is BYTE-IDENTICAL AND OF THE SAME SENDER, both required, since two people each saying "+1" are two facts. And
+// where BOTH ARE THE WHOLE TEXT of what they are about ([BodyWholeField]), which the later one has as it is by then.
 //
-// SAME SENDER and byte-identical, both required. The later copy still renders,
-// in the digest or in full as the latest, so nothing is lost; and two
-// different people each saying "+1" are two facts, not one repeated.
-func laterDuplicates(prompt Prompt, ordered []constituent) map[int]bool {
-	bodies := make([]string, len(ordered))
+// BY WHAT A LATER ONE HAS, NEVER BY ITS KIND ALONE: a comment after a ticket was opened carries none of the ticket's
+// text, and an event that came without it replaces nothing. So nothing is lost: what isn't shown here is shown there.
+func shownBy(ordered []constituent) []int {
+	whole := func(c constituent) bool { return c.event.Metadata[BodyWholeField] != "" }
+	shown := make([]int, len(ordered))
 	for i, c := range ordered {
-		bodies[i] = strings.TrimSpace(effectiveBody(prompt, c.event))
-	}
-	duplicates := map[int]bool{}
-	for i := range ordered {
-		if bodies[i] == "" {
-			continue
-		}
-		for j := i + 1; j < len(ordered); j++ {
-			if bodies[j] == bodies[i] && ordered[j].event.Sender == ordered[i].event.Sender {
-				duplicates[i] = true
-				break
+		shown[i] = i
+		for j, later := range ordered[i+1:] {
+			same := later.text() == c.text() && later.event.Sender == c.event.Sender
+			if later.text() != "" && (same || whole(c) && whole(later)) {
+				shown[i] = i + 1 + j
 			}
 		}
 	}
-	return duplicates
+	return shown
 }
 
-// mergedSalient is the sender-attributed raw text of the whole conversation.
+// told is, by place and oldest first, the constituents whose words the merged ask has: each that has some and shows them
+// itself ([shownBy]). BUT OF COPIES WITH THE SAME WORDS, ONE THAT ITS WRITER ACTED ON: who assigns a ticket that they
+// opened brings its text again, and no writer is named there, since anybody may have changed it by then.
+func told(ordered []constituent, shown []int) []int {
+	wrote := func(c constituent) bool { return actorWrote(c.event.Sender, c.event.Metadata) }
+	var places []int
+	for i, c := range ordered {
+		if shown[i] != i || c.text() == "" {
+			continue
+		}
+		at := i
+		for k, earlier := range ordered[:i] {
+			if shown[k] == i && earlier.text() == c.text() && wrote(earlier) && !wrote(c) {
+				at = k
+				break
+			}
+		}
+		places = append(places, at)
+	}
+	slices.Sort(places)
+	return places
+}
+
+// mergedSalient is the sender-attributed raw text of the whole conversation: the words of the constituents at places
+// ([told]).
 //
 // What the turn it wakes is judged against: the engine's turn ask
 // (prefetch.Request.Ask) is a notification's subject and this, which the turn
-// records as asked. So it carries the same supersede rule the digest does — a
-// body the source superseded contributes nothing here either.
+// records as asked.
 // It is a POINTER because the field distinguishes nil from empty: a merge
 // always produces a salient body, even an empty one, and letting it read as
 // nil would send a worker back to the scaffolding-laden digest.
-func mergedSalient(prompt Prompt, ordered []constituent, superseded map[int]bool) *string {
+func mergedSalient(ordered []constituent, places []int) *string {
 	var lines []string
-	for i, c := range ordered {
-		if superseded[i] {
-			continue
-		}
-		body := strings.TrimSpace(effectiveBody(prompt, c.event))
-		if body == "" {
-			continue
-		}
-		sender := c.event.Sender
+	for _, i := range places {
+		sender := ordered[i].event.Sender
 		if sender == "" {
 			sender = "(unknown sender)"
 		}
-		lines = append(lines, sender+": "+body)
+		lines = append(lines, sender+": "+ordered[i].text())
 	}
 	merged := strings.Join(lines, "\n\n")
 	return &merged
+}
+
+// SalientMessage is one message of a delivered notification, and who wrote it.
+type SalientMessage struct {
+	Text  string
+	Label provenance.Label
+
+	// ByActor says that whoever caused its event is who wrote it, which a vendor's
+	// notice names apart: who hands a ticket on needn't have written what is in it.
+	// Said says that they have just done so ([BodySaidField]).
+	ByActor, Said bool
+}
+
+// SalientMessages are the messages whose words the salient body of a delivered
+// notification holds, each under its own label ([SalientLabels]): of a coalesced
+// one what [mergedSalient] has of them, for a reader who has to tell one writer's
+// words from another's.
+func SalientMessages(prompts Prompts, n types.ExternalNotification, parties Parties, self string) []SalientMessage {
+	labels := SalientLabels(prompts, n, parties, self)
+	ordered := []constituent{{event: n}}
+	if len(n.Messages) > 0 {
+		ordered = ordered[:0]
+		for _, m := range n.Messages {
+			ordered = append(ordered, constituent{at: m.Timestamp, event: types.ExternalNotification{
+				Sender: m.Sender, SourceEventType: m.SourceEventType, SalientBody: &m.Body, Metadata: m.Metadata}})
+		}
+	}
+	var said []SalientMessage
+	for _, i := range told(ordered, shownBy(ordered)) {
+		c := ordered[i]
+		said = append(said, SalientMessage{Text: c.text(), Label: labels[i],
+			ByActor: actorWrote(c.event.Sender, c.event.Metadata), Said: c.event.Metadata[BodySaidField] != ""})
+	}
+	return said
 }
 
 // constituents is every event in the conversation, at full fidelity.
@@ -292,6 +351,7 @@ func constituents(ordered []constituent) []types.CoalescedMessage {
 			Metadata:        c.event.Metadata,
 			Addressed:       c.event.Addressed,
 			Writer:          c.event.Writer,
+			SentFor:         c.event.SentFor,
 			Origin:          c.event.Origin,
 		})
 	}

@@ -12,12 +12,16 @@ import (
 // How much there may be at once on this server. Each is a constant, since no company has a
 // reason to want another one. What a company does want to say is in its email budgets.
 const (
-	// maxConnections is how many connections there may be: as many as smtptalk was
+	// MaxConnections is how many connections there may be: as many as smtptalk was
 	// measured with, which hold 70 MB together at most.
-	maxConnections = 200
-	// maxOfNetwork is how many of them one network may have, so that nobody keeps everybody
-	// else out from fewer than twenty, or from ten wide ones.
+	MaxConnections = 200
+	// maxOfNetwork is how many of them one network may have, so that nobody keeps all other
+	// strangers out from fewer than eighteen, or from nine wide ones.
 	maxOfNetwork = 10
+	// keptConnections is how many of them are for networks that are known ([crowd.know]), so that
+	// strangers never keep out those the company wants to hear from. Twenty are two known networks
+	// with all that each may have, as keptPlaces are.
+	keptConnections = 2 * maxOfNetwork
 	// newOfNetwork is how many one network may open at once, and in each minute behind that.
 	// Ten messages fit into each, and a company takes 200 a day where it says nothing.
 	newOfNetwork = 30
@@ -30,7 +34,7 @@ const (
 	// keptPlaces is how many of them are for networks that are known ([crowd.know]). Before a
 	// message is proven nobody can tell whether a stranger wrote it, so its network stands for
 	// him: strangers never have all, and four are two known networks beside each other.
-	keptPlaces = 4
+	keptPlaces = 2 * placesOfNetwork
 	// maxWrong is how many addresses that aren't there a client may name. Stalwart hangs up
 	// after as many, and whoever tries names one by one needs a connection for each five.
 	maxWrong = 5
@@ -51,7 +55,7 @@ const (
 const (
 	// answerTime is the longest wait for each answer before the text. What is asked for one
 	// stands in this server's memory and its database, so whatever takes longer hangs, and a
-	// connection that waits for it is one of maxConnections.
+	// connection that waits for it is one of MaxConnections.
 	answerTime = 5 * time.Second
 	// clockTime is the time for a message, from its last byte to its answer. RFC 5321 has the
 	// other server wait ten minutes (section 4.5.3.2.6), but Postal and mox hang up after 30
@@ -63,9 +67,6 @@ const (
 	// wordTime is how long the door waits for the check. Two models, one after the other,
 	// need three to six seconds: measured on 27 December 2026.
 	wordTime = 15 * time.Second
-	// checkTime is how long a check may take, whether the door still waits for it or not:
-	// what one closed question to a model has everywhere in the engine.
-	checkTime = 90 * time.Second
 )
 
 // newPace is a limit of so many in a minute for each key, which may come all at once. A key
@@ -80,22 +81,26 @@ func newPace(perMinute, share float64) *costlimit.Limiter {
 
 // crowd is how many are in at the moment, all together and of each network.
 type crowd struct {
-	most, each int // how many may be
-	kept       int // how many of those are for networks that are known
+	most, each int  // how many may be
+	kept       int  // how many of those are for networks that are known
+	atCheck    bool // whether they are the places at the check, and not the connections
 
 	mu       sync.Mutex
-	in       int
-	strange  int // how many came from a network that was not known
+	held     map[*place]struct{}
+	strange  int // how many of them are strangers'
 	networks map[netip.Prefix]int
 	// known grows by one with an email that is taken from somebody who is no stranger, of which
 	// the budgets let some hundreds in a day.
 	known map[netip.Prefix]bool
 	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
+	short *shortage                  // for how long strangers have found no room at the door
+	hurry *time.Timer                // for the next one who gives way ([crowd.giveWay])
+	turns map[*place]topic           // of the places whose message has its turn ([place.turn])
 }
 
 func newCrowd(most, each, kept int) *crowd {
 	return &crowd{most: most, each: each, kept: kept, networks: map[netip.Prefix]int{}, known: map[netip.Prefix]bool{},
-		owes: map[netip.Prefix]time.Time{}}
+		owes: map[netip.Prefix]time.Time{}, turns: map[*place]topic{}, held: map[*place]struct{}{}, short: &shortage{}}
 }
 
 // place is one that is in.
@@ -103,12 +108,17 @@ type place struct {
 	crowd   *crowd
 	network email.Network
 	since   time.Time
-	strange bool // its network was not known when it was taken
-	last    bool // it was the last free one when it was taken
-	holders int  // how many still need it
+	strange bool          // its network is not known
+	last    bool          // it was the last free one when it was taken
+	holders int           // how many still need it
+	left    chan struct{} // closed once nobody does
 	// asked is whether a model was asked about its message, which the book counts. It is the
 	// talk's own.
 	asked bool
+	// quiet is since when its client has had the word, zero while somebody works for him, and goodbye
+	// how to tell him that he has to go. A place that nobody can take back has neither.
+	quiet   time.Time
+	goodbye func()
 }
 
 // room is whether one more from n would be let in now.
@@ -119,24 +129,25 @@ func (c *crowd) room(n email.Network) bool {
 	return one
 }
 
-// counted is whether one more from n may come in, and full whether nobody may.
+// counted is whether one more from n may come in. If not, full is whether others have all that n
+// could have, and else n has as much as one network may.
 func (c *crowd) counted(n email.Network) (one, full bool) {
-	if c.in >= c.most {
-		return false, true
-	}
-	if !c.known[n.Near] && c.strange >= c.most-c.kept {
-		return false, false
-	}
 	for part, share := range n.Parts() {
 		if c.networks[part] >= share*c.each || time.Until(c.owes[part]) > credit {
 			return false, false
 		}
 	}
+	if len(c.held) >= c.most || !c.known[n.Near] && c.isShort() {
+		return false, true
+	}
 	return true, false
 }
 
+// isShort is whether strangers find no room now. Whoever is known may still have some.
+func (c *crowd) isShort() bool { return len(c.held) >= c.most || c.strange >= c.most-c.kept }
+
 // enter lets one more in, until [place.leave]. Without room for it there is no place, and
-// full is whether that is so for everybody.
+// full is what [crowd.counted] has.
 func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -144,23 +155,32 @@ func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	if !one {
 		return nil, full
 	}
-	c.in++
 	for part := range n.Parts() {
 		c.networks[part]++
 	}
-	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], last: c.in == c.most, holders: 1}
+	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], holders: 1, left: make(chan struct{})}
+	c.held[p] = struct{}{}
+	p.last = len(c.held) == c.most
 	if p.strange {
 		c.strange++
 	}
+	c.moved()
 	return p, false
 }
 
-// know says that somebody writes from n who is no stranger: one of the company's own, or
-// whom an agent has answered.
+// know says that somebody has written from n who is no stranger ([Talk.letter]). Neither is whoever is in
+// from there already.
 func (c *crowd) know(n email.Network) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.known[n.Near] = true
+	for p := range c.held {
+		if p.strange && p.network.Near == n.Near {
+			p.strange = false
+			c.strange--
+		}
+	}
+	c.moved()
 }
 
 // hold has p stay for one more, who leaves it too.
@@ -200,7 +220,9 @@ func (p *place) leave() {
 	if p.holders--; p.holders > 0 {
 		return
 	}
-	c.in--
+	close(p.left)
+	delete(c.turns, p)
+	delete(c.held, p)
 	if p.strange {
 		c.strange--
 	}
@@ -209,11 +231,12 @@ func (p *place) leave() {
 			delete(c.networks, part)
 		}
 	}
+	c.moved()
 }
 
 // isLast is whether p took the last free place, and none has come free since.
 func (p *place) isLast() bool {
 	p.crowd.mu.Lock()
 	defer p.crowd.mu.Unlock()
-	return p.last && p.crowd.in == p.crowd.most
+	return p.last && len(p.crowd.held) == p.crowd.most
 }

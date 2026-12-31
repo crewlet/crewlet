@@ -305,6 +305,9 @@ export interface ExecutorSessionRow {
    * is the turn's executor records' to say.
    */
   base_turn?: string;
+  /** What the turn held of its agent's emails, absent for none. A reader who may
+   *  not read those is sent the row without what the turn was asked and said. */
+  emails?: string;
   /**
    * Which launch `continuable` is about: `next_fire` for an ended turn of a
    * schedule's conversation, `next_turn` for any other's. Absent where no
@@ -347,6 +350,9 @@ export interface ExecutorSessionsAnswer {
   sessions: ExecutorSessionRow[];
   /** The cursor of the page after this one; absent on the last. */
   next_cursor?: string;
+  /** Why words of it are missing: a turn of it held emails this reader may not
+   *  read. The engine's own sentence, absent where none are. */
+  emails_withheld?: string;
   read_level: string;
   position: LogPosition;
   /** False where the answering copy holds a record of the log it could not
@@ -437,6 +443,9 @@ export interface ExecutorSessionAnswer {
    * since is answered as the first page would be, `none`.
    */
   next_cursor?: string;
+  /** Why words of it are missing: a turn of it held emails this reader may not
+   *  read. The engine's own sentence, absent where none are. */
+  emails_withheld?: string;
   bounds: TranscriptBounds;
   /** How the session's row was read, as the list says it of its page. */
   read_level: string;
@@ -507,6 +516,8 @@ export interface ExecutorSessionPlansAnswer {
   /** Why no plans are read, wherever `state` is not `read`. */
   why?: string;
   plans: SessionPlans;
+  /** Why the plans are missing — see [ExecutorSessionAnswer.emails_withheld]. */
+  emails_withheld?: string;
   reset: PlansReset | null;
   bounds: PlansBounds;
   read_level: string;

@@ -120,9 +120,9 @@ const (
 	EmailSystemStoppedWindow = 24 * time.Hour
 
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
-	// emails may be used, or of the half that new writers have, before an operator
-	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
-	// since what makes room is the same.
+	// emails may be used, or of the part of it that some of those who write have
+	// ([EmailSpace]), before an operator is told: four fifths, as of the bucket
+	// ([ObjectsHeadroomAlarmFraction]), since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
 
 	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
@@ -130,6 +130,12 @@ const (
 	// asked every minute and are over soon after a restart, and other mail servers
 	// that came meanwhile come again within half an hour.
 	EmailNotTakenAlarm = 5 * time.Minute
+
+	// EmailMovingAlarm is the same while the company's mail servers hear different
+	// things of where the mail server's name leads. AN HOUR: a DNS server goes on
+	// saying an entry that was changed for as long as that allowed, which is no
+	// longer at most providers, and nobody can hurry it. Nobody has measured it.
+	EmailMovingAlarm = time.Hour
 
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
@@ -435,6 +441,13 @@ const (
 	KindNodeRemovalWaits Kind = "node_removal_waits"
 )
 
+// EmailSpace is how many bytes the files of some agents' emails take, and how many they may.
+// Whose says in words of whom they are, for whoever has only a part of the room.
+type EmailSpace struct {
+	Whose           string
+	Bytes, MaxBytes int64
+}
+
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
 //
 // One struct, not a callback per condition: the table is evaluated together on
@@ -669,39 +682,45 @@ type Reading struct {
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
 
-	// EmailSpaceBytes is how many bytes the files of all emails take,
-	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
-	// what all may, new writers half of it. ...LargestBytes is what the largest
-	// takes and ...LargestOf the agent it is of, unless that has left. As the
-	// collector's duty holder last read them: zero on every other node and while
-	// the company's agents have no email.
-	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
-	EmailSpaceLargestBytes                                  int64
-	EmailSpaceLargestOf                                     string
+	// EmailSpace is how much room the files of agents' emails take: all of them
+	// first, and then those of each who have a part of the room together.
+	// ...LargestBytes is what the largest takes and ...LargestOf the agent it is
+	// of, unless that has left. As the collector's duty holder last read them:
+	// nothing on every other node and while the company's agents have no email.
+	EmailSpace             []EmailSpace
+	EmailSpaceLargestBytes int64
+	EmailSpaceLargestOf    string
 
 	// EmailLockOpen is what a process got past that opens emails on this mail
 	// server, and on which Linux, empty where every one is locked in.
 	EmailLockOpen string
 
-	// EmailShutFor is for how long none of the company's servers has taken email,
-	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
-	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
-	// everybody who connected to this server's port for email came from an address
-	// inside a network, whom it turns away, and EmailHidden how many did. EmailShutFor
-	// is zero on a node that is no mail server while a live one is, and on a mail
-	// server that nobody meant to be one while a live one was meant.
+	// EmailShutFor is for how long none of the company's servers has taken email, or
+	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
+	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// A server that the mail server's name has left takes none, whatever its door does.
+	// EmailHiddenFor is for how long this server has turned away whoever came, since
+	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
+	// what hides them.
+	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
+	// a mail server that the name doesn't lead to while it leads to another live one,
+	// unless that one has heard otherwise itself for [EmailMovingAlarm].
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
 	EmailHidden    int
+	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it takes what comes in, in whole sentences, and empty where it
-	// sends. EmailLateStep is the step that an email has waited longest for of
-	// those that this server could take: "agents", "checks" or "deliveries".
+	// though it works on them, in whole sentences, and empty where it sends or
+	// the mail server's name leads to another live one, which is to send them.
+	// EmailLateStep is the step that an email has waited longest for of those
+	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and
 	// EmailLateWhy what keeps the server from it, empty where it knows nothing.
-	// All of them are zero on a node that is no mail server at work.
+	// Where no server works on emails, the mail servers that are meant to say
+	// what is late, and which of their tests keeps them from it. All of them
+	// are zero on every other node.
 	EmailHeldBack               string
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
@@ -2109,48 +2128,54 @@ var table = []rule{
 		person: "Once it is full, whoever writes to an agent has to try again later. " +
 			"Give file storage more room.",
 		fires: func(r Reading) (string, bool) {
-			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
-			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
-				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
+			detail, full := "", false
+			for i, s := range r.EmailSpace {
+				of := "the files of agents' emails take %s of the %s they may"
+				if i > 0 {
+					of = ", those of " + s.Whose + " %s of %s"
+				}
+				detail += fmt.Sprintf(of, BytesSaid(s.Bytes), BytesSaid(s.MaxBytes))
+				full = full || s.MaxBytes > 0 && float64(s.Bytes) >= EmailSpaceAlarmFraction*float64(s.MaxBytes)
+			}
+			detail += "; the largest takes " + BytesSaid(r.EmailSpaceLargestBytes)
 			if r.EmailSpaceLargestOf != "" {
 				detail += " and is an email of " + r.EmailSpaceLargestOf
 			}
-			return detail, r.EmailSpaceMaxBytes > 0 &&
-				(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+			return detail, full
 		},
 		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
-			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
+			"cannot save an answer. Where outsiders have used up their part of it, or writers no agent has " +
+			"answered yet theirs, that is so for them alone. The room is a fifth of the file " +
 			"store. Give that more with `crewlet fleet set store.objects.nats_max_bytes=<size>`, while the " +
 			"company works, or have whatever runs the engine raise the company's `max_storage_bytes` " +
 			"where that is less. On an S3-compatible " +
 			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
-			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
+			"nobody after 37 days. `crewlet email list -largest` shows which emails take the most, and " +
 			"`crewlet email erase` gives room back at once.",
 	},
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Your agents get no email",
-		person: "People who write to your agents get no answer, because no server takes their emails. " +
+		title: "Emails to your agents don't arrive",
+		person: "People who write to your agents get no answer for now, because their emails don't arrive. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have not come in for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
-			return fmt.Sprintf("everybody who connected to this mail server for %s, %d in all, came from an address "+
-				"inside a network and was turned away: something in front of it hides who they are",
-				spoken(r.EmailHiddenFor), r.EmailHidden), r.EmailHiddenFor > EmailNotTakenAlarm
+			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
+				r.EmailHidden, spoken(r.EmailHiddenFor), r.EmailHiddenWhy), r.EmailHiddenFor > EmailNotTakenAlarm
 		},
-		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
-			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where it is hidden who connects, have the load " +
-			"balancer or the router hand connections on with the address they came from: without that " +
-			"nobody can tell who sent an email, so none is taken. A program of your own that only looks " +
-			"whether the port is open counts too, until the first mail server comes, and needs nothing done " +
-			"(see docs/concepts/email.md).",
+		remedy: "An email that your servers didn't take isn't lost yet: other mail servers keep it and come again, for a " +
+			"day or more, before they tell its writer that it didn't arrive. Where the mail server's name leads to a " +
+			"server that isn't yours, that one decides what becomes of it. `crewlet email status` says what each " +
+			"test of each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
+			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
+			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
+			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +
+			"is missing (see docs/concepts/email.md).",
 	},
 	{
 		// What got past is the kernel's fault or somebody's who changed this machine, and
@@ -2193,13 +2218,15 @@ var table = []rule{
 			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
-		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
-			"whoever has no answer a day after they wrote gets a fixed sentence, as soon as one of the " +
-			"company's mail servers may send. A server whose address or DNS " +
-			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
-			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
-			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
-			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
+		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended. An " +
+			"answer that a check has let leave is kept however long that takes, and after more than a day " +
+			"it is checked once more before it goes. Whoever has none a day after they wrote, or one that " +
+			"nobody can read, gets a fixed sentence. A server whose address or DNS " +
+			"entries don't fit sends nothing. Nor does one that no DNS server answers, unless it sends " +
+			"through a relay. The company's other mail servers go on: `crewlet email status` says what each " +
+			"test found and what to do. A checking model that can't be asked holds up every email that an " +
+			"agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names another one. For " +
+			"anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
 	},
 	{
 		// ONE IS ENOUGH: nobody at a system reads a refusal, so whoever runs the company is the

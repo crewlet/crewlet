@@ -246,6 +246,11 @@ type ChangeOpen struct {
 	// 1's row (code_revisions.working_for), where that revision's fact records
 	// and a failed check of its head read it back ([revisionPusher]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
+	// TitleFromOutside says an agent wrote Title at work that came with an
+	// outsider's words ([types.WorkingFor.OutsidersWords]), so in every later
+	// notice it is no word of whoever changes the change then
+	// ([ChangeRouting.TitleFromOutside]). STAMPED BY THE COMMITTER.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 	// WorkItem is the work item the change carries out, nil for none.
 	WorkItem *types.WorkItem `json:"work_item,omitempty"`
 	// TurnID and RunID are the turn and the executor's launch that opened
@@ -275,6 +280,8 @@ type ChangeEdit struct {
 	// its description.
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// TitleFromOutside is [ChangeOpen.TitleFromOutside] of a Title it sets.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 	// WorkItem, where set, replaces the item the change carries, and
 	// ClearWorkItem leaves it carrying none — never both.
 	WorkItem      *types.WorkItem `json:"work_item,omitempty"`

@@ -18,6 +18,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -301,6 +303,7 @@ func TestTheVendorsServersFollowTheAgentsAccount(t *testing.T) {
 func TestTheConnectionSaysWhatItsServersDoNotGive(t *testing.T) {
 	t.Parallel()
 	e, vendor, _, pass := deskServed(t)
+	e.backends.Coord = coordmem.New()
 	vendor.take("pat-dana")
 	pass("ada", "dana")
 	if got, want := deskToolsOf(e, "ada"), []string{"desk_close", "desk_find", "desk_report"}; !slices.Equal(got, want) {
@@ -330,7 +333,15 @@ func TestTheConnectionSaysWhatItsServersDoNotGive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := e.serversOf(desk, []coord.NodeStatusRecord{{MCP: append(rows, coord.MCPServerStatus{Server: "desk", Failed: 1}, coord.MCPServerStatus{Server: "other/wiki", Failed: 1})}})
+	bob, _ := e.Company().Org.AgentIDFor(e.Company().Org.AgentSeatByHandle("bob"))
+	// WHAT A NODE SAID COUNTS WHILE IT LIVES, and no longer once it is gone.
+	fleetOf(t, e, map[string]*coord.NodeStatusRecord{"n2": {MCP: append(slices.Clone(rows),
+		coord.MCPServerStatus{Server: "desk", Failed: 1}, coord.MCPServerStatus{Server: "other/wiki", Failed: 1})}})
+	gone := coord.NodeStatusRecord{Node: "n3", Epoch: 1, MCP: []coord.MCPServerStatus{{Server: "desk/wiki", Failed: 1, ErrorSeat: bob}}}
+	if err := coordtest.PutNodeStatus(t.Context(), e.backends.Fleet, gone); err != nil {
+		t.Fatal(err)
+	}
+	got := e.moduleServerFindings(t.Context(), desk)
 	if len(got) != 3 {
 		t.Fatalf("the connection says %+v", got)
 	}
@@ -338,7 +349,6 @@ func TestTheConnectionSaysWhatItsServersDoNotGive(t *testing.T) {
 		got[0].Remedy != "Check the agent's credential at Acme Desk" {
 		t.Errorf("of a server that is down it says %q, %q", got[0].Detail, got[0].Remedy)
 	}
-	bob, _ := e.Company().Org.AgentIDFor(e.Company().Org.AgentSeatByHandle("bob"))
 	later := coord.MCPServerStatus{Server: "desk/wiki", Failed: 1, ErrorSeat: bob, DownSince: time.Now().Add(time.Hour)}
 	if two := e.serversOf(desk, []coord.NodeStatusRecord{{MCP: rows}, {MCP: []coord.MCPServerStatus{later}}}); !strings.HasPrefix(two[0].Detail, "Ada and others can't use") {
 		t.Errorf("of a server down for two agents it says %q", two[0].Detail)

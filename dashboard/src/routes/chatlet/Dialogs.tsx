@@ -40,7 +40,9 @@ import {
   Textarea,
   useToast,
 } from "@crewlethq/ui";
+import { FIX_MARKED, useMarkedFields } from "~/components/FormRefused.tsx";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   AtSignGlyph,
   CalendarClockGlyph,
@@ -195,6 +197,7 @@ export function DeleteDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-delete-preview">
         <ChatFace person={author} size={28} status={false} />
@@ -210,7 +213,6 @@ export function DeleteDialog({
           </div>
         </div>
       </div>
-      <StartNote report={report} />
       <p className="chat-dialog-note">
         Everyone in the room sees that a message was deleted, and by whom. This can&rsquo;t be
         undone.
@@ -261,6 +263,7 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
   const [members, setMembers] = useState<string[]>([]);
   const [following, setFollowing] = useState<RoomFollowing>("named");
   const [report, setReport] = useState<StartReport | null>(null);
+  const { id, goToMarked } = useMarkedFields();
   const say = useSayPending();
 
   const name = normalizeName(typed);
@@ -300,10 +303,12 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
     const left = say(answer);
     if (left) setReport(left);
     else onClose();
+    if (left?.taken) goToMarked();
   }
 
   return (
     <Modal
+      id={id}
       open
       onClose={onClose}
       size="md"
@@ -328,6 +333,15 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
             {create.busy ? "Creating" : "Create room"}
           </WriteButton>
         </>
+      }
+      outcome={
+        report?.taken ? (
+          <Refused variant="warning" title="The room wasn’t created">
+            {FIX_MARKED}
+          </Refused>
+        ) : (
+          <StartNote report={report} />
+        )
       }
     >
       <div className="chat-form">
@@ -452,7 +466,6 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
             },
           ]}
         />
-        <StartNote report={report?.taken ? null : report} />
       </div>
     </Modal>
   );
@@ -647,6 +660,7 @@ export function AddPeopleDialog({ room, onClose }: { room: string; onClose: () =
           )}
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-form chat-form--fills">
         {unit ? (
@@ -701,7 +715,6 @@ export function AddPeopleDialog({ room, onClose }: { room: string; onClose: () =
                 </ul>
               )}
             </div>
-            <StartNote report={report} />
             {admin && channel.kind === "public" && (
               <div className="chat-admin-setting">
                 <span className="chat-admin-setting__label">
@@ -866,6 +879,7 @@ export function RoomTextDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <FormField
         label={copy.label}
@@ -900,7 +914,6 @@ export function RoomTextDialog({
           )
         }
       </FormField>
-      <StartNote report={report} />
     </Modal>
   );
 }
@@ -974,6 +987,7 @@ export function TemplateDialog({ room, onClose }: { room: string; onClose: () =>
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-form">
         <ChoiceCards
@@ -1003,7 +1017,6 @@ export function TemplateDialog({ room, onClose }: { room: string; onClose: () =>
             <p className="chat-template-preview__text">{template.purpose}</p>
           </div>
         </figure>
-        <StartNote report={report} />
       </div>
     </Modal>
   );

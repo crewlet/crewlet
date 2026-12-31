@@ -143,12 +143,15 @@ export interface AlarmHome {
 /** How the kinds over what all nodes have one value of begin. */
 export const FLEET_SETTING_ALARMS = "fleet_setting_";
 
+/** How the kinds about agents' email begin. */
+export const EMAIL_ALARMS = "email_";
+
 /**
  * THE SECTION THAT DRAWS AN ALARM, by its kind's family: the engine names its
- * model, MCP and Gitlet kinds, those about another node and those over what
- * all nodes have one value of `llm_`, `mcp_`, `code_`, `node_` and
- * `fleet_setting_`, and Models, MCP & tools, Gitlet and Nodes each draw theirs
- * with the actions that answer them. Every other kind (the state log's, the
+ * model, MCP, Gitlet and email kinds, those about another node and those over
+ * what all nodes have one value of `llm_`, `mcp_`, `code_`, `email_`, `node_`
+ * and `fleet_setting_`, and Models, MCP & tools, Gitlet, Email and Nodes each
+ * draw theirs with the actions that answer them. Every other kind (the state log's, the
  * store's, the answering node's own) is Backups & retention's, the console's
  * alarm list.
  */
@@ -161,6 +164,7 @@ const FAMILY_HOMES: readonly {
   { prefix: "mcp_", path: ["settings", "mcp-tools"] },
   { prefix: "code_", path: ["settings", "gitlet"] },
   { prefix: "node_", path: ["settings", "nodes"] },
+  { prefix: EMAIL_ALARMS, path: ["company", "integrations", "email"] },
   { prefix: FLEET_SETTING_ALARMS, ...fleetSettingsLink() },
 ];
 const BACKUPS_PATH = ["settings", "backups"];

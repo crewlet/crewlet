@@ -86,6 +86,10 @@ type CaptureRecord struct {
 	// that read no conversation.
 	ReadThrough int64
 	Absorbs     []string
+
+	// Emails is what the session holds of its agent's emails, as the run's row says it once the
+	// session is packed ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // BeginRecord is a turn's first read of its conversation, asked of the
@@ -110,6 +114,10 @@ type BeginRecord struct {
 	// read froze none.
 	BaseTurn   string
 	BaseObject objstore.Object
+
+	// Emails is what the turn holds of its agent's emails as its first launch opens its row
+	// ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // BeginAnswer is how the executor log settled a turn's begin: the log's answer
@@ -143,8 +151,9 @@ type EndRecord struct {
 	WorkItem  string
 	WorkedFor *executorkeep.WorkedFor
 
-	// Served is [TurnEnd.Served].
+	// Served and Emails are [TurnEnd]'s.
 	Served []string
+	Emails executorkeep.EmailHeld
 }
 
 // LogAnswer is how the executor log settled one record a coordinator asked of
@@ -304,9 +313,15 @@ type SessionPolicy struct {
 	// WorkedForRead says every node applying the executor log reads an end
 	// naming its turn's work item and whom it worked for
 	// (executordomain.WorkedForEndNeeds), read in the same pass: until then
-	// an end names neither, and a run carried on is told that whom such a turn
-	// worked for is not recorded.
+	// an end names neither, a run carried on is told that whom such a turn
+	// worked for is not recorded, and a colleague's meet in another
+	// conversation does not go on in its session.
 	WorkedForRead bool
+
+	// WordsRead says the same of an end naming whose words from outside the
+	// company came with that work (executordomain.WordsEndNeeds): until then
+	// one that such words came with names nobody.
+	WordsRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
 	// box's records (executordomain.BoxArchiveNeeds), read in the same pass:
@@ -3789,7 +3804,8 @@ func tooLargeWhy(err error) string {
 // ([PendingRun.Base]). A KEEP'S FENCE IS ASKED BEFORE EVERY ATTEMPT
 // ([takerLease.fence]; nil for an ask again): fenced, nothing more is sent,
 // refused where no attempt had been sent, else unresolved, which a wait asks
-// again rather than settle refused under a record that may have landed. EVERY
+// again rather than settle refused under a record that may have landed; and so
+// where what the turn holds of emails is not read ([Coordinator.heldNow]). EVERY
 // ATTEMPT IS CUT AT THE END OF THE WINDOW IT WAS SENT IN: held to the record's
 // budget alone, one could land after a peer settled the capture refused.
 func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp SessionCapture,
@@ -3803,12 +3819,12 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 	record := CaptureRecord{
 		Handle: handle, Turn: turn, ConversationKey: run.ConversationKey, WorkKey: run.WorkKey,
 		Object: objstore.Object{Key: key, Hash: objstore.Hash(stamp.ObjectHash), Size: stamp.ObjectSize},
-		Stamp:  stamp,
+		Stamp:  stamp, Emails: run.Emails,
 	}
 	if read := run.Base; read != nil && read.ReadThrough > 0 {
 		record.ReadThrough, record.Absorbs = read.ReadThrough, read.Absorbs
 	}
-	sent := false
+	sent, marked := false, fence == nil // An ask again goes by run ([Coordinator.heldNow]).
 	c.askRecord(ctx, "capture", turn, c.recordBudget, func(ctx context.Context) (bool, error) {
 		attempt := ctx
 		if fence != nil {
@@ -3825,6 +3841,14 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 				attempt, cancel = context.WithDeadline(ctx, through)
 				defer cancel()
 			}
+		}
+		if !marked {
+			var err error
+			if record.Emails, err = c.heldNow(attempt, run); err != nil {
+				outcome, why = CaptureRefused, fmt.Sprintf("what the session holds of emails could not be read: %v", err)
+				return false, err
+			}
+			marked = true
 		}
 		sent = true
 		answer, err := c.sessions.Capture(attempt, record)
@@ -3852,6 +3876,19 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 		}
 	}
 	return outcome, why, fenced, gone
+}
+
+// heldNow is what run's turn holds of its agent's emails by its row as it stands NOW, never by the
+// copy that run is: a tool says it there before it hands any over, so a row read after the box, the
+// pack or the log of its calls says of all that is in it. Where the row can't be read, or is gone, it
+// is what the copy says: a row that is gone was ended with the last that it said, and the log takes no
+// capture of a turn past its end.
+func (c *Coordinator) heldNow(ctx context.Context, run PendingRun) (executorkeep.EmailHeld, error) {
+	now, found, err := c.pending.Get(ctx, run.TurnID)
+	if err != nil || !found {
+		return run.Emails, err
+	}
+	return now.Emails, nil
 }
 
 // readersBelow is why a capture naming media, or one taken at the kept bound,
@@ -3943,7 +3980,7 @@ func (c *Coordinator) recordBegin(ctx context.Context, req LaunchRequest, opened
 	}
 	record := BeginRecord{Handle: req.Turn.AgentHandle, Turn: req.Turn.TurnID,
 		ConversationKey: req.Turn.ConversationKey, WorkKey: req.Turn.WorkKey, Minted: minted,
-		ReadThrough: read.ReadThrough, Absorbs: read.Absorbs}
+		ReadThrough: read.ReadThrough, Absorbs: read.Absorbs, Emails: opened.Emails}
 	if base := read.Session; base != nil {
 		key, keyErr := objstore.ParseKey(base.Object)
 		if keyErr != nil {
@@ -4638,12 +4675,15 @@ type TurnEnd struct {
 	// continues the session the turn kept. None for a turn whose record is
 	// gone, which took its wakes with it.
 	Served []string
+
+	// Emails is what the turn held of its agent's emails ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // turnEndOf is the end of the turn run's row belongs to, ending as ending.
 func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending executorkeep.Ending) TurnEnd {
 	end := TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID, ConversationKey: run.ConversationKey,
-		WorkKey: run.WorkKey, WorkSince: run.WorkSince, Ask: run.TaskDescription, Ending: ending}
+		WorkKey: run.WorkKey, WorkSince: run.WorkSince, Ask: run.TaskDescription, Ending: ending, Emails: run.Emails}
 	end.WorkItem, end.WorkedFor = WorkedOn(run)
 	if c.served != nil {
 		end.Served = c.served(ctx, run)
@@ -4829,9 +4869,14 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 			end.TurnID, err)
 	}
 	record := EndRecord{Handle: end.Handle, Turn: end.TurnID, ConversationKey: end.ConversationKey,
-		WorkKey: end.WorkKey, Minted: minted, Ask: end.Ask, Ending: end.Ending, Served: end.Served}
+		WorkKey: end.WorkKey, Minted: minted, Ask: end.Ask, Ending: end.Ending, Served: end.Served, Emails: end.Emails}
 	if c.logReads(ctx, func(p SessionPolicy) bool { return p.WorkedForRead }) {
 		record.WorkItem, record.WorkedFor = end.WorkItem, end.WorkedFor
+	}
+	// WITHOUT THE WORDS IT CAME WITH an end would say that none did, so it names nobody.
+	if w := record.WorkedFor; w != nil && w.WordsOf != "" &&
+		!c.logReads(ctx, func(p SessionPolicy) bool { return p.WordsRead }) {
+		record.WorkedFor = nil
 	}
 	var lastErr error
 	ended := false

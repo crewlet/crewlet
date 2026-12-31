@@ -2,22 +2,28 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/testbinary"
 	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
@@ -41,28 +47,46 @@ const (
 	// a fraction of a second or, mostly, never. What isn't known by then is "can't tell".
 	emailShownIn = 5 * time.Second
 
-	// emailNameTime is the time for one question to the DNS, in which two servers can be asked
-	// one after the other, as in internal/email/mailready.
-	emailNameTime = 5 * time.Second
+	// emailNamesTest is the test whether a DNS server answers this machine at all.
+	emailNamesTest = "dns_answers"
+
+	// emailSilentCounts is for how long none has to answer until that test says no, which an operator hears of
+	// at once: the time after which it is an alarm that nobody can reach the agents, since nobody can while no
+	// DNS server answers. One that starts anew is back sooner, and what came or waited by then goes on by itself.
+	emailSilentCounts = statelog.EmailNotTakenAlarm
 )
 
 // emailWorld is what a mail server and its tests meet outside this process.
 type emailWorld struct {
-	// names answers questions to the DNS, about a CAA entry too ([mailserver.Names]).
-	names mailproof.Resolver
+	// names answers questions to the DNS ([mailserver.Names]).
+	names mailready.DNS
 	// cards is the public IPv4 addresses on this machine's network cards.
 	cards func() []netip.Addr
-	// greet says hello as name to the mail server at an address, and leaves. met is whether
-	// anything there took the connection; an error after that is about this machine.
-	greet func(ctx context.Context, to netip.Addr, name string) (met bool, said smtptalk.Result, err error)
+	// greet says hello as name to the mail server at an address and a port, and leaves. met is
+	// whether anything there took the connection; an error after that is about this machine.
+	greet func(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error)
+	// dial connects to another mail server ([mailout.Road.Dial]), and relay to the company's relay, by
+	// its name and port ([mailout.Relay.Dial]). Nil is this machine's own way.
+	dial, relay func(ctx context.Context, address string) (net.Conn, error)
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
+	// pod has look see how far a pod comes that is made as one of c's agents has it, on the machine of
+	// the cluster called on, or on any where that is "" ([sandbox.KubeBoxes.TryFromPod]). pods are those of
+	// this node that agents are in, and connects whether this server itself gets a connection there.
+	pod      func(ctx context.Context, c *Company, on string, look sandbox.Admit) error
+	pods     func(ctx context.Context, c *Company) ([]sandbox.Inside, error)
+	connects func(ctx context.Context, to netip.AddrPort) bool
 	// listen opens this server's own port for email, and client is who has connected to it.
 	listen func(ctx context.Context, address string) (*net.TCPListener, error)
 	client func(conn *net.TCPConn) netip.Addr
 	// locks is nil where this machine can lock in a process that opens emails ([walled.CanLock]).
 	locks func() error
+	// machine is the node of the Kubernetes cluster that this server's pod is on, "" where nobody said one.
+	machine string
 }
+
+// kubernetesNodeVar is where a pod says that, by the downward API's `spec.nodeName`: nothing inside it knows.
+const kubernetesNodeVar = "CREWLET_KUBERNETES_NODE"
 
 // emailOutside is the world as this node asks it. IN A TEST BINARY NOBODY ANSWERS unless a case
 // put somebody there, so that no test of the engine asks the internet.
@@ -71,10 +95,43 @@ func (e *Engine) emailOutside() emailWorld {
 	case e.email.world != nil:
 		return *e.email.world
 	case testbinary.Running():
-		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }, listen: noPort, client: clientOf, locks: canLock}
+		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil },
+			relay:  func(context.Context, string) (net.Conn, error) { return nil, errSilentDNS },
+			listen: noPort, client: clientOf, locks: canLock}
 	}
-	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox,
-		listen: listenAt, client: clientOf, locks: walled.CanLock}
+	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
+		pods: openPods, connects: connectsTo, listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
+}
+
+// MailWorld is an internet for the email of a test's node ([Options.Mail]). Whatever the node does there
+// it does as with the real one: its tests of a mail server, its rules, and processes behind their walls.
+type MailWorld struct {
+	// Names is the DNS.
+	Names mailready.DNS
+	// Dial connects to a mail server: another one at its address, the company's relay by its name.
+	// Listen opens this node's own port, each time that the node opens it.
+	Dial   func(ctx context.Context, address string) (net.Conn, error)
+	Listen func(ctx context.Context) (*net.TCPListener, error)
+	// Address is this node's, as the mail servers outside see it, and Client that of whoever
+	// connects to its port.
+	Address, Client netip.Addr
+}
+
+// asked is w as e asks it.
+func (w *MailWorld) asked(e *Engine) *emailWorld {
+	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
+		pods: openPods, locks: walled.CanLock,
+		cards: func() []netip.Addr { return []netip.Addr{w.Address} },
+		connects: func(ctx context.Context, to netip.AddrPort) bool {
+			conn, err := w.Dial(ctx, to.String())
+			if err != nil {
+				return false
+			}
+			_ = conn.Close()
+			return true
+		},
+		listen: func(ctx context.Context, _ string) (*net.TCPListener, error) { return w.Listen(ctx) },
+		client: func(*net.TCPConn) netip.Addr { return w.Client }}
 }
 
 // noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case
@@ -97,6 +154,7 @@ func (silentDNS) LookupAddr(context.Context, string) ([]string, error) { return 
 func (silentDNS) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
 	return nil, errSilentDNS
 }
+func (silentDNS) HasCAA(context.Context, string) (bool, error) { return false, errSilentDNS }
 
 // publicCards is the public IPv4 addresses on this machine's network cards, in their order.
 func publicCards() (out []netip.Addr) {
@@ -130,8 +188,8 @@ func (e *Engine) emailAddresses() []netip.Addr {
 	return out
 }
 
-// emailSendsFrom is the address that email leaves this node from, "" where it is no mail server
-// of a company with a mail domain, or doesn't know.
+// emailSendsFrom is this node's own address, which email leaves from unless there is a relay, ""
+// where it is no mail server of a company with a mail domain, or doesn't know.
 func (e *Engine) emailSendsFrom() string {
 	c := e.Company()
 	if c == nil || c.Config == nil || c.Config.Email.Domain == "" || !e.mailServer() {
@@ -144,18 +202,19 @@ func (e *Engine) emailSendsFrom() string {
 }
 
 // emailWant is what the entries of c are made of. EVERY LIVE SERVER THAT CAN BE A MAIL SERVER is
-// in it with the address it sends from, since any node may be asked for the entries, and all of
-// them have to say the same.
+// in it with its address, since any node may be asked for the entries, and all of them have to
+// say the same.
 func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, error) {
-	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Key: e.emailKey()}
+	s := c.Config.Email
+	want := mailready.Want{Domain: string(s.Domain), Server: string(s.ServerName), Outgoing: string(s.OutgoingName),
+		Relay: string(s.Relay.Host), Key: e.emailKey()}
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	_, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return want, err
 	}
-	said := coord.LiveNodeStatuses(records, leases)
 	addresses := map[netip.Addr]bool{}
 	for node, r := range said {
 		if node == e.selfNode() || r.Mail == nil {
@@ -174,7 +233,7 @@ func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, err
 
 // emailJudged is the last answer of the DNS about the company's entries.
 type emailJudged struct {
-	turn emailTurn // one asks at a time, and whoever waits gets what it heard
+	turn keylock.Lock[struct{}] // one asks at a time, and whoever waits gets what it heard
 
 	mu      sync.Mutex
 	at      time.Time
@@ -187,8 +246,8 @@ type emailJudged struct {
 func (j *emailJudged) about(want mailready.Want, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Key == want.Key && j.of.Own == want.Own &&
-		slices.Equal(j.of.Addresses, want.Addresses)
+	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Outgoing == want.Outgoing && j.of.Relay == want.Relay &&
+		j.of.Key == want.Key && j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
 	return j.entries, j.answers, same && !j.at.IsZero() && time.Since(j.at) < fresh
 }
 
@@ -203,7 +262,8 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	}
 	want.Own = own
 	j, names := &e.email.judged, e.emailOutside().names
-	done, asks := j.turn.take(ctx)
+	done, err := j.turn.Take(ctx, struct{}{})
+	asks := err == nil
 	if asks {
 		defer done()
 	}
@@ -221,23 +281,6 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	defer j.mu.Unlock()
 	j.at, j.of, j.entries, j.answers = time.Now(), want, entries, answers
 	return entries, answers, nil
-}
-
-// emailTurn lets one through at a time.
-type emailTurn struct {
-	once sync.Once
-	free chan struct{}
-}
-
-// take waits for the turn as long as ctx lasts, and done ends it.
-func (t *emailTurn) take(ctx context.Context) (done func(), ok bool) {
-	t.once.Do(func() { t.free = make(chan struct{}, 1) })
-	select {
-	case t.free <- struct{}{}:
-		return func() { <-t.free }, true
-	case <-ctx.Done():
-		return nil, false
-	}
 }
 
 // EmailEntry is one entry that the company's email needs in the DNS, and whether it stands.
@@ -275,6 +318,74 @@ func emailAnswer(answers []coord.MailTest, name string) coord.MailTest {
 	return coord.MailTest{Name: name, Answer: coord.MailCantTell}
 }
 
+// testEmailNames is the test `dns_answers`: whether a DNS server of this machine can find a name, asked as the door
+// and a delivery ask it ([mailserver.Names]). ANY ANSWER IS ONE, also that there is no such name.
+//
+// A NEW NAME EACH TIME, below the domain of one of the witnesses. A DNS server goes on saying what it has in its
+// cache, or is itself in charge of, while the line behind it is down and it finds nobody else, and the company's own
+// domain is the first of these. Below the other's as well, since the DNS servers of one can be out of reach alone, or
+// be taken for dead for a while after an outage.
+func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
+	names, asked := e.emailOutside().names, time.Time{}
+	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
+		asked = time.Now()
+		// What it begins with tells whoever reads a DNS server's log which test asks.
+		_, err := names.LookupMX(ctx, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
+		return err == nil || mailproof.IsNone(err)
+	})
+	if !answered && ctx.Err() != nil { // Nobody waited for them to answer.
+		return *emailUnanswered(emailNamesTest)
+	}
+	since := e.email.server.heard(asked, answered)
+	if since.IsZero() {
+		return coord.MailTest{Answer: coord.MailYes, Said: "This machine's DNS servers answer."}
+	}
+	leaves := ", and nothing that your agents write leaves"
+	if e.emailSettings().Relay.On() {
+		leaves = ""
+	}
+	said := "No DNS server has answered this server since " + since.UTC().Format("15:04 on 2 January") + " UTC: each is silent, refuses " +
+		"or fails. Without one it can't tell whom an email is from, so it takes none for now" + leaves + ". See whether those in " +
+		"/etc/resolv.conf, or in /run/systemd/resolve/resolv.conf where that names systemd-resolved alone, answer this machine at " +
+		"port 53 when it asks for a new name, such as try-1.gmail.com. That there is none is an answer. Other programs here may ask " +
+		"elsewhere, or for names that a DNS server has in its cache."
+	// LESS HALF A MINUTE, since it is asked once a minute but never exactly.
+	if asked.Sub(since) < emailSilentCounts-emailEvery/2 {
+		return coord.MailTest{Answer: coord.MailCantTell, Said: said}
+	}
+	return coord.MailTest{Answer: coord.MailNo, Said: said}
+}
+
+// heard notes whether a DNS server answered what was asked at asked, and is since when none has, zero while one
+// does. SEVERAL ASK AT ONCE, and a question that nobody answers ends long after one that somebody does: a silence
+// from before the last answer is over.
+func (s *emailServer) heard(asked time.Time, answered bool) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case answered:
+		s.answered, s.silent = time.Now(), time.Time{}
+	case s.silent.IsZero() && !asked.Before(s.answered):
+		s.silent = asked
+	}
+	return s.silent
+}
+
+// emailNamesAsked asks that test once more, right before an email is claimed that is to leave straight for its
+// receiver, and keeps what it says now. A SILENCE BEGINS BETWEEN TWO TIMES THAT IT IS ASKED, and each try in it
+// would use up one of the few that an email has. Its error is that there was no time for an answer.
+func (e *Engine) emailNamesAsked(ctx context.Context) error {
+	if e.emailSettings().Relay.On() {
+		return nil
+	}
+	got := e.testEmailNames(ctx)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("there was no time to ask whether a DNS server answers: %w", err)
+	}
+	e.foundEmailTest(ctx, emailNamesTest, got)
+	return nil
+}
+
 // testEmailAddress is the test `address`: whether `email.server_name` points to this server.
 //
 // A SERVER THAT DOESN'T KNOW ITS OWN ADDRESS asks for it, by the hello to other mail servers that
@@ -286,8 +397,45 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 		e.greetWitnesses(ctx, c)
 		own = e.emailAddresses()
 	}
-	return mailready.Here(ctx, mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Addresses: own},
-		e.emailOutside().names)
+	return e.email.server.leads(c.Config.Email.ServerName, mailready.Here(ctx, emailHere(c, own), e.emailOutside().names))
+}
+
+// emailLed is where the mail server's name leads, as a DNS server answered this node last, and which name that is.
+type emailLed struct {
+	mailready.Led
+	name config.DomainName
+}
+
+// leads keeps what was heard now of where name leads, and is what the test `address` says then. WHERE NO DNS SERVER
+// ANSWERED A NO STANDS until one says otherwise. It is asked every minute, and a question that gets lost must not have
+// a server that the name has left send agents' emails again, count as one that takes email, or be asked what only the
+// mail server is. After a yes nobody can tell, which ends nothing.
+func (s *emailServer) leads(name config.DomainName, now mailready.Led) coord.MailTest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !now.Unheard:
+		s.led = emailLed{now, name}
+	case s.led.name == name && s.led.Answer == coord.MailNo:
+		return s.led.MailTest
+	}
+	return now.MailTest
+}
+
+// ledTo is where name leads as a DNS server answered this node last, nothing where none has yet.
+func (s *emailServer) ledTo(name config.DomainName) []netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.led.name != name {
+		return nil
+	}
+	return s.led.At
+}
+
+// emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.
+func emailHere(c *Company, own []netip.Addr) mailready.Want {
+	s := c.Config.Email
+	return mailready.Want{Domain: string(s.Domain), Server: string(s.ServerName), Outgoing: string(s.OutgoingName), Addresses: own}
 }
 
 // emailUnheard is the answer of a test that can't know which servers the company has.
@@ -300,7 +448,7 @@ var emailKeyless = coord.MailTest{Answer: coord.MailCantTell,
 
 // emailNowhere is the answer of a test that needs the address of this server.
 var emailNowhere = coord.MailTest{Answer: coord.MailCantTell,
-	Said: "This server doesn't know yet which address its email comes from, so nobody can say what others make of it. The test `address` says why."}
+	Said: "This server doesn't know its own address yet, so nobody can say whether the entries fit it. The test `address` says why."}
 
 // judgeOwnEmail is what the DNS says of each kind of entry for an email from this server. WHAT
 // ANOTHER SERVER LACKS IS NO FAULT OF ITS, and must not hold back what is sent from here. There are
