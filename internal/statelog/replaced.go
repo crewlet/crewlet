@@ -1312,7 +1312,7 @@ func (d ReanchorDeps) followedRows(ctx context.Context, spec StreamSpec, f *Foll
 		return nil, nil, unreadStanding(err, d, spec.Name)
 	}
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, nil, evictedOnLog(ReanchorInputs{}.readmits(d.NodeID), spec.Name, self, "", "") // evicted just now
+		return nil, nil, evictedOnLog(ReanchorInputs{}.readmits(d.NodeID), d.Domain.Name(), spec.Name, self, "", "") // evicted just now
 	}
 	for i, r := range rows {
 		if r.openerSeq <= f.Cursor {

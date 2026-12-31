@@ -302,6 +302,9 @@ type GateResult struct {
 	// ReadKnown is what is known of how far an evicted node had read, which its eviction gives up beyond what the logs
 	// hold ([DomainGate.GivesUp]). Nil on a readmission, and where no log took the eviction.
 	ReadKnown *ReadKnown
+
+	// WentPast is the refusal that a forced readmission went past, every log in it, nil where the flag had nothing to go past.
+	WentPast *statelog.ReadmissionRefusal
 }
 
 // ReadKnown is when a node last reported how far it had read, zero where the register has no row of it, and whether that
@@ -886,7 +889,11 @@ func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, er
 				"taken another node's snapshot, or is evicted again, these logs aren't trimmed, and where a restore took its "+
 				"generation the other nodes stop on them")
 	}
-	return g.write(judge, req, true), nil
+	out := g.write(judge, req, true)
+	if len(past) > 0 {
+		out.WentPast = past[0]
+	}
+	return out, nil
 }
 
 // write publishes the gate record to every identity-claiming log at once (a

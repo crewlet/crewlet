@@ -37,7 +37,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		// node at the new generation is left to readmit this one.
 		self := gates.standing[g.subject(d.NodeID)]
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
-			return says, nil, false, evictedOnLog(in.readmits(d.NodeID), spec.Name, self, "", "")
+			return says, nil, false, evictedOnLog(in.readmits(d.NodeID), d.Domain.Name(), spec.Name, self, "", "")
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
@@ -92,7 +92,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if in.offLog() && !gates.whole {
 		alone = "If no node that counts is left to do that, re-run with the force flag"
 	}
-	return says, nil, false, evictedOnLog(in.readmits(d.NodeID), spec.Name, self, "", alone)
+	return says, nil, false, evictedOnLog(in.readmits(d.NodeID), d.Domain.Name(), spec.Name, self, "", alone)
 }
 
 // keepOut is which of peers an eviction in v keeps out. NOBODY EVICTED THEM FOR THIS REANCHOR, which passes them by a flag:
@@ -243,7 +243,7 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
 		plan.Generation, opened)
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, nil, evictedOnLog(ReanchorInputs{}.readmits(d.NodeID), spec.Name, self, open, "") // evicted just now
+		return nil, nil, evictedOnLog(ReanchorInputs{}.readmits(d.NodeID), d.Domain.Name(), spec.Name, self, open, "") // evicted just now
 	}
 	if _, out := gates.dropped[plan.Generation]; out {
 		return nil, nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
@@ -397,30 +397,39 @@ func unreadStanding(err error, d ReanchorDeps, stream string) error {
 		"it writes. Nothing was committed (%s); re-run the reanchor", stream, d.Domain.Name())
 }
 
-// evictedOnLog is the refusal of a reanchor by a node which self evicts on stream, and is readmitted by back. open is
+// evictedOnLog is the refusal of a reanchor by a node which self evicts on stream, domain's, and is readmitted by back. open is
 // what it says besides once the record is on the log, and alone what is left to do where no node
 // that counts is, "" for a new one.
-func evictedOnLog(back readmission, stream string, self standingRecord, open, alone string) error {
+func evictedOnLog(back readmission, domain, stream string, self standingRecord, open, alone string) error {
 	if alone == "" {
 		alone = "If there's none, start a data node under another id with an empty database and do it there. What " +
 			"only this node's rows hold is lost if that one has to re-anchor the log first"
 	}
 	said := self.saidOf(stream)
 	first := fmt.Sprintf("Readmit it first, on a node that isn't evicted there (%s), and re-run. %s", back.verb, alone)
+	var here *ReadmissionRefusal
+	others := false
 	if back.forced {
+		here = back.past.over(domain)
+		others = here == nil || len(back.past.Also) > 0
+	}
+	switch {
+	case here == nil:
+	case here.Lost():
+		first = fmt.Sprintf("Its rows are of a generation that the log lost by a restore. To keep what only they hold, readmit it first, on a "+
+			"node that isn't evicted there (%s), before that one re-anchors the log, and re-run: the answer names what going on from "+
+			"these rows gives up, if anything. %s", back.verb, alone)
+	case here.Alone():
+		first = fmt.Sprintf("No node that counts is known to stand past its generation any more. To go on from its rows, readmit it first, on a node that "+
+			"isn't evicted there (%s), and re-run. THAT GIVES UP FOR GOOD what was written in the generations after its own. %s", back.verb, alone)
+	default:
 		first = fmt.Sprintf("Its rows are of an earlier generation. To go on with what the others hold, let it take the snapshot of "+
 			"one of them and readmit it there then. That gives up what only its own rows hold. To keep that, readmit it first, on a "+
 			"node that isn't evicted there (%s), and re-run: the answer names what going on from its rows gives up, if anything. %s",
 			back.verb, alone)
 	}
-	if back.lost {
-		first = fmt.Sprintf("Its rows are of a generation that the log lost by a restore. To keep what only they hold, readmit it first, on a "+
-			"node that isn't evicted there (%s), before that one re-anchors the log, and re-run: the answer names what going on from "+
-			"these rows gives up, if anything. %s", back.verb, alone)
-	}
-	if back.alone {
-		first = fmt.Sprintf("No node that counts is known to stand past its generation any more. To go on from its rows, readmit it first, on a node that "+
-			"isn't evicted there (%s), and re-run. THAT GIVES UP FOR GOOD what was written in the generations after its own. %s", back.verb, alone)
+	if others {
+		first += ". The flag goes past other logs too: run the readmission without it first, which names them and what that costs there"
 	}
 	if back.left != "" {
 		first = "It can't go on from its rows: " + back.refuse + ". " + back.left

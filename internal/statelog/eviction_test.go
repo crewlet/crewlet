@@ -403,6 +403,14 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 			pagesOpened: opened(2, 0), counts: map[string]uint32{"node-2": 2}},
 		"pages lost its generation":        {tracker: at(2, 99), pages: at(3, 1), plain: "pages", past: []string{"pages"}, pagesLost: true},
 		"and it's below the other's floor": {tracker: at(2, 98), pages: at(3, 1), plain: "tracker", pagesLost: true},
+		"pages lost it, and one counts past it": {tracker: at(1, 7), pages: at(3, 1), plain: "pages", pagesLost: true,
+			counts: map[string]uint32{"node-1": 2, "node-2": 4}, says: `Re-anchor the log first on "node-2"`},
+		"and that one is the node that is asked": {tracker: at(2, 99), pages: at(3, 1), plain: "pages", pagesLost: true,
+			counts: map[string]uint32{"node-1": 4}, says: `Re-anchor the log first on "node-1"`},
+		"and that one's row can't be read": {tracker: at(2, 99), pages: at(3, 1), plain: "pages", pagesLost: true,
+			counts: map[string]uint32{"node-1": 2}, hidden: []string{"node-2"}, says: `If "node-2" is gone for good, evict it first`},
+		"and only its followers count": {tracker: at(2, 99), pages: at(3, 1), plain: "pages", past: []string{"pages"}, pagesLost: true,
+			counts: map[string]uint32{"node-1": 2, "node-2": 3}},
 		"it's older than all that is known": {tracker: at(2, 99), pages: at(0, 3), plain: "pages", past: []string{"pages"},
 			pagesOpened: opened(2, 1), untold: true},
 	} {
@@ -448,7 +456,7 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 				t.Errorf("%s: the remedy doesn't say %q: %s", name, tc.says, remedy.Detail)
 			}
 			if evicts := strings.Contains(remedy.Detail, "evict it first") || strings.Contains(remedy.Detail, "evict them first"); refusal.Left() &&
-				evicts != (tc.counts["node-1"] < 2) {
+				evicts != (tc.counts["node-1"] <= 2 && (tc.pagesLost || tc.counts["node-1"] < 2)) {
 				t.Errorf("%s: the remedy sends to an eviction %v: %s", name, evicts, remedy.Detail)
 			}
 			for _, says := range []string{"take the snapshot", "readmit it then", "gives up what only its own rows hold",
@@ -475,12 +483,78 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 	}
 }
 
+// EVERY LOG THAT THE FLAG GOES PAST IS NAMED BEFORE ANYBODY PASSES IT, with what it costs there, each kind of price once and the
+// dearest first: a node stands on each log by itself, and the flag goes past all of them at once.
+//
+// Mutations: name the first log alone; leave the order to the register; say the cheapest price of all.
+func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	kinds := []struct {
+		log   string
+		bound statelog.ReadmissionBound
+		at    uint32
+		first string // what the remedy says where it's the dearest
+		also  string // and where another is
+	}{
+		{"alone", statelog.ReadmissionBound{Generation: 3, Openings: []statelog.Opening{{Generation: 3, From: 0}}}, 1,
+			"re-anchor the alone log on node-4. THAT GIVES UP FOR GOOD what was written in the generations after 1", "On alone THAT GIVES UP FOR GOOD"},
+		{"lost", statelog.ReadmissionBound{Lost: true}, 1, "re-anchor the lost log on node-4. THAT HAS A PRICE", "ON lost EVERY NODE STOPS TOO"},
+		{"back", statelog.ReadmissionBound{Generation: 2, Openings: []statelog.Opening{{Generation: 2, From: 1}}}, 1,
+			"re-anchor the back log on node-4: its answer names", "has re-anchored back as well, nothing is trimmed there"},
+		{"old", statelog.ReadmissionBound{Generation: 3, Openings: []statelog.Opening{{Generation: 3, From: 2}}}, 1,
+			"re-anchor the old log on node-4: its answer names", "went on without generation 1 of old: "},
+	}
+	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}, {1, 0, 2}, {2, 0, 1}, {2, 1}, {1, 2}, {2, 3}, {3, 1}, {2}, {1}, {0}} {
+		var bounds []statelog.ReadmissionBound
+		var logs []string
+		row := coord.NodePositions{NodeID: "node-4", Domains: map[string]coord.DomainPosition{}}
+		for _, i := range order {
+			b := kinds[i].bound
+			b.Domain, b.StreamCreatedAt = kinds[i].log, created
+			bounds, logs = append(bounds, b), append(logs, b.Domain)
+			row.Domains[b.Domain] = coord.DomainPosition{Generation: kinds[i].at, Seq: 9, StreamCreatedAt: created}
+		}
+		register := []coord.NodePositions{row}
+		_, err := statelog.PermitReadmission("node-4", register, bounds, false)
+		refusal, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+		if !is {
+			t.Fatalf("%q: %v, want it refused", logs, err)
+		}
+		dearest := slices.Min(order)
+		if slices.Contains(order, 3) && slices.Contains(order, 2) {
+			dearest = order[0] // the same price, so in the register's order
+		}
+		says, why := refusal.Remedy().Detail, refusal.Tell()
+		if first := kinds[dearest]; refusal.Domain != first.log ||
+			len(order) > 1 && !strings.Contains(says, first.first) {
+			t.Errorf("%q: refused over %s, want %s first and %q: %s", logs, refusal.Domain, first.log, first.first, says)
+		}
+		for _, i := range order {
+			if n := strings.Count(why, "its last position in "+kinds[i].log); n != 1 {
+				t.Errorf("%q: the reason names %s %d times: %s", logs, kinds[i].log, n, why)
+			}
+			if n := strings.Count(says, kinds[i].also); i != dearest && n != 1 {
+				t.Errorf("%q: the remedy says %q %d times: %s", logs, kinds[i].also, n, says)
+			}
+		}
+		if len(order) == 1 && strings.Contains(says, "the "+kinds[dearest].log+" log") {
+			t.Errorf("%q: one log alone is told from others: %s", logs, says)
+		}
+		// WHO FORCES AT ONCE GETS THE SAME ANSWER, by what the flag went past.
+		went, err := statelog.PermitReadmission("node-4", register, bounds, true)
+		if err != nil || len(went) != len(order) || went[0].Tell() != why || went[0].Remedy().Detail != says {
+			t.Errorf("%q: forced, it goes past %v (%v), want what the refusal names", logs, went, err)
+		}
+	}
+}
+
 // WHO COUNTS PAST A GENERATION IS EVERYBODY WHO ISN'T EVICTED, running or not: the asking node by its own rows, who opened a
 // generation by its record, since it can have stopped before it reported, and the others by the register. One whose row can't be
-// read may. Nobody is asked where the log went past no generation.
+// read may. Nobody is asked where the log went past no generation, and lost none that somebody reports.
 //
 // Mutations: go by the register alone; count an evicted one, one on a deleted log, or who opened a generation that applies nowhere;
-// leave out who can't be read; ask at every log.
+// leave out who can't be read; ask at every log, or not where a generation was lost.
 func TestWhoCountsPastAGeneration(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
@@ -504,6 +578,18 @@ func TestWhoCountsPastAGeneration(t *testing.T) {
 	b.Openings = []statelog.Opening{{Generation: 3, From: 3}, {Generation: 3, From: 2}}
 	if err := b.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil || asked > 0 || b.Counting != nil {
 		t.Errorf("a log that went past no generation is asked %d times and answers %v (%v)", asked, b.Counting, err)
+	}
+	lost := b
+	lost.Openings, lost.Generation = nil, 2
+	for _, ahead := range []bool{false, true} {
+		lost.Lost = ahead
+		if err := lost.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil || (asked > 0) != ahead {
+			t.Errorf("where one reports a generation that the log lost (%v) it's asked %d times: %v", ahead, asked, err)
+		}
+	}
+	lost.Generation, lost.Counting, asked = 5, nil, 0
+	if err := lost.Counts("asks", register, nil, evicted); err != nil || asked > 0 || lost.Counting != nil {
+		t.Errorf("where nobody reports one it's asked %d times and answers %v (%v)", asked, lost.Counting, err)
 	}
 	b.Openings = []statelog.Opening{{Generation: 3, From: 3}, {Generation: 3, From: 0}}
 	if err := b.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil {

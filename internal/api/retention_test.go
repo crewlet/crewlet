@@ -705,6 +705,33 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		}
 	}
 
+	if _, there := body["also"]; there {
+		t.Errorf("a refusal over one log names others: %v", body["also"])
+	}
+
+	// EVERY LOG THAT THE FLAG WOULD GO PAST IS IN THE BODY, not only the one whose numbers it has.
+	back := *refusal
+	back.Generation = 1
+	other := back
+	other.Domain = "pages"
+	back.Also = []*statelog.ReadmissionRefusal{&other}
+	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &back)
+	_, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
+	if also := fmt.Sprint(body["also"]); also != "[pages]" || body["domain"] != "tracker" ||
+		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "its last position in pages") ||
+		!strings.Contains(fmt.Sprint(body["hint"]), "pages") {
+		t.Errorf("a refusal over two logs that the flag goes past = %v, want both named", body)
+	}
+
+	// WHO FORCES AT ONCE IS TOLD THE SAME, by the answer of the readmission. Mutation: leave it out there.
+	forced := api.RenderGate(false, engine.GateResult{Node: "node-4", WentPast: &back})
+	if !strings.Contains(forced.GivesUp, back.Tell()) || !strings.Contains(forced.GivesUp, back.Remedy().Detail) {
+		t.Errorf("a readmission forced past two logs says %q, want what the refusal says", forced.GivesUp)
+	}
+	if plain := api.RenderGate(false, engine.GateResult{Node: "node-4"}); plain.GivesUp != "" {
+		t.Errorf("a readmission that went past nothing says %q", plain.GivesUp)
+	}
+
 	// AND A JUDGEMENT NOBODY COULD MAKE IS NOT A REFUSAL OF THE NODE: it is
 	// a 503 carrying what to do, as an unjudged eviction is — never a 500
 	// an operator reads as an engine fault.

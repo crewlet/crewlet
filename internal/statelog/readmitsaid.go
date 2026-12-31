@@ -14,9 +14,9 @@ type readmission struct {
 	verb   string // the command, with what it takes
 	forced bool   // the flag is part of it
 	refuse string // why it's refused with the flag too, "" where it isn't
-	lost   bool   // its rows are of a generation that the log lost ([ReadmissionRefusal.Lost])
 	left   string // how it goes on without its rows, and with them, beside a node that counts further on ([ReadmissionRefusal.Left])
-	alone  bool   // no node that counts stands past its generation any more ([ReadmissionRefusal.Alone])
+
+	past *ReadmissionRefusal // what the flag goes past, nil where it takes none
 }
 
 // readmits is the readmission of node by a node that isn't evicted, over [ReanchorInputs.Readmits]. ONE THAT COULDN'T BE JUDGED is
@@ -28,11 +28,11 @@ func (in ReanchorInputs) readmits(node string) readmission {
 	switch {
 	case known && judged == nil:
 	case refused && refusal.Forceable():
-		r.forced, r.lost, r.alone = true, refusal.Lost(), refusal.Alone()
+		r.forced, r.past = true, refusal
 		r.verb = fmt.Sprintf("`crewlet retention readmit %s -confirm %s -force`", node, node)
 	case refused:
 		if r.refuse = refusal.Tell(); refusal.Left() {
-			r.left = setAside(node)
+			r.left = refusal.without()
 			if evict, gives := refusal.GoneFirst(); evict != "" {
 				r.left += fmt.Sprintf(". %s, on a node that isn't evicted there, or, if there's none, on a new data node under another "+
 					"id with an empty database. Then readmit %[2]s there with `-force`, and re-anchor the log on %[2]s. %[3]s", evict, node, gives)

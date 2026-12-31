@@ -754,7 +754,10 @@ func TestAForcedReadmissionIsLoggedWithWhatItWentPast(t *testing.T) {
 		return []*statelog.ReadmissionRefusal{past}, nil
 	}
 	readmits := func(node string, force bool) error {
-		_, err := gate.Readmit(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator, Force: force})
+		out, err := gate.Readmit(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator, Force: force})
+		if told := out.WentPast != nil; told != (force && node == "node-back") {
+			t.Errorf("the readmission of %s, force %v, answers what it went past %v", node, force, told)
+		}
 		return err
 	}
 	if err := readmits("node-back", false); err == nil || len(wrote.sorted()) > 0 {

@@ -378,13 +378,19 @@ func (b *ReadmissionBound) StandsAt(at uint32, openers map[uint32]string, droppe
 
 // Counts has b say who counts on its log and in which generation, as asks knows it: by its own rows, by who opened each generation
 // and by the register. A row may be a heartbeat old and nothing but a restore takes one away: who went on in that beat, or is in
-// neither the restored register nor a record that a trim left, isn't known. ONLY WHERE THE LOG WENT PAST A GENERATION does
-// anybody's readmission turn on it, so evicted, which says who of nodes is, is asked there alone. After
-// [ReadmissionBound.StandsAt] and b.Openings.
+// neither the restored register nor a record that a trim left, isn't known. ONLY WHERE THE LOG WENT PAST A GENERATION, or lost one
+// that somebody reports, does anybody's readmission turn on it, so evicted, which says who of nodes is, is asked there alone.
+// After [ReadmissionBound.StandsAt] and b.Openings.
 func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, unread []string,
 	evicted func(nodes []string) (map[string]bool, error)) error {
 
-	if !slices.ContainsFunc(b.Openings, func(o Opening) bool { return o.Generation > o.From+1 }) {
+	reports := func(row coord.NodePositions) (at uint32, runs bool) {
+		on, runs := row.Domains[b.Domain]
+		return on.Generation, runs && IdentityOf(on.StreamCreatedAt, b.StreamCreatedAt, true) != StreamRecreated
+	}
+	ahead := func(row coord.NodePositions) bool { at, runs := reports(row); return runs && at > b.Generation }
+	if !slices.ContainsFunc(b.Openings, func(o Opening) bool { return o.Generation > o.From+1 }) &&
+		(!b.Lost || !slices.ContainsFunc(register, ahead)) {
 		return nil
 	}
 	stands := map[string]uint32{asks: b.at}
@@ -392,8 +398,8 @@ func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, u
 		stands[node] = max(stands[node], gen)
 	}
 	for _, row := range register {
-		if at, runs := row.Domains[b.Domain]; runs && IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) != StreamRecreated {
-			stands[row.NodeID] = max(stands[row.NodeID], at.Generation)
+		if at, runs := reports(row); runs {
+			stands[row.NodeID] = max(stands[row.NodeID], at)
 		}
 	}
 	out, err := evicted(slices.Concat(slices.Sorted(maps.Keys(stands)), unread))
@@ -413,7 +419,7 @@ func (b ReadmissionBound) stoodAt(gen uint32) (left, known bool) {
 		if gen > o.From && gen < o.Generation {
 			return true, true
 		}
-		known = known || gen == o.From || gen == o.Generation
+		known = known || !o.Left && (gen == o.From || gen == o.Generation)
 	}
 	return false, known
 }
@@ -428,8 +434,8 @@ func (b ReadmissionBound) Held() uint64 { return max(b.Floor, b.First) }
 // decides whether the operator waits for its applier or finds out why it has
 // not adopted a snapshot.
 type ReadmissionRefusal struct {
-	// NodeID is who was refused and Domain the first log, in the register's
-	// own order, that refused it.
+	// NodeID is who was refused and Domain the log that refused it: the first in
+	// the register's own order, or, where the flag goes past, the one that costs most.
 	NodeID string
 	Domain string
 
@@ -453,6 +459,10 @@ type ReadmissionRefusal struct {
 
 	// Bound is the domain as the asking node read it.
 	Bound ReadmissionBound
+
+	// Also is the other logs that the flag goes past with this one, the dearest first:
+	// what it costs on each is said before anybody passes it.
+	Also []*ReadmissionRefusal
 }
 
 func (e *ReadmissionRefusal) Error() string { return "statelog: " + e.Tell() }
@@ -460,6 +470,15 @@ func (e *ReadmissionRefusal) Error() string { return "statelog: " + e.Tell() }
 // Tell is the refusal as the operator who asked reads it ([Told]), every number
 // it turns on included, since the inequality is the reason.
 func (e *ReadmissionRefusal) Tell() string {
+	says := e.NodeID + " may not be readmitted: " + e.why()
+	for _, on := range e.Also {
+		says += ". Also, " + on.why()
+	}
+	return says
+}
+
+// why is what refuses it on this log alone.
+func (e *ReadmissionRefusal) why() string {
 	gone := fmt.Sprintf("records below %d may already be gone from the %s log "+
 		"(published floor %d, first surviving sequence %d)",
 		e.Bound.Held(), e.Domain, e.Bound.Floor, e.Bound.First)
@@ -471,40 +490,68 @@ func (e *ReadmissionRefusal) Tell() string {
 	}
 	switch {
 	case !e.Published:
-		return fmt.Sprintf("%s may not be readmitted: it has never "+
-			"published a position, so as far as the fleet knows it holds "+
-			"nothing, and %s", e.NodeID, gone)
+		return "it has never published a position, so as far as the fleet knows it holds nothing, and " + gone
 	case e.passed():
-		return fmt.Sprintf("%s may not be readmitted: its last position "+
-			"in %s%s is %d at generation %d, and the log went on without that one: it is at "+
+		return fmt.Sprintf("its last position in %s%s is %d at generation %d, and the log went on without that one: it is at "+
 			"generation %d, opened over rows that never stood in %d, and %s",
-			e.NodeID, e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation, e.Generation, e.further())
+			e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation, e.Generation, e.further())
 	case e.Lost():
-		return fmt.Sprintf("%s may not be readmitted: its last position "+
-			"in %s%s is %d at generation %d, which the log lost by a restore: it holds no record of that generation, "+
-			"and is at generation %d", e.NodeID, e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation)
+		further := ""
+		if e.Left() {
+			further = ". And " + e.further()
+		}
+		return fmt.Sprintf("its last position in %s%s is %d at generation %d, which the log lost by a restore: it holds no record "+
+			"of that generation, and is at generation %d%s", e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation, further)
 	case e.OtherStream:
-		return fmt.Sprintf("%s may not be readmitted: its last position "+
-			"in %s%s is %d at generation %d of a stream that was deleted, and the log was "+
+		return fmt.Sprintf("its last position in %s%s is %d at generation %d of a stream that was deleted, and the log was "+
 			"built again since, so nothing it holds can be compared with anything the log has",
-			e.NodeID, e.Domain, reported, e.Seq, e.Generation)
+			e.Domain, reported, e.Seq, e.Generation)
 	case e.Generation < e.Bound.Generation:
-		return fmt.Sprintf("%s may not be readmitted: its last position "+
-			"in %s%s is %d at generation %d and the log is at generation %d, a "+
+		return fmt.Sprintf("its last position in %s%s is %d at generation %d and the log is at generation %d, a "+
 			"sequence space that no longer exists, so nothing it holds can be "+
 			"compared with anything the log still has",
-			e.NodeID, e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation)
+			e.Domain, reported, e.Seq, e.Generation, e.Bound.Generation)
 	}
-	return fmt.Sprintf("%s may not be readmitted: its last position in "+
-		"%s%s is %d and %s. It has to catch up before the fleet counts it again",
-		e.NodeID, e.Domain, reported, e.Seq, gone)
+	return fmt.Sprintf("its last position in %s%s is %d and %s. It has to catch up before the fleet counts it again",
+		e.Domain, reported, e.Seq, gone)
 }
 
 // Forceable is whether the operator can go past it: the node's rows are of a generation that the log left, or of the log
 // that was deleted. ITS READMISSION IS THEN PART OF ITS REPAIR where it was evicted before the others went on: an evicted
 // node re-anchors nothing, so what its rows alone hold could never go on. Nothing makes up for records that a trim took.
 func (e *ReadmissionRefusal) Forceable() bool {
-	return e.back() && !e.Left() || e.Lost()
+	return (e.back() || e.Lost()) && !e.Left()
+}
+
+// price ranks what forcing it costs: records that others wrote for good, then every node stopped on the log until this one has
+// gone on, then a log that isn't trimmed until then.
+func (e *ReadmissionRefusal) price() int {
+	switch {
+	case e.Alone():
+		return 2
+	case e.Lost():
+		return 1
+	}
+	return 0
+}
+
+// AlsoOver is the names of the other logs that the flag goes past, in the order they're told.
+func (e *ReadmissionRefusal) AlsoOver() []string {
+	var logs []string
+	for _, on := range e.Also {
+		logs = append(logs, on.Domain)
+	}
+	return logs
+}
+
+// over is the refusal over domain's log, nil where the flag has nothing to go past there.
+func (e *ReadmissionRefusal) over(domain string) *ReadmissionRefusal {
+	for _, on := range append([]*ReadmissionRefusal{e}, e.Also...) {
+		if on.Domain == domain {
+			return on
+		}
+	}
+	return nil
 }
 
 // Lost is whether the node stands in a generation that a restore took from the log. ITS READMISSION COMES BEFORE ANY OTHER
@@ -525,11 +572,11 @@ func (e *ReadmissionRefusal) passed() bool {
 	return e.back() && left
 }
 
-// Left is whether the log went on without the node's generation and a node that counts may stand further on, running or not. NO
-// FLAG GOES PAST THAT ONE: what it wrote would be void, and the readmission with it where that node writes it. To evict it is
-// how somebody says that it's gone for good.
+// Left is whether the log went on without the node's generation, or lost it, and a node that counts may stand further on, running
+// or not. NO FLAG GOES PAST THAT ONE: what it wrote would be void, and the readmission with it where that node writes it. To
+// evict it is how somebody says that it's gone for good.
 func (e *ReadmissionRefusal) Left() bool {
-	return e.passed() && len(e.later())+len(e.Bound.Hidden) > 0
+	return (e.passed() || e.Lost()) && len(e.later())+len(e.Bound.Hidden) > 0
 }
 
 // Alone is whether the log went on without the node's generation and no node that counts is known to stand further on: one that
@@ -565,41 +612,11 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 		}
 		return GateRemedy{
 			Actions: []GateAction{GateWait},
-			Detail:  fmt.Sprintf("a readmission doesn't take %s back with the rows it has. %s%s", e.NodeID, setAside(e.NodeID), orElse),
-		}
-	}
-	if e.Alone() {
-		return GateRemedy{
-			Actions: []GateAction{GateWait, GateForce},
-			Detail: fmt.Sprintf("to go on from %[1]s's rows, force the readmission and re-anchor the log on %[1]s. THAT GIVES UP FOR GOOD what "+
-				"was written in the generations after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes. If one "+
-				"that was evicted still has it and is to go on instead, start that one and readmit it, not %[1]s", e.NodeID, e.Generation),
-		}
-	}
-	if e.Lost() {
-		return GateRemedy{
-			Actions: []GateAction{GateWait, GateForce},
-			Detail: fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep them instead, force the readmission and "+
-				"re-anchor the log on %[1]s. THAT HAS A PRICE. This node and every other that follows the log stop on it and take no "+
-				"work until %[1]s has gone on. Whatever was written on the log since the restore is given up: %[1]s asks about it, "+
-				"names it, and goes on only with `-discard`. The others take its snapshot then. If %[1]s doesn't come back, evict it "+
-				"again and re-anchor the log here. Don't do that before the readmission: none takes %[1]s back with its rows then, while this node counts",
-				e.NodeID, setAside(e.NodeID)),
+			Detail:  fmt.Sprintf("a readmission doesn't take %s back with the rows it has. %s%s", e.NodeID, e.without(), orElse),
 		}
 	}
 	if e.Forceable() {
-		untold := ""
-		if e.Untold() {
-			untold = fmt.Sprintf(". This node's rows don't tell whether the log went on without generation %d: if it did, %s "+
-				"stays evicted for all that, and only the first way is left", e.Generation, e.NodeID)
-		}
-		return GateRemedy{
-			Actions: []GateAction{GateWait, GateForce},
-			Detail: fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
-				"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
-				"force the readmission, which changes no node's rows, and re-anchor the log on %[1]s: its answer names what "+
-				"that gives up, if anything. Until %[1]s has done either, the log isn't trimmed%[2]s", e.NodeID, untold),
-		}
+		return GateRemedy{Actions: []GateAction{GateWait, GateForce}, Detail: e.forced() + e.alsoCosts()}
 	}
 	return GateRemedy{
 		Actions: []GateAction{GateWait},
@@ -612,6 +629,85 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 			"report at that bound minus one or above, at the log's current "+
 			"generation", e.NodeID),
 	}
+}
+
+// forced is the two ways on where the flag goes past this log, and what it costs there. THE LOG IS NAMED where it isn't the
+// only one ([ReadmissionRefusal.alsoCosts]).
+func (e *ReadmissionRefusal) forced() string {
+	on := "the log"
+	if len(e.Also) > 0 {
+		on = "the " + e.Domain + " log"
+	}
+	switch {
+	case e.Alone():
+		return fmt.Sprintf("to go on from %[1]s's rows, force the readmission and re-anchor %[3]s on %[1]s. THAT GIVES UP FOR GOOD what "+
+			"was written in the generations after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes. If one "+
+			"that was evicted still has it and is to go on instead, start that one and readmit it, not %[1]s", e.NodeID, e.Generation, on)
+	case e.Lost():
+		return fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep them instead, force the readmission and "+
+			"re-anchor %[3]s on %[1]s. THAT HAS A PRICE. This node and every other that follows it stop on it and take no "+
+			"work until %[1]s has gone on. Whatever was written on it since the restore is given up: %[1]s asks about it, "+
+			"names it, and goes on only with `-discard`. The others take its snapshot then. If %[1]s doesn't come back, evict it "+
+			"again and re-anchor %[3]s here. Don't do that before the readmission: none takes %[1]s back with its rows then, while this node counts",
+			e.NodeID, setAside(e.NodeID), on)
+	}
+	return fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
+		"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
+		"force the readmission, which changes no node's rows, and re-anchor %[3]s on %[1]s: its answer names what "+
+		"that gives up, if anything. Until %[1]s has done either, %[3]s isn't trimmed%[2]s", e.NodeID, e.untold(""), on)
+}
+
+// untold is the sentence for a generation of which this node's rows don't say whether the log went on without it, "" where they do.
+func (e *ReadmissionRefusal) untold(of string) string {
+	if !e.Untold() {
+		return ""
+	}
+	return fmt.Sprintf(". This node's rows don't tell whether the log went on without generation %d%s: if it did, %s "+
+		"stays evicted for all that, and only the first way is left", e.Generation, of, e.NodeID)
+}
+
+// alsoCosts is what the flag costs on the other logs it goes past, EACH KIND OF PRICE ONCE: each is re-anchored by itself.
+func (e *ReadmissionRefusal) alsoCosts() (says string) {
+	var stop, wait []words.Said
+	for _, on := range e.Also {
+		switch {
+		case on.Alone():
+			says += fmt.Sprintf(". On %s THAT GIVES UP FOR GOOD what was written in the generations after %d", on.Domain, on.Generation)
+		case on.Lost():
+			stop = append(stop, words.Said(on.Domain))
+		default:
+			wait = append(wait, words.Said(on.Domain))
+		}
+	}
+	if len(stop) > 0 {
+		says += fmt.Sprintf(". ON %s EVERY NODE STOPS TOO, this one as well, until %[2]s has gone on there, and what was written there since "+
+			"the restore is given up: %[2]s asks about it and names it. Don't re-anchor there from this node before the readmission",
+			words.And(stop), e.NodeID)
+	}
+	if len(wait) > 0 {
+		says += fmt.Sprintf(". Until %[1]s has re-anchored %[2]s as well, nothing is trimmed there: the re-anchor names what that gives "+
+			"up, if anything", e.NodeID, words.And(wait))
+	}
+	for _, on := range e.Also {
+		says += on.untold(" of " + on.Domain)
+	}
+	return says
+}
+
+// without is how the node goes on without its rows. WHERE THE LOG LOST ITS GENERATION no node has gone on in a later one yet, as
+// the log has it: the one that stands there re-anchors it first, or there is no snapshot to take.
+func (e *ReadmissionRefusal) without() string {
+	if !e.Lost() {
+		return setAside(e.NodeID)
+	}
+	later, first := e.later(), ""
+	switch {
+	case len(later) > 0:
+		first = fmt.Sprintf("Re-anchor the log first on %s, whose rows go on. ", words.Or(later))
+	case len(e.Bound.Hidden) > 0:
+		first = fmt.Sprintf("If %s stands past it, re-anchor the log there first. ", words.Or(e.Bound.Hidden))
+	}
+	return first + setAside(e.NodeID)
 }
 
 // further is who stands past the node's generation, in what it's refused for.
@@ -686,7 +782,8 @@ func (e *ReanchorNotApplied) Unwrap() error { return ErrUnavailable }
 // with no row judged at zero ([CountedSet]'s rules). A row at a HIGHER generation than this node runs is a re-anchor not yet applied
 // here: [ErrUnavailable], not a refusal.
 //
-// FORCE GOES PAST WHAT IS [ReadmissionRefusal.Forceable] and is answered with what it went past. A refusal that is, is told only
+// FORCE GOES PAST WHAT IS [ReadmissionRefusal.Forceable] and is answered with what it went past, whose first is the refusal it
+// would have been without. A refusal that is, is told only
 // where no other log refuses for good or can't be judged: it names a way that would be refused there.
 func PermitReadmission(nodeID string, register []coord.NodePositions,
 	bounds []ReadmissionBound, force bool) (past []*ReadmissionRefusal, err error) {
@@ -719,7 +816,7 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		switch {
 		case refusal.Forceable():
 			past = append(past, refusal)
-		case refusal.back():
+		case refusal.back() || refusal.Lost():
 			return nil, refusal
 		case at.Generation > b.Generation:
 			return nil, &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
@@ -728,7 +825,12 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 			return nil, refusal
 		}
 	}
-	if len(past) > 0 && !force {
+	if len(past) == 0 {
+		return nil, nil
+	}
+	slices.SortStableFunc(past, func(a, b *ReadmissionRefusal) int { return b.price() - a.price() })
+	past[0].Also = past[1:]
+	if !force {
 		return nil, past[0]
 	}
 	return past, nil

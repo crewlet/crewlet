@@ -1,11 +1,13 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -231,13 +233,17 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	return out.bounded(), nil
 }
 
-// Opening is a generation of a log and the one that it was opened over.
-type Opening struct{ Generation, From uint32 }
+// Opening is a generation of a log and the one that it was opened over. LEFT is that this log lost its record. It still tells which
+// generations it skipped, since nothing after it stood in one of those. That this log's generation of its number is the same it doesn't.
+type Opening struct {
+	Generation, From uint32
+	Left             bool
+}
 
 // Openings is the generations that whoever stands in generation gen of the log has behind it, for db's rows at generation at
 // ([ReadmissionBound.Openings]). THE ROWS SAY IT, never which records the log holds: a trim takes those. Past the rows the
 // record that opened gen does, which lists every reanchor it stands after. One that is over ([reanchorRow.end]) is another
-// history's. Nothing further back than what they say is known.
+// history's, unless the ones after it were opened over it. Nothing further back than what they say is known.
 func Openings(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	at, gen uint32) ([]Opening, error) {
 
@@ -264,13 +270,20 @@ func Openings(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, enc
 			}
 		}
 	}
-	out := []Opening{{Generation: gen, From: gen}}
-	for _, r := range rows {
-		if r.end == 0 {
-			out = append(out, Opening{Generation: r.opened, From: r.from})
+	return rows.openings(gen), nil
+}
+
+// openings is [Openings] of rows, for whoever stands in gen.
+func (rows reanchorRows) openings(gen uint32) []Opening {
+	out, over := []Opening{{Generation: gen, From: gen}}, gen
+	for _, r := range slices.SortedStableFunc(slices.Values(rows), func(a, b reanchorRow) int { return cmp.Compare(b.opened, a.opened) }) {
+		if r.end > 0 && r.opened != over {
+			continue
 		}
+		out = append(out, Opening{Generation: r.opened, From: r.from, Left: r.end > 0})
+		over = r.from
 	}
-	return out, nil
+	return out
 }
 
 // writeReanchor adds r to the reanchors into a generation up to keeps, in the transaction

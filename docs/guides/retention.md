@@ -999,10 +999,13 @@ both:
   reanchor` there names what its rows would put in place of the others', and gives
   that up only under its own flags.
 
+A node stands on each log by itself, and the flag goes past all of them at once. So the
+refusal names every log it would go past, with what that costs there, the dearest first.
+
 **After a second restore the log may have lost the node's generation.** Say node-4
 re-anchored after the first restore, and the second one took that record from the log
 again. The nodes at the older generation run on, and node-4 can be readmitted there with
-`-force` too, **as long as nobody has re-anchored the log since**. The refusal names the
+`-force` too, **as long as nobody who counts stands in a later generation**. The refusal names the
 price first:
 
 - The node you ask and every other that follows the log **stop on it and take no work**
@@ -1026,7 +1029,18 @@ from its own would void what the others wrote there. The refusal names two ways:
   the flags it takes: `-discard` where a restore took the record of its generation. What was
   written in the generations after node-4's is given up for good.
 
-A node whose row in the positions register can't be read may have gone past it too, so the
+**The same holds where a restore took that one's generation from the log as well.** Then the
+log shows neither, and the nodes that follow it are at an older one. Re-anchor the log on
+the node that is further on, or evict it if it's gone for good.
+
+**Two kinds of node further on aren't seen by whoever you ask**, and the flag goes through
+beside them: one that went past node-4's generation, or took a snapshot from one that did,
+within the last heartbeat, and one that is missing from a register restored from a copy,
+where a trim also took its record from the log. So let every node report before you force a
+readmission. The reanchor on node-4 still names what the log holds of theirs before it takes
+`-discard`.
+
+A node whose row in the positions register can't be read may stand further on too, so the
 flag is refused beside that one until it reports again or is evicted. Where the rows of the
 node you ask don't reach far enough back to tell whether the log went past node-4's
 generation, the refusal says so and offers the flag.

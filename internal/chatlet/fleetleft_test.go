@@ -444,3 +444,126 @@ func TestANodeOfAGenerationThatTheLogWentThroughIsTakenBack(t *testing.T) {
 		})
 	}
 }
+
+// A NODE IN A LOST GENERATION ISN'T TAKEN BACK WHILE ONE THAT COUNTS STANDS FURTHER ON, whether or not the log holds that one's
+// generation: what it wrote there would be void. The refusal names both ways, and both get there. ONE WHOSE ROW CAN'T BE READ may
+// stand there too, and to evict it is how somebody says that it's gone.
+//
+// Mutations: ask who counts only where the log went past the generation; leave out the row that can't be read, or the node that is
+// asked; count one that was evicted; forget what a lost generation skipped once the next one was opened over it.
+func TestNobodyIsTakenBackIntoALostGenerationBesideOneFurtherOn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		unread bool // d's row can't be read
+		goesOn bool // d comes back and goes on, or is gone for good
+	}{
+		"which is gone for good":     {},
+		"whose row can't be read":    {unread: true},
+		"which comes back, first on": {goesOn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			b.sync()
+			d.sync()
+			keep := len(w.log.recs)
+			lastOne := func(n *fleetNode, lost, wrote int, gen uint32) {
+				t.Helper()
+				w.onlyRuns(n.id)
+				n.opensRoom(lost)
+				n.sync()
+				w.restored(keep)
+				n.build()
+				if said, _, done := n.goesOnAnyhow(); !done || n.stands().gen != gen {
+					w.fails("%s stands at %+v, want it in generation %d: %s", n.id, n.stands(), gen, said)
+				}
+				n.opensRoom(wrote)
+				n.sync()
+				w.restored(keep)
+				for _, n := range w.nodes {
+					n.build()
+				}
+			}
+			lastOne(a, 2, 3, 1)
+			w.onlyRuns("d")
+			d.sync()
+			d.takes("a", false)
+			d.build()
+			d.sync()
+			lastOne(d, 5, 4, 2)
+			w.onlyRuns("b")
+			b.sync()
+			b.takes("a", false)
+			b.build()
+			b.sync()
+			if tc.unread {
+				w.damaged = []string{"d"}
+			}
+			asks := func(by *fleetNode, force bool) *statelog.ReadmissionRefusal {
+				t.Helper()
+				_, err := by.readmissible(t.Context(), "a", force)
+				refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+				if !is || !refused.Lost() {
+					w.fails("%s's readmission of a, force %v, answers %v, want it refused over the lost generation", by.id, force, err)
+				}
+				return refused
+			}
+			first := "If \"d\" is gone for good, evict it first (`crewlet retention evict d -confirm d`) and ask here again"
+			for _, force := range []bool{false, true} {
+				if refused := asks(b, force); !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, first) {
+					w.fails("b, force %v, is told %s. %s", force, refused.Tell(), refused.Remedy().Detail)
+				}
+			}
+			if tc.goesOn {
+				w.damaged = nil
+				if refused := asks(d, true); !refused.Left() || strings.Contains(refused.Remedy().Detail, "gone for good") ||
+					!strings.Contains(refused.Remedy().Detail, `Re-anchor the log first on "d"`) {
+					w.fails("d is told %s. %s", refused.Tell(), refused.Remedy().Detail)
+				}
+				w.onlyRuns("d")
+				d.sync()
+				if said, _, done := d.goesOnAnyhow(); !done {
+					w.fails("d doesn't go on: %s", said)
+				}
+				d.sync()
+				w.onlyRuns("b", "d")
+				b.adoptsFrom("d")
+				for _, n := range []*fleetNode{b, d} {
+					if n.sync(); !n.up() {
+						w.fails("%s stands at %+v, want it up", n.id, n.stands())
+					}
+					w.holdsRooms(n, 1, 4, 5)
+				}
+				past, err := b.readmissible(t.Context(), "a", true)
+				if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); !is || !refused.Left() {
+					w.fails("with d further on, b's readmission of a by the flag goes past %+v and answers %v", past, err)
+				}
+				return
+			}
+			b.takes("d", false)
+			b.build()
+			b.sync()
+			if refused := asks(b, false); refused.Left() || !refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "THAT HAS A PRICE") {
+				w.fails("d evicted, b is told %s. %s", refused.Tell(), refused.Remedy().Detail)
+			}
+			b.takesAnyhow("a")
+			w.onlyRuns("a")
+			a.sync()
+			if said, _, done := a.goesOnAnyhow(); !done {
+				w.fails("a doesn't go on: %s", said)
+			}
+			a.sync()
+			w.onlyRuns("a", "b")
+			b.adoptsFrom("a")
+			for _, n := range []*fleetNode{a, b} {
+				if n.sync(); !n.up() {
+					w.fails("%s stands at %+v, want it up", n.id, n.stands())
+				}
+				w.holdsRooms(n, 1, 2, 3)
+			}
+		})
+	}
+}
