@@ -116,8 +116,10 @@ func (s *suite) runMailbox(t *testing.T) {
 		t.Parallel()
 		// Mutations: list the subjects as the broker holds them, and a lane's letter
 		// names a topic no seat has; leave out a letter its group is at work on, and
-		// one that comes back is found by nobody.
+		// one that comes back is found by nobody; leave out a namespace of its own.
 		q := s.start(ctx, t)
+		elsewhere := ns(t) + ".listed"
+		publish(ctx, t, q, elsewhere, newEvent("d"))
 		unread, laned, held, taken := inbox(), inbox(), inbox(), inbox()
 		publish(ctx, t, q, unread, newEvent("a"))
 		publish(ctx, t, q, laned, person())
@@ -136,7 +138,7 @@ func (s *suite) runMailbox(t *testing.T) {
 		publish(ctx, t, q, taken, newEvent("c"))
 		publish(ctx, t, q, "crewlet.events.listed", newEvent("logged"))
 		seen.awaitLabels(t, "the letter that is taken", "c")
-		want := []string{unread, laned, held}
+		want := []string{unread, laned, held, elsewhere}
 		awaitState(t, "the letter taken to leave the listing", func() bool {
 			got, err := q.ListMail(ctx, ">")
 			return err == nil && !slices.Contains(got, taken)

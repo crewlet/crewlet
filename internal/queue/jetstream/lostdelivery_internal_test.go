@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -439,6 +440,95 @@ func TestALookGoesOnWhereTheLastOneEnded(t *testing.T) {
 	if n := strings.Count(logged.String(), "msg=delivery_not_found consumer="+mail.name+" missing=2 "); n != 1 {
 		t.Errorf("the log says %d times how many were not found, want once:\n%s", n, &logged)
 	}
+}
+
+// WHAT ARRIVED SINCE THE SIGN IS READ PAST, however much it is: a look that saw nothing
+// else hasn't reached the end, where the lost one lies, and is not one that found nothing.
+//
+// Mutation: count it as one, and the search ends before it is there.
+func TestALookGoesOnPastWhatArrived(t *testing.T) {
+	t.Parallel()
+	const came = emptyLooks * lookedFor
+	q := newQueue(t)
+	mail := seatMailOn(t, q)
+	look := lookingFor(t, q, mail)
+	for n := range came + 1 {
+		mail.publish(t, q, n)
+		mail.give()
+	}
+	look.p.mu.Lock()
+	for n := range uint64(came) {
+		look.p.tally.arrived(n+1, n+1, 1)
+	}
+	look.p.mu.Unlock()
+	for range emptyLooks {
+		if got := look.places(); len(got) != 0 {
+			t.Fatalf("a look lists %v, want nothing: what it read arrived", got)
+		}
+	}
+	if got := look.places(); !slices.Equal(got, []uint64{came + 1}) {
+		t.Errorf("the look at the mailbox's end lists %v, want the letter that is lost, %d", got, came+1)
+	}
+}
+
+// MAIL NOBODY WAS GIVEN YET IS NOT LOST: a look ends at the last place given out, also
+// where the letter of that place is gone.
+//
+// Mutation: list the next letter there is, whichever place it has.
+func TestALookEndsAtWhatWasGivenOut(t *testing.T) {
+	t.Parallel()
+	q := newQueue(t)
+	mail := seatMailOn(t, q)
+	look := lookingFor(t, q, mail)
+	for n := range 3 {
+		mail.publish(t, q, n)
+		mail.give()
+	}
+	leader, err := jsapi.NewLeader(q.js, mail.stream)
+	if err != nil {
+		t.Fatalf("NewLeader: %v", err)
+	}
+	if _, err := leader.Purge(t.Context(), q.provisioning(), mail.topic, 0); err != nil {
+		t.Fatalf("remove the letters given out: %v", err)
+	}
+	mail.publish(t, q, 3)
+	if got := look.places(); len(got) != 0 {
+		t.Errorf("a look lists %v, want nothing: the letters given out are gone, and the last one was given to nobody", got)
+	}
+}
+
+// aLook is a mailbox with a sign of a loss, looked at once a call.
+type aLook struct {
+	p      *puller
+	places func() []uint64
+}
+
+func lookingFor(t *testing.T, q *Queue, mail seatMail) aLook {
+	t.Helper()
+	box, err := q.mailboxFor(mail.stream, mail.name)
+	if err != nil {
+		t.Fatalf("mailbox: %v", err)
+	}
+	p := box.(standingMailbox).p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tally.start(&jetstream.ConsumerInfo{})
+	p.tally.doubted()
+	return aLook{p: p, places: func() []uint64 {
+		t.Helper()
+		p.mu.Lock()
+		p.empty = p.tally.doubt.Add(1)
+		p.mu.Unlock()
+		found, err := box.neverArrived(t.Context(), 0)
+		if err != nil {
+			t.Fatalf("neverArrived: %v", err)
+		}
+		var at []uint64
+		for _, r := range found {
+			at = append(at, r.seq)
+		}
+		return at
+	}}
 }
 
 // lateBox is a mailbox that keeps what it is told of lost deliveries.
