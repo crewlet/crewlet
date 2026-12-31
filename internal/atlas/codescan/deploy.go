@@ -6,10 +6,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // THE DEPLOY FILES. Each is decoded into the closed types below and nowhere
@@ -257,7 +257,7 @@ type flyFile struct {
 // running on the company's Fly.io account.
 func (f *finder) fly(raw []byte) error {
 	var doc flyFile
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
+	if err := tomltext.Decode(string(raw), &doc); err != nil {
 		return errUnparsed
 	}
 	if app := strings.TrimSpace(doc.App); app != "" {

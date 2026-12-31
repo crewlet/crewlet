@@ -97,12 +97,14 @@
 // turn where the line has room for its cap, and for its worker where there is none yet,
 // FIRST COME, FIRST SERVED. One exception: no module has more than half of the node's
 // runs, so one that hangs in every run leaves the others theirs. Where there is no room,
-// the idle worker used least recently is ended. One without a run for [limits].idle is
-// ended whether there is or not. A program that once loaded leaves no room for a run is
-// refused.
+// the idle workers used least recently are ended, but none where all of them would not be
+// enough. One without a run for [limits].idle is ended whether there is or not. A program that
+// once loaded leaves no room for a run is refused.
 //
-// A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
-// for the whole line, and what stands behind it waits until it has that. WHERE IT STANDS
+// A compile stands in the same queue, for [compileRoom], and what stands behind it waits until
+// it has that. The few that need more have another turn for [mostCompileRoom], or on a node that
+// keeps less for the whole line. ONE GOES ON AT A TIME, and one that waits for that is passed
+// over: a node that compiles all it has goes on serving what is compiled. WHERE IT STANDS
 // IS WHETHER SOMEBODY WAITS FOR IT ([Host.join]): at the front once a run or an install
 // does, and else behind every run ([Host.PrepareAhead]). A node that starts without what
 // it compiled has a dozen programs to compile, a minute's work, and a person's Test would
@@ -140,10 +142,14 @@
 // Nine modules of the store, of 12 to 14 MB each, were all compiled in 71 to 73 s on one
 // processor, 36 to 41 on two, and 24 to 25 on four. TWO AT A TIME, on two each, took 21 to
 // 22, and would have the line keep a second [compileRoom] for these three seconds, while
-// whoever waits for one of them would have it two seconds later. One of 12 MB needed room
-// ([walled.Hold]) for 205 MiB on one processor, 252 on two and 268 on four. One of 14 MB that
-// fills a table of 1,300 entries in a single function needed it for 457, 520 and 583, and on
-// four at times for more than there is. It is then compiled on one ([Host.compile]).
+// whoever waits for one of them would have it two seconds later.
+//
+// Fourteen of them, of 13 to 17 MB, needed room ([walled.Hold]) for 119 to 266 MiB each on one
+// processor, 251 to 339 on two and 261 to 410 on four. Compiled three times each on two, one
+// went past 352 MiB once, and four past 320 once or twice. Go's collector run more often (GOGC,
+// GOMEMLIMIT) made it no less. Loading them mapped up to 174 MiB, and loaded they hold 75 to
+// 95. One of 14 MB that fills a table of 1,300 entries in a single function needed 457 MiB to
+// compile on one processor and 520 on two. It has the second try ([Host.compile]).
 //
 // A list of 4.9 MB took 1.8 s to read into memory, and 6.2 s with the runtime's own way to
 // end a run. While up to three programs read it again and again, a small question took 27 to

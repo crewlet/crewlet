@@ -47,17 +47,17 @@ A body no pointer names is [swept](coordination.md#superseded-bodies-are-swept) 
 **The revision's author travels too.** Every revision records who wrote it (`created_by`), what that is (`created_by_kind`: `agent`, `human`, `operator` or `system`) and the credential it came through (`operator_id`), as every write names its caller (`iam.ActorFor`):
 
 - A person writes as the human seat they hold, and so does a token the identity directory binds to a seat: kind `human`.
-- Anybody else on `/config` or `/setup` writes under their own login, `token:<id>` for a Tier A token or `svc:<name>` for a service account bound to no seat: kind `operator`. So does the login running an offline `crewlet config import` or `rekey`.
+- Anybody else on `/config` or `/setup` writes under their own login, `token:<id>` for a Tier A token or `svc:<name>` for a service account bound to no seat: kind `operator`. So does the login running an offline `crewlet config import`.
 - The engine's own write is kind `system` with no credential: a node seeding the store from its `-company` file (recorded under the node's id), or the reconcile loop reloading after it sealed a credential (recorded as `reconcile loop`).
 
 A disconnect the loop carries out is recorded under whoever **asked** for it (see [Integration Reconcile](integration-reconcile.md)). The writer states the kind, because a label cannot (a Tier A token could be given the id `node`). The pointer carries the revision's **origin** (author, kind, credential, source, write instant), so every node records the same author, never `peer` from `fleet`, and history answers the same whichever node serves it.
 
 The origin is **required**: the store refuses an activation whose origin lacks the kind, source or creation instant, and a node refuses to keep an incomplete one. A copy's `activated_at` is the pointer's instant, not the write time (they differ on re-activation). A known author is never overwritten; the first record stays. The *parent* is not carried, since the copying node may not hold it.
 
-**The body is authenticated by its seal.** It is sealed (AES-GCM) under the fleet's Tier A keyring, which every node holds, so opening it proves a node of this fleet wrote it; broker admission vouches for a connection, never a value. A body that does not open is refused before it is kept: the apply is recorded as an error, the epoch is not reached, and the body never enters `company_config`. The recorded error says what fixes it:
+**The body is authenticated by its seal.** It is sealed (AES-GCM) under [the fleet's own key](secret-store.md#the-files-keys-and-the-fleets-own), which every node holds, so opening it proves a node of this fleet wrote it; broker admission vouches for a connection, never a value. A body that does not open is refused before it is kept: the apply is recorded as an error, the epoch is not reached, and the body never enters `company_config`. The recorded error says what fixes it:
 
 - **Stored unsealed:** an admin sends the whole document again with `PUT /config` or `crewlet config import`, the only writes that replace one (neither reads it); the new one is stored sealed.
-- **Sealed under a key this node does not hold:** its `secrets.keys` lacks a key the fleet seals under. No write on that node replaces it; add the key and restart the node.
+- **Sealed under a key this node can't open:** its warning `fleet_key_shut` names the key that `secrets.keys` needs. No write on that node replaces it; add the key and restart the node.
 - **Sealed in a form this build does not read:** most likely a newer build sealed it. No write replaces it; upgrade the node to the fleet's build.
 
 The seal does not authenticate the pointer beside it: a party that can write the bucket can point the fleet at a revision it has already seen sealed, so the broker must be reachable only by the fleet (see [Deployment § Every node embeds a member of one cluster](../guides/deployment.md#every-node-embeds-a-member-of-one-cluster)).
@@ -126,7 +126,7 @@ Each node's `company_config` holds every revision the node has met, as history, 
 
 | Fact | Column | Moved by |
 |---|---|---|
-| The revision this node **boots** on: the last one its engine applied, with the instant of the activation it applied, or an offline command's choice | `is_active`, `served_at` | Online, only the reconciler, and only to the revision its engine has just applied. Offline, `crewlet config import`, `activate` and `rekey` |
+| The revision this node **boots** on: the last one its engine applied, with the instant of the activation it applied, or an offline command's choice | `is_active`, `served_at` | Online, only the reconciler, and only to the revision its engine has just applied. Offline, `crewlet config import` and `activate` |
 | The **fleet's** revision as this node last saw it, runnable here or not | `is_fleets` | Only the reconciler, for each pointer revision whose seal opens under this node's keyring, before it is validated |
 | An **offer**: an offline choice of what to boot on that the fleet has not taken, with the revision it was built on, an offer an earlier start sent and never confirmed where it was built on one, and the instant the boot publish planned for it | `offered`, `offered_over`, `offered_unconfirmed`, `offered_at` | Set by the offline command, replaced by the next one; cleared once the fleet takes the offer, or once the node's engine applies another revision |
 
@@ -146,7 +146,7 @@ The revision sweep that bounds the table never deletes the boot row, the fleet's
 
 ### What a booting node publishes
 
-A `crewlet config` command run while the engine is stopped cannot open the coordination store (on an embedded broker it lives in the running engine), so it cannot move the pointer. What `import`, `activate` and `rekey` write offline is an **offer**: the revision this node boots on at next start, built on the company it knew when the command ran (the command says which). If that company is an offer an earlier start published but crashed before recording, whether the fleet took it is unknown offline, so the new offer is built on it **and** the revision under it, and the boot publishes it over whichever the pointer names. Against a **running** node, `crewlet config import` goes through that node's `PUT /config`, which builds on the fleet's revision and moves the pointer at once.
+A `crewlet config` command run while the engine is stopped cannot open the coordination store (on an embedded broker it lives in the running engine), so it cannot move the pointer. What `import` and `activate` write offline is an **offer**: the revision this node boots on at next start, built on the company it knew when the command ran (the command says which). If that company is an offer an earlier start published but crashed before recording, whether the fleet took it is unknown offline, so the new offer is built on it **and** the revision under it, and the boot publishes it over whichever the pointer names. Against a **running** node, `crewlet config import` goes through that node's `PUT /config`, which builds on the fleet's revision and moves the pointer at once.
 
 Every publish also says whether it **restores** a company the fleet lost or **chooses** one. Only a restore is replaced by a peer that knows better; otherwise a chosen pointer (an offline `activate` on a node with a slow clock, or `-import-company`) would be reverted by the first peer to boot with a later clock.
 

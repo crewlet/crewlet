@@ -77,9 +77,9 @@ func TestAStandingLandsInTheMessageOfItsRecord(t *testing.T) {
 	}
 	inMessage := func(version uint64, value string, want coord.RunStanding) {
 		t.Helper()
-		at, err := read.at(ctx, encodeKey("t1"), version)
-		if err != nil || string(at.Value()) != value {
-			t.Fatalf("the leader's message at revision %d = %v, want the value %s", version, err, value)
+		at, err := read.last(ctx, encodeKey("t1"))
+		if err != nil || at.Revision() != version || string(at.Value()) != value {
+			t.Fatalf("the leader's message = %v, %v; want the value %s at revision %d", at, err, value, version)
 		}
 		if got := standingOf(headersOf(at)); got == nil || *got != want {
 			t.Errorf("the message at revision %d states %+v, want %+v", version, got, want)

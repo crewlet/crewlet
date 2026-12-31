@@ -162,7 +162,13 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 		case "account/login/start":
 			result, refusal = standInSignIn(record, call.Params)
 		case "mcpServerStatus/list":
-			result = map[string]any{"data": standInStatuses(record), "nextCursor": nil}
+			var p struct{ ServerName string }
+			_ = json.Unmarshal(call.Params, &p)
+			result = map[string]any{"data": slices.DeleteFunc(standInStatuses(record), func(s map[string]any) bool {
+				return p.ServerName != "" && s["name"] != p.ServerName
+			}), "nextCursor": nil}
+		case "plugin/installed":
+			result = map[string]any{"marketplaces": []any{}}
 		case "thread/loaded/list":
 			result = map[string]any{"data": slices.Collect(maps.Keys(standInThreads(record)))}
 			standInNote(record, "listed", []byte("thread/loaded/list"))
@@ -363,10 +369,10 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 // session it starts.
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
-// codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the guard) records argv, directory, home, environment and
-// requests (none under the box's own home) and prints record/config-read, else the run's layers; `--listen`
-// records argv and runs this binary as the server; `exec` appends its argv to
+// codexStandIn is a box's stand-in `codex`: `--version` prints release; `features list` ends with 1 for
+// settings that hold record/unreadable's text, else 0; `app-server` over stdio (the guard) records argv,
+// directory, home, environment and requests (none under the box's own home) and prints record/config-read, else
+// the run's layers; `--listen` records argv and runs this binary as the server; `exec` appends its argv to
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
 // thread (or [codexStandInThread]), appends one turn's rollout (300 in, 200
@@ -404,6 +410,7 @@ if [ "$1" = app-server ] && [ "$2" != --listen ]; then
 fi
 case "$1" in
 --version) echo 'codex-cli %[2]s'; exit 0;;
+features) ! grep -q "$(cat "$rec/unreadable" 2> /dev/null || echo ^$rec)" "$CODEX_HOME/config.toml"; exit;;
 app-server)
   printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
   cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; cat .crewlet-run-*.md > "$rec/start.md" 2> /dev/null; rm -rf "$rec/skills"; cp -R "$CODEX_HOME/skills/." "$rec/skills" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null

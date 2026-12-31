@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -63,6 +64,10 @@ type Backends struct {
 	// to be agreed across the fleet to mean anything. See coord/fleet.go
 	// for what each was doing while it was per-node.
 	Fleet coord.Fleet
+
+	// Keys is the fleet's own keys, which everything that this node seals and signs is under ([openKeys]): read here, before the
+	// first use of one, and followed while the engine runs ([Engine.followKeys]).
+	Keys *fleetkeys.Keys
 
 	// Objects is where the company's files are, as the fleet's record says it ([coord.ObjectBackends]): read and its stores
 	// opened here, before anything can write to one ([openObjects]), and followed while the engine runs ([Engine.startObjects]).
@@ -153,7 +158,7 @@ func meterOf(q *jetstream.Queue) natsobj.Link {
 	return nil
 }
 
-// Complete reports which of the four a Backends lacks, or nil when it holds
+// Complete reports which of its parts a Backends lacks, or nil when it holds
 // them all.
 //
 // [OpenBackends] never builds a partial set, so this is for the caller that
@@ -175,6 +180,9 @@ func (b *Backends) Complete() error {
 	}
 	if b.Store == nil {
 		missing = append(missing, "Store")
+	}
+	if b.Keys == nil {
+		missing = append(missing, "Keys")
 	}
 	if b.Objects == nil {
 		missing = append(missing, "Objects")
@@ -299,15 +307,6 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 		return nil, err
 	}
 
-	// LAST, because it is the only step with something to clean up behind
-	// it: the store is exclusive to one process, so a database left open by
-	// a failed broker step would block the next attempt in this process.
-	db, err := openStore(ctx, b)
-	if err != nil {
-		return nil, out.abandon(ctx, err)
-	}
-	out.Store = db
-
 	// The node's own observability, registered once both halves exist and
 	// BEFORE anything can publish: a listener attached later races the first
 	// turn a restarting node picks up off its durable inbox, which would be
@@ -319,11 +318,11 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	// deletes its store at every boot, so it hands these rows to a data node
 	// instead ([observe.Custody], armed by [New] once the estate client exists).
 	if HoldsEstate(b) {
-		out.Queue.AddPublishListener(observe.NewWriter(db.Events()).Listen())
+		out.Queue.AddPublishListener(observe.NewWriter(out.Store.Events()).Listen())
 		// Told of the rows it writes, this node's own and a custody keeper's
 		// alike, the log announces those a screen asks for again
 		// (observe.Announcer).
-		db.SetEventsRecorded(observe.NewAnnouncer(out.Queue).Recorded())
+		out.Store.SetEventsRecorded(observe.NewAnnouncer(out.Queue).Recorded())
 	}
 	return out, nil
 }
@@ -397,8 +396,9 @@ func storeOptions(b *config.Bootstrap, memory int64) store.Options {
 	return opts
 }
 
-// openNATS builds a JetStream stream, embedded or external, and the
-// coordination store on the same broker.
+// openNATS builds a JetStream stream, embedded or external, the coordination
+// store on the same broker, and what is read out of that: the fleet's keys, and
+// where the company's files are.
 //
 // TWO BRANCHES FOR THE STREAM, ONE TAIL FOR COORDINATION. The branches differ
 // only in who owns the broker and therefore who owns the connection; what is
@@ -462,6 +462,14 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 		return nil, out.abandon(ctx, err)
 	}
 	clearLeftConsumers(ctx, out.Coord, js, nodeID)
+	// THE NODE'S DATABASE ONCE ITS BROKER IS THERE, since it is exclusive to one process. It has this node's copy of the fleet's
+	// keys, and a store that every node is told of for the company's files is reached with a secret under them.
+	if out.Store, err = openStore(ctx, b); err != nil {
+		return nil, out.abandon(ctx, err)
+	}
+	if err = openKeys(ctx, b, nodeID, out, js); err != nil {
+		return nil, out.abandon(ctx, err)
+	}
 	if err = openObjects(ctx, made, out, js, rec); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
@@ -576,7 +584,7 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	// never presented — because which listeners a broker opens is the jetstream
 	// package's to decide from the rest of this config, and one derivation for
 	// every node is one fewer rule about which nodes need one.
-	material, err := b.Secrets.TokenMaterial()
+	material, err := b.Secrets.BrokerMaterial()
 	if err != nil {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials: %w", err)
 	}
@@ -690,7 +698,7 @@ func openObjectStore(ctx context.Context, b *config.Bootstrap, store coord.Objec
 	case is.BackendOrDefault() != config.ObjectBackendS3:
 		return openBrokerBucket(ctx, b, out, js)
 	case store.Told:
-		return openToldBucket(ctx, b, is, out.Fleet, rec)
+		return openToldBucket(ctx, is, out, rec)
 	}
 	bucket := bucketConfig(is.S3)
 	bucket.Metrics = rec
@@ -709,10 +717,8 @@ func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.
 }
 
 // openToldBucket opens the S3 store that every node is told is, with what is kept under the names that this gives its credentials.
-func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets,
-	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
-
-	bucket, keys, err := toldBucket(ctx, b, is, rows)
+func openToldBucket(ctx context.Context, is config.StoreObjects, of *Backends, rec *metrics.Recorder) (objwhereabouts.Opened, error) {
+	bucket, keys, err := toldBucket(ctx, is, of)
 	if err != nil {
 		return objwhereabouts.Opened{}, err
 	}
@@ -728,9 +734,9 @@ func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObj
 }
 
 // toldBucket is how that store is reached, and where its credentials are kept.
-func toldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (s3obj.Config, bucketKeys, error) {
+func toldBucket(ctx context.Context, is config.StoreObjects, of *Backends) (s3obj.Config, bucketKeys, error) {
 	bucket := bucketConfig(is.S3)
-	keys, err := bucketKeysOf(b, is, rows)
+	keys, err := bucketKeysOf(is, of)
 	if err == nil {
 		bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx)
 	}
@@ -742,7 +748,7 @@ func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, j
 	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
 	reservation, limit, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
-		return freeBesideBackups(ctx, b, dir)
+		return freeBesideWhatGivesWay(ctx, b, dir)
 	})
 	if !explicit {
 		log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
@@ -840,7 +846,7 @@ type budgetReader interface {
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
-// ([freeBesideBackups] in production), handed in as the logs' sizing is handed
+// ([freeBesideWhatGivesWay] in production), handed in as the logs' sizing is handed
 // its figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
@@ -894,34 +900,34 @@ func unstatedLimit(free int64) int64 {
 
 // brokerLimit is the limit an embedded broker starts under:
 // stream.store_max_bytes where set, else 0, which leaves nats-server to derive it
-// ([jetstream.Config.StoreMaxBytes]), or, where this node's own backups are on the
-// broker's disk, the same share of it with them counted as free. nats-server
-// counts them as used, so each would take three quarters of its size off the limit
-// at the next start, and under what the streams have reserved the broker refuses
-// every new one.
+// ([jetstream.Config.StoreMaxBytes]), or, where something on the broker's disk gives
+// way as it fills ([givesWayOn]), the same share of it with that counted as free.
+// nats-server counts it as used, so each backup would take three quarters of its size
+// off the limit at the next start, and under what the streams have reserved the broker
+// refuses every new one.
 func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
 	dir := b.Stream.StoreDir
 	if b.Stream.StoreMaxBytes > 0 || b.Stream.URL != "" || dir == "" {
 		return b.Stream.StoreMaxBytes
 	}
-	backups := backupsOn(ctx, b, dir)
-	if backups == 0 {
+	backups, kept := givesWayOn(ctx, b, dir)
+	if backups+kept == 0 {
 		return 0
 	}
-	stored, err := machine.TreeBytes(dir)
+	stored, err := machine.TreeBytes(dir) // And with it what is kept of whole copies.
 	if err == nil {
 		var free int64
 		if free, err = machine.FreeBytes(dir); err == nil {
 			limit := unstatedLimit(free + stored + backups)
 			log.InfoContext(ctx, "broker_limit_derived", "bytes", limit, "free", free, "stored", stored,
-				"backups", backups, "detail", "this node's own backups on the broker's disk are "+
-					"counted as free, since they give way as it fills")
+				"backups", backups, "kept", kept, "detail", "this node's own backups on the broker's disk, and "+
+					"what it keeps there of whole copies, are counted as free, since they give way as it fills")
 			return limit
 		}
 	}
 	log.WarnContext(ctx, "broker_limit_unmeasured", "dir", dir, "error", err,
-		"detail", "the broker derives its own limit and counts this node's backups on its "+
-			"disk as used, so it may start under a smaller one than last time; set "+
+		"detail", "the broker derives its own limit and counts this node's backups, and what it keeps of whole "+
+			"copies, on its disk as used, so it may start under a smaller one than last time; set "+
 			"stream.store_max_bytes to choose it")
 	return 0
 }

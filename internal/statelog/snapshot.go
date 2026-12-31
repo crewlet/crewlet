@@ -542,7 +542,10 @@ const snapshotPartName = "snapshot.part.db"
 // A domain with no checkpoint row in the file is at the ZERO position, as the
 // recipient reads it too, so a domain whose log is still empty does not leave
 // every snapshot unadoptable until its first record. stood is what
-// [Snapshotter.gate] read.
+// [Snapshotter.gate] read, and a domain that stood past zero there has a row in
+// every copy: without one this is another file, as where somebody removed the
+// copy under this read, which then opens an empty database. Every log goes on
+// from zero, so nothing would take that snapshot for a wrong one.
 func (s *Snapshotter) positionsIn(ctx context.Context, path string, stood map[string]Health) (map[string]DomainPosition, error) {
 	cursors, err := CursorsInFile(ctx, path)
 	if err != nil {
@@ -556,7 +559,12 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string, stood map[st
 		// applied fields included: an identity from the live registration
 		// would stamp old rows with a recreated stream's identity, and the
 		// artefact would pass every check a recipient can make.
-		at := cursors[spec.Name]
+		at, kept := cursors[spec.Name]
+		if !kept && h.Position.Seq > 0 {
+			return nil, fmt.Errorf("statelog: the copy at %s holds no checkpoint of %s, which this node has "+
+				"applied up to %s: something else wrote to that directory during the copy, so give this node "+
+				"a store.snapshot_dir of its own", path, spec.Name, h.Position)
+		}
 		pos := DomainPosition{
 			Stream:          spec.Name,
 			Generation:      at.Position.Generation,

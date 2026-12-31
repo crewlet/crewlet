@@ -437,25 +437,30 @@ func deferFrame(t *testing.T, db *store.DB, seq int64, body, framed []byte) {
 	}
 }
 
-// THE OBJECT STREAM IS SNAPSHOTTED AFTER EVERY OTHER STREAM. A stream backup
-// counts an object the store holds once the snapshots are taken as one the
-// object stream's snapshot carries — which holds for an object a log's record
-// names only because the record was in a log snapshotted BEFORE the object
-// stream: the bytes are uploaded before the record naming them is written. By
-// name the bucket sorts after the logs only by accident, so the order is
-// pinned here against a stream named to sort first.
-func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
+// THE OBJECT STREAM IS SNAPSHOTTED AFTER EVERY LOG, AND THE FLEET'S KEYS LAST OF ALL:
+// a file is uploaded before the record naming it is written, and a key is in the
+// store before anything is sealed under it, so what an earlier snapshot needs of
+// either is in it. By name both sort after the others only by accident, so the order
+// is pinned here against two named to sort first.
+//
+// Mutations: take either by its name; the keys before the objects.
+func TestTheObjectsAreSnapshottedAfterEveryLogAndTheKeysLast(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	nc := embeddedNATS(t)
+	seedStream(t, nc, "A_KEYS", "keys.>", 2)
 	seedStream(t, nc, "A_OBJECTS", "objects.>", 2)
 	trackerLog(t, nc)
 	appendBarriers(t, nc, 2)
 	seedBucket(t, nc, "x", "k", "v")
-	manifest, err := windowService(t, db, nc, &backup.Objects{Stream: rides("A_OBJECTS"),
-		Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
+	fleet := memory.NewFleet()
+	manifest, err := build(t, backup.Options{
+		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Register: fleet, Backups: fleet,
+		Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, Now: func() time.Time { return clock }, KeysStream: "A_KEYS",
+		Objects: &backup.Objects{Stream: rides("A_OBJECTS"), Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
 			return objstore.Info{}, errors.New("not expected")
-		}}).Take(t.Context(), filepath.Join(t.TempDir(), "ordered"))
+		}},
+	}).Take(t.Context(), filepath.Join(t.TempDir(), "ordered"))
 	if err != nil {
 		t.Fatalf("Take: %v", err)
 	}
@@ -463,9 +468,9 @@ func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	for _, s := range manifest.Streams {
 		names = append(names, s.Name)
 	}
-	want := []string{trackerLogStream, "KV_x", "A_OBJECTS"}
+	want := []string{trackerLogStream, "KV_x", "A_OBJECTS", "A_KEYS"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("snapshotted %v, want %v — every other stream sorted, the object stream last", names, want)
+		t.Fatalf("snapshotted %v, want %v: every other stream sorted, then the objects, then the keys", names, want)
 	}
 }
 

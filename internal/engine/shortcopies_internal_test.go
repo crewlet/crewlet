@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -89,7 +90,11 @@ type saysOfCopies struct {
 func (saysOfCopies) ShortCopies() []shortcopy.Short    { return nil }
 func (saysOfCopies) RefillShortCopies(context.Context) {}
 func (s saysOfCopies) CopiesSetAside() []shortcopy.SetAside {
-	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}}
+	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}, {Stream: "S", Dir: "/z"}}
+}
+func (saysOfCopies) LeaveFree(func() (int64, error)) {}
+func (s saysOfCopies) LastWholeCopies() shortcopy.Kept {
+	return shortcopy.Kept{Streams: 2, Bytes: 7, Dirs: []string{"/y"}, Goes: s.at, GivenUp: 1}
 }
 func (s saysOfCopies) UncomparedCopies() []shortcopy.Uncompared {
 	return []shortcopy.Uncompared{{Stream: "T", Beside: "node-b", Since: s.at, Why: "why"}}
@@ -101,15 +106,16 @@ func (s saysOfCopies) UncomparedCopies() []shortcopy.Uncompared {
 func TestTheReportSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	kept, uncompared := (&Engine{backends: &Backends{Queue: saysOfCopies{at: at}}}).brokerCopiesReport()
-	if want := []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: at}}; !slices.Equal(kept, want) {
-		t.Errorf("kept are %+v, want %+v", kept, want)
+	want := statelog.BrokerCopies{
+		SetAside:   []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: &at}, {Stream: "S", Dir: "/z"}},
+		Uncompared: []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}},
+		LastWhole:  &statelog.LastWholeReport{Streams: 2, Bytes: 7, Dirs: []string{"/y"}, KeptUntil: &at, GivenUp: 1},
 	}
-	if want := []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}}; !slices.Equal(uncompared, want) {
-		t.Errorf("uncompared are %+v, want %+v", uncompared, want)
+	if got := (&Engine{backends: &Backends{Queue: saysOfCopies{at: at}}}).brokerCopiesReport(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the report says %+v, want %+v", got, want)
 	}
-	if kept, uncompared := (&Engine{backends: &Backends{}}).brokerCopiesReport(); len(kept)+len(uncompared) > 0 {
-		t.Errorf("a node without a broker of its own says %+v and %+v", kept, uncompared)
+	if got := (&Engine{backends: &Backends{}}).brokerCopiesReport(); !reflect.DeepEqual(got, statelog.BrokerCopies{}) {
+		t.Errorf("a node without a broker of its own says %+v", got)
 	}
 }
 

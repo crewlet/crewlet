@@ -425,7 +425,8 @@ func TestAShortCopyIsReportedAfterACrashUntilItStaysWhole(t *testing.T) {
 // A MEMBER SAYS HOW ITS STORE'S LAST RUN ENDED, and one that doesn't is taken for one that crashed. How long
 // it has been up goes by its own clock, which may be far from this one's.
 //
-// Mutation: take one that says nothing for one that stopped cleanly; or read its start by this member's clock.
+// Mutation: take one that says nothing for one that stopped cleanly; read its start by this member's clock; or leave out which
+// run that was.
 func TestAMembersAnswerTellsHowItsLastRunEnded(t *testing.T) {
 	t.Parallel()
 	began := time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC)
@@ -434,19 +435,19 @@ func TestAMembersAnswerTellsHowItsLastRunEnded(t *testing.T) {
 		clean, says bool
 		want        run
 	}{
-		"a clean stop":  {clean: true, says: true, want: run{process: "b:1", began: now.Add(-12 * time.Second)}},
-		"a crash":       {says: true, want: run{process: "b:1", crashed: true, began: now.Add(-12 * time.Second)}},
-		"it says none":  {want: run{process: "b:1", crashed: true}},
-		"started later": {clean: true, says: true, want: run{process: "b:1"}},
+		"a clean stop":  {clean: true, says: true, want: run{process: "b:1", server: "b1", after: "b0", differs: "S T", began: now.Add(-12 * time.Second)}},
+		"a crash":       {says: true, want: run{process: "b:1", server: "b1", after: "b0", differs: "S T", crashed: true, began: now.Add(-12 * time.Second)}},
+		"it says none":  {want: run{process: "b:1", server: "b1", crashed: true}},
+		"started later": {clean: true, says: true, want: run{process: "b:1", server: "b1", after: "b0", differs: "S T"}},
 	} {
 		metadata, at := RunBy("b:1"), began
 		if name == "started later" {
 			at = told.Add(time.Second)
 		}
 		if tc.says {
-			Begun(metadata, tc.clean, at)
+			Begun(metadata, Ended{Clean: tc.clean, Run: "b0", Differed: "S T"}, at)
 		}
-		if got := runOf(metadata, told, now); got != tc.want {
+		if got := runOf("b1", metadata, told, now); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -459,7 +460,7 @@ func TestAMemberKnowsHowItsOwnLastRunEnded(t *testing.T) {
 	t.Parallel()
 	for _, clean := range []bool{true, false} {
 		metadata := RunBy("a:1")
-		Begun(metadata, clean, time.Now())
+		Begun(metadata, Ended{Clean: clean}, time.Now())
 		ns, err := server.NewServer(&server.Options{ServerName: "a", DontListen: true, NoLog: true, NoSigs: true, Metadata: metadata})
 		if err != nil {
 			t.Fatal(err)
@@ -524,10 +525,10 @@ func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := BeforeStart(t.Context(), storeDir, "a", refused); got != tc.want {
+		if got := BeforeStart(t.Context(), storeDir, "a", refused).Clean; got != tc.want {
 			t.Errorf("%s: it ended cleanly: %t, want %t", name, got, tc.want)
 		}
-		if tc.streams && BeforeStart(t.Context(), storeDir, "a", refused) {
+		if tc.streams && BeforeStart(t.Context(), storeDir, "a", refused).Clean {
 			t.Errorf("%s: the start after the next one takes that list for its own", name)
 		}
 	}
@@ -547,7 +548,7 @@ func TestAListThatCannotBeReadIsGoneToo(t *testing.T) {
 		}
 	}
 	refused := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
-	if BeforeStart(t.Context(), storeDir, "a", refused) {
+	if BeforeStart(t.Context(), storeDir, "a", refused).Clean {
 		t.Error("a run that left a list nobody can read ended cleanly")
 	}
 	if _, err := os.Stat(unreadable); !errors.Is(err, fs.ErrNotExist) {
@@ -735,7 +736,7 @@ func TestACleanStopSaysWhatWasNoLongerWritten(t *testing.T) {
 		if err := w.LeaveList()(); err != nil {
 			t.Fatal(err)
 		}
-		clean := BeforeStart(t.Context(), storeDir, "a", func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") })
+		clean := BeforeStart(t.Context(), storeDir, "a", func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }).Clean
 		if clean != writes {
 			t.Errorf("its copy was written: %t; the next start takes the stop for clean: %t", writes, clean)
 		}

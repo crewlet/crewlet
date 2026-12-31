@@ -34,6 +34,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessSeatLane", reflect.TypeFor[seataccess.LaneAnswer]()},
 		{"AccessBox", reflect.TypeFor[seataccess.Box]()},
 		{"AccessIdentity", reflect.TypeFor[seataccess.IdentityAnswer]()},
+		{"AccessOtherUse", reflect.TypeFor[seataccess.OtherUse]()},
 		{"AccessBoxLine", reflect.TypeFor[seataccess.BoxLine]()},
 		{"AccessBoxFile", reflect.TypeFor[seataccess.BoxFileLine]()},
 		{"AccessDesired", reflect.TypeFor[seataccess.Desired]()},

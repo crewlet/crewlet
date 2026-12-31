@@ -464,7 +464,7 @@ export function ChangeRail({
         end={
           <span className="code-rail__ends">
             {work?.backend === WORKLET_ITEM_BACKEND && (
-              <a className="t-link code-rail__note" href={href(itemPath(work))}>
+              <a className="t-link" href={href(itemPath(work))}>
                 Worklet <ArrowUpRightGlyph size="xs" aria-hidden="true" />
               </a>
             )}
@@ -507,10 +507,7 @@ export function ChangeRail({
       <RailSection
         title="Checks"
         end={
-          <a
-            className="t-link code-rail__note"
-            href={changeHref(change.repo, change.number, { tab: "checks" })}
-          >
+          <a className="t-link" href={changeHref(change.repo, change.number, { tab: "checks" })}>
             All checks
           </a>
         }

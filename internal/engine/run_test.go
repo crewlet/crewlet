@@ -157,11 +157,11 @@ func TestABadConfigFailsBeforeAnythingIsClaimed(t *testing.T) {
 //
 // The unconfigured node is the case, the one that once booted keyless; it runs
 // the core runtime from boot now, and the refusal must be the keyring's own
-// rather than a signer's that happens to come first. The keyring is built from Tier A alone, so a refusal after the
-// store opened would leave the file behind for nothing.
+// rather than a signer's that happens to come first. What it takes is in Tier A
+// alone, so a refusal after the store opened would leave the file behind for
+// nothing.
 //
-// Mutation: let openCipher answer nil for an empty keyring and this engine
-// builds; move it back below OpenBackends and the store file exists.
+// Mutation: check it only once the stores are open, and the store file exists.
 func TestAKeylessNodeIsRefusedBeforeAnythingOpens(t *testing.T) {
 	t.Parallel()
 	storePath := filepath.Join(t.TempDir(), "crewlet.db")
@@ -508,6 +508,7 @@ func TestBackendsSuppliedWithoutEveryEstateAreRefused(t *testing.T) {
 		"Coord": func(p *engine.Backends) { p.Coord = nil },
 		"Fleet": func(p *engine.Backends) { p.Fleet = nil },
 		"Store": func(p *engine.Backends) { p.Store = nil },
+		"Keys":  func(p *engine.Backends) { p.Keys = nil },
 	} {
 		partial := *back
 		strip(&partial)

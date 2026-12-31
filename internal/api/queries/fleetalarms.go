@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -74,7 +75,7 @@ func (s Sources) noticedAlarms(ctx context.Context) (notice.Alarms, bool) {
 	fleet, runs, err := s.fleetAlarms(ctx)
 	complete := err == nil && runs != nil
 	if err != nil {
-		log.WarnContext(ctx, "advisor_fleet_alarms_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_fleet_alarms_unread", "error", err.Error())
 	}
 	var out notice.Alarms
 	if runs != nil {

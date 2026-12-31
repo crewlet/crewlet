@@ -70,3 +70,19 @@ func TestWhatIsMadeUnopenableIsNeverMissing(t *testing.T) {
 		})
 	}
 }
+
+// A STREAM THAT IS JUST BEING EMPTIED HAS NO BLOCK, which is an answer: a case that waits for a block to go asks again and
+// again, and can ask in the instant in which the old messages are moved away and what is left is not in their place yet.
+//
+// Mutation: want the directory of the stream's messages there.
+func TestAStreamThatIsBeingEmptiedHasNoBlock(t *testing.T) {
+	t.Parallel()
+	store := t.TempDir()
+	stream := filepath.Join(store, "jetstream", "$G", "streams", "MAIL")
+	if err := errors.Join(os.MkdirAll(filepath.Join(stream, "__msgs__"), 0o700), os.Mkdir(filepath.Join(stream, "__new_msgs__"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if HasBlock(t, store, "MAIL", 1) {
+		t.Error("a block is found where no message is")
+	}
+}

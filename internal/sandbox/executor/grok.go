@@ -13,12 +13,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/BurntSushi/toml"
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 func init() { Register(Grok{}) }
@@ -717,6 +716,9 @@ func grokConfig(servers map[string]sandbox.MCPServer, nonce, rules, hooks string
 			line("command = %s", grokTOMLString(s.Command))
 			line("args = %s", grokTOMLList(s.Args))
 		}
+		if secs := waitSeconds(s.StartTimeout); secs > 0 {
+			line("startup_timeout_sec = %d", secs)
+		}
 		if s.CallTimeout > 0 {
 			// WHOLE SECONDS, rounded up, so the harness never cancels a call
 			// the engine still waits for.
@@ -761,12 +763,12 @@ func (g Grok) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, 
 func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 	var ids []string
 	merged := map[string]any{}
-	if _, err := toml.Decode(string(boxOwn), &merged); err != nil {
+	if err := tomltext.Decode(string(boxOwn), &merged); err != nil {
 		return nil, nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML%s, "+
-			"so the run's cannot be added to them; fix the file in the box's image", harnessprofile.TOMLFault(err))
+			"so the run's cannot be added to them; fix the file in the box's image", tomltext.Fault(err))
 	}
 	ours := map[string]any{}
-	if _, err := toml.Decode(own, &ours); err != nil {
+	if err := tomltext.Decode(own, &ours); err != nil {
 		return nil, nil, fmt.Errorf("executor: the run's own Grok Build settings do not read as TOML: %w", err)
 	}
 	table := func(m map[string]any, key string) (map[string]any, error) {
@@ -840,12 +842,12 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 			into[event] = append(list, own...)
 		}
 	}
-	var b strings.Builder
-	if err := toml.NewEncoder(&b).Encode(merged); err != nil {
+	text, err := tomltext.Encode(merged)
+	if err != nil {
 		return nil, nil, fmt.Errorf("executor: writing Grok Build's settings: %w", err)
 	}
 	slices.Sort(ids)
-	return []byte(b.String()), ids, nil
+	return text, ids, nil
 }
 
 // grokMemoryUnset reports whether no setting of the box's below the run's
@@ -873,10 +875,10 @@ func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxO
 	files := []boxFileRead{{path: "~/.grok/config.toml", raw: boxOwn}}
 	for _, f := range append(files, managedFiles...) {
 		settings := map[string]any{}
-		if _, err := toml.Decode(string(f.raw), &settings); err != nil {
+		if err := tomltext.Decode(string(f.raw), &settings); err != nil {
 			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML%s, so "+
 				"whether they turn its memory on or off is not known; fix the file in the box's image",
-				f.path, harnessprofile.TOMLFault(err))
+				f.path, tomltext.Fault(err))
 		}
 		if grokMemorySet(settings) {
 			return false, nil
@@ -1005,7 +1007,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if noHelper != nil {
 		return "", noHelper
 	}
-	served, err := runServers(ctx, box, paths, paths.GrokNoteHelper(), noHelper, 0, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.GrokNoteHelper(), noHelper, false, req.MCPServers)
 	if err != nil {
 		return "", err
 	}

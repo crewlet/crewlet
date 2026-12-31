@@ -75,9 +75,10 @@ func WalkRemedy(fault error) string {
 	var unopened *UnopenedRecord
 	switch {
 	case errors.As(fault, &unopened) && errors.Is(fault, ErrRecordUnverified):
-		return fmt.Sprintf("The record at %d is signed under the key %q, which this node's `secrets.keys` doesn't "+
-			"hold, so nobody here can say what it is, and the discard flag doesn't accept it either. Add that key "+
-			"to this node's configuration, restart it and re-run", unopened.Seq, unopened.KeyID)
+		return fmt.Sprintf("The record at %d is signed under the key %q, which this node doesn't hold, so nobody "+
+			"here can say what it is, and the discard flag doesn't accept it either. The node's warning "+
+			"`fleet_key_shut` names the key that its `secrets.keys` needs: add it, restart the node and re-run",
+			unopened.Seq, unopened.KeyID)
 	case unopened != nil:
 		return fmt.Sprintf("The record at %d isn't signed by this fleet, so nobody can say what it is, and asking "+
 			"again reads the same. Look at who can write to the broker", unopened.Seq)

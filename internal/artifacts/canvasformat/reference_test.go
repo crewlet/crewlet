@@ -12,7 +12,7 @@ import (
 func TestTheReferenceListsEveryKey(t *testing.T) {
 	t.Parallel()
 	ref := canvasformat.Reference()
-	for _, p := range canvasformat.Form.Paths() {
+	for _, p := range canvasformat.Form().Paths() {
 		if !strings.Contains(ref, "`"+p.Path+"`") {
 			t.Errorf("the reference does not list %s", p.Path)
 		}

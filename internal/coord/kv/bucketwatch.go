@@ -306,7 +306,7 @@ func (w *bucketWatcher) deliver(m *nats.Msg) {
 		return
 	}
 	w.hand(watchedEntry{leaderEntry: leaderEntry{bucket: w.bucket, key: key, value: m.Data,
-		revision: meta.Sequence.Stream, created: meta.Timestamp, op: operationOfHeader(m.Header),
+		revision: meta.Sequence.Stream, created: meta.Timestamp, op: operationOf(m.Header),
 		header: m.Header}, delta: meta.NumPending})
 	if !w.initDone {
 		w.received++

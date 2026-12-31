@@ -309,6 +309,43 @@ func (r Run) beyond(path []string, h, a, b entry) entry {
 	return tabled(out, h, b, len(bt) == 0)
 }
 
+// since is w, an entry as a text wants it, but for each of told: there it is h, the home's, and so is all of a table the text has
+// something else in place of. A server is one of told whole ([Run.Tells]).
+func (r Run) since(path []string, h, w entry, told []Told) entry {
+	within := false
+	for _, t := range told {
+		if len(t.path) <= len(path) && r.sameEntry(t.path, path[:len(t.path)]) {
+			return h
+		}
+		within = within || len(t.path) > len(path) && r.sameEntry(path, t.path[:len(path)])
+	}
+	ht, hok := h.table()
+	wt, wok := w.table()
+	switch {
+	case !within || w.equal(h):
+		return w
+	case !hok || !wok:
+		return h
+	}
+	out := map[string]any{}
+	keys := slices.AppendSeq(slices.Collect(maps.Keys(ht)), maps.Keys(wt))
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(keys))) {
+		if e := r.since(append(slices.Clone(path), key), at(ht, key), at(wt, key), told); e.set {
+			out[key] = e.value
+		}
+	}
+	return tabled(out, h, w, len(wt) == 0)
+}
+
+// sameEntry reports whether a and b name one entry, a list the harness reads by several names being one ([Run.SameKey]).
+func (r Run) sameEntry(a, b []string) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+	n := len(a) - 1
+	return r.SameKey != nil && len(a) == len(b) && r.named(r.Added, a) && r.named(r.Added, b) && slices.Equal(a[:n], b[:n]) && r.SameKey(a[n]) == r.SameKey(b[n])
+}
+
 // tabled is a table made of h, the home's, and n, a text's, as the entry it is: EMPTY, it stands where the home had one and the
 // text has it still, or where somebody made it so.
 func tabled(out map[string]any, h, n entry, made bool) entry {

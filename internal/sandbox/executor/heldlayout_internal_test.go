@@ -247,6 +247,7 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 	t.Parallel()
 	neverDeletes := map[string]string{
 		"claudeEvents.models":     "each model the run's answers named, set, never deleted: at most a result's models",
+		"claudePlugins.failed":    "each marketplace of a plugin switched on, set, never deleted",
 		"kimiEvents.steps":        "each turn's most steps, set and raised, never deleted",
 		"kimiEvents.turnedAway":   "each prompt whose turn the driver refused, set, never deleted",
 		"kimiEvents.turnedJobs":   "each cron job whose fire was one such, set, never deleted",

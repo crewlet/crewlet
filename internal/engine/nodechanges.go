@@ -37,7 +37,7 @@ type ranOn struct {
 
 // moved reports whether is is not what was. WHERE NEITHER FILE GAVE IT, the two builds'
 // defaults differ, which is the release's change and not the file's. Two digests under
-// different keys can't be compared, and the keyring's own ids say that rotation.
+// different keys can't be compared: a fleet that lost its store may go by another first one.
 func (was ranOn) moved(is ranOn) bool {
 	return (was.given || is.given) &&
 		(was.shown != is.shown || (was.keyID == is.keyID && was.digest != is.digest))
@@ -89,7 +89,12 @@ const nodeChangesUnsaid = "what changed on this node since its last start is not
 // fleet's keyring. WITHOUT ONE A CREDENTIAL THAT MOVED GOES UNSAID: a digest under no key
 // is one to guess the credential from.
 func (e *Engine) runsOnNow(settings []config.NodeSetting) []ranOn {
-	key, keyID := e.deriveKey("crewlet node settings"), e.boot.Secrets.ActiveKeyID
+	var key []byte
+	var keyID string
+	if e.keys != nil {
+		ring, _ := e.keys.Sealing().Ring()
+		key, keyID = ring.Derive("crewlet node settings"), cmp.Or(ring.DerivesFrom, ring.ActiveID)
+	}
 	out := []ranOn{{what: types.NodeRelease, shown: version.String(), given: true}}
 	for _, s := range settings {
 		on := ranOn{what: types.NodeSetting, name: s.Path, shown: s.Shown, given: s.Given}

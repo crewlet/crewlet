@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -665,8 +666,8 @@ func (s *Service) checkSecondFactor(ctx context.Context, held iamdomain.Sighting
 			log.ErrorContext(ctx, "api_totp_seed_unopenable",
 				"person", held.ID, "credential", c.ID, "error", err,
 				"hint", "This authenticator app's secret uses a key this "+
-					"node doesn't hold. Add the key back, or reset their "+
-					"two-step verification.")
+					"node doesn't hold: "+keyring.Shut+". If the key is gone, "+
+					"reset their two-step verification.")
 		default:
 			// THE LAST ACCEPTED STEP is what makes a code single-use,
 			// and it is read from the credential rather than kept in

@@ -44,7 +44,7 @@ func (f *FleetStore) NodeRemoval(ctx context.Context, node string) (coord.NodeRe
 func FindNodeRemoval(ctx context.Context, js jetstream.JetStream, cfg FleetConfig, node string) (coord.NodeRemoval,
 	bool, error) {
 
-	fleet, err := findPositions(ctx, js, cfg)
+	fleet, err := lookUpPositions(ctx, js, cfg)
 	if errors.Is(err, jetstream.ErrBucketNotFound) {
 		return coord.NodeRemoval{}, false, nil
 	}

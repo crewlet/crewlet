@@ -49,7 +49,8 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 	}
 	room := restoreRoom{limit: budget.Limit, left: budget.Limit, source: budget.Source}
 	if budget.Limit < 0 {
-		room.limit = unstatedLimit(freeForStreams(ctx, b))
+		free, _ := freeForStreams(ctx, b)
+		room.limit = unstatedLimit(free)
 	}
 	if !broker.External() {
 		return room, nil // EVERY STREAM ON IT GOES ([streamsToReplace]).
@@ -76,7 +77,7 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 // roomOnceStarted is what this node's own broker has room for once it has started, with
 // every stream on it replaced and coming more bytes on its disk by then.
 func roomOnceStarted(ctx context.Context, b *config.Bootstrap, coming int64) restoreRoom {
-	free := freeForStreams(ctx, b)
+	free, kept := freeForStreams(ctx, b)
 	if b.Stream.URL != "" {
 		return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
 	}
@@ -88,19 +89,20 @@ func roomOnceStarted(ctx context.Context, b *config.Bootstrap, coming int64) res
 		if err != nil || free <= 0 {
 			return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
 		}
-		limit = unstatedLimit(max(free+stored-coming, 0))
+		limit = unstatedLimit(max(free+stored-kept-coming, 0)) // Both have what is kept of whole copies.
 	}
 	return restoreRoom{limit: limit, left: limit, source: jetstream.BudgetServerStore}
 }
 
 // freeForStreams is what is free on the volume of this node's streams, 0 where it doesn't
-// say.
-func freeForStreams(ctx context.Context, b *config.Bootstrap) int64 {
-	free, err := freeBesideBackups(ctx, b, streamVolume(b))
+// say, with what gives way there, of which kept is what the broker keeps of whole copies.
+func freeForStreams(ctx context.Context, b *config.Bootstrap) (free, kept int64) {
+	free, err := machine.FreeBytes(streamVolume(b))
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return free
+	backups, kept := givesWayOn(ctx, b, streamVolume(b))
+	return free + backups + kept, kept
 }
 
 // mayHold is how much the stream named name may hold on broker, 0 where there is none.

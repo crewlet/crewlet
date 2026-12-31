@@ -55,6 +55,9 @@ var (
 	nodeRemovalsDecline = declinable{event: "node_removals_duty", duty: "the nodes' removals",
 		hazard: "deciding from it would take a node for one that no log has evicted, or for " +
 			"one that is evicted still"}
+	fleetKeysDecline = declinable{event: "fleet_keys_duty", duty: "the renewal of the fleet's keys",
+		hazard: "it moves people's values to the new key through a read that the copy refuses, so it " +
+			"would hold the duty and leave them under the old one"}
 	codeRetentionDecline = declinable{event: "code_retention_duty", duty: "the code-retention duty",
 		hazard: "deciding from it would purge repositories by rows the node has stopped " +
 			"serving, and a purge has no undo",

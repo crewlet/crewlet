@@ -45,6 +45,19 @@ var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
 // yet, and the run starts without its tools (measured: 1 and 50).
 const claudeServersWaitLeast = 30_000
 
+// claudeServersWaitVar is Claude Code's one bound on every server's start.
+const claudeServersWaitVar = "MCP_TIMEOUT"
+
+// claudeServersWait is that bound for req's run: the longest start limit of its servers, never
+// under [claudeServersWaitLeast]; "" where none has one, or the entry's environment sets its own.
+func claudeServersWait(req sandbox.RunRequest) string {
+	limit := waitMillis(longestStart(req.MCPServers))
+	if _, set := req.Env[claudeServersWaitVar]; set || limit == 0 {
+		return ""
+	}
+	return strconv.FormatInt(max(limit, claudeServersWaitLeast), 10)
+}
+
 // claudeSettingsFile is a file of such settings: the home's, or one of the directory a run starts in. Of the
 // second Claude Code leaves some of the variables here unread, so refusing them there too costs nothing.
 var claudeSettingsFile = layeredFile{Refuses: claudeSettingRefused, Faults: claudeFaults}
@@ -61,10 +74,7 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 		}
 	}
 	for key := range settings {
-		switch {
-		case key == "enabledPlugins" || key == "extraKnownMarketplaces":
-			return executorkeep.LeftNeverCarried, "is of plugins, which are not kept"
-		case slices.Contains(claudeSignInHeld().Keys, key), key == "customHeadersHelper", strings.HasPrefix(key, "forceLogin"):
+		if slices.Contains(claudeSignInHeld().Keys, key) || key == "customHeadersHelper" || strings.HasPrefix(key, "forceLogin") {
 			return executorkeep.LeftOverrules, "sets " + key + ", which decides how the run signs in"
 		}
 	}
@@ -72,8 +82,8 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 	if does = own.Takes(settings); does == "" {
 		does = claudesettings.Overrules(settings)
 	}
-	if agent, set := settings["agent"]; does == "" && set {
-		does = claudeRunsAs(claudesettings.Text(agent), in.at, in.files, own)
+	if agent, _ := claudesettings.MainAgent(settings); does == "" && agent != "" {
+		does = claudeRunsAs(agent, in.at, in.files, own)
 	}
 	if does != "" {
 		why = executorkeep.LeftOverrules
@@ -96,7 +106,7 @@ func claudeDecides(name, value string, in layeredIn) string {
 		return "a place in the box it was written in"
 	case claudesettings.Named(held.Env, name):
 		return "which decides how the run signs in or reaches its model, or where its own files are"
-	case name == "MCP_TIMEOUT" && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
+	case name == claudeServersWaitVar && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
 		return "which may start the run before its own server is there"
 	}
 	for _, route := range held.Routes {
@@ -110,12 +120,13 @@ func claudeDecides(name, value string, in layeredIn) string {
 
 // claudeMisshapen is why settings, a file of the one setting of key ([executorkeep.ClaudeSettings]),
 // hold none Claude Code reads there, "" where they may: what it keeps settings in is an object, an
-// event's hooks and the rules of a kind are a list each, and a rule is text.
+// event's hooks and the rules of a kind are a list each, and a rule is text. ONE KEPT IN THE PLACE OF
+// SUCH AN OBJECT would take every other setting of it out of the file they are joined into.
 func claudeMisshapen(key string, settings map[string]json.RawMessage) string {
 	within, member, apart := strings.Cut(key, ".")
 	member, _, listed := strings.Cut(member, "/")
 	switch {
-	case !apart && slices.Contains([]string{"env", "permissions", "hooks"}, within):
+	case !apart && executorkeep.HoldsClaudeSettings(within):
 		return "is no object"
 	case within == "hooks" && !listed:
 		return "is no list of hooks"
@@ -169,32 +180,6 @@ func claudeRunsAs(name, at string, files map[string]string, own claudesettings.O
 	return ""
 }
 
-// claudeOverrulingSkills is each skill of the seat's in files, by its directory, that is a plugin which
-// has every session run as an agent of fewer tools than a run's own ([memoryStore.Overruling]): Claude
-// Code takes the `agent` of such a skill's settings.json, or of its manifest's settings, as the home's
-// own (measured, 2.1.358). One of the workspace's does it only where the box's setup had Claude Code
-// trust that directory (measured), and is held to the same.
-func claudeOverrulingSkills(files map[string]string, seats func(p string) bool, launch launchOwn) []string {
-	own := claudesettings.Own{Plugin: sandbox.SkillNamespace, Servers: launch.Servers}
-	var out []string
-	for p, manifest := range files {
-		dir, plugin := strings.CutSuffix(p, "/.claude-plugin/plugin.json")
-		if in := path.Dir(dir); !plugin || in != claudeFolder+"/skills" && in != claudeWorkFolder+"/skills" || !seats(p) {
-			continue
-		}
-		for _, settings := range []json.RawMessage{json.RawMessage(files[dir+"/settings.json"]),
-			claudesettings.Members(json.RawMessage(manifest))["settings"]} {
-			if agent, set := claudesettings.Members(settings)["agent"]; set &&
-				claudeRunsAs(claudesettings.Text(agent), dir, files, own) != "" {
-				out = append(out, dir)
-				break
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // claudeFaultsHome is a home of its own for what Claude Code is asked about ([claudeFaults]).
 func (p Paths) claudeFaultsHome() string { return p.WorkDir() + "/claude-settings-ask" }
 
@@ -202,12 +187,15 @@ func (p Paths) claudeFaultsHome() string { return p.WorkDir() + "/claude-setting
 // in half a second to two and a half (measured, 2.1.358).
 const claudeFaultsWait = 20 * time.Second
 
-// claudeFaults is every setting of content that box's Claude Code can't read ([layeredFile.Faults]).
+// claudeFaults is every setting of seats that box's Claude Code can't read ([layeredFile.Faults]), whatever
+// the setup's part says.
 // ONE VALUE OF A WRONG TYPE COSTS THE WHOLE FILE, the setup's part too, and nothing says so to a run:
 // which values those are only its own release knows, and `claude doctor` tells, all at once. That runs
 // none of the file's hooks or helper commands, and with no way out ends as soon in every box
 // (measured, 2.1.358). In a home of its own, since it writes there.
-func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error) {
+func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
+	_, seats []executorkeep.Entry) ([]string, error) {
+	content := executorkeep.ClaudeSettings.Join(seats)
 	q, home := shellword.Quote, paths.claudeFaultsHome()
 	room := clearLaunchFiles(paths.WorkDir(), home)
 	if err := execOK(ctx, box, room, "making room to ask Claude Code about the seat's settings"); err != nil {

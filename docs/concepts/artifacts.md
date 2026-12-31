@@ -97,8 +97,8 @@ a version declares it, a **datastore**.
   claimed. Read what landed before sending it again.
 - **Its label is its id**: a DNS host label, the id's sixteen bytes in
   lowercase Crockford base32, 26 characters. It is not a secret (the view
-  ticket is) and never changes, so per-artifact browser storage survives a
-  keyring rotation.
+  ticket is) and never changes, so per-artifact browser storage outlives any
+  key of the fleet's.
 - **A version is immutable**: a manifest (entry path; every file with path,
   served content type, size, SHA-256 and the object holding its bytes), the
   runtime contract it was published against and the capabilities it declares.

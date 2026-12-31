@@ -101,11 +101,9 @@ func CheckEstateName(name string) error {
 // NAMING ANY OF IT: how many rows there are, and how many are sealed under each
 // keyring key.
 //
-// IT EXISTS FOR THE ROTATION. A rekey re-seals these rows with everything else,
-// and the operator retiring the old key needs to know that none is still
-// sealed under it — dropping that key would make the blind-index key
-// unreadable, and every sign-in by address with it. A count per key answers
-// that without naming the engine's rows on an operator's screen.
+// A rekey re-seals these rows with everything else, and a count per key says
+// how many it has left to move, without naming the engine's rows on an
+// operator's screen.
 type EngineKeys struct {
 	Total int            `json:"total"`
 	ByKey map[string]int `json:"by_key,omitempty"`

@@ -37,8 +37,8 @@ type wayIn struct {
 	made, closed int
 	// writes sees each write of the record before it is made.
 	writes func(coord.NodesAway)
-	// unremoved is why nobody can say who was removed.
-	unremoved error
+	// unremoved is why nobody can say who was removed, and shut why the fleet's keys aren't had.
+	unremoved, shut error
 }
 
 // into is the way to f, from beside its nodes.
@@ -101,7 +101,12 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 		return nil, err
 	}
 	w.made++
-	return &fleetReached{records: w, orders: q, wire: wire,
+	return &fleetReached{records: w, orders: q,
+		wire: func(context.Context) (*nodeOrderWire, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return wire, w.shut
+		},
 		live: func(ctx context.Context) (map[string]coord.Lease, error) {
 			held, err := w.leases.ListLive(ctx, coord.ClassNode)
 			out := map[string]coord.Lease{}
@@ -438,22 +443,22 @@ func TestWhatStandsInCountsOnFromTheRecord(t *testing.T) {
 	}
 }
 
-// WHAT AN ENGINE SAID OF THE FILES ENDS WITH IT. One that was killed while it took no work left it on the
-// record, and what stands in for it has no engine that files could go through.
+// WHAT AN ENGINE SAID OF THE FILES AND THE KEYS ENDS WITH IT. One that was killed while it took no work left it on
+// the record, and what stands in for it has no engine that files could go through, or that seals anything.
 //
-// Mutation: keep it.
-func TestWhatStandsInSaysNothingOfTheFiles(t *testing.T) {
+// Mutation: keep it of the files; of the keys.
+func TestWhatStandsInSaysNothingOfTheFilesOrTheKeys(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := into(newToldFleet())
 		before := goneFor(awayTTL)
-		before.State, before.Files = coord.AwayDrained, &coord.FilesStatus{Version: 7}
+		before.State, before.Files, before.Keys = coord.AwayDrained, &coord.FilesStatus{Version: 7}, &coord.KeysStatus{Newest: "0a1b2c3d4e5f"}
 		w.leaves(t, before)
 		n := w.failing(t, "stand-in")
 		n.follows = before.Boot
 		n.Start(t.Context())
-		if entry, _ := standsAs(t, w, "node-a"); entry.State != coord.AwayFailed || entry.Files != nil {
-			t.Errorf("the record says %+v, want that its engine failed and nothing of the files", entry)
+		if entry, _ := standsAs(t, w, "node-a"); entry.State != coord.AwayFailed || entry.Files != nil || entry.Keys != nil {
+			t.Errorf("the record says %+v, want that its engine failed and nothing of the files or the keys", entry)
 		}
 		n.Leave(t.Context(), true)
 	})

@@ -76,7 +76,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if elsewhere {
 		return sandbox.MemoryTake{}, errDirLeftOut
 	}
-	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
+	if take.Web, err = r.readWeb(ctx, box, paths, row); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	secrets := newScrubber(scrub)

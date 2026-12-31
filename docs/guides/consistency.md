@@ -334,13 +334,16 @@ node applies, so none of the four levels describes them and none can be asked fo
 level: **every read is answered from the bucket's stream leader** (a key by the
 leader itself, a listing by a pass the leader closes before any row is handed
 over), so it reflects every write acknowledged anywhere in the fleet before it
-began: read-your-writes, whichever node made the write.
+began, but for a moment after a leader was replaced: read-your-writes, whichever node made the write.
 
 It is not `linearizable` in this page's sense, for the reason [How
-`linearizable` actually works](#how-linearizable-actually-works) gives: a leader
-cut off from its quorum answers a read of one key from its own copy until it notices
-(ten seconds without a quorum, checked every ten), and one whose disk hangs for as long as
-that lasts, while every write through it fails.
+`linearizable` actually works](#how-linearizable-actually-works) gives: a leader the others
+replaced goes on answering from its own copy. The store doesn't take such an answer, but it goes
+by a leader's word for a moment, so **an answer can be up to half a second old where a leader was
+replaced within it and doesn't know**, and about two seconds old where only that leader's link to its
+successor is cut. It may miss what other nodes wrote then. What the node itself wrote only a listing can miss,
+unless an external cluster [has no way to show it](../concepts/coordination.md#the-three-valued-answer).
+Every write through that leader fails.
 [Coordination § What a leader read does not
 promise](../concepts/coordination.md#what-a-leader-read-does-not-promise) says
 why no coordination read pays a barrier to close that window.

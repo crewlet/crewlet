@@ -56,7 +56,7 @@ const (
 
 // look asks box whether the directory is somebody else's: whether it holds one
 // of the names the harness reads, more among them, or is a repository. unread
-// says the harness's own names could not be read, so it may be. The answer is
+// says those names could not be read, so it is taken for one. The answer is
 // kept for the script, the names after it.
 func (s startRules) look(ctx context.Context, box sandbox.Sandbox, more []string, unread bool) (bool, error) {
 	names := []string{".git"}

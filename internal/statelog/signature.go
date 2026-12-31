@@ -33,8 +33,8 @@ func (a signedAppender) Append(ctx context.Context, subject, msgID string,
 func signing(log Appender, signer *recordseal.Signer, domain string) (Appender, error) {
 	if signer == nil {
 		return nil, fmt.Errorf("%w: %s has no signer, so its records would be "+
-			"unsigned and every node that verifies would refuse them — Tier A "+
-			"secrets.keys is required wherever a state-log domain runs",
+			"unsigned and every node that verifies would refuse them — the "+
+			"fleet's keys are required wherever a state-log domain runs",
 			recordseal.ErrUnsigned, domain)
 	}
 	return signedAppender{Appender: log, signer: signer}, nil

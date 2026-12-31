@@ -117,11 +117,11 @@ func DeferDelay(delivered uint64) time.Duration {
 // processNak and getNextMsg); a thousand unreadable records stall the wakes.
 //
 // WHY AN HOUR, a judgment call: a deferral serves one rolling restart
-// (ADR-0109, minutes; the keyring rotation, docs/concepts/secret-store.md). An
-// hour is an order of magnitude past either, and 1000 slots in it is an
-// unreadable record every 3.6 seconds, which nothing produces
-// (docs/guides/fleet.md). A ZERO [Record.StoredAt] IS NEVER DEAD-LETTERED: its
-// age is unknown.
+// (ADR-0109), or a node that is yet to hear of another of the fleet's keys
+// (internal/fleetkeys), minutes each. An hour is an order of magnitude past
+// either, and 1000 slots in it is an unreadable record every 3.6 seconds, which
+// nothing produces (docs/guides/fleet.md). A ZERO [Record.StoredAt] IS NEVER
+// DEAD-LETTERED: its age is unknown.
 const DeadLetterAge = time.Hour
 
 // ErrForeignFrame is what [Records.Reopen] answers for a frame this fleet did

@@ -237,6 +237,10 @@ const (
 	openCodeDBLeft = "crewlet-database-left "
 )
 
+// openCodeSaidMax is how much of a failed question's error stream is read, from its
+// start ([saidShell]).
+const openCodeSaidMax = 400
+
 // openCodeDocs is the configuration documents the box's OpenCode, asked in
 // the run's environment without the run's own content, answers config.get
 // with; none for a box with no opencode, whose script refuses it. An opencode
@@ -246,11 +250,11 @@ const (
 func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	paths Paths) ([]openCodePolicyDoc, error) {
 	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: openCodePointWait.Seconds()}
-	res, err := box.Exec(ctx, shellword.Login(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
+	res, err := box.Exec(ctx, shellword.Login(saidShell+`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`unset OPENCODE_CONFIG_CONTENT; command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
 		openCodeOwnData(paths)+`[ -z "$croleft" ] || printf '\n%s%s\n' '`+openCodeDBLeft+`' "$croleft"; `+
 		`echo `+openCodeDocMark+`; opencode api --standalone config.get < /dev/null 2> "$e"; c=$?; `+
-		`echo; echo "`+openCodeDocEnd+`$c"; head -c 400 "$e"; rm -f "$e"`),
+		`echo; echo "`+openCodeDocEnd+`$c"; `+saidStart(openCodeSaidMax)+` < "$e"; rm -f "$e"`),
 		opts)
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's OpenCode for its configuration's policies: %w", err)
@@ -306,11 +310,11 @@ func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	}
 	env["OPENCODE_CONFIG_CONTENT"] = string(content)
 	opts := sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()}
-	res, err := box.Exec(ctx, shellword.Login(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
+	res, err := box.Exec(ctx, shellword.Login(saidShell+`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
 		openCodeOwnData(paths)+
 		`echo `+openCodeDocMark+`; opencode debug agents --standalone < /dev/null 2> "$e"; c=$?; `+
-		`echo; echo "`+openCodeDocEnd+`$c"; head -c 400 "$e"; rm -f "$e"`),
+		`echo; echo "`+openCodeDocEnd+`$c"; `+saidStart(openCodeSaidMax)+` < "$e"; rm -f "$e"`),
 		opts)
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's OpenCode for its agent's rules: %w", err)

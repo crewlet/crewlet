@@ -103,6 +103,7 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		Audit:     &recordingAudit{},
 		Devices:   noDevices{},
 		Marks:     memory.NewFleet(),
+		Keys:      ring("k1", "k1"),
 		Now:       func() time.Time { return clock },
 	}
 	if replace != nil {

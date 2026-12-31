@@ -144,8 +144,9 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 		for i, msgs := range []uint64{short, whole} {
 			r.hears(c.member, string(c.member)+"1", copies(mail("c", msgs), false), at)
 			r.look(copies(mail("a", whole), false), copies(mail("c", msgs), false), at)
-			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || len(r.closer) > 0 {
-				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), len(r.closer) > 0, want)
+			_, doubted := r.closer[versus{c, r.self}]
+			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || doubted {
+				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), doubted, want)
 			}
 		}
 	}

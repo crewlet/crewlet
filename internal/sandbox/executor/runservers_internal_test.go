@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -99,12 +100,32 @@ func TestAServersValuesStandInTheRunsOwnFiles(t *testing.T) {
 	}
 }
 
-// THE HELPER'S LIMIT FOR A CALL IS AHEAD OF MUSE'S OWN, a server's own before the
-// engine's ceiling, so Muse never gives a call up and with it the server. No
-// other harness's helper has one.
+// A SERVER LEFT BEHIND IS KNOWN BY THE RUN'S OWN FILE it names, with no launch on record, so it goes from a home's settings as the
+// tool bridge does. One that is only an address has no such file, and is named for the person to tell.
 //
-// Mutations, each red: hand Muse none; hand another harness one; write the
-// ceiling over a server's own; hold Muse to the helper's limit itself.
+// Mutation: put the files elsewhere, and they are nobody's.
+func TestAServerLeftBehindIsKnownByTheRunsOwnFile(t *testing.T) {
+	t.Parallel()
+	box := shortPathBox(t)
+	p, servers := PathsFor(box), valuedServers()
+	delete(servers, "crewlet")
+	served, err := runServers(t.Context(), box, p, p.CodexNoteHelper(), nil, false, servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _ := homesettings.For("codex")
+	left, err := run.Leave(homesettings.Text{Exists: true, Bytes: []byte(codexConfigTOML(served, ""))}, homesettings.Text{Exists: true}, nil)
+	slices.Sort(left.Dropped)
+	if want := []string{"mcp_servers.docs", "mcp_servers.local", "mcp_servers.path"}; err != nil || !slices.Equal(left.Dropped, want) || !slices.Equal(left.Strange, []string{"mcp_servers.open"}) {
+		t.Errorf("taken out are %q, named %q (%v), want %q out and the open one named", left.Dropped, left.Strange, err, want)
+	}
+}
+
+// THE HELPER HOLDS A CALL TO THE SERVER'S LIMIT AHEAD OF MUSE, which so never
+// gives a call up and with it the server. No other harness's helper has one.
+//
+// Mutations, each red: hand Muse none; hand another harness one; hold Muse to
+// the helper's limit itself.
 func TestTheHelpersCallLimitIsAheadOfMuses(t *testing.T) {
 	t.Parallel()
 	for name, h := range map[string]Harness{"codex": Codex{}, "grok": Grok{}, "kimi": Kimi{}, "muse": Muse{}} {
@@ -113,9 +134,11 @@ func TestTheHelpersCallLimitIsAheadOfMuses(t *testing.T) {
 			box := shortPathBox(t)
 			p := PathsFor(box)
 			servers := valuedServers()
-			path := servers["path"]
-			path.CallTimeout = 20 * time.Second
-			servers["path"] = path
+			for server, limit := range map[string]time.Duration{"docs": 5 * time.Minute, "path": 20 * time.Second} {
+				s := servers[server]
+				s.CallTimeout = limit
+				servers[server] = s
+			}
 			if _, err := h.WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: servers},
 				Session{ID: "01a2c581-1ac0-7b93-b557-2e4bfe381d46"}, p); err != nil {
 				t.Fatal(err)
@@ -166,12 +189,12 @@ func TestAnAddressWithAValueNeedsTheHelper(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	servers := valuedServers()
 	delete(servers, "path")
-	_, err := runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, 0, servers)
+	_, err := runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers)
 	if !errors.Is(err, errNoHelperBuild) || !strings.Contains(err.Error(), `"docs"`) || strings.Contains(err.Error(), madeUp) {
 		t.Errorf("the refusal is %v", err)
 	}
 	delete(servers, "docs")
-	if _, err = runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, 0, servers); err != nil {
+	if _, err = runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers); err != nil {
 		t.Errorf("servers that need no helper: %v", err)
 	}
 }
@@ -288,7 +311,7 @@ func TestAServersScriptHandsOverTheShellsOwnNames(t *testing.T) {
 // may quote what the server printed.
 //
 // Mutations, each red: print the outcome as it stands; take a server the harness named for
-// none; leave out the look at the command; take the harness's word on a server that was reached.
+// none; leave out the look at the command; pass over the harness's word on a server that answered.
 func TestARunNamesTheServersItWentWithout(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsHere(t) {
@@ -323,10 +346,10 @@ func TestARunNamesTheServersItWentWithout(t *testing.T) {
 			write(outcome("reached"), "answered")
 			write(outcome("odd"), madeUp)
 			write(outcome("both"), "refused the sign-in")
-			write(p.mcpMissing(), "said\nboth\nreached\ncrewlet\n"+madeUp+"\n")
+			write(p.mcpMissing(), "said\t120\nboth\t3\nmute\t9\nodd\nreached\t2\ncrewlet\n"+madeUp+"\t1\n")
 			want := ""
 			for _, line := range []string{"bare could not be started", "both refused the sign-in", "dir could not be started",
-				"down could not be reached", "file could not be started", "mute did not answer", "said did not start"} {
+				"down could not be reached", "file could not be started", "mute did not answer in 9s", "odd did not start", "reached did not start in 2s", "said did not start in 120s"} {
 				want += "crewlet: the MCP server " + line + ", so the run went without its tools\n"
 			}
 			if got := run(serversSaid(p, servers)); got != want {
@@ -414,28 +437,4 @@ func TestMusesWordOnAServerIsItsName(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A SERVER KIMI CODE LOST LATER is none the run went without: only what its main
-// agent recorded before the run's first step is, by its name alone, whatever its
-// reason quotes. Under every awk a box may carry.
-//
-// Mutation: read past the first step, or a subagent's word.
-func TestKimisWordOnAServerIsOfItsStart(t *testing.T) {
-	t.Parallel()
-	failed := func(agent, name, why string) string {
-		return `{"type":"mcp.server_failed","agentId":"` + agent + `","serverName":"` + name + `","transport":"stdio","error":"` + why + `","time":1}` + "\n"
-	}
-	wire := failed("main", "first", `stderr: {\"serverName\":\"`+madeUp+`\"}`) + failed("agent-z", "other", "x") +
-		`{"type":"turn.prompt","text":"mcp.server_failed \"serverName\":\"no\" \"event\":{\"type\":\"step.begin\""}` + "\n" +
-		failed("main", "second", "Timed out after 3000ms") +
-		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s1","turnId":"1","step":1},"time":2}` + "\n" +
-		failed("main", "lost", `MCP server \"lost\" closed unexpectedly`)
-	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
-		read := exec.CommandContext(t.Context(), "sh", "-c", awk.with("awk "+shellword.Quote(kimiServerFailed)))
-		read.Stdin = strings.NewReader(wire)
-		if out, err := read.CombinedOutput(); err != nil || string(out) != "first\nsecond\n" {
-			t.Errorf("it reads %q, %v", out, err)
-		}
-	})
 }

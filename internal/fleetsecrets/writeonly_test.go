@@ -117,7 +117,7 @@ func TestARekeyKeepsTheWriteOnlyMark(t *testing.T) {
 	old, fleet := fleetStore(t, ring(t, "k1"))
 	mustSetWriteOnly(t, old, "MCP_LINEAR_AUTHORIZATION", fakeHeader)
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	moved, err := rotated.Rekey(t.Context(), "k2")
+	moved, err := rotated.Rekey(t.Context())
 	if err != nil || !slices.Equal(moved.Moved, []string{"MCP_LINEAR_AUTHORIZATION"}) {
 		t.Fatalf("Rekey = (%+v, %v)", moved, err)
 	}

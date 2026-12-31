@@ -167,6 +167,10 @@ func copilotAskEnv(ctx context.Context, req sandbox.RunRequest, paths Paths) (st
 		switches+boxExports(req.Env, req.Held)) + copilotRunEnv(req), nil
 }
 
+// copilotSaidMax is how much of a failed ask's error stream is passed on, from its
+// start ([saidShell]).
+const copilotSaidMax = 2000
+
 // copilotAskPrologue is the shell every ask of the guard's starts with, in the
 // run's environment ([copilotAskEnv]). Its ask prints Copilot's `config --list
 // --json`, given arguments and all, for
@@ -179,10 +183,10 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 	if err != nil {
 		return "", err
 	}
-	return env +
+	return env + saidShell +
 		`ask() { COPILOT_HOME="$gh" copilot ` + strings.Join(copilotPosture, " ") +
 		` config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
-		`  r=$?; printf 'copilot config --list --json%s exited %s: ' "${*:+ $*}" "$r" >&2; head -c 2000 "$ge" >&2` +
+		`  r=$?; printf 'copilot config --list --json%s exited %s: ' "${*:+ $*}" "$r" >&2; ` + saidStart(copilotSaidMax) + ` < "$ge" >&2` +
 		"\n  exit 3\n}\n", nil
 }
 

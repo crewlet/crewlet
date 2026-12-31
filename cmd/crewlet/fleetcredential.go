@@ -80,7 +80,7 @@ func fleetBrokerCredential(environ config.Source, args []string, stdout, stderr 
 	if err = boot.Secrets.OpenFromVault(context.Background()); err != nil {
 		return err
 	}
-	material, err := boot.Secrets.TokenMaterial()
+	material, err := boot.Secrets.BrokerMaterial()
 	if err != nil {
 		return err
 	}
