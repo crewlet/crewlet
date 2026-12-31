@@ -2580,7 +2580,7 @@ An invitation's address is sealed under the same keyring, bound to the **invitat
 
 A **login** is in the clear, deliberately: it is a name the company chose, printed beside every change an operator reads, and blinding it would cost you your own audit trail for nothing.
 
-**`crewlet secrets rekey` moves these values too**, to [the fleet's key in use](secret-store.md#more-than-one-key-of-the-fleets-own). It re-seals the secret store's rows in place; these rows are derived from the log, so a node rewriting its own would disagree with its peers. The rekey therefore publishes one record per person holding a value under another key, which every data node applies, and reports how many it moved. It counts the addresses of **outstanding invitations** under another key and leaves them: only a re-issue could carry one again, and each goes as it is redeemed or lapses (at most a week).
+**These values move to [the fleet's key in use](secret-store.md#renewing-the-fleets-own-keys)** once that was renewed. Their rows are derived from the log, so a node rewriting its own would disagree with its peers: the one that moves them publishes one record per person holding a value under another key, which every data node applies. The addresses of **outstanding invitations** stay under theirs: only a re-issue could carry one again, and each goes as it is redeemed or lapses (at most a week).
 
 An address is looked up by its **blind**: a keyed hash, so a node holding the key computes it from an address and nobody else can go the other way. Signing in opens nothing.
 

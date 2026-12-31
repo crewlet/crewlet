@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	rings "github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/personpush"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -99,11 +100,21 @@ func (w *world) build() {
 
 func keyring(t *testing.T, active string, ids ...string) secrets.Cipher {
 	t.Helper()
+	return cipherOver(t, ringOf(active, ids...))
+}
+
+// ringOf is a keyring of ids that seals under active.
+func ringOf(active string, ids ...string) secrets.Keyring {
 	ring := secrets.Keyring{ActiveID: active, Keys: map[string][]byte{}}
 	for _, id := range ids {
 		key := []byte(strings.Repeat(id, 32))
 		ring.Keys[id] = key[:32]
 	}
+	return ring
+}
+
+func cipherOver(t *testing.T, ring rings.Source[secrets.Keyring]) secrets.Cipher {
+	t.Helper()
 	cipher, err := secrets.NewCipher(ring)
 	if err != nil {
 		t.Fatal(err)
@@ -744,8 +755,10 @@ func TestTheSweepSealsEveryDeviceUnderTheActiveKey(t *testing.T) {
 		t.Fatal("a node without its key wrote the device")
 	}
 
-	w.options.Cipher = keyring(t, "k2", "k1", "k2")
+	ring := rings.NewLive(ringOf("k1", "k1"))
+	w.options.Cipher = cipherOver(t, ring)
 	w.build()
+	ring.Replace(ringOf("k2", "k1", "k2")) // The node runs on as the next key comes into use.
 	if ended := w.sweep(); ended != 0 {
 		t.Fatalf("sealing again ended %d", ended)
 	}

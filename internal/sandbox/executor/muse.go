@@ -906,19 +906,20 @@ func musePutBack(paths Paths) string {
 // where Muse's own is 300 seconds. Both are settings-file fields alone: `-c`
 // refuses tool_timeout_sec.
 type museMCPServer struct {
-	Type           string            `json:"type,omitempty"`
-	URL            string            `json:"url,omitempty"`
-	Headers        map[string]string `json:"headers,omitempty"`
-	Command        string            `json:"command,omitempty"`
-	Args           []string          `json:"args,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	Required       bool              `json:"required"`
-	ToolTimeoutSec int64             `json:"tool_timeout_sec,omitempty"`
+	Type              string            `json:"type,omitempty"`
+	URL               string            `json:"url,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	Command           string            `json:"command,omitempty"`
+	Args              []string          `json:"args,omitempty"`
+	Env               map[string]string `json:"env,omitempty"`
+	Required          bool              `json:"required"`
+	ToolTimeoutSec    int64             `json:"tool_timeout_sec,omitempty"`
+	StartupTimeoutSec int               `json:"startup_timeout_sec,omitempty"`
 }
 
 // museMCP is s in Muse's own vocabulary ([museMCPServer]).
 func museMCP(s sandbox.MCPServer) museMCPServer {
-	out := museMCPServer{Required: s.AlwaysLoaded}
+	out := museMCPServer{Required: s.AlwaysLoaded, StartupTimeoutSec: waitSeconds(s.StartTimeout)}
 	if s.Transport == sandbox.TransportHTTP {
 		out.URL, out.Headers = s.URL, s.Headers
 	} else {

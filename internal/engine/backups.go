@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -331,8 +332,10 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// restore replays past the copy are read for the files they name.
 		Keyring: e.keys.Signing(),
 		File:    file,
-		Metrics: e.metrics,
-		Logs:    registeredLogs(),
+		// Where the fleet's keys are, so what is sealed under one has it.
+		KeysStream: kv.PositionsStream,
+		Metrics:    e.metrics,
+		Logs:       registeredLogs(),
 		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
 			return goneFromLog(ctx, e.backends.Fleet, stream, at, first, last, time.Now())
 		},

@@ -244,6 +244,8 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	a.mu.Unlock()
 	answer.Syncing, answer.StartedAt = running.n > 0, running.since
 
+	elsewhere := alsoAt(ctx, q, vendor, ledger, records)
+
 	// ONE READING OF THE FLEET'S TIME answers the whole tab: every seat's
 	// plan and every lane's settling are judged at that one instant.
 	fleet := a.engine.FleetTime().Pinned()
@@ -256,7 +258,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for _, lane := range lanes {
 			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
-		sa, err := a.seatAnswer(q, vendor, registered, seat.SeatRef, want, rec, held, offers, fleet)
+		sa, err := a.seatAnswer(q, vendor, registered, seat.SeatRef, want, rec, held, offers, elsewhere[seat.Handle], fleet)
 		if err != nil {
 			return answer, plan, err
 		}
@@ -304,7 +306,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		rec := records[handle]
 		sa, err := a.seatAnswer(q, vendor, registered,
 			seataccess.SeatRef{Handle: handle, Name: rec.Name},
-			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, fleet)
+			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, elsewhere[handle], fleet)
 		if err != nil {
 			return answer, plan, err
 		}
@@ -337,7 +339,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Vendor,
 	registered bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool, offers map[seataccess.Lane]seataccess.Options,
-	fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
+	alsoAt []seataccess.OtherUse, fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
 
 	sa := seataccess.SeatAnswer{Handle: ref.Handle, Name: ref.Name,
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}
@@ -369,9 +371,26 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
 			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed),
+			AlsoAt:      alsoAt,
 		}
 	}
 	return sa, nil
+}
+
+// alsoAt is where else each agent has the account it has at q's connection, by handle. Not
+// where the agents sign in with what a person gave: Crewlet made none of those accounts.
+func alsoAt(ctx context.Context, q setupapi.AccessQuery, vendor seataccess.Vendor, ledger seataccess.Ledger,
+	records map[string]seataccess.Record) map[string][]seataccess.OtherUse {
+
+	if vendor == nil || vendor.Catalog().SignedIn {
+		return nil
+	}
+	also, err := seataccess.AlsoAt(ctx, q.Company, q.Kind, records, ledger.Records)
+	if err != nil {
+		log.Log(ctx, logging.UnreadLevel(ctx), "seat_access_also_at_unread", "kind", q.Kind, "error", err,
+			"detail", "the answer says of each account that it may be another connection's too")
+	}
+	return also
 }
 
 // seatInput is one seat's plan input from its document and ledger record, with

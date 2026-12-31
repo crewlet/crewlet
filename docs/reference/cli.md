@@ -97,7 +97,7 @@ subcommand below is served by it.
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
-| `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the fleet's key in use. `admin` through a node |
+| `crewlet secrets rekey` | Renew [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, before it is ninety days old. `admin`, through a running node |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
 | `crewlet llm doctor [KEY]` | Verify `providers.llm` entries end to end: CLI installed, something signs it in, a real run calls a tool over the seat's tool route, the CLI's own shell is refused and its web tool reaches the network (`-no-smoke` stops before every real completion); for an entry a seat's executor launches on, also whether its CLI has an in-box runner and which tool bridge its box dials. Exits non-zero when any entry has a problem |
@@ -646,7 +646,7 @@ Like `activate`, an offline import writes **this node's** store; the note names 
 crewlet config export [-config PATH] [-revision UUID] [-redact]
 ```
 
-Dumps [the company this node knows](#what-a-nodes-store-knows) (or `-revision <UUID>`) as YAML to stdout, with a stderr line where, without `-revision`, this node boots on another revision. Not the stored bytes: the payload is decrypted with the Tier A keyring and re-encoded, so an [encrypted](../concepts/configuration.md#secrets) revision exports readable, not as its `{__encrypted__: "enc:v1:…"}` blob.
+Dumps [the company this node knows](#what-a-nodes-store-knows) (or `-revision <UUID>`) as YAML to stdout, with a stderr line where, without `-revision`, this node boots on another revision. Not the stored bytes: the payload is opened with the fleet's keys and re-encoded, so an [encrypted](../concepts/configuration.md#secrets) revision exports readable, not as its `{__encrypted__: "enc:v1:…"}` blob.
 
 > **Without `-redact` this prints secrets in the clear.** `${VAR}` references export as themselves, but a config that *inlines* a literal key exports it. This is the one command that does, deliberately: a genuine restore or migration needs it.
 >
@@ -914,7 +914,9 @@ crewlet secrets list [-config PATH] [-api URL]
 
 Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so one under a key that this node can't open still lists.
 
-The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which a rekey moves too. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors). No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+
+Last comes which of [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own) is in use. A running node also says since when, when the next one comes or which node that one waits for, and how many values are still under an older key.
 
 ### `crewlet secrets unset`
 
@@ -935,14 +937,18 @@ Prints one decrypted value to stdout, with no trailing newline so it pipes. `-re
 ### `crewlet secrets rekey`
 
 ```
-crewlet secrets rekey [-dry-run] [-config PATH] [-api URL]
+crewlet secrets rekey [-config PATH] [-api URL]
 ```
 
-Re-encrypts every stored secret that isn't under [the fleet's key in use](../concepts/secret-store.md#more-than-one-key-of-the-fleets-own), and prints the names it moved (the engine's own keys **counted**, not named). Which key that is, the fleet says: the one in this node's file has no part in it. **Through a running node it also re-seals every person's values in the identity estate**: rows derive from the identity log, so the node publishes one record per person still under another key and prints how many values of how many people it moved (every running node holds the identity estate from boot, company or none); and the SSH commands the access log recorded, one record each. **With the engine stopped** it re-seals every row of the fleet's store (your names and the engine's own keys) alone, and says so.
+Renews [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, **once for the fleet** and only through a running node. Which keys there are is the fleet's: those in this node's file have no part in it. The node makes the next key, brings it into use once every node that runs has it, and waits up to five seconds for that. So where each node only has to read the key, the command says that it is in use:
 
-Each envelope names its sealing key, so values under several of the fleet's keys decrypt correctly side by side. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts what it can't name.
+```
+the fleet's key in use is 3f9c0a7be214, since 2026-12-31T08:14:06Z
+the next one comes into use by itself at 2027-03-31T08:14:06Z
+what is sealed under an older key moves by itself: `crewlet secrets list` says how much is left
+```
 
-The store is shared, so run this **once for the fleet**, not per node. It stops at a record that it can't open, naming it, with those before it moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
+Otherwise it names each node that the next key waits for and what that one's file needs, and the renewal goes on by itself. To run it again meanwhile, or within a minute of the last renewal, makes no further key.
 
 ---
 
@@ -1423,7 +1429,7 @@ naming the cluster as where the stream half is backed up.
 
 **The company's files come too**, as an `objects` line. On the default `nats`
 object store they are in the `OBJ_crewlet_files` stream, snapshotted after the
-rest; the line counts the objects the backup owes that the stream holds, asked
+logs; the line counts the objects the backup owes that the stream holds, asked
 thirty-two at a time (lost ones listed beneath). On `s3` each owed object is read
 from the bucket into `objects/`, thirty-two at a time, checked against its
 file's size and SHA-256 as written; the line gives count and size. Owed is every
@@ -2205,7 +2211,7 @@ A feed whose dead letters could not be listed is named on stderr with its error,
 
 ### `crewlet feeds discard`
 
-Drops the entry `<id>` from whichever feed holds it, and prints it. **Its wake is lost for good: no node will ever derive it**, which is why `-confirm` must repeat the id. Discard only once you have decided its wake can be lost: one no build will ever read, such as a record sealed under a key retired from every node's `secrets.keys`, which would otherwise keep `feed_dead_lettered` raised until retention lets it go. An entry a newer build will read is not one: finish the roll, and the first node on that build replays it.
+Drops the entry `<id>` from whichever feed holds it, and prints it. **Its wake is lost for good: no node will ever derive it**, which is why `-confirm` must repeat the id. Discard only once you have decided its wake can be lost: one no build will ever read, such as a record sealed under a key that the fleet has lost, which would otherwise keep `feed_dead_lettered` raised until retention lets it go. An entry a newer build will read is not one: finish the roll, and the first node on that build replays it.
 
 The node takes the claim on the entry's going that its replay and the alarm's expiry count take, so no node counts a discarded entry as a wake the retention lost; it logs `changefeed_dead_letter_discarded` naming who pressed it and counts `crewlet.tracker.feed.dead_letter_discarded`. A keep of the same record landing within fifteen minutes of its entry (a node whose keep was still crossing a link) stores nothing while the broker runs; after a broker restart it is stored and listed again, and must be discarded again. An id no feed holds (never an entry, or already replayed, expired or discarded, or a subscription's poison under another `dlq.` subject, which this never reaches) is refused as `no_dead_letter` and removes nothing. Where a feed could not be listed and no other holds the id, the node says so rather than "no such entry": run it again. A discard the node did not answer may have been made; `dead-letters` lists what the feeds still hold.
 

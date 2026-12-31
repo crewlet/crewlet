@@ -10,7 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,15 +22,15 @@ import (
 // Codex bridge check".
 
 // bridgeConfig is what -config names for codex-bridge: the app-server's
-// socket, the bound on each of its answers in seconds (its listing starts
-// every server), each bridge server with the SHA-256 of every address the
-// run may have written for it (a digest: the address carries the job's token), and
-// the file to name each server in that Codex starts the run without.
+// socket, the bound on each of its answers in seconds, the bridge's listing
+// among them, and the bound on listing other servers, which starts each under
+// its own limits; and each bridge server with the SHA-256 of every address the
+// run may have written for it (a digest: the address carries the job's token).
 type bridgeConfig struct {
-	Socket  string         `json:"socket"`
-	Wait    int            `json:"wait_seconds"`
-	Bridges []bridgeServer `json:"bridges"`
-	Missing string         `json:"missing,omitempty"`
+	Socket      string         `json:"socket"`
+	Wait        int            `json:"wait_seconds"`
+	ServersWait int            `json:"servers_wait_seconds"`
+	Bridges     []bridgeServer `json:"bridges"`
 }
 
 // bridgeServer is one bridge server of the run: its name and the SHA-256 of
@@ -52,10 +52,12 @@ type codexLayer struct {
 	Config codexLayerConfig `json:"config"`
 }
 
-// codexLayerConfig is a configuration's MCP servers and features.
+// codexLayerConfig is a configuration's MCP servers, features and plugins,
+// these as they stand ([codexConfiguredPlugin]).
 type codexLayerConfig struct {
 	MCPServers map[string]codexServerEntry `json:"mcp_servers"`
 	Features   map[string]json.RawMessage  `json:"features"`
+	Plugins    json.RawMessage             `json:"plugins,omitempty"`
 }
 
 // codexServerEntry is one MCP server's configuration as the check reads it.
@@ -110,7 +112,7 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 	if err = json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("the bridge config: %w", err)
 	}
-	if c.Socket == "" || c.Wait <= 0 || len(c.Bridges) == 0 {
+	if c.Socket == "" || c.Wait <= 0 || c.ServersWait <= 0 || len(c.Bridges) == 0 {
 		return nil, errors.New("the bridge config names no socket, no wait or no bridge")
 	}
 	cwd, err := os.Getwd()
@@ -130,15 +132,86 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 	if err = json.Unmarshal(answer, &read); err != nil {
 		return nil, fmt.Errorf("the answer to config/read: %w", err)
 	}
+	listed, err := listCodexServers(ctx, a, c, read)
+	if err != nil {
+		return nil, err
+	}
+	return bridgeRefusals(c.Bridges, read, listed), nil
+}
+
+// listCodexServers is what the check needs of Codex's servers: each bridge, and
+// each other whose tools could spell one of a bridge's ([couldSpell]).
+//
+// EACH IS ASKED FOR BY NAME, and Codex starts no other: the thread starts them
+// all, so one that never answers would cost the run its limit twice, and a
+// healthy one would start twice. EVERY ONE IS WHERE A PLUGIN MAY BE ON
+// ([codexPluginsOn]), whose servers nothing names before Codex lists them.
+func listCodexServers(ctx context.Context, a *appServer, c bridgeConfig, read codexConfigRead) ([]codexServerStatus, error) {
+	if codexPluginsOn(ctx, a, read) {
+		a.bound = time.Duration(c.ServersWait) * time.Second
+		return listCodexServer(ctx, a, "")
+	}
+	var own []codexServerStatus
+	named := map[string]bool{}
+	for _, b := range c.Bridges {
+		found, err := listCodexServer(ctx, a, b.Name)
+		if err != nil {
+			return nil, err
+		}
+		own, named[b.Name] = append(own, found...), true
+	}
+	a.bound = time.Duration(c.ServersWait) * time.Second
+	listed := slices.Clone(own)
+	for _, name := range slices.Sorted(maps.Keys(read.Config.MCPServers)) {
+		off := read.Config.MCPServers[name].Enabled
+		if named[name] || off != nil && !*off || !couldSpell(name, own) {
+			continue
+		}
+		found, err := listCodexServer(ctx, a, name)
+		if err != nil {
+			return nil, err
+		}
+		listed = append(listed, found...)
+	}
+	return listed, nil
+}
+
+// couldSpell reports whether the namespace of the server name is that of one of
+// bridges, or opens the joined name of one of its tools.
+func couldSpell(name string, bridges []codexServerStatus) bool {
+	ns := codexNamespace(name)
+	for _, b := range bridges {
+		own := codexNamespace(b.Name)
+		if ns == own {
+			return true
+		}
+		for tool := range b.Tools {
+			if strings.HasPrefix(own+codexClean(tool), ns) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listCodexServer is every server Codex lists when asked for the one name, all
+// of its servers for "".
+func listCodexServer(ctx context.Context, a *appServer, name string) ([]codexServerStatus, error) {
 	var listed []codexServerStatus
-	cursor := ""
-	for {
+	for cursor := ""; ; {
 		params := map[string]any{"detail": "toolsAndAuthOnly"}
+		if name != "" {
+			params["serverName"] = name
+		}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		if answer, err = a.call(ctx, "mcpServerStatus/list", params); err != nil {
-			return nil, fmt.Errorf("listing Codex's MCP servers: %w", err)
+		answer, err := a.call(ctx, "mcpServerStatus/list", params)
+		if err != nil {
+			if name == "" {
+				return nil, fmt.Errorf("listing Codex's MCP servers: %w", err)
+			}
+			return nil, fmt.Errorf("listing Codex's MCP server %q: %w", name, err)
 		}
 		var page struct {
 			Data       []codexServerStatus `json:"data"`
@@ -149,36 +222,76 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 		}
 		listed = append(listed, page.Data...)
 		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == cursor {
-			break
+			return listed, nil
 		}
 		cursor = *page.NextCursor
 	}
-	if err = keepMissing(c.Missing, listed); err != nil {
-		return nil, err
-	}
-	return bridgeRefusals(c.Bridges, read, listed), nil
 }
 
-// keepMissing names in the file at, one a line, each of listed whose tools
-// Codex could not list, never why: its reason may quote what the server
-// printed. No file for none.
-func keepMissing(at string, listed []codexServerStatus) error {
-	var names strings.Builder
-	for _, s := range listed {
-		if s.ToolsError != nil {
-			names.WriteString(s.Name + "\n")
+// codexPluginsWait bounds the question which plugins are on. Codex may ask its
+// vendor over the network to answer it, and without an answer every server is
+// listed, which is right in any case: so a vendor that hangs costs a run this and
+// not the bound of an answer the run needs.
+const codexPluginsWait = 10 * time.Second
+
+// codexPluginsOn reports whether a plugin of Codex's may be on, and so bring MCP
+// servers: one its configuration turns on, one an account brings, which only
+// plugin/installed says, and wherever its answer cannot be had or read, since a
+// run that would start must not end over one.
+//
+// NEVER WHICH SERVERS IT BRINGS: Codex starts a plugin from its own copy, and
+// plugin/read tells of the marketplace's, which may be gone or a later one
+// (read, 0.180.0's core-plugins).
+func codexPluginsOn(ctx context.Context, a *appServer, read codexConfigRead) bool {
+	if codexConfiguredPlugin(read.Config.Plugins) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexPluginsWait)
+	defer cancel()
+	answer, err := a.call(ctx, "plugin/installed", map[string]any{})
+	if err != nil {
+		return true
+	}
+	var installed struct {
+		Marketplaces []struct {
+			Plugins []struct {
+				Installed bool `json:"installed"`
+				Enabled   bool `json:"enabled"`
+			} `json:"plugins"`
+		} `json:"marketplaces"`
+		Unread []json.RawMessage `json:"marketplaceLoadErrors"`
+	}
+	if json.Unmarshal(answer, &installed) != nil || installed.Marketplaces == nil || len(installed.Unread) > 0 {
+		return true
+	}
+	for _, m := range installed.Marketplaces {
+		for _, p := range m.Plugins {
+			if p.Installed && p.Enabled {
+				return true
+			}
 		}
 	}
-	if at == "" || names.Len() == 0 {
-		return nil
+	return false
+}
+
+// codexConfiguredPlugin reports whether raw, a configuration's `plugins`, has
+// one that nothing says is off.
+func codexConfiguredPlugin(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
 	}
-	if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
-		return fmt.Errorf("naming the servers Codex starts without: %w", err)
+	var plugins map[string]struct {
+		Enabled *bool `json:"enabled"`
 	}
-	if err := os.WriteFile(at, []byte(names.String()), 0o600); err != nil {
-		return fmt.Errorf("naming the servers Codex starts without: %w", err)
+	if json.Unmarshal(raw, &plugins) != nil {
+		return true
 	}
-	return nil
+	for _, p := range plugins {
+		if p.Enabled == nil || *p.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // askAppServer opens a session with the app-server at socket for a step the
@@ -381,10 +494,58 @@ func layerName(raw json.RawMessage) string {
 	return "a layer Codex does not name"
 }
 
-// listError is s's listing error as " (<error>)", "" for none.
+// listError is why s's tools could not be listed as " (<why>)", "" for none.
 func listError(s codexServerStatus) string {
 	if s.ToolsError == nil {
 		return ""
 	}
-	return " (" + *s.ToolsError + ")"
+	return " (" + codexServerWhy(*s.ToolsError) + ")"
+}
+
+// codexServerSilent, codexServerAnswered and codexServerUnreached open an error
+// of Codex's on a server it could not start: no answer within its limit, one with
+// an HTTP status, and none had at all, whose cause Codex does not give (measured on
+// 0.180.0, a listing's limit read in its rmcp_client.rs).
+var (
+	codexServerSilent = regexp.MustCompile(`^(?:MCP startup failed: )?(?:timed out handshaking with MCP server|` +
+		`tools/list (?:startup|pagination) timed out) after ([0-9.]+m?s)\b`)
+	codexServerAnswered  = regexp.MustCompile(codexHandshakeFailed + `unexpected server response: HTTP ([0-9]{3}): `)
+	codexServerUnreached = regexp.MustCompile(codexHandshakeFailed + `HTTP request failed: `)
+)
+
+const codexHandshakeFailed = `^(?:MCP startup failed: )?handshaking with MCP server failed: ` +
+	`Send message error Transport \[[^\]]*\] error: Client error: `
+
+// codexServerWhy is failed, Codex's error on a server, in the run's own words: the
+// kind of failure, read off the error's opening alone.
+func codexServerWhy(failed string) string {
+	if m := codexServerSilent.FindStringSubmatch(failed); m != nil {
+		return "it gave no answer within " + m[1]
+	}
+	if m := codexServerAnswered.FindStringSubmatch(failed); m != nil {
+		return "it answered with HTTP " + m[1]
+	}
+	if codexServerUnreached.MatchString(failed) {
+		return "it could not be reached"
+	}
+	return "it did not start"
+}
+
+// codexRequired opens what Codex says of the servers a thread needs and could not
+// start, each `<name>: <error>`.
+const codexRequired = "required MCP servers failed to initialize: "
+
+// codexThreadWhy is err, Codex's refusal of a thread, and where it is over a
+// server the thread needs, which one and [codexServerWhy].
+func codexThreadWhy(err error) error {
+	var refused *rpcError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	_, failed, over := strings.Cut(refused.Message, codexRequired)
+	if !over {
+		return err
+	}
+	name, why, _ := strings.Cut(failed, ": ")
+	return fmt.Errorf("its MCP server %q is required, and %s", name, codexServerWhy(why))
 }

@@ -239,12 +239,17 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	line(`rm -f %[1]s; rs=$(hcarry top %[2]s); case "$rs" in 'crewlet-carry ok '[0-9]*) printf '%%s %%s\n' "$sid" "${rs#crewlet-carry ok }" > %[1]s;; esac`,
 		q(paths.HermesRunStart()), q(paths.HermesStateDB()))
 	b.WriteString(hermesSpentBefore(paths))
+	missingBefore, missing := hermesServersMissing(paths, req.MCPServers)
+	b.WriteString(missingBefore)
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
 	b.WriteString(recordsDue())
 	launched := launchWatched(launch, strings.TrimSpace(watchWaits), paths) + waitsShown
 	b.WriteString(launched + hermesDiscard(paths, launched))
 	line(`endgw; hput`)
 	b.WriteString("waited\n" + last) // a turn of Hermes's own goes on until the gateway is gone
+	if said := serversSaid(paths, req.MCPServers); said != "" {
+		b.WriteString(missing + "(\n" + said + ")\n") // apart: its names are the script's too
+	}
 	line(`st=$(sed -n 's/^Session: *\([A-Za-z0-9_-]*\)$/\1/p' %s 2> /dev/null | head -n 1)`, q(paths.HermesStderr()))
 	b.WriteString(hermesIndex(paths))
 	b.WriteString(hermesRecordLines(paths))
@@ -262,6 +267,22 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 		q(paths.HermesStderr()), hermesStderrShown)
 	line(`exit "$code"`)
 	return b.String()
+}
+
+// hermesServersMissing is the two parts of a run's script that keep the servers
+// Hermes went on without ([Paths.mcpMissing]): how long its error log is before
+// the launch (hlog), and, once the gateway is gone, each server it names past that.
+// One gateway serves the run and connects to each server as it starts. No
+// seconds: the log's clock starts with no line of the run's (measured on 1.1.2).
+func hermesServersMissing(paths Paths, servers map[string]sandbox.MCPServer) (before, after string) {
+	if len(companyServers(servers)) == 0 {
+		return "", ""
+	}
+	log := shellword.Quote(paths.HermesErrorLog())
+	before = "hlog=0; [ ! -f " + log + " ] || hlog=$(wc -l < " + log + " | tr -d ' ')\n"
+	return before, "mkdir -p " + shellword.Quote(paths.MCPServers()) + "; [ ! -f " + log + " ] || " + linesPast("hlog", log) + " 2> /dev/null | sed -n " +
+		shellword.Quote(`s/^[^']* tools\.mcp\.client: Failed to connect to MCP server '\([A-Za-z0-9_-]*\)'.*/\1/p`) +
+		" >> " + shellword.Quote(paths.mcpMissing()) + "\n"
 }
 
 // hermesLaunch is the client's command line: the prompt from its file, the

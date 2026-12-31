@@ -319,6 +319,10 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// what switched it off ([claudeGuard]).
 	watch, unwatch := claudeEnds(paths, req.Hold != "")
 	b.WriteString(claudeInit(paths))
+	if missing := claudeServersMissing(paths, req.MCPServers); missing != "" {
+		b.WriteString(missing)
+		watch += "\nclaudemissing"
+	}
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		b.WriteString(claudeGuard(paths, servers, req.MCPServers))
 		watch += "\nclaudeguard"
@@ -344,6 +348,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatched + "crthreads || crunread >> " + shellword.Quote(paths.ClaudeMarks()) + "\n" +
 		unwatch + claudeOverLine(paths))
+	// AND EACH SERVER OF THE COMPANY'S IT WENT WITHOUT ([claudeServersMissing]).
+	// In a subshell, whose names the script has of its own.
+	if said := serversSaid(paths, req.MCPServers); said != "" {
+		b.WriteString("(\n" + said + ")\n")
+	}
 	b.WriteString(guardAfter)
 	// A HOOK OR A BEAT THE HARNESS LEFT, before what it writes is read.
 	if req.Hold != "" {
@@ -966,6 +975,9 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 		bypass["NO_PROXY"], bypass["no_proxy"] = claudeNoProxyHolder, claudeNoProxyHolder
 		list = strings.Join(entries, ",")
 	}
+	if ms := claudeServersWait(req); ms != "" {
+		bypass[claudeServersWaitVar] = ms
+	}
 	if err = box.WriteFile(ctx, paths.ClaudeNoProxy(), []byte(list)); err != nil {
 		return "", fmt.Errorf("executor: writing the Claude Code settings' NO_PROXY entries: %w", err)
 	}
@@ -1248,9 +1260,9 @@ const claudeRetentionDays = 36500
 // holds no other field.
 type claudeSettings struct {
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
-	// and in the file itself the run's addresses ([claudeAddressPin]) and its
-	// NO_PROXY list ([claudeNoProxyMerge]) alone: a run with neither is handed
-	// none. FIRST, so the script can take out an empty block whole.
+	// and in the file itself the run's addresses ([claudeAddressPin]), its
+	// NO_PROXY list ([claudeNoProxyMerge]) and the bound on its servers' start
+	// ([claudeServersWait]) alone: a run with none of them is handed none. FIRST, so the script can take out an empty block whole.
 	Env map[string]string `json:"env,omitempty"`
 
 	CleanupPeriodDays int `json:"cleanupPeriodDays"`

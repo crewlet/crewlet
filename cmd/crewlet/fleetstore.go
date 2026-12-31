@@ -139,15 +139,6 @@ func (f fleetBackend) SetMany(ctx context.Context, values map[string]string, by 
 	return storedSecret{Author: by}, nil
 }
 
-// Rekey re-seals every row of the store, the engine's own keys among them.
-// The identity estate is not here to move — its values are re-sealed by the
-// engine that holds it, through its own log — so the rotation says nothing
-// about it ([noIdentityHere]).
-func (f fleetBackend) Rekey(ctx context.Context) (rotation, error) {
-	rekeyed, err := f.Store.Rekey(ctx)
-	return rotation{Rekeyed: rekeyed}, err
-}
-
 // Inventory reads the store's rows and counts the engine's own keys in one
 // pass ([fleetsecrets.Store.Inventory]), and nothing of the identity estate,
 // which is not here.

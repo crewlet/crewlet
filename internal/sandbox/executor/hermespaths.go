@@ -23,6 +23,9 @@ func (p Paths) HermesReleaseSaid() string { return p.WorkDir() + "/hermes-releas
 // in ([hermesCarry]).
 func (p Paths) HermesStateDB() string { return p.HermesRunHome() + "/state.db" }
 
+// HermesErrorLog is where Hermes logs its warnings, a server it gave up among them.
+func (p Paths) HermesErrorLog() string { return p.HermesRunHome() + "/logs/errors.log" }
+
 // HermesGatewayPID is the file Hermes's gateway keeps in [Paths.HermesRunHome]
 // while it runs, a JSON object naming its pid ([hermesStopGateway]).
 func (p Paths) HermesGatewayPID() string { return p.HermesRunHome() + "/gateway.pid" }

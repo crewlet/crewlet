@@ -2728,7 +2728,7 @@ harness's push, or fetch, again reaches one.
 
 | Step | Refused | Answer |
 |---|---|---|
-| The credential | none presented (git's first request never carries one), a user name other than `run` — or `check`, which a [check's box](#check-boxes) presents and is admitted by its own steps — a token this fleet did not sign for the user name presenting it (forged, expired, under a key this node's `secrets.keys` does not hold, or a check's token presented as `run`) | `401`, a challenge naming the box's token, never an API token |
+| The credential | none presented (git's first request never carries one), a user name other than `run` — or `check`, which a [check's box](#check-boxes) presents and is admitted by its own steps — a token this fleet did not sign for the user name presenting it (forged, expired, under a key that this node can't open, or a check's token presented as `run`) | `401`, a challenge naming the box's token, never an API token |
 | Its requests in flight | sixteen of the run's requests already in flight on this node | `503 run_busy` with `Retry-After`, before the run's row is read (below) |
 | The run | its row cannot be read | `503` with `Retry-After` |
 | | no such run, a launch the row has replaced, a run whose job has left its box | `403` |

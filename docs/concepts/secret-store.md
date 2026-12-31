@@ -48,7 +48,7 @@ _secrets (a coordination KV bucket, no TTL)
               and "iam" on the engine's own keys
 ```
 
-**Who stored a value is three facts** (author, credential such as `pat:<id>`, source), **and a rekey keeps all of them**: a **rekey** re-seals a value it did not choose, so it leaves every provenance field as found. The credential alone cannot name the author, since a machine token's own row is swept a week after it lapses.
+**Who stored a value is three facts** (author, credential such as `pat:<id>`, source), **and a value that moves to another key keeps all of them**: nobody chose it then. The credential alone cannot name the author, since a machine token's own row is swept a week after it lapses.
 
 **`source` is provenance, never location**: every record is sealed in this bucket whichever path wrote it. **It is the write path's own word, and no request names it.** Each write replaces it, so it names the LAST writer.
 
@@ -61,7 +61,7 @@ _secrets (a coordination KV bucket, no TTL)
 | `cli` | `crewlet secrets set` run with the engine stopped ([Which store the CLI writes](#which-store-the-cli-writes)) |
 | `llm-login` | the headless token `crewlet llm login` stores and the bundle `crewlet llm export -secret-store` packs, engine stopped |
 
-The listing shows `api`, `setup`, `provision`, `cli` and `llm-login`. A rekey writes no value of its own and leaves the word as found.
+The listing shows `api`, `setup`, `provision`, `cli` and `llm-login`. A value that moves to another key keeps the word it has.
 
 **Why the request cannot choose it:** `?source=` and `-source` no longer exist; a caller-chosen word would let any writer make a row claim any path. Author and credential come from the authenticating credential; each path stamps its own word and the stores refuse any other.
 
@@ -92,7 +92,7 @@ flowchart LR
 
 Because substitution has a single choke point, this covers LLM API keys, per-role `mcp_env`, sandbox env, webhook secrets, contact identities and knowledge-search tokens.
 
-The boot takes the snapshot **before it builds its company, and waits for it**. A store that does not answer (a group still electing, a leaf link not yet up) is asked again (`secret_store_unreadable`, every few seconds rising to every 15) while `/health` answers `200 preparing` and `/ready` `503 starting`, since a company built without the store would resolve from the environment alone. A record the node's keyring cannot open ends the boot, naming the secret; only putting the key back in `secrets.keys` or setting the value again changes that. Once a node holds a snapshot, a later failed read keeps it serving.
+The boot takes the snapshot **before it builds its company, and waits for it**. A store that does not answer (a group still electing, a leaf link not yet up) is asked again (`secret_store_unreadable`, every few seconds rising to every 15) while `/health` answers `200 preparing` and `/ready` `503 starting`, since a company built without the store would resolve from the environment alone. A record under a key that the fleet has lost ends the boot, naming the secret: only setting the value again changes that. Once a node holds a snapshot, a later failed read keeps it serving.
 
 ### Store wins; the environment is the fallback
 
@@ -166,15 +166,13 @@ A person's own values (name, address, a password's digest, a second factor's see
 
 Each name's first segment is its owner's, reserved before the first key under it is written: the identity directory (`iam/`), push notifications (`push/`), the OAuth grants of MCP servers (`mcp/`) and of integrations, installed ones included (`integration/`), what [installed modules](../getting-started/configuration.md#connecting-an-installed-module) renew with a token that works once (`module/`), and [agents' email](email.md) (`email/`). A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
 
-The listing does not name them; it **counts** them per key of the fleet's as `engine_keys`. A [**rekey**](#more-than-one-key-of-the-fleets-own) moves them too, and reports them as a count (`engine_keys_moved`) beside the names of yours. Counts by surface:
+The listing does not name them; it **counts** them per key of the fleet's as `engine_keys`. Through a running node it also counts, per key, what else is sealed under one, of which the first two [move to the key in use](#renewing-the-fleets-own-keys):
 
-- **Through a running node**, the listing also counts per key:
-  - the identity estate's sealed values (`identity_values`), which a rekey moves with a record per person;
-  - Ask Crewlet's sealed conversations (`assistant_values`, each file counted by the key its content is sealed under in the object store), which a rekey does not move;
-  - the seats' executor sessions (`executor_values`, each session a turn's row names, counted by the key its object is sealed under), which a rekey does not move;
-  - the [harness memory that waits](code-sandbox.md#harness-memory-that-waits-for-a-node) for a node to apply it (`waiting_memory_values`, each job's counted once under every key that seals part of it), which a rekey does not move;
-  - the SSH commands the access log recorded (`access_values`, each command's text counted by its key), which a rekey moves with a record per command.
-- **The store reached directly**, engine stopped, holds no identity estate, so none of these is counted or moved, and the rekey says so.
+- the identity estate's sealed values (`identity_values`);
+- the SSH commands and the verdicts that the access log recorded (`access_values`);
+- Ask Crewlet's sealed conversations (`assistant_values`, each file counted by the key its content is sealed under in the object store);
+- the seats' executor sessions (`executor_values`, each session a turn's row names, counted by the key its object is sealed under);
+- the [harness memory that waits](code-sandbox.md#harness-memory-that-waits-for-a-node) for a node to apply it (`waiting_memory_values`, each job's counted once under every key that seals part of it).
 
 The identity directory's key and the two that agents' emails are sealed and found by are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one. So is the key that agents' emails are signed with, whose name in the DNS is made of it: the mail domain then needs the new one's entry.
 
@@ -191,7 +189,7 @@ crewlet secrets set WIKI_TOKEN_CEO               # reads stdin
 crewlet secrets list                             # names + metadata, never values
 crewlet secrets unset STALE_TOKEN
 crewlet secrets get TOKEN -reveal                # break-glass; logged
-crewlet secrets rekey                            # every row and every person's values to the fleet's key in use
+crewlet secrets rekey                            # renew the fleet's key in use now
 ```
 
 ### The file's keys, and the fleet's own
@@ -238,13 +236,25 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 - **A backup from before step 1**, whose keys are sealed under it alone. Keep the old key for as long as that backup; a restore without it is refused, naming it.
 - **An operator's broker credential** that `crewlet fleet broker credential` wrote under it. Write it again after step 2.
 
-**It takes nothing back from whoever had the old key** and a copy of the store, of a node's database or of a backup: those open the fleet's own keys, and changing the file's leaves these as they are.
+**It takes nothing back from whoever had the old key** and a copy of the store, of a node's database or of a backup: those open the fleet's own keys, and changing the file's leaves these as they are. [Renew these too](#renewing-the-fleets-own-keys) once the old key is out of every file: what is written from then on is under a key that they don't have.
 
-### More than one key of the fleet's own
+### Renewing the fleet's own keys
 
-A fleet has more than one where two histories met, such as a node that had made one before it joined. The one in use seals and signs whatever is written from then on. The others go on opening what is under them, and nothing takes one away.
+**The key in use is renewed every ninety days, and nobody has to do anything:**
 
-`crewlet secrets rekey`, once for the fleet and through a running node, moves to the one in use what can be moved: the secret store's rows, every person's sealed values (a record on the identity log per person) and the SSH commands the access log recorded. It is safe to run again; each row is re-sealed only at the version the pass read, so a value stored or deleted meanwhile is never undone. With this node's engine stopped it reaches the store's rows alone, and says so. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
+1. A node with [`data` and `workers`](../guides/fleet.md#node-roles) makes the next key. Nothing is under it yet.
+2. Each node that runs reads it and says that it has it. Once all have, within seconds, it comes into use: whatever is written from then on is sealed and signed under it.
+3. What can be moved from an older key moves to it.
+
+**No older key is ever taken away.** Whatever stayed behind, was written by a node that had been away, or comes back with a backup still opens, and what an older key has signed still counts.
+
+**A node that can't open the next key holds it up**, and so does one that runs without reaching the fleet's store. The company goes on under the key in use. After half an hour the alarm [`fleet_key_waits`](../reference/alarms.md#every-alarm) names the node, and what its file lacks. Give it that, or stop it.
+
+**Whoever wants another key sooner asks for it**: with [`crewlet secrets rekey`](../reference/cli.md#crewlet-secrets-rekey), or Ask Crewlet. The answer says that it is in use, or which node it waits for. A next key that no node can open, since the files' keys that it was sealed under are gone, gives way to another one at once then, and by itself only after ninety days.
+
+**Who asked is on record, and so is each key that comes into use**, whether anybody asked for it or not: as `fleet_key_acted` in [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator), which the audit log shows.
+
+**What moves** is the secret store's rows, every person's sealed values (a record on the identity log per person) and the commands and verdicts that the access log has. Each row is re-sealed only at the version that was read, so a value stored or deleted meanwhile is never undone. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
 
 The value is read from **stdin** by default rather than from `-value`, because an argv value is visible in `ps` output and lands in shell history. Exactly one trailing newline is stripped, so `echo "$TOKEN" | ...` works, and no more, because a secret may legitimately end in whitespace.
 
@@ -309,7 +319,7 @@ A value stored from Settings › MCP & tools, a server's header or variable, is 
 /secrets/reveal`, `crewlet secrets get -reveal` and a command resolving its
 company document, through a node or with the engine stopped. The listing marks them: `crewlet secrets list` shows the source as `(write-only)`.
 
-The mark belongs to the row: storing the same name again, from the page or through `PUT /secrets/{name}`, keeps it, and a rekey re-seals the row with it. Only removing the row clears it.
+The mark belongs to the row: storing the same name again, from the page or through `PUT /secrets/{name}`, keeps it, and so does a move to another key. Only removing the row clears it.
 
 ### From an integration
 

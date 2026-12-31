@@ -271,6 +271,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}}},
 		Files: &coord.FilesStatus{Version: 1<<53 + 1, Unopened: []coord.UnopenedStore{{At: 1, Why: "access denied"}}, Puts: 2,
 			Signed: fleetAt(at).DeadlineIn(time.Hour)},
+		Keys: &coord.KeysStatus{Newest: "0a1b2c3d4e5f", Shut: []string{"5f4e3d2c1b0a"}},
 	}
 }
 

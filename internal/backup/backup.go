@@ -492,6 +492,10 @@ type Options struct {
 	// ([Manifest.Keys]). Empty names none, and a restore asks for none.
 	File secrets.Keyring
 
+	// KeysStream is the stream that has the fleet's own keys, snapshotted after
+	// every other ([snapshotStreams]). Empty names none.
+	KeysStream string
+
 	// Logs is the stream of every state-log domain this build registers
 	// (the engine's register). Required where the node holds the replicated
 	// estate, and refused at [New] when empty or repeated.
@@ -596,6 +600,8 @@ type Service struct {
 	ring recordseal.Source
 	// file is the keys that the manifest names ([Options.File]).
 	file secrets.Keyring
+
+	keysStream string
 	// logs is every registered domain's stream ([Options.Logs]).
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
@@ -715,7 +721,7 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: ring, file: opts.File, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, file: opts.File, keysStream: opts.KeysStream, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -969,9 +975,9 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	}
 
 	if s.conn != nil {
-		// THE OBJECT STREAM LAST (`nats`), after every log: see
+		// THE OBJECT STREAM AFTER EVERY LOG (`nats`), and the keys' last: see
 		// [snapshotStreams].
-		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, stream, s.objects.leftOut(stream))
+		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, s.objects.leftOut(stream), stream, s.keysStream)
 		if err != nil {
 			return Manifest{}, err
 		}
