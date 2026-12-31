@@ -192,6 +192,14 @@ crewlet secrets get TOKEN -reveal                # break-glass; logged
 crewlet secrets rekey                            # renew the fleet's key in use now
 ```
 
+The value is read from **stdin** by default rather than from `-value`, because an argv value is visible in `ps` output and lands in shell history. Exactly one trailing newline is stripped, so `echo "$TOKEN" | ...` works, and no more, because a secret may legitimately end in whitespace.
+
+Reading a value back is **break-glass on both sides**. `crewlet secrets get` refuses without `-reveal`, and the route behind it (`GET /secrets/{name}`) serves only metadata unless the request carries an explicit `?reveal=true`, a spelling a crawl or link cannot reach by accident. Both log the access by name (the command as `secret_revealed` in its own log, the node against the operator its API guard authenticated), and the answer is marked `Cache-Control: no-store` so no shared proxy keeps it. The refusal points at `list`, since the common need, "is X set and when did it last change", is answered without putting a credential into a terminal, scrollback and screen-share.
+
+`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, none of the rest. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
+
+With this node's engine **stopped**, the same commands read the same values from the fleet's store itself ([below](#which-store-the-cli-writes)), and **no node logs those reads**; `crewlet secrets get -reveal` is logged as `secret_revealed` on the command's own log alone. That is deliberate: whoever reaches the store directly holds the node's Tier A, which opens every value without any API, so an audit line would record nothing they could not have done unrecorded. What is guarded is who holds Tier A.
+
 ### The file's keys, and the fleet's own
 
 The key a person holds is never the one that the data is under:
@@ -255,14 +263,6 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 **Who asked is on record, and so is each key that comes into use**, whether anybody asked for it or not: as `fleet_key_acted` in [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator), which the audit log shows.
 
 **What moves** is the secret store's rows, every person's sealed values (a record on the identity log per person) and the commands and verdicts that the access log has. Each row is re-sealed only at the version that was read, so a value stored or deleted meanwhile is never undone. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
-
-The value is read from **stdin** by default rather than from `-value`, because an argv value is visible in `ps` output and lands in shell history. Exactly one trailing newline is stripped, so `echo "$TOKEN" | ...` works, and no more, because a secret may legitimately end in whitespace.
-
-Reading a value back is **break-glass on both sides**. `crewlet secrets get` refuses without `-reveal`, and the route behind it (`GET /secrets/{name}`) serves only metadata unless the request carries an explicit `?reveal=true`, a spelling a crawl or link cannot reach by accident. Both log the access by name (the command as `secret_revealed` in its own log, the node against the operator its API guard authenticated), and the answer is marked `Cache-Control: no-store` so no shared proxy keeps it. The refusal points at `list`, since the common need, "is X set and when did it last change", is answered without putting a credential into a terminal, scrollback and screen-share.
-
-`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, none of the rest. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
-
-With this node's engine **stopped**, the same commands read the same values from the fleet's store itself ([below](#which-store-the-cli-writes)), and **no node logs those reads**; `crewlet secrets get -reveal` is logged as `secret_revealed` on the command's own log alone. That is deliberate: whoever reaches the store directly holds the node's Tier A, which opens every value without any API, so an audit line would record nothing they could not have done unrecorded. What is guarded is who holds Tier A.
 
 ### Which store the CLI writes
 
