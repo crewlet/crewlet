@@ -88,6 +88,9 @@ type EmailRow struct {
 	// for other words.
 	Tries    int `json:"tries"`
 	Rewrites int `json:"rewrites"`
+	// Encryption is how one that the agent sent went to the mail server that took it, absent until one
+	// did and where nobody can tell.
+	Encryption email.Encryption `json:"encryption,omitempty"`
 	// Size is how many bytes of the files' space it takes.
 	Size int64 `json:"size"`
 }
@@ -388,7 +391,7 @@ func decodeEmailCursor(raw string) (at time.Time, id uuid.UUID, ok bool) {
 func NewEmailRow(m email.Message) EmailRow {
 	row := EmailRow{ID: m.ID, Thread: m.Thread, Answers: m.Answers, Agent: m.Agent, Out: m.Out, Kind: m.Kind, State: m.State,
 		Reason: m.Reason, Said: emailSaid(m), Subject: m.About(), At: m.At, Due: m.Due, AnswerBy: m.AnswerBy, Late: m.Late,
-		Tries: m.Tries, Rewrites: m.Rewrites, Size: m.Size,
+		Tries: m.Tries, Rewrites: m.Rewrites, Encryption: m.Encryption, Size: m.Size,
 		Party: EmailParty{Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat,
 			Proof: m.Party.Proof}}
 	if m.Party.Doubt != "" && !m.Out {
