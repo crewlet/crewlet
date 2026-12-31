@@ -82,10 +82,9 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 		return p
 	}
 	fleet, writer := d.node.FleetTime(), d.node.IAMWriter()
-	keys := d.node.TokenKeys()
-	signer, err := session.New(session.Options{Material: keys, Clock: fleet, Limits: func() session.Limits {
+	signer, err := d.node.SessionSigner(func() session.Limits {
 		return session.Limits{Lifetime: policy().SessionLifetime, Idle: policy().IdleTimeout}
-	}})
+	})
 	d.must("build the signer", err)
 	issuer, err := oidc.New(oidc.Settings{Issuer: b.issuer.URL, ClientID: browserClient,
 		RedirectURL: browserBase + config.OIDCCallbackPath, Client: b.issuer.Client(), Fleet: fleet})
@@ -99,7 +98,7 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 		}
 	}
 	guard := auth.New(&boot, fleet).WithSignIn(policy)
-	surface, err := authapi.New(authapi.Options{Bootstrap: &boot, Keys: keys, SignIn: policy, Directory: rows,
+	surface, err := authapi.New(authapi.Options{Bootstrap: &boot, Keys: d.node.SignInKeys(), SignIn: policy, Directory: rows,
 		Seats: SeatViewOf(d.node), Writer: writer,
 		Behalf:       func(p iam.Principal) authapi.Writer { return writer.For(p) },
 		Ends:         e.SessionEnds(writer),

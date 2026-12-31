@@ -214,7 +214,7 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: e.keys.Tokens(), Clock: e.FleetTime()})
+			Domain: oauthDomain, Material: e.keys.SignIns(), Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }

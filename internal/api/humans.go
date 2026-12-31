@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
-	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -210,11 +209,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
 	policy := signInPolicyOf(boot, engineCompany(e))
-	signer, err := session.New(session.Options{
-		Material: e.TokenKeys(),
-		Clock:    e.FleetTime(),
-		Limits:   sessionLimits(policy),
-	})
+	signer, err := e.SessionSigner(sessionLimits(policy))
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
 	}
@@ -244,7 +239,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	guard := auth.New(boot, e.FleetTime()).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
-		Keys:      e.TokenKeys(),
+		Keys:      e.SignInKeys(),
 		SignIn:    policy,
 		// THE READER, with a named session's standing asked of the ENGINE,
 		// which reads the identity log's end first so a lineage this

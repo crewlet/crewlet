@@ -108,7 +108,7 @@ func (e *Engine) keysStatus() *coord.KeysStatus {
 		return nil
 	}
 	is := e.backends.Keys.Says()
-	return &coord.KeysStatus{Newest: is.Newest, Shut: is.Shut}
+	return &coord.KeysStatus{Newest: is.Newest, Store: is.Store, Use: is.Use, Shut: is.Shut}
 }
 
 // stopFollowingKeys has it go by those that it has from now on. Nil-safe.
