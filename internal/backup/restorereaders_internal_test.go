@@ -272,7 +272,7 @@ func TestSilenceAboutAReaderIsNoLoss(t *testing.T) {
 				defer stop()
 				begins := time.Now()
 				lost, err := lostReaders(ctx, tc.says, "S", 1, map[string]reader{"a": one, "b": one, "c": one}, func(string) {})
-				if took := time.Since(begins); took > restoreConsumersWait+time.Second { //fixedwait:measure in the test's bubble, whose clock is its own
+				if took := time.Since(begins); took > restoreConsumersWait+time.Second {
 					t.Errorf("it ends after %v, want %v at most", took, restoreConsumersWait+time.Second)
 				}
 				if !slices.Equal(lost, tc.lost) || errors.Is(err, context.DeadlineExceeded) != tc.silent || err != nil != tc.silent {
