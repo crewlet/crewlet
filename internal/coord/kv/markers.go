@@ -75,10 +75,11 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 			return h.update(c, k, v, at, beside)
 		}
 	}
-	// EACH ROUND READS, THEN WRITES, the first by an index of its own. The broker's own check that a key holds nothing passes over a message it
-	// cannot read (nats-server v2.15.4), and a write at zero made on its word alone
-	// would replace a value somebody holds. A value stored between the read and the
-	// write is left to that check, in a file written a moment ago.
+	// EACH ROUND READS, THEN WRITES, the first by an index of its own. The broker's own
+	// check that a key holds nothing passes over a message it cannot read (nats-server
+	// v2.15.4), and a write at zero made on its word alone would replace a value somebody
+	// holds. A value stored between the read and the write is left to that check, in a
+	// file written a moment ago.
 	last := read.anew
 	for range createRounds {
 		var over uint64 // zero: the key must hold no message at all

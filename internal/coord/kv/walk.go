@@ -113,7 +113,7 @@ type answer struct {
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its
 // own, which waits an election out. After [passesMost], and at once where the server makes no
 // such pass ([jsapi.ErrOtherCopy]), every key is read by itself, said once in the log: slower,
-// and as sure, since each answer shows how far its copy reaches ([certify]).
+// and as sure as a read by key ([certify]).
 func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
 	keys []string, what string, headers bool) (answer, error) {
 

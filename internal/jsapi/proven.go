@@ -23,8 +23,9 @@ type Proof struct {
 	mu    sync.Mutex
 	made  time.Time     // which stream this is of ([Index.Made])
 	end   uint64        // the stream's last sequence, as far as is known
-	less  time.Time     // since when its leader states a lower one ([lessFor])
+	less  lesser        // what a leader states below that
 	asked time.Time     // when the question was sent, or the write, that end answers
+	told  time.Time     // when the last write of the process was told of
 	over  time.Time     // what was asked before is not gone by
 	trip  time.Duration // about how long a small answer takes to come ([Proof.took])
 }
@@ -38,11 +39,21 @@ func ProofOf(set Settings) *Proof { return &Proof{made: set.Created} }
 // whatever is kept. Half a second has reads that follow one another cost one question.
 const provenFor = 500 * time.Millisecond
 
-// lessFor is how long a leader has to go on stating a lower end than is known until it is taken: as
-// long as one that was replaced can go on stating any. It last heard from a majority before anything
-// was stored without it, and the word of one that hasn't for [heardWithin] is not taken. So an end
-// that was heard is held FOR GOOD against a leader of before, and a stream that lost its last
-// messages is read again after this.
+// lesser is a leader that states less than is known: a lower end, or a stream made before this one. The
+// one that was replaced does for a moment, and so does the leader of a stream that lost its last messages, or
+// was made anew by the clock of a server that is behind.
+type lesser struct {
+	by    string    // its name, none for a server alone
+	made  time.Time // the stream it is of
+	since time.Time // when its first word came
+	own   uint64    // the last write of the process that is stored since
+}
+
+// lessFor is how far apart two such words of ONE LEADER have to be, with nothing said in between that
+// is not less, for the second to be taken, however seldom anybody asks: longer than one that was
+// replaced goes on. It last heard from a majority before anything was stored without it, and the word of
+// one that hasn't for [heardWithin] is not taken. So an end that was heard is held FOR GOOD against a
+// leader of before.
 const lessFor = heardWithin
 
 // Wrote takes that a write sent at sent is stored at sequence: no read by p answers from a copy that
@@ -51,8 +62,12 @@ const lessFor = heardWithin
 func (p *Proof) Wrote(sequence uint64, sent time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if sequence >= p.end { // Else it says nothing of the end: two writes that cross, or [Proof.keep]'s to tell.
-		p.end, p.less = sequence, time.Time{}
+	p.told, p.less.own = time.Now(), max(p.less.own, sequence)
+	if sequence >= p.end {
+		p.end = sequence
+		if p.less.made.Equal(p.made) { // Else it may be of the stream that the word is of.
+			p.less = lesser{}
+		}
 	}
 	if sent.After(p.asked) && !sent.Before(p.over) {
 		p.asked = sent
@@ -62,10 +77,16 @@ func (p *Proof) Wrote(sequence uint64, sent time.Time) {
 	}
 }
 
+// tripMost is the longest that an answer is taken to have been on its way: there and back between any two
+// places. One that took longer waited for something, an election above all, and a silent member is
+// waited for no longer than this for it.
+const tripMost = 250 * time.Millisecond
+
 // took takes that a small answer came after trip: at once where that is shorter than what is held, and
 // an eighth of the way where it is longer. One that waited behind a large message on a link says
 // little of the next.
 func (p *Proof) took(trip time.Duration) {
+	trip = min(trip, tripMost)
 	if p.trip == 0 || trip < p.trip {
 		p.trip = trip
 		return
@@ -122,29 +143,33 @@ func (p *Proof) known() known {
 func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	lower := false
-	switch {
-	case index.Made.Before(p.made):
-		return fmt.Errorf("%w: the leader's is of the stream made %v, and there is one made %v", errBehind, index.Made, p.made)
-	case index.Made.Equal(before.made) || before.made.IsZero():
-		end := min(before.end, p.end) // One that was let go of since is held against nobody.
-		if lower = index.Last < end; lower && p.less.IsZero() {
-			p.less = time.Now()
+	end := min(before.end, p.end) // One that was let go of since is held against nobody.
+	older := index.Made.Before(p.made)
+	lower := index.Last < end && (index.Made.Equal(before.made) || before.made.IsZero())
+	if older || lower {
+		if p.less.since.IsZero() || p.less.by != index.By || !p.less.made.Equal(index.Made) {
+			p.less = lesser{by: index.By, made: index.Made, since: time.Now()}
 		}
-		if lower && asked.Sub(p.less) < lessFor {
+		switch {
+		case asked.Sub(p.less.since) >= lessFor:
+		case older:
+			return fmt.Errorf("%w: the leader's is of the stream made %v, and there is one made %v", errBehind, index.Made, p.made)
+		default:
 			return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, end)
 		}
+		index.Last = max(index.Last, p.less.own) // A write of meanwhile isn't in its word.
+		p.end = index.Last
 	}
-	if index.Made.After(p.made) {
+	if !index.Made.Equal(p.made) {
 		if !p.made.IsZero() {
-			p.end, p.asked = 0, time.Time{}
+			p.end, p.asked = index.Last, time.Time{}
+			if p.told.After(asked) {
+				asked = p.asked // That write may be in this one, past the end, so nobody goes by it.
+			}
 		}
 		p.made = index.Made
 	}
-	if lower || index.Last > p.end { // Else a write showed more while the leader was asked.
-		p.end = index.Last
-	}
-	p.less = time.Time{}
+	p.end, p.less = max(p.end, index.Last), lesser{} // A write may have shown more while the leader was asked.
 	if asked.After(p.asked) && !asked.Before(p.over) {
 		p.asked = asked
 	}

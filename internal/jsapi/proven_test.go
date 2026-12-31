@@ -423,6 +423,36 @@ func TestAReadAfterAWriteTakesNothingFromBeforeIt(t *testing.T) {
 	}
 }
 
+// AN ELECTION IS NOT WAITED OUT TWICE: a read whose leader answers late, and which then meets a member that
+// says nothing, asks the others as soon as ever, and has its answer inside its five seconds.
+//
+// Mutation: take the time until the leader answered for a trip, however long it was.
+func TestAReadAfterAnElectionWaitsForNoSilentMemberAsLong(t *testing.T) {
+	t.Parallel()
+	const late = 2600 * time.Millisecond
+	elected := time.NewTimer(late) //fixedwait:simulated an election that takes that long
+	p := provenBy(t, inTurn(truly, func(_ *nats.Conn, asked *jsapitest.Read) error {
+		<-elected.C
+		return asked.Pass()
+	}), truly, inTurn(truly, silent), truly)
+	leader, err := jsapi.NewLeader(p.js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := leader.Proven(t.Context(), "log.a", jsapi.Reading{Proof: new(jsapi.Proof), Term: time.Minute, Quiet: time.Minute})
+	isNew(t, "after an election", got, err)
+}
+
+// AN INDEX SAYS WHOSE WORD IT IS, by which two that state less are told to be one leader's.
+func TestAnIndexNamesTheLeaderThatGaveIt(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, states(func(info *server.StreamInfo) { info.Cluster = &server.ClusterInfo{Leader: "n1"} }), truly, truly, truly)
+	index, err := p.leader.Index(t.Context(), "log.a", func(map[string]uint64) error { return nil })
+	if err != nil || index.By != "n1" {
+		t.Errorf("the index is %q's (%v), want n1's", index.By, err)
+	}
+}
+
 // WHAT IS KNOWN OF A STREAM IS HELD AGAINST NO OTHER OF ITS NAME: one made anew counts from one again, so
 // a read of it goes on at once, by an end that was kept as well. The word of the stream before it is not
 // taken for the new one's.

@@ -63,17 +63,17 @@ func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 	})
 }
 
-// WHAT IS KNOWN OF A STREAM'S END IS HELD AGAINST A LEADER THAT STATES LESS, the process's own last write
-// above all, however long ago that was: the machine of one that was replaced may have been paused. Only
-// one that goes on stating less for longer than such a leader can is taken, so that a stream that lost
-// its last messages is read again, by a node that writes to it too. Questions that cross are not held
-// against each other, and nothing known of one stream is held against another of its name, but the word of
-// the one before it is not taken.
+// WHAT IS KNOWN OF A STREAM'S END IS HELD AGAINST A LEADER THAT STATES LESS, however long ago it was
+// heard: the machine of one that was replaced may have been paused. Only one that states less again,
+// longer after than such a leader can, is taken, so that a stream that lost its last messages, or was made
+// anew by a clock that is behind, is read again. Questions that cross are not held against each other, nor
+// what is known of one stream against another of its name.
 //
-// Mutations: let what is known go after a while; never take less; count from the first word of less though
-// more was stated since; have a write below the end count for the end, or begin that count anew; keep
-// whatever write is told last; hold a word to what was known as it came; let what is known of a stream
-// before stand; take an older stream's word; have [Proof.End] drop what is known.
+// Mutations: let what is known go after a while; never take less, or never an older stream; count from the
+// first word of less though more was stated or written since, or from another leader's; have a write below
+// the end count for the end, or be passed over once less is taken, or count then though it was told of
+// before; go by the end of a stream made anew though a write was told of meanwhile; hold a word to what
+// was known as it came; let what is known of a stream before stand; take an older stream's word.
 func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -114,17 +114,23 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		says("the leader's", Index{Last: 12, Made: first}, true)
 		time.Sleep(time.Millisecond)
 		says("less again, after more was stated", Index{Last: 11, Made: first}, false)
+		time.Sleep(lessFor)
+		says("less from another leader", Index{Last: 11, Made: first, By: "another"}, false)
+		p.Wrote(13, time.Now())
+		p.Wrote(12, time.Now()) // told of last, and of before all that follows
+		time.Sleep(lessFor)
+		says("less again, after a write showed more", Index{Last: 11, Made: first, By: "another"}, false)
 
-		// OF A STREAM THAT LOST ITS LAST MESSAGES, which this process goes on writing to.
-		for i := range uint64(4) {
-			p.Wrote(8+i, time.Now())
-			says("while it may be an old leader's", Index{Last: 11, Made: first}, false)
-			time.Sleep(lessFor / 4)
-		}
+		// OF A STREAM THAT LOST ITS LAST MESSAGES, which this process goes on writing to, and reads seldom.
+		p.Wrote(4, time.Now())
+		time.Sleep(time.Hour)
 		older, asked := p.known(), time.Now()
-		says("once no old leader states it", Index{Last: 11, Made: first}, true)
-		upTo("then", 11)
-		if err := p.keep(Index{Last: 11, Made: first}, asked, older); err != nil {
+		p.Wrote(6, time.Now())
+		if err := p.keep(Index{Last: 5, Made: first, By: "another"}, asked, older); err != nil {
+			t.Errorf("a word of less, an hour after that leader's first = %v, want it taken", err)
+		}
+		upTo("with the write that was stored as it came", 6)
+		if err := p.keep(Index{Last: 6, Made: first, By: "another"}, asked, older); err != nil {
 			t.Errorf("another question's, that crossed that one = %v, want it taken", err)
 		}
 
@@ -137,20 +143,40 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		}
 		says("of the one before it", Index{Last: 99, Made: first}, false)
 		says("of the new one again", Index{Last: 2, Made: second}, true)
+
+		// OF ONE MADE ANEW BY A CLOCK THAT IS BEHIND, whose writes may show more than was known.
+		says("of one made before", Index{Last: 1, Made: first}, false)
+		p.Wrote(3, time.Now())
+		time.Sleep(lessFor)
+		says("once no old leader states it", Index{Last: 3, Made: first}, true)
+		upTo("then", 3)
+		says("of it again", Index{Last: 4, Made: first}, true)
+
+		before, asked = p.known(), time.Now()
+		time.Sleep(time.Millisecond)
+		p.Wrote(2, asked)
+		if err := p.keep(Index{Last: 1, Made: second}, asked, before); err != nil {
+			t.Errorf("of a stream made anew, asked for before a write that was stored meanwhile = %v, want it taken", err)
+		}
+		if to, good := p.kept(); good {
+			t.Errorf("gone by up to %d, though a write to that stream may be past it", to.upTo)
+		}
 	})
 }
 
 // A SLOW ANSWER SAYS LITTLE OF THE NEXT and a quick one all: a small one that waited on a link behind a
 // large message would have a silent member waited for as long.
 //
-// Mutations: take each as it is; never take a longer one; or none of a write.
+// Mutations: take each as it is, or however long it was; never take a longer one; or none of a write.
 func TestWhatASmallAnswerTakesFollowsTheQuickOnes(t *testing.T) {
 	t.Parallel()
 	var p Proof
 	for _, tc := range []struct{ came, want time.Duration }{
-		{4 * time.Second, 4 * time.Second},
+		{4 * time.Second, tripMost},
 		{40 * time.Millisecond, 40 * time.Millisecond},
-		{8040 * time.Millisecond, 1040 * time.Millisecond},
+		{200 * time.Millisecond, 60 * time.Millisecond},
+		{40 * time.Millisecond, 40 * time.Millisecond},
+		{8 * time.Second, 40*time.Millisecond + (tripMost-40*time.Millisecond)/8},
 		{40 * time.Millisecond, 40 * time.Millisecond},
 	} {
 		if p.took(tc.came); p.trip != tc.want {
@@ -160,13 +186,13 @@ func TestWhatASmallAnswerTakesFollowsTheQuickOnes(t *testing.T) {
 	for range 40 {
 		p.took(time.Second)
 	}
-	if p.trip < 900*time.Millisecond {
+	if p.trip < tripMost*9/10 {
 		t.Errorf("after forty answers of a second each the next is expected in %v", p.trip)
 	}
 	// A write before any question says it as well: a node that only wrote is as far from the broker.
 	var wrote Proof
-	wrote.Wrote(1, time.Now().Add(-4*time.Second))
-	if wrote.trip < 4*time.Second {
-		t.Errorf("after a first write that took 4s the next answer is expected in %v", wrote.trip)
+	wrote.Wrote(1, time.Now().Add(-tripMost))
+	if wrote.trip != tripMost {
+		t.Errorf("after a first write that took %v the next answer is expected in %v", tripMost, wrote.trip)
 	}
 }

@@ -115,8 +115,9 @@ first moment. A listing then can lack what was written since the election.
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
 another is made. After three of those every key the index names is read from the leader by
 itself, sixteen at a time, and the log says so once a bucket
-(`coordination_listing_read_key_by_key`): slower, and as sure, since each answer shows how far
-its copy reaches. A broker whose server makes no such pass has every key read by itself at once.
+(`coordination_listing_read_key_by_key`): slower, and as sure as any read of a key
+([below](#what-a-leader-read-does-not-promise)). A broker whose server makes no such pass has every
+key read by itself at once.
 
 A pass on its own **cannot tell that it is complete**. It ends at the count
 its consumer began with, and every bucket here keeps one
@@ -189,7 +190,7 @@ for it once: a read is mostly two requests, one after the other. **An answer can
 old where a leader was replaced within it and doesn't know.** A key that isn't found is never absent by
 an end that was kept: the index is asked anew. What the node itself wrote is an end too, so nothing is
 read back from before its write. A leader that states a lower end than was heard is taken only once it
-has gone on doing so for three seconds, which is longer than one that was replaced can: so a bucket that
+does so again after three seconds, which is longer than one that was replaced goes on: so a bucket that
 lost its last messages is read again after that. An end is held against no other stream: a bucket that
 was made anew counts from one again. A compare-and-set that lost ends what is
 kept, as does a write whose answer was lost, so the next read asks anew.
@@ -414,8 +415,8 @@ bucket's stream leader**, which has applied every write it acknowledged. The
 guarantee is *read-your-writes across the fleet*: a read reflects every write
 acknowledged anywhere before the read began, but for
 [a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
-may miss what other nodes wrote and never what its own did, unless an external cluster
-[has no way to show it](#the-three-valued-answer).
+may miss what other nodes wrote. A read of a key never misses what its own node wrote, unless an
+external cluster [has no way to show it](#the-three-valued-answer).
 
 The client's own reads do not give that. Measured on a three-member cluster
 under load:
@@ -525,8 +526,8 @@ A leader cut off from its quorum does not know it at once, and one whose disk ha
 long as it hangs. Its answers are not taken ([The three-valued answer](#the-three-valued-answer)),
 but for one moment: **an answer can be up to half a second old where a leader was replaced within
 it and doesn't know**, and about two seconds old where only its link to its successor is cut. That
-goes for what other nodes wrote; a node's own writes are held against every answer that shows how
-far its copy reaches.
+goes for what other nodes wrote; a node's own writes are held against every read of a key that shows
+how far its copy reaches. A listing is not held to them, so in that moment it may lack one.
 Every **write** through such a leader fails, since it has nothing to commit against. This is the
 isolated former leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
