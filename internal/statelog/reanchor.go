@@ -1530,14 +1530,14 @@ func (in ReanchorInputs) startedEmpty() string {
 }
 
 // readmitFirst is what comes before that where the node that wrote [ReanchorInputs.Unheld] stands evicted: its rows
-// hold it, and nobody takes the snapshot of an evicted one. Empty for any other.
+// hold it, so it is to be back before anybody gives them up. Empty for any other.
 func (in ReanchorInputs) readmitFirst() string {
 	node := in.Unheld.Writer
 	if node == "" || !slices.Contains(in.GonePeers, node) {
 		return ""
 	}
-	return fmt.Sprintf(" %s, which wrote that record, is evicted, and no node takes the snapshot of an evicted one. So if "+
-		"its database still exists, start it FIRST, %s.", node, thenReadmit(node))
+	return fmt.Sprintf(" %s, which wrote that record, is evicted. Its rows hold that record, so if its database still exists, "+
+		"start it FIRST, %s.", node, thenReadmit(node))
 }
 
 // unsure is whether these rows go on over a generation of which it isn't known that none came after it
