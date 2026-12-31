@@ -483,6 +483,8 @@ An email that its server brings again on the same day counts once. If the writer
 
 **The last quarter of each budget is the company's**, of 200 emails a day the last 50: for its own people, for the systems and sites it listed, and for what an agent [writes first](#writing-first). Of what may be sent, the [places for an answer](#room-for-the-answer) count as used. An answer that has its place goes in any case.
 
+**Whoever has enough addresses can use up what new writers have for a day.** While your domain has only begun to send, that is 25 emails, half of its 50, and five addresses with five emails each are enough: at a mail service such as Gmail, or at three domains, if the checks let every email in, each address has sent all of its own before an agent answers it, and none is closed without an answer. Other new writers are told to come again until the day after those are answered, or longer if that day is used up too. Writers an agent has answered have the quarter above that half as well. With more addresses that is used up too, since an agent answers by itself. No outsider reaches the last quarter, which is the company's. The older your domain and the larger your budgets, the more it takes.
+
 ## What opens an email
 
 The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in: it talks with every mail server that connects, and lives as long as the engine does.
