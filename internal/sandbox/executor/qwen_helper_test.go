@@ -606,8 +606,8 @@ func TestAQwenRunWhoseBridgeNeverConnectsIsNotStarted(t *testing.T) {
 // starting reads disconnected too (measured on 0.35.1), which gives nothing up. Each
 // server the run goes without is said, with the time it was given.
 //
-// Mutation: give up a command by its state, an address at its first look, take an
-// uncollected process for one that runs, or wait out every limit.
+// Mutation: give up a command by its state or before its process has begun, an address
+// at its first look, take an uncollected process for one that runs, or wait out every limit.
 func TestAQwenRunWaitsForAServerAsLongAsQwenCodeDoes(t *testing.T) {
 	t.Parallel()
 	process := func(t *testing.T, name string, args ...string) string {
@@ -635,11 +635,12 @@ func TestAQwenRunWaitsForAServerAsLongAsQwenCodeDoes(t *testing.T) {
 	for name, c := range map[string]struct {
 		states  []string
 		waitMs  int
-		command []string // nil for an address
+		command []string // nil for an address, empty where no process has left its id
 		asks    int      // how often it is asked for at least
 		said    bool
 	}{
 		"a command that starts":                {states: []string{off, off, off, on}, waitMs: hour, command: []string{"sleep", "3600"}, asks: 4},
+		"a command not begun yet":              {states: []string{off, off, off, on}, waitMs: hour, command: []string{}, asks: 4},
 		"a command that is over":               {states: []string{off}, waitMs: hour, command: []string{"true"}, asks: 2, said: true},
 		"a command past its limit":             {states: []string{off}, waitMs: 1, command: []string{"sleep", "3600"}, asks: 2, said: true},
 		"an address that starts":               {states: []string{off, trying, trying, on}, waitMs: hour, asks: 4},
@@ -651,6 +652,9 @@ func TestAQwenRunWaitsForAServerAsLongAsQwenCodeDoes(t *testing.T) {
 			t.Parallel()
 			start := map[string]any{"waitMs": c.waitMs}
 			if c.command != nil {
+				start["pid"] = filepath.Join(t.TempDir(), "none")
+			}
+			if len(c.command) > 0 {
 				start["pid"] = process(t, c.command[0], c.command[1:]...)
 			}
 			states, _ := json.Marshal(map[string][]string{"files": c.states})

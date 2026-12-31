@@ -1303,6 +1303,8 @@ func TestAKimiRunWaitsForAServerAsLongAsKimiDoes(t *testing.T) {
 			unlisted: func(_ int, s string) bool { return s == "files" }, want: "^files\t[1-9][0-9]*\n$"},
 		"one a sub-agent lost": {starts: map[string]int64{"crewlet": hour, "files": hour}, record: failed("agent-1", "files"),
 			unlisted: func(n int, s string) bool { return s == "files" && n < 3 }},
+		"one that came after all, another still awaited": {starts: map[string]int64{"crewlet": hour, "files": hour}, record: failed("main", "files"),
+			unlisted: func(n int, s string) bool { return n < 3 || s == "crewlet" && n < 4 }},
 		"one an earlier run lost": {starts: map[string]int64{"files": hour}, record: failed("main", "files"), resumes: true,
 			unlisted: func(n int, s string) bool { return s == "files" && n < 3 }},
 	} {

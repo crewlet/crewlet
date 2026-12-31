@@ -99,17 +99,19 @@ func TestClaudeCodesOneBoundHoldsEveryServersLimit(t *testing.T) {
 // A SCRIPT WAITS AS LONG AS ITS HARNESS MAY, a limit for the handshake and one for
 // the tools, and never as long as its clock cannot read. Codex's resume, and its check's
 // listing of other servers, wait four and half a minute more: it holds each of a server's
-// setting up, two handshakes and its listing to the whole limit.
+// setting up, two handshakes and its listing to the whole limit. OpenCode's waits a
+// minute at the least, and Qwen Code's helper one limit, cut at Qwen Code's five minutes.
 //
-// Mutation: wait one limit, leave a long one uncut, or bound either of Codex's by the bridge's.
+// Mutation: wait one limit, leave a long one uncut, bound either of Codex's by the bridge's,
+// or OpenCode's by its least.
 func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 	t.Parallel()
 	const most = sinceMostSeconds * time.Second / 2
-	for limit, want := range map[time.Duration]struct{ script, codex time.Duration }{
-		0:               {0, 90 * time.Second},
-		5 * time.Second: {20 * time.Second, 90 * time.Second},
-		2 * time.Minute: {250 * time.Second, 520 * time.Second},
-		240 * time.Hour: {most, most + 30*time.Second},
+	for limit, want := range map[time.Duration]struct{ script, codex, openCode, qwen time.Duration }{
+		0:               {0, 90 * time.Second, time.Minute, 0},
+		5 * time.Second: {20 * time.Second, 90 * time.Second, time.Minute, 7 * time.Second},
+		2 * time.Minute: {250 * time.Second, 520 * time.Second, 250 * time.Second, 122 * time.Second},
+		240 * time.Hour: {most, most + 30*time.Second, most, 302 * time.Second},
 	} {
 		servers := map[string]sandbox.MCPServer{"files": {Command: "x", StartTimeout: limit}, "docs": {Command: "x"},
 			"crewlet": {URL: "http://127.0.0.1:9100/mcp/x", AlwaysLoaded: true}}
@@ -124,6 +126,14 @@ func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 		if check := codexBridgeCheck(sandbox.RunRequest{MCPServers: servers}, paths); !strings.Contains(check, `"servers_`+room+",") ||
 			!strings.Contains(check, `"wait_seconds":90}`) {
 			t.Errorf("Codex's check with a limit of %s does not give its other listings %s:\n%s", limit, want.codex, check)
+		}
+		req := sandbox.RunRequest{MCPServers: servers}
+		waits := `"$ce" -ge ` + strconv.Itoa(int(want.openCode/time.Second)) + ` ]; then echo 'crewlet: an MCP server was still connecting`
+		if script := (OpenCode{}).Script(req, Session{}, paths, ""); !strings.Contains(script, waits) {
+			t.Errorf("OpenCode's script with a limit of %s does not wait %s for the servers:\n%s", limit, want.openCode, script)
+		}
+		if got := time.Duration(qwenHelperConfigOf(req, paths).Starts["files"].WaitMs) * time.Millisecond; got != want.qwen {
+			t.Errorf("Qwen Code's helper waits %s for a limit of %s, want %s", got, limit, want.qwen)
 		}
 	}
 }
