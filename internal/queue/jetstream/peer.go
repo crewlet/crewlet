@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -300,69 +299,6 @@ func (q *Queue) storedOn(ctx context.Context, stream, subject string) (int, uint
 		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
 	}
 	return held, last, nil
-}
-
-// peekPage bounds ONE pull, so a long list is paged rather than silently cut.
-const peekPage = 256
-
-// peekBackstop reaps a throwaway consumer whose peek never returned.
-//
-// A BACKSTOP, NOT A LIFETIME: every peek deletes its own consumer, so this
-// covers only a reader that died mid-walk; a live one pulls again every
-// [letterQuiet]. Kept short because each one left is a replicated object the
-// metadata group carries.
-const peekBackstop = 30 * time.Second
-
-// peek reads up to limit messages from subjects, in the stream's order,
-// starting at a stream sequence, WITHOUT consuming them — through a throwaway
-// ack-none consumer. Inspecting a backlog must never change it.
-//
-// To the consumer's end ([walk]), never to a quiet pull: one the broker held
-// past a client's wait read as fewer messages than it holds. limit only caps
-// the read: the stream-sized count includes mail below a group's ack floor.
-func (q *Queue) peek(
-	ctx context.Context,
-	stream string,
-	subjects []string,
-	from uint64,
-	limit int,
-) ([]*events.Event, error) {
-	subject := strings.Join(subjects, ", ")
-	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
-		FilterSubjects: subjects,
-		// By sequence, so a caller can skip what it has finished with. A
-		// filtered consumer starts at the first MATCHING message at or after
-		// it, so a floor on another subject's message is harmless.
-		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   from,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("peek consumer: %w", err)
-	}
-	defer drop()
-	pending := cons.CachedInfo().NumPending
-	if pending == 0 {
-		return nil, nil
-	}
-	p, err := q.pulls(stream, cons)
-	if err != nil {
-		return nil, fmt.Errorf("peek %s: %w", subject, err)
-	}
-	defer p.Stop()
-
-	var out []*events.Event
-	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
-		ev, decodeErr := decoded(d.Msg.Data)
-		if decodeErr != nil {
-			return decodeErr
-		}
-		out = append(out, ev)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("peek %s: %w", subject, err)
-	}
-	return out, nil
 }
 
 // Attachments reports every (topic, group) pair THIS client is attached to.

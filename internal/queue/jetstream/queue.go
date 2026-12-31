@@ -2201,7 +2201,7 @@ const (
 	// pairListed is a durable subscription whose pair is proven.
 	pairListed pairVerdict = iota
 	// pairNotSubscription is a consumer that is no subscription at all: an
-	// ephemeral stream subscription, a peek or a replay. Skipped silently,
+	// ephemeral stream subscription, a copy's read or a replay. Skipped silently,
 	// because every dashboard socket holds one and each is working as
 	// designed.
 	pairNotSubscription

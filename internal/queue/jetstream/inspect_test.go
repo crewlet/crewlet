@@ -130,7 +130,7 @@ func TestBacklogNamesTheMailThatIsLeft(t *testing.T) {
 // over one after the other, the lane's first, as many as are asked for, and says
 // itself where they end.
 //
-// Mutation: read through a consumer ([Queue.peek]) → each read makes some; start
+// Mutation: read through a consumer ([Queue.throwaway]) → each read makes some; start
 // each question at the same sequence → the first letter comes over and over.
 func TestAReadOfTheMailMakesNoConsumer(t *testing.T) {
 	t.Parallel()

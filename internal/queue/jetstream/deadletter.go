@@ -33,10 +33,10 @@ import (
 // the stream the keep expects (`Nats-Expected-Stream`).
 const letterHeader = "Crewlet-Dead-Letter"
 
-// letterQuiet is how long a reader of a throwaway consumer (a peek or a
-// [copyRead]) hears nothing from its pull before it asks the consumer about
-// itself ([jsapi.Pulls.Quiet]); a pull the consumer says it is answering, a
-// whole message crossing a link among them, is waited on past it.
+// letterQuiet is how long a [copyRead] hears nothing from its consumer's pull
+// before it asks the consumer about itself ([jsapi.Pulls.Quiet]); a pull the
+// consumer says it is answering, a whole message crossing a link among them, is
+// waited on past it.
 //
 // One second, for internal/objstore/natsobj's quietWait reason: a cluster
 // routinely drops a new consumer's first pull (sent before the reader's member
