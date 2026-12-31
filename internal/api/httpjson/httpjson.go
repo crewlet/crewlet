@@ -521,9 +521,10 @@ const (
 	// CodeInvalidName is a name a credential cannot be stored under.
 	CodeInvalidName Code = "invalid_name"
 
-	// CodeRekeyIncomplete is a rekey that moved some rows and stopped. The
-	// detail names the ones that moved.
-	CodeRekeyIncomplete Code = "rekey_incomplete"
+	// CodeFleetKeyShut is a rekey asked of a node whose file opens none of what
+	// the fleet's key in use is sealed under. 409: another node can take it, and
+	// this one once its file has the key that the detail names.
+	CodeFleetKeyShut Code = "fleet_key_shut"
 
 	// CodeReservedName is a name in the ENGINE's own namespace (a person's key, a
 	// blind-index key), which no `/secrets` caller may address. The detail names
@@ -1838,8 +1839,8 @@ var codes = map[Code]string{
 
 	CodeInvalidName: "That is not a name a credential can be stored under. The " +
 		"detail says what a name may be.",
-	CodeRekeyIncomplete: "The rekey stopped part of the way through. The detail " +
-		"names what moved and says why it stopped. Running it again is safe.",
+	CodeFleetKeyShut: "This server can't open the encryption key in use, so it " +
+		"can't renew it. The detail names the key that its settings file needs.",
 	CodeReservedName: "That name is reserved for the engine. The detail " +
 		"names the command that can change it.",
 	CodeWriteOnly: "That value is write-only: the engine uses it, and it is " +
