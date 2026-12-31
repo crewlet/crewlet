@@ -58,7 +58,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"the run's server edited": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n[mcp_servers.crewlet]\nurl = \"http://twelve\"\n", now: "a = 1\n[mcp_servers.crewlet]\nurl = \"http://twelve\"\nenabled = false\n",
 			code: exitDone, out: none, said: "mcp_servers.crewlet", kept: none},
 		"a change the comments have no place beside": {home: "t = {a = 1} # c\n", from: "t = {a = 1} # c\n", launched: "[t]\na = 1\n", now: "[t]\na = 2\n",
-			code: exitSettingsOut, out: "[t]\n  a = 2\n", said: "but not its comments", kept: none},
+			code: exitSettingsOut, out: "[t]\na = 2\n", said: "but not its comments", kept: none},
 		"a change taken back": {home: "a = 2\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nb = 1\n# laid anew\n",
 			code: exitSettingsOut, out: "a = 1\n", said: "had a comment written into it", kept: none},
 		"a key added, then removed": {home: "a = 1\nc = 3\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 5\nb = 1\n",

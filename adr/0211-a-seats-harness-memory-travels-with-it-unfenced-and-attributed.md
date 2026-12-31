@@ -193,6 +193,11 @@
   - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
   - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
   - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
+  - `internal/executorkeep.TestTwoRunsCodexSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsCodexRunNoSettingDecides`
+  - `internal/sandbox/executor.TestASettingCodexCannotReadIsWithheldFromARunAndStands`
+  - `internal/sandbox/executor.TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -809,6 +814,9 @@ for one, the image's settings with it, and tells the run nothing. Which those ar
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own. So it is with a file the harness drops others for:
 one rules file Codex can't read costs a run every command rule, its company's too.
+Codex starts nothing at all for one setting it can't read. So there a launch asks as
+well: once a release stops reading what an earlier one read, no later run of the seat
+would start, and none could take the setting out.
 
 **Codex's `~/.codex` is the second such folder**, with the skills it reads in
 `~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
@@ -824,6 +832,13 @@ the MCP servers somebody added in its state, with an account, the machine's ids 
 what it has asked and shown. So those servers are taken out of it, one at a time as
 the settings are, and put into it as the box has it, and nothing else of it is stored.
 Its vendor's runner seeds a session with that member of the file and no other.
+
+**A settings file its launch writes into is read once it is the home's again.** A run's
+Codex works on one file, so its launch lays the seat's part in the home's own, makes the
+run's of that and holds the home's until the run is over. Read before that, the file would
+give the seat the run's own server, its address and its instructions as settings of the
+seat's. So a take reads the home's own, what the run changed merged into it, puts it back
+first where a run was killed, and takes nothing of it while a run still has it.
 
 **Refused:**
 
