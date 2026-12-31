@@ -802,7 +802,6 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	}
 
 	prompt := prompts.For(r.Source)
-	salient := r.Body
 	// A COPY, stamped with the resolved recipient before anything renders.
 	//
 	// The copy is not tidiness: a parser producing several recipients from
@@ -822,6 +821,15 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// that reads the trigger moves those fences onto its own token.
 	r.Fence = provenance.NewBoundary()
 	r.SentFor = s.sentFor(ctx, reg, r, party, ev.Timestamp)
+	// CUT HERE, ahead of both copies the wake carries, where no turn could hold it
+	// ([MaxWakeText]). Everything else reads the text as it came.
+	salient, body := boundText(r.Inbound, func(n Inbound) string { return Render(prompt, n, reg) })
+	if salient != r.Body {
+		log.WarnContext(ctx, "notification_text_cut", "source", r.Source, "handle", party.Handle,
+			"text_bytes", len(r.Body), "kept_bytes", len(salient),
+			"detail", "the text is longer than a turn can hold, so the agent is given its start and its end, "+
+				"and told where the whole is")
+	}
 
 	out := types.ExternalNotification{
 		NotificationSource: r.Source,
@@ -834,7 +842,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		Subject:            r.Subject,
 		SubjectRefs:        r.SubjectRefs,
 		SubjectFromOutside: r.SubjectFromOutside,
-		Body:               Render(prompt, r.Inbound, reg),
+		Body:               body,
 		FenceBoundary:      string(r.Fence),
 		SalientBody:        &salient,
 		Metadata:           meta,
