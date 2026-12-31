@@ -19,7 +19,7 @@ import (
 
 // codexMCPStartupWait is how long Codex waits for a required MCP server to
 // finish its handshake before the run fails ([codexConfigTOML]): SIXTY
-// SECONDS, the wait OpenCode's script gives the same bridge
+// SECONDS, the least OpenCode's script gives the same bridge
 // ([openCodeMCPWait]), since the box and the bridge are the same. Codex's own
 // default is thirty (measured on 0.171.0: a 20-second handshake passed, a
 // 35-second one failed at 30 s, and a 50-second one passed under sixty),
@@ -63,6 +63,9 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		if secs := waitSeconds(s.CallTimeout); secs > 0 {
 			fmt.Fprintf(&b, "tool_timeout_sec = %d\n", secs)
+		}
+		if secs := waitSeconds(s.StartTimeout); secs > 0 && !s.AlwaysLoaded {
+			fmt.Fprintf(&b, "startup_timeout_sec = %d\n", secs)
 		}
 		if s.AlwaysLoaded {
 			fmt.Fprintf(&b, "required = true\nstartup_timeout_sec = %d\n", waitSeconds(codexMCPStartupWait))
@@ -108,6 +111,9 @@ func codexPosture(req sandbox.RunRequest) []string {
 		// (harnessMemory's Codex row); its old name is the script's to pin
 		// ([codexMemoryToolOff]).
 		`features.memories=false`,
+	}
+	if longestStart(req.MCPServers) > 0 {
+		set = append(set, `mcp_optional_startup_grace_ms=0`)
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -232,7 +238,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
 	// on its sub-agents through it ([codexRun]), and the nested hook runs it
-	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
+	// ([codexNestedHook]). The hook carries checkout handing alone, so a
 	// box that switches it off refuses nothing: the script starts Codex
 	// without it, saying so ([Paths.CodexHooksOffBy]). BEFORE THE HOLD, which may
 	// give a dead run's back by it ([homeSettings.settle]).
@@ -270,7 +276,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
 	logCodexGitReplaced(ctx, req, handed)
-	said, err := writeCodexStart(ctx, box, paths, guarded, req.Memory != nil && codexStartInstructions(req.Memory.Files))
+	said, err := writeCodexStart(ctx, box, paths, guarded)
 	if err != nil {
 		return "", err
 	}

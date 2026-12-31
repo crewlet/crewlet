@@ -220,6 +220,18 @@ type pipe struct {
 	// held is closed when what waits in the pipe may go on, and nil while nothing
 	// is held.
 	held chan struct{}
+	// mark is what the pipe is held from ([Cluster.HoldFrom]), nil for nothing waited
+	// for, and tail the end of what went through since, short of a whole one.
+	mark *mark
+	tail []byte
+}
+
+// mark is a text that holds back the connection it comes over: met says that it came, and
+// held is closed when it may go on.
+type mark struct {
+	text []byte
+	met  func()
+	held chan struct{}
 }
 
 // Hold keeps back what member from sends to member to over the routes they have now,
@@ -242,6 +254,29 @@ func (c *Cluster) Hold(t *testing.T, from, to int) (release func()) {
 	release = sync.OnceFunc(func() { close(held) })
 	t.Cleanup(release)
 	return release
+}
+
+// HoldFrom is [Cluster.Hold] of the one connection that text comes over, from the write it ends
+// in: a message that takes its time, while what member from sends over its others arrives. held is
+// closed once text has come.
+func (c *Cluster) HoldFrom(t *testing.T, from, to int, text string) (held <-chan struct{}, release func()) {
+	t.Helper()
+	came := make(chan struct{})
+	m := &mark{text: []byte(text), met: sync.OnceFunc(func() { close(came) }), held: make(chan struct{})}
+	for _, f := range []*forwarder{c.forwarderOf(t, from, to), c.forwarderOf(t, to, from)} {
+		f.mu.Lock()
+		for p := range f.pipes {
+			if p.from == from {
+				p.mu.Lock()
+				p.mark, p.tail = m, nil
+				p.mu.Unlock()
+			}
+		}
+		f.mu.Unlock()
+	}
+	release = sync.OnceFunc(func() { close(m.held) })
+	t.Cleanup(release)
+	return came, release
 }
 
 // Partition cuts member i off from every peer, in both directions.
@@ -573,6 +608,22 @@ func (p *pipe) gate() <-chan struct{} {
 	return p.held
 }
 
+// watch has the pipe held from b on where b ends the mark waited for.
+func (p *pipe) watch(b []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mark == nil {
+		return
+	}
+	seen := slices.Concat(p.tail, b)
+	if !bytes.Contains(seen, p.mark.text) {
+		p.tail = seen[max(0, len(seen)-len(p.mark.text)+1):]
+		return
+	}
+	p.mark.met()
+	p.held, p.mark, p.tail = p.mark.held, nil, nil
+}
+
 // gated writes what its pipe lets through.
 type gated struct {
 	to *wayTo
@@ -580,6 +631,7 @@ type gated struct {
 }
 
 func (g gated) Write(b []byte) (int, error) {
+	g.p.watch(b)
 	if held := g.p.gate(); held != nil {
 		<-held
 	}

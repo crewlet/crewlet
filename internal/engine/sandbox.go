@@ -2825,6 +2825,8 @@ func sandboxMCP(
 			// The company's cap on one call, held by the harness here as the
 			// engine's own child of the server holds it.
 			CallTimeout: cmp.Or(mcpTimeout(server.RequestTimeoutSeconds), mcp.DefaultRequestTimeout),
+			// And its cap on the server's start.
+			StartTimeout: cmp.Or(mcpTimeout(server.StartupTimeoutSeconds), mcp.DefaultStartupTimeout),
 		}
 		if server.Kind() == config.TransportHTTP {
 			box.Headers = values.values

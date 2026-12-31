@@ -103,13 +103,14 @@ func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
 // outside the fence and as the engine stamped them: a seat by the chart's
 // label, an outside writer by platform and account with the name it shows
 // after, each it may have chosen quoted (a rune with no glyph as U+FFFD, none
-// left as unnamed), whom they wrote for, and whom the run works for. A seat
-// writing for the requester writes for them, never is them; the seat's own
-// record and the engine's are said to be records.
+// left as unnamed), whom they wrote for, and whom the run works for. One writing
+// for the requester or a lead is neither, and the requester is said to be that
+// whomever they wrote for; the seat's own record and the engine's are records.
 //
 // Mutation: omit the principal line, name an outside writer by the name it
-// shows, say nothing of a write under another pin, or quote a glyphless rune
-// or an empty account, and a case goes red.
+// shows, say nothing of a write under another pin, say of the writer what holds
+// of whom they wrote for, or quote a glyphless rune or an empty account, and a
+// case goes red.
 func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
@@ -118,6 +119,8 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 	const bo = "Bo Lindqvist (bo, human colleague)"
 	boss := steer.Principal{Kind: types.ActsAsSeat, ID: "bo", Name: bo}
 	ops := steer.Principal{Kind: types.ActsAsSeat, ID: "ops", Name: "ops"}
+	chief := steer.Principal{Kind: types.ActsAsSeat, ID: "chief", Name: "Chief (chief)"}
+	ci := steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}
 	outsider := steer.Principal{Kind: types.ActsAsOutsider, ID: types.EmailConversation(uuid.New())}
 	for _, tc := range []struct {
 		name   string
@@ -152,6 +155,24 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Label: colleague}, "Chief (chief)",
 			[]string{"Chief (chief) leads this seat, and is not whom this turn works for.",
 				"This run works for " + bo + " and holds their permissions"}, nil},
+		{"a colleague writing for a lead", steer.Wake{By: "ops", Name: "Ops (ops)", Relation: steer.RelationLead,
+			WritesFor: chief, RunsFor: boss, Label: colleague}, "Ops (ops)",
+			[]string{"Ops (ops) is a colleague, and not whom this turn works for. Ops (ops) wrote it for " +
+				"Chief (chief), who leads this seat."}, []string{"Ops (ops) leads this seat"}},
+		{"a lead writing for the requester under another pin", steer.Wake{By: "chief", Name: "Chief (chief)",
+			Relation: steer.RelationLead, OtherPin: true, WritesFor: boss, RunsFor: boss, Label: colleague},
+			"Chief (chief)",
+			[]string{"Chief (chief) leads this seat, and is not whom this turn works for. Chief (chief) wrote it " +
+				"for whom this turn works for, under other permissions than this run's."}, nil},
+		{"the requester writing for somebody else", steer.Wake{By: "bo", Name: bo, Relation: steer.RelationColleague,
+			WritesFor: steer.Principal{Kind: types.ActsAsStranger}, RunsFor: boss, Label: colleague}, bo,
+			[]string{bo + " is whom this turn works for, but did not write it for themselves. " + bo +
+				" wrote it for somebody outside the company. This run works for " + bo},
+			[]string{"not whom this turn works for"}},
+		{"the credential a run was handed on for", steer.Wake{By: "token:ci", ByKind: iam.ActorOperator,
+			Name: "token:ci", Relation: steer.RelationColleague, RunsFor: ci, Label: colleague}, "token:ci",
+			[]string{"token:ci is whom this turn works for. This run works for the credential token:ci"},
+			[]string{"not whom this turn works for"}},
 		{"a colleague writing for a credential", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, Label: colleague, RunsFor: boss,
 			WritesFor: steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}}, "Ops (ops)",

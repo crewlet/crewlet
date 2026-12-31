@@ -96,7 +96,7 @@ type containerCLI struct {
 }
 
 // command is one control command for the runtime's CLI (`run`, `exec`,
-// `pause`, `rm`, `ps`, `info`), its arguments following the binary.
+// `pause`, `rm`, `ps`, `info`, `version`), its arguments following the binary.
 //
 // Its environment is [hostbox.ContainerRuntime] with the declared variables
 // over it: never the engine's ([hostbox]), and not the fixed rule alone, since

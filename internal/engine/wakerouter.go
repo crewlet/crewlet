@@ -36,9 +36,10 @@ import (
 
 // routeBackstop is how long a router waits for a nudge before it reads the
 // held inbox again. The nudge rides a best-effort stream subscription, so a
-// missed one only delays a join by this much; each read costs one throwaway
-// consumer's proposal on JetStream, so the figure is that cost per busy seat:
-// two minutes keeps a seat's runs of an hour to thirty reads.
+// missed one only delays a join by this much; each read asks both lanes of the
+// inbox and fetches all that they hold over again, up to [routeReadLimit], so the
+// figure is that cost per busy seat: two minutes keeps a seat's runs of an hour
+// to thirty reads.
 const routeBackstop = 2 * time.Minute
 
 // routeMeetBackstop is [routeBackstop] while a listed run is in a meet: a
@@ -51,7 +52,9 @@ const routeMeetBackstop = 10 * time.Second
 // routeReadLimit is the most mail one read of a held inbox takes. A job holds at
 // most [sandbox.MaxJobWakes] wake items beside its meets', and a follow-up deeper
 // than 64 messages behind a run is on a seat so far behind that it waits its turn;
-// 64 keeps a read to one JetStream fetch page and its decode to a few MB.
+// 64 keeps its decode to a few MB, and a read, one question to the stream's
+// leader after the other, to some 30 ms between members close together
+// (measured); between distant ones it takes a round trip a message.
 const routeReadLimit = 64
 
 // routeOutcome is what a router decided for one wake and job, the
@@ -633,12 +636,13 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bo
 
 // outside reports whether o's writer holds no seat, person or credential of
 // the company: no record of its own nor the engine's and no run of the seat's,
-// writing as nobody, its actor resolved to no handle or login. BY THE ACTOR
+// writing as nobody, its actor resolved to no seat, handle or login. BY THE ACTOR
 // ALONE: the words' label is their author's ([notify.SalientLabel]), who may be
 // a colleague quoted by an account the company does not hold, and it fences the
-// words, never this.
+// words, never this. Nor by whom the words are for: a colleague who speaks in a
+// meet for a stranger is a colleague.
 func (o wakeOrigin) outside(seat string) bool {
-	return !o.self && !o.engine && !o.ownRun && !ofCompany(o.as(seat)) && o.login == "" &&
+	return !o.self && !o.engine && !o.ownRun && !ofCompany(o.as(seat)) && o.requester == "" && o.login == "" &&
 		o.sender.Handle == "" && o.sender.Login == ""
 }
 

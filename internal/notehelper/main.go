@@ -8,11 +8,10 @@
 //	    -step-cap 200 -cap-marker $RUN/capped \
 //	    -skills-env CREWLET_SKILLS_URL -skills-dir $CODEX_HOME/skills \
 //	    -skill-digest crewlet:deploy=<sha256 hex>
-//	notehelper -adapter codex-app-server -socket $RUN/codex.sock \
-//	    -thread-file $RUN/thread.id -interrupt-once
 //
-// Beside the notes it bounds a turn and reports skill loads, for a harness
-// that does neither itself; each part runs only where its flags ask.
+// Beside the notes it bounds a turn, reports skill loads and tells what hooks
+// kept from the model (codexkept.go), for a harness that does none of it
+// itself; each part runs only where its flags ask.
 //
 // or, for a harness whose hook runs it once per firing (once.go):
 //
@@ -92,7 +91,8 @@
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
 // codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
-// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), and
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), every
+// one as codex-hooks before its server starts (codexhooks.go), and
 // codex-memories waits for Codex's memory (codexmemories.go).
 //
 // # Checkouts in the workspace
@@ -260,19 +260,18 @@
 // character outside [A-Za-z0-9_] made `_`, no prefix where it then opens with
 // `mcp__`), under each tool's cleaned name. Two servers whose namespaces clean
 // alike BOTH get a hashed namespace; of two tools whose namespace and name
-// joined with no separator spell the same, one keeps its name and the other
-// is hashed (codex-rs/codex-mcp/src/tools.rs). So a server `mcp__crewlet` or
-// `mcp::crewlet` from any layer renames the engine's own `mcp__crewlet`
-// namespace, and a server `crewle` listing `tsubmit_work` renames its
-// `submit_work` to `submit_work_<hash>` (measured), each unseen. The helper
-// reads Codex's effective configuration with its layers (config/read, from
-// the working directory the thread starts in) and every server's tools as the
-// server names them (mcpServerStatus/list, which starts each server once, as
-// the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it, whatever would hide or rename a
-// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
-// ([codexRenamingFeatures]), which the run pins off on its command line where
-// no managed layer turns it on.
+// join to one spelling, one is hashed (codex-rs/codex-mcp/src/tools.rs). So a
+// server `mcp__crewlet` or `mcp::crewlet` from any layer renames the engine's
+// own `mcp__crewlet` namespace, and a server `crewle` listing `tsubmit_work`
+// renames its `submit_work` to `submit_work_<hash>` (measured), each unseen. The
+// helper reads Codex's effective configuration with its layers (config/read, from
+// the thread's working directory) and the tools of the bridge and of each server
+// whose namespace could spell one of them (mcpServerStatus/list by `serverName`,
+// which starts that server alone; of all where a plugin may be on), names them
+// as Codex does, and refuses whatever would hide or rename a bridge's tool,
+// naming the server and its layer ([bridgeRefusals], [placeRefusals]), and each
+// feature that could ([codexRenamingFeatures]), which the run pins off where no
+// managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //
@@ -289,21 +288,22 @@
 // Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
-// codex-renew where it renewed none, codex-sign-in, codex-bridge and
-// codex-resume where the run may not start or it cannot tell, codex-settle,
-// codex-end-work and codex-memories where they cannot tell what still runs,
-// copies-retake where it could not look, settings-back where it could not tell
-// (10 for a copy to change, 11 for one to go), muse-approved where Muse Code
-// saved no approval, codex-hold and hermes-hold 3 where the harness's server
-// is gone with the work the run held or takes no dial, hold-stdio 1 where it
-// cannot tell the plugin the run ends, codex-materialize where a compressed
-// rollout is left, agy-save where it wrote no store, repo-config where it
-// printed no trust. A route that refuses the helper (401 or 404: its token no
-// longer resolves, or no such route) ends only what that route is for, logged:
-// the notes route its polls, the skill route its reports. -interrupt-once
-// exits 0 once it interrupted the turn in flight, 3 where none was, 1 where it
-// cannot tell; codex-alive 0 where a dial is taken, 3 where it is refused or
-// the socket is gone, 1 where it cannot tell. Errors go to stderr.
+// codex-renew where it renewed none, codex-hooks where Codex listed none,
+// codex-sign-in, codex-bridge and codex-resume where the run may not start or
+// it cannot tell, codex-settle, codex-end-work and codex-memories where they
+// cannot tell what still runs, copies-retake where it could not look,
+// settings-back where it could not tell (10 for a copy to change, 11 for one to
+// go), muse-approved where Muse Code saved no approval, codex-hold and
+// hermes-hold 3 where the harness's server is gone with the work the run held
+// or takes no dial, hold-stdio 1 where it cannot tell the plugin the run ends,
+// codex-materialize where a compressed rollout is left, agy-save where it wrote
+// no store, repo-config where it printed no trust. A route that refuses the
+// helper (401 or 404: its token no longer resolves, or no such route) ends only
+// what that route is for, logged: the notes route its polls, the skill route
+// its reports. -interrupt-once exits 0 once it interrupted the turn in flight,
+// 3 where none was, 1 where it cannot tell; codex-alive 0 where a dial is
+// taken, 3 where it is refused or the socket is gone, 1 where it cannot tell.
+// Errors go to stderr.
 //
 // # Its builds
 //
@@ -396,6 +396,10 @@ type flags struct {
 	// compressed rollouts it writes plain. thread is codex-memories' too: the
 	// run's.
 	sessions, thread string
+	// hooksKept is the file taking what hooks kept from the run's model
+	// ([sayKept]), and args codex-hooks': the command line of the server it asks.
+	hooksKept string
+	args      []string
 	// copilot-launch's: how many launch sets it keeps (-1, all), or the file
 	// naming those it keeps.
 	keep int
@@ -485,6 +489,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	set.IntVar(&f.stepCap, "step-cap", 0, "end the run once it goes on past this many model responses, over all its turns (0: no cap)")
 	set.StringVar(&f.capMarker, "cap-marker", "", "the file written, before the interrupt, when the step cap ends a turn")
 	set.StringVar(&f.joined, "joined", "", "the file written once the helper has joined the harness's session")
+	set.StringVar(&f.hooksKept, "hooks-kept", "", "the file told, as each turn ends, what hooks kept from the model in it")
 	set.BoolVar(&f.interruptOnce, "interrupt-once", false, "interrupt the turn in flight, if any, and exit")
 	set.StringVar(&f.skillsEnv, "skills-env", "", "the environment variable holding the bridge's skill route")
 	set.StringVar(&f.skillsDir, "skills-dir", "", "the directory of the run's skills, one directory per skill holding its SKILL.md")
@@ -513,8 +518,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		logger.Print("-skills-env, -skills-dir and -skill-digest go together: the skill route, where the " +
 			"skills are, and what the runner wrote there")
 		return exitUsage
-	case f.notesEnv == "" && f.stepCap == 0 && f.skillsEnv == "":
-		logger.Print("nothing to do: set -notes-env, -step-cap or -skills-env")
+	case f.notesEnv == "" && f.stepCap == 0 && f.skillsEnv == "" && f.hooksKept == "":
+		logger.Print("nothing to do: set -notes-env, -step-cap, -skills-env or -hooks-kept")
 		return exitUsage
 	}
 	var poll *poller
@@ -552,6 +557,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 	if skills != nil {
 		ev.skill = skills.loaded
+	}
+	if f.hooksKept != "" {
+		ev.over = func(kept []hookKept) {
+			if err := sayKept(f.hooksKept, getenv("HOME"), kept); err != nil {
+				logger.Printf("saying what hooks kept from the model, at -hooks-kept %s: %v", f.hooksKept, err)
+			}
+		}
 	}
 	h, err := open(ctx, f, p, ev)
 	switch {

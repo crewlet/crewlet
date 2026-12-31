@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -517,6 +518,13 @@ func (postureReads) Reload(context.Context, string, iam.Actor, string) (configap
 	return configapi.Applied{}, errors.New("posture matrix: nothing reads a secret here")
 }
 
+// postureKeys are the fleet's keys, of which the matrix asks nothing.
+type postureKeys struct{}
+
+func (postureKeys) Stands() fleetkeys.Standing                                 { return fleetkeys.Standing{} }
+func (postureKeys) WaitsFor(context.Context) ([]fleetkeys.Waiting, error)      { return nil, nil }
+func (postureKeys) Renew(context.Context) (waits []fleetkeys.Waiting, _ error) { return nil, nil }
+
 // postureSecrets is the real /secrets surface over a memory fleet, so the
 // matrix composes the route the way a running node does rather than an inert
 // stand-in that would admit anybody.
@@ -528,7 +536,7 @@ func postureSecrets(t *testing.T) *secretsapi.Service {
 		t.Fatalf("NewCipher: %v", err)
 	}
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmemory.NewFleet(), Cipher: cipher,
+		Fleet: coordmemory.NewFleet(), Cipher: cipher, Keys: postureKeys{}, Audit: &recordedAudit{},
 		Config: postureReads{},
 	})
 	if err != nil {

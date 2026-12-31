@@ -130,6 +130,7 @@ var links = sync.OnceValue(func() map[string]screen {
 		"node-setting": {address: "#/settings/nodes/{node}/settings", query: "q={setting}",
 			app: iam.GrantAdmin, title: func(p map[string]string) string { return p["setting"] + " on " + p["node"] }},
 		"backups":   {address: "#/settings/backups", app: iam.GrantAdmin, label: "Backups"},
+		"secrets":   {address: "#/settings/secrets", app: iam.GrantAdmin, label: "Secrets"},
 		"config":    {address: "#/settings/config/revisions", app: iam.GrantAdmin, label: "Configuration"},
 		"models":    {address: "#/settings/models", app: iam.GrantAdmin, label: "Models"},
 		"mcp-tools": {address: "#/settings/mcp-tools", app: iam.GrantAdmin, label: "Tool servers"},

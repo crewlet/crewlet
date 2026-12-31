@@ -200,6 +200,11 @@
     "href": "#/company/org/seats/pm"
   },
   {
+    "label": "Secrets",
+    "screen": "secrets",
+    "href": "#/settings/secrets"
+  },
+  {
     "label": "Token spend",
     "screen": "spend",
     "href": "#/settings/spend"

@@ -283,7 +283,7 @@ A message somebody writes about a seat's running executor run, and that is hande
   - `colleague`: any other seat, person or credential of the company;
   - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries. A writer whose seat the chart has since dropped holds none any longer, so their message is stated as outside too, by the account it was written from.
 
-  A write for the requester under other permissions than the run's is stamped by who its writer is, and the header says so.
+  A write for the requester under other permissions than the run's is stamped by who its writer is, and the header says so. Any other write for somebody is stamped by whom it is for, while the header says of its writer only what holds of them: one who writes for a lead is a colleague who wrote it for a lead, and whom the turn works for is said to be that, whomever they wrote it for.
 - **Whom they wrote for**, where their write carried somebody.
 - **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, which a run for an outsider who wrote an [email](email.md) holds too, or none for a stranger's run.
 

@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -125,27 +124,19 @@ type StreamArtifact struct {
 	State  json.RawMessage `json:"state"`
 }
 
-// bucketPrefix begins the name of each stream that is a key-value bucket's (nats.go, jetstream/kv.go).
-//
-// THOSE COME AFTER EVERY LOG, by rule as the object stream does. A fleet's key is in its bucket before a record is signed under it, so
-// a bucket copied after the logs holds the key of each of their records. Copied first it may lack one that came into use meanwhile, and
-// a restored node couldn't read what is under it.
-const bucketPrefix = "KV_"
-
 // snapshotStreams captures every stream the broker holds under root but the one
-// named without ([Objects.Bucket]), and the one named last (the object store's
-// own bucket on `nats`) after every other. Either may be "".
+// named without ([Objects.Bucket]), ENUMERATED, since namespace streams and
+// bucket names are not fixed. Those named last follow every other, in that
+// order; "" names none. Each File is relative to the backup's directory, the
+// path a restore joins.
 //
-// EVERY STREAM, ENUMERATED: namespace streams and bucket names are not fixed.
-//
-// THE OBJECT STREAM AFTER EVERY LOG, by rule, not sorting. An object is
-// uploaded before the record naming it, so every object a log snapshot names
-// was in the bucket before the object snapshot began, which lets the backup
-// count one the store holds afterwards as carried ([objectPass.finish]). Taken
-// first, the bucket would miss files written while the logs' snapshots ran.
-// Each File is relative to the backup's directory, the path a restore joins.
+// WHAT AN EARLIER SNAPSHOT NEEDS OF A LAST ONE WAS IN THAT FIRST; taken before
+// it, that one would lack what came meanwhile. The object store's own bucket
+// (`nats`) has a file before a log has the record naming it, so one the store
+// holds afterwards counts as carried ([objectPass.finish]). The stream of the
+// fleet's keys, last of all, has a key before anything is sealed under it.
 func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
-	dest *disk, last, without string,
+	dest *disk, without string, last ...string,
 ) ([]StreamArtifact, error) {
 	js, err := api.Client(nc)
 	if err != nil {
@@ -156,16 +147,11 @@ func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprov
 		return nil, err
 	}
 	names = slices.DeleteFunc(names, func(name string) bool { return name == without })
-	turn := func(name string) int {
-		switch {
-		case name == last:
-			return 2
-		case strings.HasPrefix(name, bucketPrefix):
-			return 1
+	for _, name := range last {
+		if i := slices.Index(names, name); i >= 0 {
+			names = append(slices.Delete(names, i, i+1), name)
 		}
-		return 0
 	}
-	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(turn(a), turn(b)) })
 	dir := filepath.Join(dest.dir, streamDirName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("backup: create %s: %w", dir, err)

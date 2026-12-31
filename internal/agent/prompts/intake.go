@@ -383,10 +383,14 @@ func intakeActor(fence provenance.Boundary, m steer.Wake) string {
 	case iam.ActorOperator:
 		said += ", a credential of the company"
 	}
-	if m.Relation == steer.RelationLead {
-		return said + " who leads the seat"
+	switch {
+	case m.Relation != steer.RelationLead:
+		return said + " in the company"
+	case m.WritesForAnother():
+		// THE LEAD IS WHOM THEY WRITE FOR, whose the relation is ([wakeStanding]).
+		return said + " in the company, " + writesFor(m.WritesFor, fence) + ", who leads the seat"
 	}
-	return said + " in the company"
+	return said + " who leads the seat"
 }
 
 // intakeRun is one run the seat is working on, its task in the fence of what a

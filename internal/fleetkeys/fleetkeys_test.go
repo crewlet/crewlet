@@ -550,7 +550,7 @@ func TestAKeyThatItsNodeCantOpenIsNotPutBack(t *testing.T) {
 func follows(t *testing.T, k *fleetkeys.Keys, store *coordmemory.Fleet) {
 	ctx, stop := context.WithCancel(t.Context())
 	var doing sync.WaitGroup
-	doing.Go(func() { k.Follow(ctx, store.WatchFleetKeys) })
+	doing.Go(func() { k.Follow(ctx, store.WatchFleetKeys, nil) })
 	t.Cleanup(func() {
 		stop()
 		doing.Wait()
@@ -592,6 +592,31 @@ func TestARunningNodeReadsTheKeysOncePerChange(t *testing.T) {
 	})
 }
 
+// WHOEVER GOES BY WHAT THE NODE SAYS OF THEM IS TOLD ONCE IT HAS READ THEM, so that it finds what there is by then: whatever renews them waits
+// for that word.
+//
+// Mutations: tell nobody; tell before it reads.
+func TestWhoeverGoesByWhatANodeSaysIsToldOnceItHasReadThem(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := coordmemory.NewFleet()
+		k := opens(t, node("node-a", store, &disk{}, "k1"))
+		first := active(k)
+		ctx, stop := context.WithCancel(t.Context())
+		var said []string
+		var doing sync.WaitGroup
+		doing.Go(func() { k.Follow(ctx, store.WatchFleetKeys, func() { said = append(said, k.Says().Newest) }) })
+		synctest.Wait()
+		brings(t, store, second, 2, 0, "k1")
+		synctest.Wait()
+		stop()
+		doing.Wait()
+		if want := []string{first, second}; !slices.Equal(said, want) {
+			t.Errorf("as it was told the node had %v as the newest, want %v", said, want)
+		}
+	})
+}
+
 // A WATCH THAT ENDS IS TAKEN UP AGAIN: within a second at first, later each time while nothing comes of it, and at least once a
 // minute. Once the node has read the keys it is within a second again.
 func TestAWatchThatEndsIsTakenUpAgain(t *testing.T) {
@@ -613,7 +638,7 @@ func TestAWatchThatEndsIsTakenUpAgain(t *testing.T) {
 				stop()
 			}
 			return nil, errors.New("no answer")
-		})
+		}, nil)
 		var after []time.Duration
 		for i := range at[1:] {
 			after = append(after, at[i+1]-at[i])

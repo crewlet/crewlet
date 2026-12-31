@@ -658,6 +658,24 @@ func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
 	}
 }
 
+// WHOEVER APPROVES A RENEWAL OF THE KEY READS WHAT FOLLOWS FROM IT, which takes nothing away and leaves them nothing to do.
+//
+// Mutations: call it by its route; leave out what follows.
+func TestARenewalOfTheKeySaysWhatFollows(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "POST /secrets/rekey", Action: authz.ActionFleetOperate, Effect: authz.EffectRewrites}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{"route": "POST /secrets/rekey"})
+	if err != nil || p.Title != "Renew the company's encryption key" || p.ApproveLabel != "Approve and renew" || p.Risk != "" ||
+		!strings.Contains(p.Summary.Text(), "used once every node has it") || !strings.Contains(p.Note.Text(), "older ones are kept") {
+		t.Errorf("it reads %q / %q at risk %q, says %q, and notes %q (%v)", p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), p.Note.Text(), err)
+	}
+}
+
 // WHOEVER APPROVES A NODE'S REMOVAL READS WHAT IT COMES TO, as the engine answered when it was asked: what other nodes are given first, whether
 // the node works or is down already, what the company loses with it, and that it was under way already. It is a destruction that can be
 // taken back, and having the node back is none. One that the engine refuses is no card at all.

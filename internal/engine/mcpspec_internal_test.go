@@ -389,12 +389,12 @@ roles:
 	}
 }
 
-// A SERVER IN A BOX IS HELD TO THE LIMIT ITS ENTRY SETS ON A CALL, whatever its
-// transport, and one whose entry sets none to the engine's own: the same two
-// limits the engine's own child of the server has.
+// A SERVER IN A BOX IS HELD TO THE LIMITS ITS ENTRY SETS ON ITS START AND ON A
+// CALL, whatever its transport, and one whose entry sets none to the engine's own:
+// the same limits the engine's own child of the server has.
 //
 // Mutations, each red: hand the box no limit; hand it the entry's alone.
-func TestAServerInABoxHasItsEntrysCallLimit(t *testing.T) {
+func TestAServerInABoxHasItsEntrysLimits(t *testing.T) {
 	t.Parallel()
 	company := specCompany(t, `
 name: Acme
@@ -408,11 +408,13 @@ mcp_servers:
     tools: {default: allow}
     command: "files-server"
     request_timeout_seconds: 1800
+    startup_timeout_seconds: 5
   - name: docs
     tools: {default: allow}
     transport: http
     url: "https://docs.example.com/mcp"
     request_timeout_seconds: 2.5
+    startup_timeout_seconds: 600
   - name: tracker
     tools: {default: allow}
     command: "tracker-server"
@@ -427,11 +429,13 @@ roles:
 	if len(withheld) != 0 || len(got) != 3 {
 		t.Fatalf("the box was given %+v and %+v withheld: want the three servers", got, withheld)
 	}
-	for name, want := range map[string]time.Duration{
-		"files": 30 * time.Minute, "docs": 2500 * time.Millisecond, "tracker": mcp.DefaultRequestTimeout,
+	for name, want := range map[string]struct{ call, start time.Duration }{
+		"files": {30 * time.Minute, 5 * time.Second}, "docs": {2500 * time.Millisecond, 10 * time.Minute},
+		"tracker": {mcp.DefaultRequestTimeout, mcp.DefaultStartupTimeout},
 	} {
-		if limit := got[name].CallTimeout; limit != want {
-			t.Errorf("a call to the box's %s server is limited to %s, want %s", name, limit, want)
+		if s := got[name]; s.CallTimeout != want.call || s.StartTimeout != want.start {
+			t.Errorf("the box's %s server is limited to %s a call and %s to start, want %s and %s", name,
+				s.CallTimeout, s.StartTimeout, want.call, want.start)
 		}
 	}
 }

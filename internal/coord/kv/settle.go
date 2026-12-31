@@ -427,8 +427,8 @@ func nodeStatusKeys() []keyClass {
 	return out
 }
 
-// quiet is how long a pass or a watch over keys may go without a delivery
-// before it is presumed stalled: [passIdle], and the RAW crossing of the
+// quiet is how long a watch over keys may go without a delivery
+// before it is presumed stalled: [jsapi.PassIdle], and the RAW crossing of the
 // largest value a key under keys may hold at the bucket's pace (a delivery
 // carries a value as stored, never base64), behind the protocol line
 // [jsapi.Sending] counts. 185 s for a run's value across a link; 5 s in
@@ -436,17 +436,30 @@ func nodeStatusKeys() []keyClass {
 func (b settledBucket) quiet(keys string) time.Duration {
 	sized := b.holding.most(keys).sized()
 	if sized == 0 {
-		return passIdle
+		return jsapi.PassIdle
 	}
-	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
+	return jsapi.PassIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
 }
 
-// quietUnder is [settledBucket.quiet] of a pass over several filters: the
+// quietUnder is [settledBucket.quiet] of a watch over several filters: the
 // widest's, since any of their values may be the one still crossing.
 func (b settledBucket) quietUnder(keys []string) time.Duration {
 	var quiet time.Duration
 	for _, k := range keys {
 		quiet = max(quiet, b.quiet(k))
+	}
+	return quiet
+}
+
+// passQuiet is [jsapi.Pass.Quiet] of a pass over keys: [settledBucket.quietUnder],
+// and in process the crossing between two members of a value read past the
+// term, which a pass finds out about ([jsapi.PassQuiet]) and a watch can't.
+func (b settledBucket) passQuiet(keys []string) time.Duration {
+	quiet := jsapi.PassIdle
+	for _, k := range keys {
+		if sized := b.holding.most(k).sized(); sized > 0 {
+			quiet = max(quiet, jsapi.PassQuiet(sized+kvHeaderBytes, b.pace))
+		}
 	}
 	return quiet
 }

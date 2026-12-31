@@ -1971,7 +1971,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// reconciler applies through: a second cipher would write revisions no
 	// node can read.
 	//
-	// The identity estate (rotation's second half; who holds a seat for
+	// The identity estate (what the listing counts; who holds a seat for
 	// /config and /health) is opened on every estate node, which a node
 	// serving this API always is. An engine holding none did not come from
 	// engine.New: refused by name, not handed on as nil.
@@ -2005,12 +2005,17 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
+	fleetKeys := e.FleetKeyring()
+	if fleetKeys == nil {
+		return nil, errors.New("api: the engine opened none of the fleet's keys: " +
+			"engine.New opens them with the company's store on every node")
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
-		// What a rekey moves beside the store's rows, the identity estate's
-		// values and the access log's commands, and what it leaves and the
-		// listing counts: the assistant's, the executor sessions' and the
-		// waiting harness memory's.
+		Fleet: e.Backends().Fleet, Cipher: cipher, Keys: fleetKeys, Clock: e.FleetTime(),
+		Audit: e.Backends().Queue,
+		// What those keys seal beside the store's rows, which the listing
+		// counts: the identity estate's values, the access log's commands, the
+		// assistant's, the executor sessions' and the waiting harness memory's.
 		Identity: keyring, Assistant: assistantValues, Executor: executorValues,
 		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads

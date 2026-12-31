@@ -159,9 +159,9 @@ only where its decide proves that no agent but the writer may start a turn, and 
 delivers nothing.
 
 Otherwise what the reply carries must name the run's principal, read in the order the run's ceiling
-is composed: its `WorkingFor`, else its requester where that is not the run's own seat, else its
-requesting credential, else the run's own work. Both sides are read as the ceiling reads them
-before it asks the directory:
+is composed: its `WorkingFor`, else a stranger where the kind of its ceiling says so, else its
+requester where that is not the run's own seat, else its requesting credential, else the run's own
+work. Both sides are read as the ceiling reads them before it asks the directory:
 - a seat naming the run's own seat is its own work;
 - a seat with no handle, a kind this build does not know, and a credential carrying no apps are a
   stranger.

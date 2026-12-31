@@ -466,20 +466,54 @@ func TestARekeyKeepsWhoStoredEachRow(t *testing.T) {
 	}
 }
 
-// A REKEY ABORTS ON A ROW IT CANNOT OPEN, rather than reporting success over
-// a secret that is now unreadable for ever.
-func TestARekeyRefusesToLeaveARowBehind(t *testing.T) {
+// stubbornFleet lets nobody rewrite the row called keeps, as if another write
+// came first each time, and answers no write at all once it is silent.
+type stubbornFleet struct {
+	coord.Fleet
+	keeps  string
+	silent bool
+	writes int
+}
+
+func (f *stubbornFleet) UpdateSecret(ctx context.Context, rec coord.SecretRecord, expected uint64) (bool, error) {
+	f.writes++
+	switch {
+	case f.silent:
+		return false, errors.New("no answer")
+	case rec.Name == f.keeps:
+		return false, nil
+	}
+	return f.Fleet.UpdateSecret(ctx, rec, expected)
+}
+
+// A SECRET THAT CAN'T MOVE KEEPS NO OTHER FROM MOVING, be it that nothing opens
+// it any more or that somebody rewrites it over and over. The rekey says which
+// they are rather than report success over them. A store that doesn't answer is
+// asked once, not once a row.
+//
+// Mutations: stop at the first that stays; say nothing of it; go on where the
+// store doesn't answer.
+func TestASecretThatCantMoveKeepsNoOtherFromMoving(t *testing.T) {
 	t.Parallel()
-	s, fleet := fleetStore(t, ring(t, "k1"))
-	mustSet(t, s, "MINE", "value")
-	stranger := fleetsecrets.New(fleet, ring(t, "k9"))
-	if err := stranger.Set(t.Context(), "THEIRS", "other", sam, secrets.SourceAPI, clock); err != nil {
-		t.Fatal(err)
+	f := &stubbornFleet{Fleet: coordmem.NewFleet(), keeps: "BUSY"}
+	s := fleetsecrets.New(f, ring(t, "k1"))
+	for _, name := range []string{"AFTER_NONE", "BUSY", "MIDDLE", "ZULU"} {
+		mustSet(t, s, name, "value")
+	}
+	mustSet(t, fleetsecrets.New(f, ring(t, "k9")), "LOST", "other")
+
+	rotated := fleetsecrets.New(f, ring(t, "k2", "k1"))
+	moved, err := rotated.Rekey(t.Context())
+	if !slices.Equal(moved.Moved, []string{"AFTER_NONE", "MIDDLE", "ZULU"}) {
+		t.Errorf("it moved %v, want each but the two that can't", moved.Moved)
+	}
+	if err == nil || !strings.Contains(err.Error(), "BUSY") || !strings.Contains(err.Error(), "LOST") {
+		t.Errorf("it says %v, want the two that stay named", err)
 	}
 
-	if _, err := s.Rekey(t.Context()); err == nil {
-		t.Fatal("a rekey reported success while leaving a row under a key " +
-			"this node cannot open")
+	f.silent, f.writes = true, 0
+	if _, err := fleetsecrets.New(f, ring(t, "k3", "k2", "k1")).Rekey(t.Context()); err == nil || f.writes != 1 {
+		t.Errorf("where the store doesn't answer it asks %d times and says %v, want that, once", f.writes, err)
 	}
 }
 

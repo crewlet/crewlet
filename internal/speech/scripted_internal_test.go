@@ -18,6 +18,7 @@ const (
 	scriptedCrash    = "crash"     // exits mid-stream on its second chunk of audio
 	scriptedFailLoad = "fail-load" // reports a load failure
 	scriptedHang     = "hang"      // never reports ready
+	scriptedEnviron  = "environ"   // answers audio with the names in its environment
 )
 
 func dispatchScriptedWorker() {
@@ -33,7 +34,7 @@ func dispatchScriptedWorker() {
 		_, _ = bufio.NewReader(os.Stdin).ReadString(0)
 		os.Exit(0)
 	}
-	if err := serve(os.Stdin, out, scripted{crash: os.Args[2] == scriptedCrash}); err != nil {
+	if err := serve(os.Stdin, out, scripted{mode: os.Args[2]}); err != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)
@@ -41,22 +42,30 @@ func dispatchScriptedWorker() {
 
 // scripted is a recognizer that answers "word N" for each voiced chunk and
 // a final "Said N words." at the finish.
-type scripted struct{ crash bool }
+type scripted struct{ mode string }
 
-func (s scripted) newStream() recognizerStream { return &scriptedStream{crash: s.crash} }
+func (s scripted) newStream() recognizerStream { return &scriptedStream{mode: s.mode} }
 
 func (scripted) close() {}
 
 type scriptedStream struct {
-	crash  bool
+	mode   string
 	chunks int
 	words  []string
 }
 
 func (s *scriptedStream) accept(samples []float32) []Result {
 	s.chunks++
-	if s.crash && s.chunks == 2 {
+	if s.mode == scriptedCrash && s.chunks == 2 {
 		os.Exit(3)
+	}
+	if s.mode == scriptedEnviron {
+		var names []string
+		for _, v := range os.Environ() {
+			name, _, _ := strings.Cut(v, "=")
+			names = append(names, name)
+		}
+		return []Result{{Text: strings.Join(names, " ")}}
 	}
 	for _, v := range samples {
 		if v > 0.01 || v < -0.01 {

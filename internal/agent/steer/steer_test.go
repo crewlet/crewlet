@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
 
@@ -376,6 +377,41 @@ func TestANotesRecordHoldsNoSecretTheNoteCarried(t *testing.T) {
 				!strings.HasPrefix(got, "use staging, with\n") || !strings.HasSuffix(got, "\nthen redeploy") {
 				t.Errorf("%s: a note's record holds %q", shape.Name, got)
 			}
+		}
+	}
+}
+
+// A WRITER IS TO A RUN WHAT THEY ARE THEMSELVES, whomever they wrote for: whom it works for,
+// by their seat or their login; a colleague where they wrote for its requester or its lead;
+// and else as the message is stamped, the outsider whose email the run answers among them.
+//
+// Mutation: answer the stamped relation, read a write under another pin as one for its lead,
+// or take the outsider, whom no seat or login names, for somebody writing for another.
+func TestAWriterIsToARunWhatTheyAreThemselves(t *testing.T) {
+	t.Parallel()
+	lead, boss := steer.Principal{Kind: types.ActsAsSeat, ID: "lead"}, steer.Principal{Kind: types.ActsAsSeat, ID: "boss"}
+	ci, bob := steer.Principal{Kind: types.ActsAsCredential, ID: "ci"}, steer.Principal{Kind: types.ActsAsOutsider, ID: "email:1"}
+	for name, tc := range map[string]struct {
+		w    steer.Wake
+		want steer.Relation
+	}{
+		"the requester, writing for somebody else": {steer.Wake{By: "lead", Relation: steer.RelationColleague,
+			WritesFor: boss, RunsFor: lead}, steer.RelationRequester},
+		"the login the run was handed on for": {steer.Wake{By: "ci", ByKind: iam.ActorOperator,
+			Relation: steer.RelationColleague, RunsFor: ci}, steer.RelationRequester},
+		"a seat named as that login": {steer.Wake{By: "ci", Relation: steer.RelationColleague, RunsFor: ci},
+			steer.RelationColleague},
+		"a colleague writing for the requester": {steer.Wake{By: "ops", Relation: steer.RelationRequester,
+			WritesFor: lead, RunsFor: lead}, steer.RelationColleague},
+		"a colleague writing for a lead": {steer.Wake{By: "ops", Relation: steer.RelationLead, WritesFor: boss,
+			RunsFor: lead}, steer.RelationColleague},
+		"a lead writing for the requester under another pin": {steer.Wake{By: "boss", Relation: steer.RelationLead,
+			OtherPin: true, WritesFor: lead, RunsFor: lead}, steer.RelationLead},
+		"an outsider whose email the run answers": {steer.Wake{Relation: steer.RelationRequester, WritesFor: bob,
+			RunsFor: bob}, steer.RelationRequester},
+	} {
+		if got := tc.w.WriterIs(); got != tc.want {
+			t.Errorf("%s is its %s, want its %s", name, got, tc.want)
 		}
 	}
 }

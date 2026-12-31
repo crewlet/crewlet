@@ -716,6 +716,9 @@ func grokConfig(servers map[string]sandbox.MCPServer, nonce, rules, hooks string
 			line("command = %s", grokTOMLString(s.Command))
 			line("args = %s", grokTOMLList(s.Args))
 		}
+		if secs := waitSeconds(s.StartTimeout); secs > 0 {
+			line("startup_timeout_sec = %d", secs)
+		}
 		if s.CallTimeout > 0 {
 			// WHOLE SECONDS, rounded up, so the harness never cancels a call
 			// the engine still waits for.

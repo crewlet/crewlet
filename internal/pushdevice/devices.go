@@ -126,9 +126,6 @@ type Options struct {
 type Devices struct {
 	o Options
 
-	// active is the keyring key the cipher seals under.
-	active string
-
 	// sending is the sender once the company's key is known. HELD ONCE
 	// RESOLVED, and only then: the key never changes while a company runs, and a
 	// failure is the next caller's to try again.
@@ -152,20 +149,17 @@ func New(o Options) (*Devices, error) {
 		return nil, errors.New("pushdevice: devices need their records, the identity rows, a keyring and the " +
 			"company's secret")
 	}
-	// READ OFF A PROBE, not handed beside the cipher: a second answer could
-	// differ, and every device would be sealed again at every sweep.
 	probe, err := o.Cipher.Encrypt("", "push_device/probe")
 	if err != nil {
 		return nil, fmt.Errorf("pushdevice: the keyring cannot seal: %w", err)
 	}
-	active, ok := secrets.EnvelopeKeyID(probe)
-	if !ok {
+	if !secrets.IsEnvelope(probe) {
 		return nil, errors.New("pushdevice: the keyring sealed a value that names no key")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Devices{o: o, active: active, resting: map[string]time.Time{}}, nil
+	return &Devices{o: o, resting: map[string]time.Time{}}, nil
 }
 
 // Available reports whether this node sends push messages at all

@@ -113,6 +113,45 @@ func (l *liveLease) holds(ctx context.Context, live bool) (bool, error) {
 	return held, nil
 }
 
+// claimedDuty is a duty that its node looks after far more often than a claim
+// lasts: it claims it once in every, not at each look. With no claim it is a
+// lone node's, which always holds it.
+type claimedDuty struct {
+	of    declinable
+	every time.Duration
+
+	// claim is [Engine.workerDuty]'s, and claimed is when the node last had it, by
+	// this machine's clock: zero where the last answer was no, or none came.
+	claim   schedule.DutyFunc
+	claimed time.Time
+
+	// declines is why this node leaves the duty to another now, nil where
+	// nothing is ever in the way, and giveBack gives up the claim it may hold
+	// then ([Engine.workerGiveBack]).
+	declines func(context.Context) declineReason
+	declined dutyDecline
+	giveBack func(context.Context) (bool, error)
+}
+
+// holds reports whether the duty is this node's, by a claim of now or of the
+// last every.
+func (d *claimedDuty) holds(ctx context.Context) (bool, error) {
+	if d.declines != nil && d.declined.record(ctx, d.of, d.declines(ctx)) {
+		d.declined.giveBack(ctx, d.of, d.giveBack)
+		d.claimed = time.Time{}
+		return false, nil
+	}
+	if d.claim == nil || !d.claimed.IsZero() && time.Since(d.claimed) < d.every {
+		return true, nil
+	}
+	at := time.Now()
+	held, err := d.claim(ctx)
+	if d.claimed = at; err != nil || !held {
+		d.claimed = time.Time{}
+	}
+	return held, err
+}
+
 // workerHold is [Engine.workerDuty] for a lease that is GIVEN BACK, gated on
 // the coordination store alone, never on `node.roles`.
 //

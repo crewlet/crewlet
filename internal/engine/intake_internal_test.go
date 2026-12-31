@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
@@ -591,6 +592,43 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	r.e.epoch.current.Store(&Company{Org: &org.Organization{Name: "Acme"}})
 	if in := r.e.workIntake(ctx, company, "swe", burst[:1], runs); len(in.Budgets) != 2 {
 		t.Errorf("a seat a revision removed as it was asked is told of the budgets %+v, want those it had", in.Budgets)
+	}
+}
+
+// A SEAT IS TOLD WHOM EACH OF ITS RUNS WORKS FOR, never whoever handed the run its work: a
+// seat or a credential by name, an outsider and somebody the company does not know as such,
+// whether they woke the run or a colleague handed it on for them, and nobody for its own.
+//
+// Mutation: name the requester on the run's row, or read a run that names nobody as the
+// seat's own whoever woke it, and this goes red.
+func TestAnIntakeIsToldWhomEachRunWorksFor(t *testing.T) {
+	t.Parallel()
+	r, _, _ := intakeRig(t)
+	stranger, apps := &types.WorkingFor{Kind: types.WorkingForStranger}, []iam.Grant{iam.GrantWorklet}
+	var runs []sandbox.PendingRun
+	var want []string
+	for _, tc := range []struct {
+		run  sandbox.PendingRun
+		said string
+	}{
+		{sandbox.PendingRun{}, ""},
+		{sandbox.PendingRun{Requester: "ceo"}, "ceo"},
+		{sandbox.PendingRun{RequesterLogin: "token:ci", RequesterApps: apps}, "token:ci"},
+		{sandbox.PendingRun{CeilingKind: authz.CeilingStranger}, "somebody the company does not know"},
+		{sandbox.PendingRun{Requester: "lead", WorkingFor: stranger}, "somebody the company does not know"},
+		{sandbox.PendingRun{Requester: "lead", WorkingFor: forSeat("ceo")}, "ceo"},
+		{sandbox.PendingRun{Requester: "lead", WorkingFor: forSeat("swe")}, ""},
+		{sandbox.PendingRun{Requester: "lead", WorkingFor: bob}, types.OutsiderSaid},
+	} {
+		tc.run.AgentHandle = "swe"
+		runs, want = append(runs, tc.run), append(want, tc.said)
+	}
+	var got []string
+	for _, run := range r.e.intakeOf(t.Context(), r.e.Company(), "swe", runs).Runs {
+		got = append(got, run.For)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the seat is told that its runs work for %q, want %q", got, want)
 	}
 }
 

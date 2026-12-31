@@ -1002,7 +1002,8 @@ temporary file.
 **Between the seat and the host.** The child process gets an
 **allowlisted** environment — `PATH`, locale, `TERM`, TLS trust, proxy
 settings, plus what the profile and the entry's `env` declare — never the
-process environment. Every child the engine starts gets this allowlist, a
+process environment. It is the one allowlist every child that needs the host's
+settings gets, a
 [stdio MCP server](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is)
 and a local sandbox's harness included. Inheriting would hand every seat the
 session-cookie keyring, the Tier A token values and the
