@@ -204,6 +204,20 @@ export class ReadCursors {
   }
 
   /**
+   * This person marks this room read as far as `packed` by a press, written at
+   * once: also over a room they marked unread, which [see] leaves alone where
+   * this tab had read as far before.
+   */
+  mark(channelID: string, packed: number | null): void {
+    if (this.stopped || !channelID || packed === null) return;
+    const { pending, highest, rewound } = this.rooms;
+    highest[channelID] = Math.max(packed, highest[channelID] ?? 0);
+    pending[channelID] = Math.max(packed, pending[channelID] ?? 0);
+    rewound.delete(channelID);
+    this.flushNow();
+  }
+
+  /**
    * This person is marking this room unread, told before that is sent so that
    * no flush passes it: nothing read here before is written over the place they
    * choose, neither what waits for the next flush nor what a flush now under

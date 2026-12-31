@@ -390,8 +390,7 @@ export function ChatFrameRoot({
   const markReadThrough = useCallback(
     (target: string, through?: LogPosition | null) => {
       const position = through ?? channels.find((row) => row.channel.id === target)?.last?.position;
-      cursors.see(target, packPosition(position));
-      cursors.flushNow();
+      cursors.mark(target, packPosition(position));
     },
     [channels, cursors],
   );

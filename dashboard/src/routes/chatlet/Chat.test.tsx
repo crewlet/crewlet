@@ -1043,6 +1043,21 @@ describe("a room's place put back and forward by hand", () => {
     await interval();
     expect(marks(presses)).toEqual([{ rewind: { [GENERAL]: twelve - 1 } }]);
   });
+
+  // Mutation: have the press only `see` the room, which this tab had read as
+  // far already, and it says "Marked as read" and writes nothing.
+  test("a room marked unread is marked read again by a press, which writes it at once", async () => {
+    const { presses, markUnread } = await openRoom();
+    await markUnread();
+    await waitFor(() => expect(marks(presses)).toHaveLength(1));
+    press("Escape");
+    await waitFor(() => expect(screen.getByText("Marked as read")).toBeTruthy());
+    await afterMicrotasks();
+    expect(marks(presses)).toEqual([
+      { rewind: { [GENERAL]: twelve - 1 } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
 });
 
 // A TAB HANDED TO ANOTHER READER, OR READING AS ANOTHER SEAT, WRITES NOTHING
