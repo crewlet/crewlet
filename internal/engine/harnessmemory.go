@@ -138,7 +138,7 @@ func openMemory(ctx context.Context, objects harnessObjects, set executordomain.
 			}
 		}
 		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path, Content: content,
-			Executable: f.Executable})
+			Executable: f.Executable, WrittenAt: f.WrittenAt})
 	}
 	orderedFor(ctx, work, set, mem)
 	return mem, nil
