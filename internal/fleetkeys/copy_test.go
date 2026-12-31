@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -118,10 +120,11 @@ func TestTheCopyIsWhatWasKeptLast(t *testing.T) {
 	t.Parallel()
 	own := copyIn(t)
 	a, b := sealedUnder(t, second, 2, "k1"), sealedUnder(t, third, 3, "k1", "k2")
-	a.MadeAt, b.MadeAt = madeAt, madeAt
+	at := fleettime.New(func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) }, nil).Started()
+	a.MadeAt, b.MadeAt = at, at
 	a.Extra = map[string]json.RawMessage{"weather": json.RawMessage(`{"is":"mild"}`)}
 	use := b.Clone()
-	use.Use, use.UsedSince = 1, madeAt
+	use.Use, use.UsedSince, use.Store = 1, at, aStore
 	for _, want := range [][]coord.FleetKey{{a, b, use}, {b}, {}, {a}} {
 		if err := own.KeepFleetKeys(t.Context(), want); err != nil {
 			t.Fatalf("KeepFleetKeys: %v", err)
