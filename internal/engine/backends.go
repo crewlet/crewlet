@@ -748,7 +748,7 @@ func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, j
 	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
 	reservation, limit, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
-		return freeBesideBackups(ctx, b, dir)
+		return freeBesideWhatGivesWay(ctx, b, dir)
 	})
 	if !explicit {
 		log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
@@ -846,7 +846,7 @@ type budgetReader interface {
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
-// ([freeBesideBackups] in production), handed in as the logs' sizing is handed
+// ([freeBesideWhatGivesWay] in production), handed in as the logs' sizing is handed
 // its figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
@@ -900,34 +900,34 @@ func unstatedLimit(free int64) int64 {
 
 // brokerLimit is the limit an embedded broker starts under:
 // stream.store_max_bytes where set, else 0, which leaves nats-server to derive it
-// ([jetstream.Config.StoreMaxBytes]), or, where this node's own backups are on the
-// broker's disk, the same share of it with them counted as free. nats-server
-// counts them as used, so each would take three quarters of its size off the limit
-// at the next start, and under what the streams have reserved the broker refuses
-// every new one.
+// ([jetstream.Config.StoreMaxBytes]), or, where something on the broker's disk gives
+// way as it fills ([givesWayOn]), the same share of it with that counted as free.
+// nats-server counts it as used, so each backup would take three quarters of its size
+// off the limit at the next start, and under what the streams have reserved the broker
+// refuses every new one.
 func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
 	dir := b.Stream.StoreDir
 	if b.Stream.StoreMaxBytes > 0 || b.Stream.URL != "" || dir == "" {
 		return b.Stream.StoreMaxBytes
 	}
-	backups := backupsOn(ctx, b, dir)
-	if backups == 0 {
+	backups, kept := givesWayOn(ctx, b, dir)
+	if backups+kept == 0 {
 		return 0
 	}
-	stored, err := machine.TreeBytes(dir)
+	stored, err := machine.TreeBytes(dir) // And with it what is kept of whole copies.
 	if err == nil {
 		var free int64
 		if free, err = machine.FreeBytes(dir); err == nil {
 			limit := unstatedLimit(free + stored + backups)
 			log.InfoContext(ctx, "broker_limit_derived", "bytes", limit, "free", free, "stored", stored,
-				"backups", backups, "detail", "this node's own backups on the broker's disk are "+
-					"counted as free, since they give way as it fills")
+				"backups", backups, "kept", kept, "detail", "this node's own backups on the broker's disk, and "+
+					"what it keeps there of whole copies, are counted as free, since they give way as it fills")
 			return limit
 		}
 	}
 	log.WarnContext(ctx, "broker_limit_unmeasured", "dir", dir, "error", err,
-		"detail", "the broker derives its own limit and counts this node's backups on its "+
-			"disk as used, so it may start under a smaller one than last time; set "+
+		"detail", "the broker derives its own limit and counts this node's backups, and what it keeps of whole "+
+			"copies, on its disk as used, so it may start under a smaller one than last time; set "+
 			"stream.store_max_bytes to choose it")
 	return 0
 }

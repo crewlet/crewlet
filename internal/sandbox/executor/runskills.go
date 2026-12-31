@@ -45,6 +45,22 @@ func runSkillFiles(skills []sandbox.Skill) ([]runSkill, error) {
 	return out, nil
 }
 
+// skillInstalls implements [memoryStore.Installs] for a harness whose launch writes each of the
+// run's skills as `<listed name>/SKILL.md` in dir, a stored scope of it ([writeRunSkills]).
+func skillInstalls(dir string) func(sandbox.RunRequest) (map[string]string, error) {
+	return func(req sandbox.RunRequest) (map[string]string, error) {
+		skills, err := runSkillFiles(req.Skills)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]string, len(skills))
+		for _, s := range skills {
+			out[path.Join(dir, s.name, executorkeep.SkillFile)] = string(s.file)
+		}
+		return out, nil
+	}
+}
+
 // CodexSkillHeld is where a Codex run holds the home's own of its skill name
 // ([writeRunSkills]), GrokSkillHeld, HermesSkillHeld and MuseSkillHeld the
 // other harnesses'.

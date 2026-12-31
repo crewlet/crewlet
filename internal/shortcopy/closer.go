@@ -139,20 +139,27 @@ func (r *record) proving(member peerID, now time.Time) bool {
 
 // itself takes a look at this member's own copy of stream, mine, beside another member's, where its server
 // started after a crash: what a clean stop leaves goes by those ([record.proven]). And of a mailbox where it was short, and
-// may not be any more.
+// may not be any more. ELSE IT ONLY GOES ON UNTIL THE TWO ARE LEVEL, where a look found them to differ ([record.parts]). That is so after
+// a crash too, of a mailbox once it is proven whole and of any other stream at once: such looks tell nothing of those.
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
 	of := versus{pair{stream, r.self}, other.member}
-	if !r.runs[r.self].crashed && !r.mendsBeside(of) {
-		return
-	}
-	v := compare(mine, before, other)
-	if v.compared && r.inDoubt(of, mine) {
-		var over bool
-		if v, over = r.looksCloser(of, v, now); !over {
+	if r.runs[r.self].crashed || r.mendsBeside(of) {
+		v, doubt := compare(mine, before, other), r.inDoubt(of, mine)
+		if v.compared && doubt {
+			var over bool
+			if v, over = r.looksCloser(of, v, now); !over {
+				return
+			}
+		}
+		if r.proves(of.pair, of.against, v, now); doubt {
 			return
 		}
 	}
-	r.proves(of.pair, of.against, v, now)
+	if p := (pair{stream, other.member}); r.levelling(p, now) {
+		r.closer[of] = closeLook{began: r.parted[p].at, latest: now}
+	} else {
+		delete(r.closer, of)
+	}
 }
 
 // proven is whether the looks of this run proved this member's copy of stream whole beside that of each other
@@ -344,6 +351,10 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 				r.counted[member] = map[string]streamCopy{}
 			}
 			r.counted[member][stream] = c
+		}
+		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
+			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
+			r.levels(pair{stream, member}, was.alike(c) || is.alike(c), !lacks(was) && !lacks(is), now)
 		}
 		if other, mine := r.open(stream, member, now); other {
 			looked[stream] = c

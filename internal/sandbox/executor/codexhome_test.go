@@ -266,23 +266,32 @@ func TestACodexRunHandsInstructionsWithinTheLimitCodexReads(t *testing.T) {
 // Codex reads there, one the configuration adds among them, or where it is a
 // repository itself, the run writes no file into it and starts Codex on no
 // name and bound of its own; the standing instructions say in one sentence
-// where the repositories' are, and so does the run's error stream.
+// where the repositories' are, and so does the run's error stream. So it is for
+// one an earlier run of the seat wrote there, which the launch brings back only
+// once Codex's configuration is written.
 //
-// Mutation: look for one name less, write all the same, or leave out the
-// sentence, and a row goes red.
+// Mutation: look for one name less, write all the same, leave out the
+// sentence, or look past what the seat brings, and a row goes red.
 func TestAStartDirectoryWithInstructionsOfItsOwnStaysAsItIs(t *testing.T) {
 	t.Parallel()
-	for name, body := range map[string]string{"AGENTS.md": "THEIRS\n", "AGENTS.override.md": "THEIRS\n", "PERSON.md": "THEIRS\n",
-		".git/HEAD": "ref: refs/heads/main\n"} {
-		t.Run(name, func(t *testing.T) {
+	for at, body := range map[string]string{"AGENTS.md": "THEIRS\n", "AGENTS.override.md": "THEIRS\n", "PERSON.md": "THEIRS\n",
+		".git/HEAD": "ref: refs/heads/main\n", "the seat's AGENTS.md": "SEAT'S\n", "the seat's AGENTS.override.md": "SEAT'S\n"} {
+		t.Run(at, func(t *testing.T) {
 			t.Parallel()
+			name, seats := strings.CutPrefix(at, "the seat's ")
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
 			plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"project_doc_fallback_filenames":["PERSON.md"]},`+
 				`"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_fallback_filenames":["PERSON.md"]}}]}}`)
 			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
-			plant(t, box, map[string]string{"workspace/" + name: body})
-			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: "STANDING"}); !res.Success {
+			req := sandbox.RunRequest{Brief: "go", System: "STANDING"}
+			if seats {
+				req.MemorySetup = sandbox.MemorySetup{Made: true}
+				req.Memory = &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: "workspace/" + name, Content: body}}}
+			} else {
+				plant(t, box, map[string]string{"workspace/" + name: body})
+			}
+			if _, res := runToEnd(t, runner, box, req); !res.Success {
 				t.Fatalf("the run failed: %s", res.Error)
 			}
 			if got := recordedFile(t, record, "start.md"); got != "" {

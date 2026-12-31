@@ -187,6 +187,37 @@ func (s *Service) Room(dir string) (Room, error) {
 	return Room{Free: free, Leaves: own.leaves(true), Reserve: own.leaves(false)}, nil
 }
 
+// Wants is what the disk holding dir must have free for the next backup that this node's schedule writes there, as
+// [Service.measure] weighs one, by what can be told without asking the broker or walking the rows: each stream counts
+// as its last snapshot there, and files that came since then don't count.
+func (s *Service) Wants(dir string) (int64, error) {
+	files, err := s.estates()
+	if err != nil {
+		return 0, err
+	}
+	sizes, err := sizesOf(files)
+	if err != nil {
+		return 0, err
+	}
+	own := s.shareOf(dir, sizes)
+	wants := own.leaves(true) + own.held
+	for _, f := range sizes {
+		wants += f.bytes
+	}
+	last := s.besideBackup(filepath.Join(dir, "next"))
+	if last == "" {
+		return wants, nil
+	}
+	manifest, err := readManifest(last)
+	if err != nil {
+		return 0, err
+	}
+	for _, was := range manifest.Streams {
+		wants += was.Bytes
+	}
+	return wants, nil
+}
+
 // fileSize is one database a backup copies: its size, the most its copy takes
 // since a copy is compact, and the log the copy holds back on the file's own
 // disk, nothing on a node that has copied nothing yet.

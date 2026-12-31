@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
 const (
@@ -65,6 +66,8 @@ type counts struct {
 
 // stopList is what a clean stop leaves for the start after it.
 type stopList struct {
+	// Run is the id of the server that stopped.
+	Run string `json:"run"`
 	// Settled is whether every copy is in it, with its files.
 	Settled bool                   `json:"settled"`
 	Copies  map[string]stoppedCopy `json:"copies"`
@@ -83,6 +86,9 @@ type stoppedCopy struct {
 	// Unproven is whether it came back from a crash, or was found short, and wasn't shown to be whole since
 	// ([record.proven]).
 	Unproven bool `json:"unproven,omitempty"`
+	// Differs is whether it and another one differed at a look, for however short a time, and weren't found to be alike after all
+	// ([record.parts]).
+	Differs bool `json:"differs,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -112,15 +118,17 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	if unread != nil {
 		return func() error { return unread }
 	}
-	list := stopList{Copies: map[string]stoppedCopy{}}
+	list := stopList{Copies: map[string]stoppedCopy{}, Settled: listsAll(w.storeDir, own)}
 	w.mu.Lock()
-	crashed := w.record.runs[w.record.self].crashed
-	list.Settled = !crashed || listsAll(w.storeDir, own)
+	run := w.record.runs[w.record.self]
+	list.Run = run.server
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
+			_, strayed := w.record.strayed[stream]
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
-				Unwritten: c.writes == writingStopped, Unproven: (crashed || short) && !w.record.proven(stream, c.members)}
+				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
+				Differs: strayed || w.record.looksOn(stream)}
 		}
 	}
 	w.mu.Unlock()
@@ -215,12 +223,6 @@ func HeldAlone(storeDir, self string) ([]string, error) {
 	return alone, nil
 }
 
-// Forget removes what a member's last run left for its next start, for one that runs
-// alone from now on: it has nobody to be refilled from.
-func Forget(storeDir string) error {
-	return errors.Join(removeState(storeDir, listFile), removeState(storeDir, knownFile))
-}
-
 func readKnown(storeDir string) (map[string]known, error) {
 	var noted map[string]known
 	err := readState(storeDir, knownFile, &noted)
@@ -280,7 +282,7 @@ func removeState(storeDir, name string) error {
 
 // blockSizes is the block files of a directory with their sizes.
 func blockSizes(dir string) (map[string]int64, error) {
-	names, _, err := blocksIn(dir)
+	names, _, err := lastwhole.BlocksIn(dir)
 	if err != nil {
 		return nil, err
 	}

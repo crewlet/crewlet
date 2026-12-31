@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
@@ -30,6 +31,8 @@ type fleetKeys interface {
 	Signing() recordseal.Source
 	// Tokens is what every other token and request is signed under.
 	Tokens() runtoken.Source
+	// Look has this node read the keys now, instead of once it hears of a change.
+	Look(context.Context) error
 }
 
 // keysIn is the keys in boot's file, which open the fleet's, or why there are none: it has none, one of them is no key, or they are

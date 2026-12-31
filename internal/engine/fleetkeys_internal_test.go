@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -270,6 +271,36 @@ func TestAStartAsksForTheKeysInOneWindow(t *testing.T) {
 	window := jsprovision.Clustered(false).SequenceBudget()
 	if fleet.until.IsZero() || fleet.until.After(time.Now().Add(window)) { //fixedwait:stated the end that a start sets to what it asks
 		t.Errorf("a start asks for the keys until %s, want within %s", fleet.until, window)
+	}
+}
+
+// A RECORD UNDER A KEY THAT ITS NODE HASN'T HEARD OF YET IS APPLIED: the log has the node read the fleet's keys before it keeps the record as
+// one that this node can't open.
+//
+// Mutation: hand the logs nothing to look for a key with.
+func TestALogLooksForAKeyAmongTheFleets(t *testing.T) {
+	t.Parallel()
+	e, b := retentionNode(t)
+	e.stopFollowingKeys()
+	const next = "222222222222"
+	domain, material := iamdomain.Domain{}, comesIntoUse(t, e.backends.Fleet, &b, next, 2)
+	signer, err := recordseal.NewSigner(domain.Name(), recordseal.OneKey(next, material))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := enrolRecord(t, uuid.Must(uuid.NewV7()).String(), "a.peer", "")
+	payload, err := iamdomain.Encode(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := e.core.Load().log.Domain(domain.Name())
+	seq, _, err := running.log.Append(t.Context(), rec.Subject.Wire(), "", nil, signer.Seal(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 20*time.Second, "the log to pass the record", func() bool { return running.runner.Committed().Seq >= seq })
+	if held, lacks := running.runner.Deferred(); lacks {
+		t.Errorf("it keeps the record at %s as one that it can't open, and its key is in the fleet's store", held.Position)
 	}
 }
 
