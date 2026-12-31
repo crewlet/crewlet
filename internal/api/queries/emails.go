@@ -225,10 +225,10 @@ func (s Sources) ReadableEmail(ctx context.Context, id uuid.UUID) (email.Message
 	if err == nil {
 		err = s.mayReadEmailOf(ctx, "email_message", m.Agent)
 	}
-	// A LEAD HEARS ONE ANSWER of an email that they may not read, whoever's it is, and of one that isn't there: that
-	// there is one is an administrator's to know.
-	if _, refused := errors.AsType[*Refusal](err); refused || errors.Is(err, ErrNotFound) {
-		err = s.mayReadEmailOf(ctx, "email_message", "")
+	// A LEAD HEARS THAT IT IS NOT THERE of an email that they may not read, whoever's it is, as of one that was erased:
+	// that there is one is an administrator's to know.
+	if _, refused := errors.AsType[*Refusal](err); refused {
+		err = ErrNotFound
 	}
 	if err != nil {
 		return email.Message{}, err

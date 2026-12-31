@@ -627,12 +627,16 @@ describe("one conversation", () => {
     const list = { email_messages: page([]) };
     await opened([old], { hash: `${MAIL_AT}&email=${id(77)}`, over: list });
     expect(await screen.findByRole("heading", { name: "An old one" })).toBeTruthy();
-    cleanup();
-    await opened([], {
-      hash: `${MAIL_AT}&email=${id(78)}`,
-      over: { ...list, email_message: () => Promise.reject(new QueryError("not_found")) },
-    });
-    expect(await screen.findByText("It is not there any more")).toBeTruthy();
+    for (const viewer of [ADMIN_VIEWER, reader("jane")]) {
+      cleanup();
+      await opened([], {
+        viewer,
+        hash: `${MAIL_AT}&email=${id(78)}`,
+        over: { ...list, email_message: () => Promise.reject(new QueryError("not_found")) },
+      });
+      expect(await screen.findByText("It is not there any more")).toBeTruthy();
+      expect(screen.getByText(/, or it is none of Maya's\.$/)).toBeTruthy();
+    }
     for (const [row, said, at] of [
       [refused({ id: id(79), agent: "bo", subject: "To Bo" }), "It is an email of Bo Lee's", "bo"],
       [email({ id: id(80), subject: "The second" }), "It is part of a conversation", "maya"],
