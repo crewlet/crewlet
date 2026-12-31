@@ -1,14 +1,11 @@
 package statelog_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
-	"github.com/crewlet/crewlet/internal/queue"
-	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -21,16 +18,7 @@ import (
 // first write's row never arrives.
 func TestARecordThatLoadsSlowerThanAPullIsApplied(t *testing.T) {
 	t.Parallel()
-	srv := externaltest.Start(t, queue.MaxPayloadBytes)
-	q, err := js.Open(t.Context(), js.Config{URL: srv.URL(), Token: externaltest.Token})
-	if err != nil {
-		t.Fatalf("open the queue: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
-			t.Errorf("stop the queue: %v", err)
-		}
-	})
+	srv, q := interceptedQueue(t)
 	n := newWiredNode(t, q, "node-a")
 	jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(n.spec.Name), nil, nats.Token(externaltest.Token))
 	n.start()

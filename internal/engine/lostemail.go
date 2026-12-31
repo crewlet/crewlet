@@ -409,10 +409,33 @@ type emailIdentity struct {
 
 // identityFor is what a write of domain is refused over.
 func (s *stateLog) identityFor(domain statelog.Domain, runner *statelog.Runner) statelog.Identity {
+	var by statelog.Identity = runner
 	if domain.Name() == (emaildomain.Domain{}).Name() && s.fleet != nil {
-		return emailIdentity{Runner: runner, log: s}
+		by = emailIdentity{Runner: runner, log: s}
 	}
-	return runner
+	return heldIdentity{Identity: by, unverified: func() bool {
+		running := s.Domain(domain.Name())
+		return running != nil && running.unverified.Load()
+	}}
+}
+
+// heldIdentity refuses a write too while the rows that it would be decided from were held against no record of
+// their log ([runningLog.unverified]), as no read is served of them. The broker's own check of the sequence a write
+// expects is not enough: a log that came back from an older copy may hold another record at just that one.
+type heldIdentity struct {
+	statelog.Identity
+	unverified func() bool
+}
+
+// Truncated is [statelog.Identity]'s.
+func (i heldIdentity) Truncated() error {
+	if err := i.Identity.Truncated(); err != nil {
+		return err
+	}
+	if i.unverified() {
+		return errUnverified
+	}
+	return nil
 }
 
 // Truncated is [statelog.Identity]'s, which every write of the log but a node gate asks.

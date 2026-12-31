@@ -2196,7 +2196,10 @@ func TestAReaderOnALogWithGapsIsJudgedByWhatTheLogHolds(t *testing.T) {
 // gaps: a strict log's may be megabytes. The fleet's own logs refuse a delete, so this is on a
 // stream without that rule.
 //
-// Mutation: ask the leader without a gap, and the first read waits for an answer nobody gives.
+// WHILE THE LOG HAS NO LEADER a member's word of its two ends does.
+//
+// Mutations: ask the leader without a gap, and the first read waits for an answer nobody gives; take
+// a leader's word alone for the ends.
 func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 	t.Parallel()
 	const name, prefix = "CREWLET_DELETABLE_LOG", "crewlet.deletable.log."
@@ -2231,6 +2234,9 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 		t.Errorf("the leader was asked for %d record(s) where the stream's info says it all, want none", n)
 	}
 	held.Release()
+	nobody := jsapitest.UnledAll(t, ns, jsapitest.StreamInfo(name), nats.Token(leaderReadsToken))
+	holds("no leader", 0, 1)
+	nobody.Release()
 
 	holds("2 replaced by 4", 1, 3)
 	if err := stream.DeleteMsg(t.Context(), 4); err != nil {

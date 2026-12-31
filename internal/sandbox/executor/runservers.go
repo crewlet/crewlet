@@ -21,7 +21,8 @@ import (
 // cleared with them: a script that starts a command with its
 // variables, or for an address the file the note helper reaches it by
 // (internal/mcphttp). The engine's own servers stay addresses, which the
-// harness's guard compares.
+// harness's guard compares. Pi is handed its servers in a file of the run's own,
+// and has the helper reach only one its own client would drop ([silentAnswer]).
 
 // MCPServers is the directory of the run's own files for the company's MCP servers.
 func (p Paths) MCPServers() string { return p.WorkDir() + "/mcp-servers" }
@@ -66,33 +67,63 @@ const mcpNotStarted = "could not be started"
 // on 1.5.5); it never comes to that while the helper answers first.
 const callLimitMargin = 10 * time.Second
 
+// silentAnswer is how long an answer over HTTP may stay away before some
+// harnesses' own client drops it, whatever limit they were told for the call:
+// Grok Build, Kimi Code and Pi, each of which waits for the same answer through
+// the note helper (measured on 2.0.31, 2.12.0 and 1.12.0: a tool silent for 330 s
+// under a limit of 600).
+const silentAnswer = 5 * time.Minute
+
+// outlasts reports whether a call to s may go unanswered for longer than that.
+// Never one of the bridge's, whose progress keeps a call going, or whose run is
+// parked on it.
+func outlasts(s sandbox.MCPServer) bool {
+	return s.InBox() && s.Transport == sandbox.TransportHTTP && s.CallTimeout > silentAnswer
+}
+
+// serversTaken is how a harness takes the servers of a run.
+type serversTaken struct {
+	// helper is the note helper in the box, and noHelper why there is none.
+	helper   string
+	noHelper error
+	// ahead has the helper hold a call to the server's limit before the harness
+	// does ([callLimitMargin]); without it every call is the harness's to time.
+	ahead bool
+	// drops is a harness whose own client drops a silent answer ([silentAnswer]).
+	drops bool
+	// private is a harness that is handed its servers in a file of the run's own,
+	// where a value of the company's may stand, and not in a person's.
+	private bool
+}
+
 // runServers writes the run's own files for servers and is servers as the
-// home's settings file names them. An address without a header or a resolved
-// reference stays one. helper is the note helper in the box, and noHelper why
-// there is none: a server that needs it is then refused by name. ahead has the
-// helper hold a call to the server's limit before the harness does
-// ([callLimitMargin]); without it every call is the harness's to time.
-func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, helper string, noHelper error, ahead bool,
+// file the harness reads names them. An address without a header or a resolved
+// reference stays one, but where the harness would drop its answer
+// ([outlasts]) and the box has the helper; one with either is refused by name
+// where the box has none.
+func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, by serversTaken,
 	servers map[string]sandbox.MCPServer) (map[string]sandbox.MCPServer, error) {
 
 	out := maps.Clone(servers)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		s, at := servers[name], paths.mcpServerFile(name)
-		if s.AlwaysLoaded || s.Transport == sandbox.TransportHTTP && len(s.Headers) == 0 && len(s.Secrets) == 0 {
+		hidden := !by.private && (s.Transport != sandbox.TransportHTTP || len(s.Headers) > 0 || len(s.Secrets) > 0)
+		dropped := by.drops && by.noHelper == nil && outlasts(s)
+		if s.AlwaysLoaded || !hidden && !dropped {
 			continue
 		}
 		run := s
 		run.Transport, run.Env, run.URL, run.Headers, run.Secrets = sandbox.TransportStdio, nil, "", nil, nil
 		var err error
 		if s.Transport == sandbox.TransportHTTP {
-			if noHelper != nil {
+			if by.noHelper != nil {
 				return nil, fmt.Errorf("executor: the MCP server %q is reached at an address with a value of the company's, "+
-					"which this run's harness is handed through the note helper: %w", name, noHelper)
+					"which this run's harness is handed through the note helper: %w", name, by.noHelper)
 			}
-			run.Command, run.Args = helper, []string{"-adapter", "mcp-http", "-config", at}
+			run.Command, run.Args = by.helper, []string{"-adapter", "mcp-http", "-config", at}
 			file := map[string]any{"url": s.URL, "headers": s.Headers,
 				"network": paths.mcpNetwork(), "outcome": at + ".outcome"}
-			if ahead && s.CallTimeout > 0 {
+			if by.ahead && s.CallTimeout > 0 {
 				file["call_limit_seconds"], run.CallTimeout = waitSeconds(s.CallTimeout), s.CallTimeout+callLimitMargin
 			}
 			err = writeJSON(ctx, box, at, file)

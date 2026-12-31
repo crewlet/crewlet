@@ -145,6 +145,11 @@ func (m *memo[T]) serve(ctx context.Context, stale time.Duration, usable func(T)
 var errUnusableRead = errors.New("engine: the value read does not describe this " +
 	"node's current position — its log moved generation while it was read")
 
+// errUnverified is a log whose rows here were held against no record of it yet: this node started
+// while nobody led the log, and no heartbeat has asked its leader since. As unread as with no leader.
+var errUnverified = errors.New("engine: this node started while the log had no leader, and whether " +
+	"its rows are of this log has not been read since, so it serves nothing of them and applies nothing to them")
+
 // refresh makes the one read in flight and stores its answer stamped when it
 // LANDED: stamped when it began, a read slower than [servingRecheck] would be
 // stale the moment it was stored.
@@ -183,7 +188,13 @@ func (e streamEnds) of(at statelog.Position) bool {
 // readEnds reads running's log's two ends, noting this node's REACHED position
 // first, the one its health describes ([stateLog.observeWith]): every record
 // through it is on the log, so ends read after it are at or past it.
+//
+// NOT BEFORE THE ROWS WERE HELD AGAINST THE LOG where the start found nobody who led it ([runningLog.unverified]):
+// with its ends a log is one that reads are served of.
 func readEnds(ctx context.Context, running *runningLog) (streamEnds, error) {
+	if running.unverified.Load() {
+		return streamEnds{}, errUnverified
+	}
 	before := running.runner.Reached()
 	first, last, err := running.log.Bounds(ctx)
 	if err != nil {

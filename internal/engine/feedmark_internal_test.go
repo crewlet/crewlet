@@ -2,22 +2,33 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
 
 // markedLog is a real broker's domain log holding n records, and a feed position
 // over it in a fresh mark register, at generation zero.
 func markedLog(t *testing.T, stream, prefix string, n int) (*jetstream.Queue, feedPosition) {
 	t.Helper()
-	q, err := jetstream.Open(t.Context(), jetstream.Config{
-		StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes,
-	})
+	return markedLogOn(t, jetstream.Config{StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes}, stream, prefix, n)
+}
+
+// markedLogOn is [markedLog] on the broker that cfg says.
+func markedLogOn(t *testing.T, cfg jetstream.Config, stream, prefix string, n int) (*jetstream.Queue, feedPosition) {
+	t.Helper()
+	q, err := jetstream.Open(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("open the broker: %v", err)
 	}
@@ -148,5 +159,43 @@ func TestAMarkFromAnotherLogStartsAtTheFirstRecord(t *testing.T) {
 	}
 	if from := unknown.start(ctx); from != 0 {
 		t.Errorf("a node that knows no generation would start a created group at %d", from)
+	}
+}
+
+// A COPY THAT IS BEHIND PUTS NO MARK PAST THE LOG'S END: while nobody leads the log the mark stands, or a group created
+// then would wake people again for all that the log holds.
+//
+// Mutation: take the end from any member's copy.
+func TestAMarkIsPastTheLogOnlyByItsLeadersWord(t *testing.T) {
+	t.Parallel()
+	const stream, last = "CREWLET_FEEDMARK_BEHIND", 4
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	_, at := markedLogOn(t, jetstream.Config{URL: srv.URL(), Token: externaltest.Token}, stream, "crewlet.feedmarkbehind", last)
+	if _, err := at.marks.RaiseFeedMark(t.Context(), coord.FeedMark{Stream: at.stream, Group: at.group, Floor: last}); err != nil {
+		t.Fatal(err)
+	}
+	var answering sync.WaitGroup
+	t.Cleanup(answering.Wait) // waited for once the interception has ended
+	held := jsapitest.Hold(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second) // the leader is asked for until this ends
+	defer cancel()
+	answering.Go(func() {
+		for {
+			r, err := held.Next(ctx)
+			if err != nil {
+				return
+			}
+			if err := r.Changed(func(info *server.StreamInfo) {
+				info.Cluster, info.State.LastSeq = &server.ClusterInfo{Name: "behind"}, 1
+			}); err != nil && ctx.Err() == nil {
+				t.Error(err)
+			}
+		}
+	})
+	if stats, err := at.log.AnyStats(ctx); err != nil || stats.LastSeq != 1 {
+		t.Fatalf("premise: a copy that is behind says that the log ends at %d, %v", stats.LastSeq, err)
+	}
+	if from := at.start(ctx); from != last+1 {
+		t.Errorf("by a copy that is behind a created group starts at %d, want %d, the record after the mark", from, last+1)
 	}
 }

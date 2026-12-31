@@ -94,7 +94,7 @@ func (p feedPosition) start(ctx context.Context) uint64 {
 	// A MARK PAST THE LOG'S END is from a longer log, a stream recreated
 	// under the same generation: starting from it would skip every record
 	// this log takes until it got there.
-	if _, last, boundsErr := p.log.Bounds(ctx); boundsErr == nil && mark.Floor > last {
+	if last, ended := p.endsBefore(ctx, mark.Floor); ended {
 		log.WarnContext(ctx, "changefeed_mark_past_log", "stream", p.stream, "group", p.group,
 			"mark", mark.Floor, "last", last,
 			"detail", "the recorded floor is past the log's last record, so it is not this "+
@@ -102,6 +102,18 @@ func (p feedPosition) start(ctx context.Context) uint64 {
 		return 0
 	}
 	return mark.Floor + 1
+}
+
+// endsBefore reports a log whose last record comes before seq, with that record.
+//
+// ANY MEMBER'S COPY SAYS THAT IT DOESN'T, so an open waits for no leader where the log has none.
+// Only the leader says that it does: a copy may be behind.
+func (p feedPosition) endsBefore(ctx context.Context, seq uint64) (last uint64, ended bool) {
+	if stats, err := p.log.AnyStats(ctx); err != nil || stats.LastSeq >= seq {
+		return 0, false
+	}
+	_, last, err := p.log.Bounds(ctx)
+	return last, err == nil && seq > last
 }
 
 // feedMarker records one open group's floor on [feedMarkEvery] until the group
