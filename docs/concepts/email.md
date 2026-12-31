@@ -112,7 +112,7 @@ Of an email that comes in the models get one text, and the agent the same: what 
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people, and the systems and sites it listed, are stopped only where both say attack.
 
-Each of the two reads it with what its writer wrote before in every conversation that it goes on with, whichever agents have those: the newest 32 KB of the last 50 emails that were let in. So an order that comes in two harmless halves shows as one. Only the new email is judged. Where several of theirs come together, each is read after the one before it. If another of your servers lets one in meanwhile, the email has to be brought again, and is read with that one too.
+Each of the two reads it with what its writer wrote before in every conversation that it goes on with, whichever agents have those: the newest 32 KB of the last 50 emails that were let in. So an order that comes in two harmless halves shows as one while the first is within those 32 KB. Where there was more, the models are told so. What the agent answered is not shown to them. Only the new email is judged. Where several of theirs come together, each is read after the one before it. If another of your servers lets one in meanwhile, the email has to be brought again, and is read with that one too.
 
 **An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` alone reads it, with
 
