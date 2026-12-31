@@ -116,6 +116,8 @@ In a turn that an email starts, the agent has [every tool it always has](../conc
 - **Always allow** for what the agent needs to answer an email, such as looking up an order or opening a task;
 - **Needs approval** for what must never happen because a stranger wrote, such as paying, deleting or publishing.
 
+**Whoever writes can also ask the agent to open a web address**, which no level holds back, since the agent has a shell. The shell's request leaves from the agent's container, and no check of emails sees it. What a container reaches is yours to say, and Crewlet itself shuts nothing there: `providers.sandbox.local.network` names the network it joins, and your server's firewall says [where that leads](../concepts/code-sandbox.md#security-model). On Kubernetes a network policy does. Shut first your cloud's metadata address (`169.254.169.254` at most clouds) and your company's own network, but for what the agents need there, such as the engine itself.
+
 ## 7. Turn it on
 
 ```bash
