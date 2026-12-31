@@ -70,7 +70,7 @@ const (
 	// WRITES move them, and no save's time is taken from what one of them left.
 	heldWhen = ".when"
 	// heldSince is that file's times as the shared copy was made of it: THOSE OF ITS LAST SAVE, not of when the link there became a file. A look
-	// that takes a later save up leaves that one's in [heldWhen], which counts then.
+	// that takes a later save up leaves that one's in [heldWhen], which counts then, but for an empty one: a look cut short there.
 	heldSince = ".since"
 	// heldOut is what the copy is to be.
 	heldOut = ".out"
@@ -427,7 +427,7 @@ func launchedStands(s homeSettings, paths Paths) string {
 		`[ -e "$hzs" ] || [ ! -f HELD ] || ( umask 077; cat < HELD > "$hzs" ) || exit 1; fi; [ -n "$hzt" ] || hzt=$l; hzb=$hzk hzr=$hzkRAN; ` +
 		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that file was
 		// last yields to it (settings-back): what the link led to till then goes along, a launch's there or the run's own copy, with that save's times.
-		`hzbefore() { hzsw=$kWHEN; [ -e "$hzsw" ] || hzsw=$kSINCE; [ -n "$hvn" ] && [ -s "$hzsw" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$hzsw" > "$hzr/new.over/before/when" || return 1; ` +
+		`hzbefore() { hzsw=$kWHEN; [ -s "$hzsw" ] || hzsw=$kSINCE; [ -n "$hvn" ] && [ -s "$hzsw" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$hzsw" > "$hzr/new.over/before/when" || return 1; ` +
 		`for hzf in launched from; do if [ -d "$hzx" ]; then hzy=$hzx/$hzf; else hzy=HELD; fi; [ ! -f "$hzy" ] || cat < "$hzy" > "$hzr/new.over/before/$hzf" || return 1; done; }; ` +
 		`hzas() { if [ -e NOFILE ]; then [ ! -e "$1" ]; else hsame RECORD "$1"; fi; }; ` +
 		// FOR EVERY PATH THAT IS A LINK TO THE FILE STILL, a further one on the way ([homeVia]) among them: what is saved

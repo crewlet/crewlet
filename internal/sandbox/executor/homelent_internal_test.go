@@ -1435,6 +1435,7 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		"taken out there, the second changed again":               {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 7\nb = 1\n"}, {at: near, was: "b = 1\n"}, {at: far, was: "c = 1", is: "c = 5"}, hold2, launch1}, "a = 7\nb = 1\nc = 5\n", "b, c"},
 		"the same added at both, more at the second":              {[]step{hold1, adds, {at: far, was: "c = 1\n", is: "c = 1\nb = 1\nd = 1\n"}, hold2, launch1}, "a = 1\nb = 1\nc = 1\nd = 1\n", "d"},
 		"one entry changed at both, each its way":                 {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, launch1}, "a = 7\nc = 1\n", "a"},
+		"so, a look cut short as it noted when":                   {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {run: "cut two"}, launch1}, "a = 7\nc = 1\n", "a"},
 		"so, and once more at the second since":                   {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {at: far, was: "a = 7", is: "a = 8"}, launch1}, "a = 8\nc = 1\n", "a"},
 		"so, and at the second as at the first since":             {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {at: far, was: "a = 7", is: "a = 5"}, launch1}, "a = 5\nc = 1\n", ""},
 		"the second alone saved":                                  {[]step{hold1, sets, hold2, launch1}, "a = 7\nc = 1\n", ""},
@@ -1487,6 +1488,8 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 							if info, err := os.Lstat(far(h)); err == nil && info.Mode().IsRegular() {
 								putAt(t, far(h)+".times", "9000 9000\n") // our own write moves them
 							}
+						case "cut": // a look killed between making its note and writing it
+							putAt(t, far(h)+heldShared+heldWhen, "")
 						case "unread": // a launch that can't read when the second was saved last changes nothing
 							when := far(h) + heldShared + heldWhen
 							had := []string{readAt(far(h)), readAt(h.live), readAt(h.target), readAt(when)}
