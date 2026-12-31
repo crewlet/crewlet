@@ -1240,7 +1240,7 @@ Two are about records gone from inside a log, between two it still holds (a dama
 Two are about records gone from the start of the usage log that this node never applied, removed by the trim while it was evicted or aged out while it was away. Both name the records (`from`, `through`) and the instants they were written between (`written_after`, `written_before`):
 
 - `statelog_records_awaited` (`WARN`): the node applies nothing past them and [adopts a peer's snapshot](#adopting-a-peers-copy). Its reads of usage refuse `below_floor` meanwhile.
-- `statelog_records_given_up` (`WARN`): no peer had a snapshot that holds them, so the node goes on without them after waiting (`waited`). The usage days they held are missing from this node's rows for good, unless it later adopts a snapshot of a peer that has them.
+- `statelog_records_given_up` (`WARN`): no peer had a snapshot that holds them, so the node goes on without them after waiting (`waited`). The usage days they held are missing from this node's rows for good, unless it later adopts a snapshot of a peer that has them. Where [no trim row says](retention.md#an-unreadable-trim-floor) what went, the line says that they *may* be missing: newer records may only have replaced them.
 
 Three are the same restore seen from a node whose rows are the copy's age:
 

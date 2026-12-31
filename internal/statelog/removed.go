@@ -31,8 +31,8 @@ type Removed struct {
 	LeftAt time.Time
 
 	// Unstated is a trim's row that does not say: one that names no stream or a point
-	// past the log's end, or that this build cannot read. NEVER "NOTHING WAS REMOVED",
-	// which no row at all is: a trim writes it before it removes any.
+	// past the log's end, that this build cannot read, or that isn't there. NEVER "NOTHING
+	// WAS REMOVED", which only a row says.
 	Unstated bool
 }
 
@@ -53,6 +53,13 @@ func (r Removed) GoneBelow(first uint64, consumed, created time.Time, kept time.
 	}
 	// The row is written before the purge, which may not have run.
 	return min(r.Below, first)
+}
+
+// told reports whether the trim itself says what it removed of a log that claims no identity.
+// NOT WHERE A NUMBER CARRIES NO INSTANT: the trim took that one from the log's first record,
+// as the row before didn't say, and replaced records raise that too. Only a purge dates one.
+func (r Removed) told() bool {
+	return !r.Unstated && (r.Below == 0 || !r.NewestAt.IsZero())
 }
 
 // TrimWord is what the trim says it removed of one log, and how rows are held against that.

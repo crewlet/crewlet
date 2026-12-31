@@ -173,7 +173,8 @@ func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 	applied()
 	past := time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Hour)
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}, logClocks: func(*runningLog) logClock { return logClockAt(past) }})
+		estate: func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}, logClocks: func(*runningLog) logClock { return logClockAt(past) }})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)
@@ -423,7 +424,7 @@ func TestALogWhoseRecordsAgedOutIsJudgedByWhereItStarts(t *testing.T) {
 
 // WHAT A TICK SAYS IT REMOVED is its own purge or an earlier one of the same stream, and
 // nothing of a stream since deleted: never a rise of the first record by itself. All that
-// is gone where the earlier row doesn't say, or a node would read it as nothing. ON A LOG
+// is gone where the earlier row doesn't say or isn't there, or a node would read it as nothing. ON A LOG
 // THAT CLAIMS AN IDENTITY the instant is of the record right below what it names, and unsaid
 // where that is another's: a wrong one stops a healthy node.
 //
@@ -450,8 +451,9 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		newest, last time.Time
 	}{
 		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged, last: purged},
-		"the log already starts there":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
-		"it is blocked":                      {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
+		"no row, of a log already cut":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
+		"no row, and it is blocked":          {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
+		"no row, of a whole log":             {decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
 		"the earlier row doesn't say":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
 		"nor does it, of a whole log":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
 		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then, last: then},

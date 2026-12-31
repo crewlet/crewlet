@@ -1399,15 +1399,15 @@ func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 // where that isn't the one this tick purges last, or the log holds that sequence again: a
 // restore brought it back lower, and what is written there now is another record.
 //
-// ALL BELOW THE LOG'S START where previous, a row there is (had), does not say: one that
-// names no stream, or of a log that came back shorter since ([nextFloor]). With no row, or
-// one of a stream deleted since, no tick has removed any.
+// ALL BELOW THE LOG'S START where previous does not say: no row (had is false), which somebody
+// may have removed, one that names no stream, or one of a log that came back shorter since
+// ([nextFloor]). With one of a stream deleted since, no tick has removed any.
 func nextRemoved(previous coord.TrimFloor, had, exact bool, decision statelog.TrimDecision, ends statelog.LogEnds,
 	created time.Time, edge trimEdge) (removed uint64, at trimEdge, from time.Time) {
 
 	switch {
-	case !had, ofAnotherStream(previous, created):
-	case !previous.RemovedFrom.IsZero() && previous.Removed <= ends.Last+1:
+	case had && ofAnotherStream(previous, created):
+	case had && !previous.RemovedFrom.IsZero() && previous.Removed <= ends.Last+1:
 		if removed = previous.Removed; !exact || ends.First >= removed {
 			at = trimEdge{previous.RemovedAt, previous.LeftAt,
 				statelog.Opener{Seq: previous.OpenedSeq, StoredAt: previous.OpenedAt}}

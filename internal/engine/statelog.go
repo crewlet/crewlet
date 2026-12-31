@@ -1644,18 +1644,18 @@ func (p publishedFloors) floor(domain statelog.Domain, generation uint32, create
 // removed is what the trim removed of domain's stream created at created and ending at
 // last ([coord.TrimFloor.Removed]).
 //
-// NOTHING where there is no row, or it is about a deleted stream: every tick names the
-// stream, and what it is about to remove, before it purges any. UNSTATED where a row names
-// no stream, or its number stands past the log's end, which came back shorter since
-// ([nextRemoved]).
+// NOTHING where the row is about a deleted stream: every tick names the stream, and what it
+// is about to remove, before it purges any. UNSTATED where there is no row, since one that
+// somebody removed looks the same as one never written; where it names no stream; and where
+// its number stands past the log's end, which came back shorter since ([nextRemoved]).
 func (p publishedFloors) removed(domain string, created time.Time, last uint64) (statelog.Removed, error) {
 	row, found, err := p.row(domain)
 	switch {
 	case err != nil:
 		return statelog.Removed{Unstated: true}, err
-	case !found, ofAnotherStream(row, created):
+	case found && ofAnotherStream(row, created):
 		return statelog.Removed{}, nil
-	case row.RemovedFrom.IsZero(), row.Removed > last+1:
+	case !found, row.RemovedFrom.IsZero(), row.Removed > last+1:
 		return statelog.Removed{Unstated: true}, nil
 	}
 	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt, LeftAt: row.LeftAt}, nil

@@ -82,6 +82,96 @@ func TestANodeAloneStartsBesideADamagedTrimRowAndMendsIt(t *testing.T) {
 	}
 }
 
+// A NODE ALONE GOES ON BY ITSELF WHERE NO ROW SAYS WHAT WENT from the start of its usage log. Replaced or removed, it can't
+// tell, so it asks for a snapshot; nobody has one, so within minutes it applies what the log holds. Its seats wait for none
+// of it. The row its trim writes meanwhile dates nothing, by which the loop knows that no trim removed what it lacks.
+//
+// Mutations: wait for a snapshot while nobody has one; date the row; have the trim take no row for nothing
+// removed.
+func TestANodeAloneBehindALogNoRowSpeaksForGoesOn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		cut  bool
+		body string
+		days int
+	}{
+		"no row, and records only replaced":        {days: 3},
+		"no row, and a cut":                        {cut: true, days: 5},
+		"a damaged row, and records only replaced": {body: `{"domain":`, days: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := openRejoinNode(t)
+			e := n.start(t)
+			waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+			s := e.core.Load().log
+			running := s.Domain(usage.Domain{}.Name())
+			domain := running.domain.Name()
+			for i, back := range []int{9, 8, 7} {
+				publishTurns(t, running, s.nodeID, time.Now().UTC().AddDate(0, 0, -back).Format(time.DateOnly), i+1)
+			}
+			waitApplied(t, running)
+			quietRetention(t, e)
+			quietHeartbeat(s)
+			s.haltApplier(domain)
+			e.Stop(context.Background())
+			first, last := uint64(0), uint64(0)
+			if tc.cut {
+				for i, back := range []int{6, 5, 4, 3} {
+					first, last = last, writesDay(t, running, s.nodeID, back, 20+i)
+				}
+				if err := running.log.Purge(t.Context(), first); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				for i, back := range []int{9, 8, 7, 9, 8, 7} {
+					last = writesDay(t, running, s.nodeID, back, 20+i)
+				}
+				first = last - 2
+			}
+			if tc.body != "" {
+				damagesRow(t, n.back, domain, tc.body)
+			} else if err := rowsBucket(t, n.back).Purge(t.Context(), coord.FloorKey(domain)); err != nil {
+				t.Fatal(err)
+			}
+			if stats, err := running.log.Stats(t.Context()); err != nil || stats.FirstSeq != first || stats.LastSeq != last {
+				t.Fatalf("the premise: the log holds %d to %d (%v), want %d to %d", stats.FirstSeq, stats.LastSeq, err, first, last)
+			}
+
+			again := n.start(t)
+			waitUntil(t, 60*time.Second, "the node to admit seats again", hydrated(t, again))
+			waitUntil(t, 60*time.Second, "its trim to write a row that dates nothing", func() bool {
+				row, found, err := n.back.Fleet.Floor(t.Context(), domain)
+				return err == nil && found && row.Removed == first && row.RemovedAt.IsZero()
+			})
+			on := again.core.Load().log.Domain(domain)
+			waitUntil(t, 4*time.Minute, "the node to go on without a snapshot", func() bool { return on.runner.Committed().Seq >= last })
+			if got := usageDays(t, again, s.nodeID); got != tc.days {
+				t.Errorf("the node holds %d days, want the %d there are to have", got, tc.days)
+			}
+		})
+	}
+}
+
+// writesDay puts a day of node's, so many days back, on running's usage log itself, as a publish whose node died before
+// it applied it, and answers where it landed.
+func writesDay(t *testing.T, running *runningLog, node string, back, turns int) uint64 {
+	t.Helper()
+	day := time.Now().UTC().AddDate(0, 0, -back).Format(time.DateOnly)
+	rec := usage.Record{RecordEnvelope: usage.RecordEnvelope{OpID: fmt.Sprintf("usage-test-%s-%d", day, turns), Writer: node,
+		Gen: running.runner.Committed().Generation, Subject: usage.Subject{Kind: usage.KindSeat, Node: node, Day: day, Seat: "seat-1"}},
+		Handle: "alice", Turns: &usage.Turns{Count: int64(turns)}}
+	body, err := rec.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+rec.Subject.String(), rec.OpID, nil, running.signer.Seal(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seq
+}
+
 // A NODE THAT ITS LOG WAS CUT BEHIND STARTS BESIDE A DAMAGED ROW, and finds that it lacks records, as beside a whole one.
 //
 // Mutation: end the start over the row.
@@ -127,6 +217,56 @@ func TestANodeCutOffStartsBesideADamagedTrimRowAndKnowsIt(t *testing.T) {
 				t.Errorf("the node, whose next two records are gone, finds itself behind on %v (%v)", need.behind, err)
 			}
 		})
+	}
+}
+
+// A NODE BEHIND THE USAGE LOG'S CUT KNOWS IT, WHATEVER BECAME OF THE TRIM'S ROW: there, damaged, or removed by hand. That log
+// alone asks the row, since a replaced record raises its start as well.
+//
+// Mutations: take no row for nothing removed, by a start or by the next trim.
+func TestANodeBehindTheCutKnowsItWhateverTheTrimsRow(t *testing.T) {
+	t.Parallel()
+	f := bootUsageFleet(t)
+	s, days := f.b.core.Load().log, f.onB.domain.Name()
+	f.stagesShort(t, func() {
+		f.publish(t, 6, 5, 4, 3)
+		trimWithout(t, f.a, f.onA, "node-b")
+		f.publish(t, 1, 0)
+	})
+	behind := func(what string) {
+		t.Helper()
+		need, err := s.replayable(t.Context(), s.openLogs())
+		if err != nil || !slices.Contains(need.behind, days) {
+			t.Errorf("%s: a start finds the node behind on %v (%v), want %s", what, need.behind, err, days)
+		}
+	}
+	behind("the row as the trim left it")
+	damagesRow(t, f.b.backends, days, `{"domain":`)
+	behind("a damaged row")
+	if err := rowsBucket(t, f.b.backends).Purge(t.Context(), coord.FloorKey(days)); err != nil {
+		t.Fatal(err)
+	}
+	behind("no row")
+
+	// THE NEXT TRIM SAYS IT TOO, though it permits nothing itself (no backup, and nothing old enough): as the row broke
+	// between the last one's row and its purge, or was removed.
+	r := trimsAs(f.a, "node-t")
+	for _, what := range []string{"no row", "a damaged row"} {
+		if what == "a damaged row" {
+			damagesRow(t, f.b.backends, days, `[]`)
+		}
+		if err := ticksOne(t, r, f.onA); err != nil {
+			t.Fatalf("%s: the trim's tick: %v", what, err)
+		}
+		stats, err := f.onA.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, _, err := f.b.backends.Fleet.Floor(t.Context(), days)
+		if err != nil || !row.Blocked() || row.Removed != stats.FirstSeq || row.Floor != stats.FirstSeq || row.By != r.nodeID {
+			t.Errorf("%s: the trim wrote %+v (%v), want a blocked one with all below %d gone", what, row, err, stats.FirstSeq)
+		}
+		behind("the row written over " + what)
 	}
 }
 

@@ -82,15 +82,15 @@ type TrimFloor struct {
 	// created at RemovedFrom, zero before it removes any; RemovedFrom is stated either
 	// way. APART FROM Floor, which also rises where the log keeps a newer record of the
 	// same subject in place of its first: a node short of the log's start lacks what was
-	// removed, and nothing of what was replaced. Written before the purge, as Floor is,
-	// so no row means that nothing was removed.
+	// removed, and nothing of what was replaced. Written before the purge, as Floor is.
+	// NO ROW SAYS NOTHING OF IT: one that somebody removed looks like one never written.
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
 	// RemovedAt is the broker's instant of the record right below Removed, zero where the
-	// trim could not say it. Rows that end there on another record are of the history a
-	// restore took away, which the log no longer shows once what was written since is
-	// trimmed. On a log each data node re-anchors for itself, the newest instant below
+	// trim could not say it, as where it took Removed from the log's first record. Rows that
+	// end there on another record are of the history a restore took away, which the log no
+	// longer shows once what was written since is trimmed. On a log each data node re-anchors for itself, the newest instant below
 	// Removed: there a record can replace another, and rows past them all are held to it.
 	RemovedAt time.Time `json:"removed_at,omitzero"`
 

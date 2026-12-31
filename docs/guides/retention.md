@@ -414,9 +414,8 @@ rises where a log keeps one record a subject and a newer one replaced its first.
 usage log a node reads it to tell whether it lacks anything: one back on
 [a rebuilt log](#a-node-a-peer-re-anchored-past), and one whose next record is no longer
 there. Only records the trim removed, or that may have aged out, are missing. A replaced
-one is not, since its newer one is still to be read. With no row nothing was removed,
-since the trim writes it first. A row that says neither, or can't be read, leaves the
-node to take the log's start as what is gone.
+one is not, since its newer one is still to be read. A row that says neither, can't be
+read or isn't there leaves the node to take the log's start as what is gone.
 
 **A floor belongs to one log and one generation of it.** One published for a log that
 was deleted since counts for nothing on the new one, whatever its generation. Right after a
@@ -519,6 +518,17 @@ There are two ways a floor cannot be read:
 A node starts beside a damaged row, and logs `statelog_trim_row_damaged`. It takes
 everything below the log's first record for gone, so on the usage log it may ask a
 peer for a snapshot it could have done without.
+
+Don't remove the key. That helps nothing: a missing row is written anew the same way, only
+later, since nothing wakes the trim for it.
+
+**Without a row, or beside a damaged one, a usage log that starts past its first record is
+ambiguous**: a trim may have removed what stood there, or newer records replaced it. A node
+that never applied those records waits for a peer's snapshot. Where nobody has one, as on a
+single node, its usage figures stand still for about a minute after the start, and
+`statelog_records_given_up` says that something *may* be missing. Its seats don't wait.
+A trim's first run writes the row, moments after a company's first node starts. Where no node
+has the `workers` role, no trim runs, so there is never a row.
 
 Two things keep the trim from writing the row, and then the alarm stays:
 

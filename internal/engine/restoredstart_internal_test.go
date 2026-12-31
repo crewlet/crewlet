@@ -696,7 +696,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		// unsaid is a row that does not say, which is not one that removed nothing.
 		unsaid bool
 	}{
-		"no tick has run":             {last: 100},
+		"there is no row":             {last: 100, unsaid: true},
 		"it names no stream":          {row: &coord.TrimFloor{Floor: 90}, last: 100, unsaid: true},
 		"it removed some":             {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 100, below: 40},
 		"it removed all":              {row: &coord.TrimFloor{Floor: 90, Removed: 90, RemovedFrom: made}, last: 89, below: 90},

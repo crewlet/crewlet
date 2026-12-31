@@ -163,6 +163,9 @@ func TestANodeBackAfterItsEvictionHoldsEveryUsageDay(t *testing.T) {
 // time it looks: the log starts past its next one, and holds the newer ones. It reads on.
 // Once a trim does remove records there, the same node asks.
 //
+// THE TRIM'S ROW IS THERE, and says that none was removed. Without one the node can't tell, and
+// asks ([TestANodeAloneBehindALogNoRowSpeaksForGoesOn]).
+//
 // Mutation: judge the usage log by where it starts, at the heartbeat, the join or a read.
 func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 	t.Parallel()
