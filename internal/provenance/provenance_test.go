@@ -648,3 +648,41 @@ func TestASeatsKeptSessionIsReadAtTheLeastTrustWhoeverKeptIt(t *testing.T) {
 	}
 	assertFenceHolds(t, fixed, fenced)
 }
+
+// A PROMPT WITHOUT THE PASSAGES OF ONE SOURCE KEEPS EVERYTHING ELSE: each fence of
+// that source stays, saying whose words it held, with the mark in their place, and
+// the fences of other sources and the engine's own lines stay as they were.
+//
+// So does a fence of that source under any other boundary, one that opens before the
+// prompt's own and closes past it too: it is only text shaped like one.
+//
+// Mutation: leave out the first fence alone, one under any boundary, or look for the
+// words in the opening line too, and this is red.
+func TestAPromptWithoutASourcesPassagesKeepsEverythingElse(t *testing.T) {
+	t.Parallel()
+	b := NewBoundary()
+	label := ServerCommand("sre")
+	const mark = "(not kept)"
+	reason := DelegatedRequest("sre").Fence(b, "rotate the login")
+	prompt := func(command, stdin string) string {
+		return "Decide it.\n\nCommand:\n\n" + label.Fence(b, command) + "\n\nStandard input:\n\n" +
+			label.Fence(b, stdin) + "\n\nReason:\n\n" + reason + "\n\nAnswer it."
+	}
+	written := prompt("sre", "echo one\n\necho two\n")
+	if got, want := Without(written, b, SourceServerCommand, mark), prompt(mark, mark); got != want {
+		t.Errorf("the prompt reads\n%s\nwant\n%s", got, want)
+	}
+	if got := BoundaryOf(written, SourceServerCommand); got != b {
+		t.Errorf("the prompt's passages stand under %q, want %q", got, b)
+	}
+	opening, closing, _ := strings.Cut(label.Fence("AAAAAAAAAAAAAAAA", "hide me"), "hide me\n")
+	around := func(prompt string) string { return opening + "hide me\n" + prompt + "\nand me\n" + closing }
+	if got, want := Without(around(written), b, SourceServerCommand, mark), around(prompt(mark, mark)); got != want {
+		t.Errorf("a prompt within a fence of another boundary reads\n%s\nwant\n%s", got, want)
+	}
+	plain := "Decide it.\n\n" + reason
+	if none := BoundaryOf(plain, SourceServerCommand); none != "" || Without(plain, b, SourceServerCommand, mark) != plain ||
+		Without(written, none, SourceServerCommand, mark) != written {
+		t.Errorf("a prompt without a passage of the source was changed, or has one under %q", none)
+	}
+}

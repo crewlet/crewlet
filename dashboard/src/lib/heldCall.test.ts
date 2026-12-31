@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { heldCallNamed, heldCallTitle, heldRunTitle } from "./heldCall.ts";
+import type { McpHeldCall } from "~/contract/mcp.ts";
+import { heldCallNamed, heldCallTitle, heldCommandOf, heldRunTitle } from "./heldCall.ts";
 
 const HEAD = "4f1c2a9b7e3d5f60718293a4b5c6d7e8f9012345";
 const MERGE = { head: HEAD, method: "squash", reason: "Fixes the login loop." };
@@ -95,5 +96,25 @@ describe("a held call's title", () => {
         question: "May cto merge web!42 at 4f1c2a9b7e3d?",
       }),
     ).toBe("Merge change 42 in web?");
+  });
+});
+
+// A HELD COMMAND IS READ FROM ITS ARGUMENTS BY WHOEVER MAY APPROVE IT: any other
+// reader is sent a sentence where the command would stand, which is no command.
+// Mutation: read it whatever `may_answer` says, and that sentence is drawn as one.
+describe("a held command's words", () => {
+  const held = (act: string) => ({ act }) as McpHeldCall;
+  const args = { host: "api-1", command: "uptime", stdin: "y\n", reason: "Checks the load." };
+
+  test("are its approver's, of a command for a server alone", () => {
+    const run = { held_call: held("ssh_operate"), held_arguments: args, may_answer: true };
+    expect(heldCommandOf(run)).toEqual({ command: "uptime", stdin: "y\n" });
+    expect(heldCommandOf({ ...run, held_arguments: { command: "uptime" } })).toEqual({
+      command: "uptime",
+      stdin: "",
+    });
+    expect(heldCommandOf({ ...run, may_answer: false })).toBeNull();
+    expect(heldCommandOf({ ...run, held_call: held("pr_merge") })).toBeNull();
+    expect(heldCommandOf({ ...run, held_arguments: null })).toBeNull();
   });
 });

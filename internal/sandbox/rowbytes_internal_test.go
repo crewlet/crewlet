@@ -668,7 +668,7 @@ func admitsPanel(n int) bool {
 		delegates[i] = fmt.Sprintf("delegate-%d", i)
 	}
 	held := HeldCall{Act: string(delegated.KindSSHOperate), Delegation: &HeldDelegation{Rule: 1,
-		Delegates: delegates, Digest: strings.Repeat("d", heldDigestBytes)}}
+		Delegates: delegates, Digest: strings.Repeat("d", heldDigestBytes), Code: "c"}}
 	return !slices.ContainsFunc(held.validate(nil), func(err error) bool {
 		return strings.HasPrefix(err.Error(), "held_call.delegation ")
 	})
@@ -927,7 +927,7 @@ func worstRow(t *testing.T) PendingRun {
 		overruled[i], said[i] = plain(32), markup(maxEscalationRunes)
 	}
 	delegation := &HeldDelegation{Rule: math.MaxInt, Delegates: delegates, Digest: plain(heldDigestBytes),
-		Given: given, Escalated: &HeldEscalation{Overruled: overruled, Engine: said, At: worstAt}}
+		Code: plain(maxHeldCodeBytes), Given: given, Escalated: &HeldEscalation{Overruled: overruled, Engine: said, At: worstAt}}
 	// AND A FIXED CALL'S MARKS BESIDE THEM, which a call to an engine tool
 	// carries: who may answer it, a closed word, and what its tool binds it to
 	// and the identity of what it decides, each at its bound

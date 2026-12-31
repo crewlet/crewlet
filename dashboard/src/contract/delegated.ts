@@ -40,6 +40,11 @@ interface HeldDelegateAnswer {
   reason: string;
   /** What it found, most serious first, as the delegate gave them. */
   findings: string[];
+  /**
+   * The two above are left out for this reader: what a delegate wrote of a
+   * command for a server is shown to whoever may answer the call.
+   */
+  words_withheld: boolean;
   at: string;
 }
 
@@ -133,13 +138,14 @@ export interface DelegatedVerdictRow {
   at: string;
   /**
    * What was decided, in clear: a command, a merge or a deploy. Absent where
-   * it did not open on this node.
+   * it did not open on this node, and a command for a server for a reader who
+   * may not read the servers' audit.
    */
   subject?: string;
-  /** The giver's words. Absent where they did not open. */
+  /** The giver's words. Absent where `subject` is. */
   reason?: string;
   findings?: string[];
-  /** Why what was decided is not shown, where it did not open. */
+  /** Why what was decided is not shown, where it is not. */
   subject_unopened?: string;
 }
 

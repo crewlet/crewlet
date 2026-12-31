@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -491,6 +492,42 @@ func TestACallOfUnknownOutcomeSaysNoRecordKeepsItsArguments(t *testing.T) {
 		"- close_issue(arguments sealed for a person's approval, kept on no record) → error: asked a person",
 	}, "\n")
 	if got != want {
+		t.Errorf("the calls render\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TWO COMMANDS FOR ONE SERVER NEVER READ AS ONE CALL MADE TWICE, which a review sends
+// back. A record of such a call keeps no command, so its line says where that is kept and
+// that another call may be another; the server and the reason it does keep are drawn as
+// any call's arguments are, and a call given no command says nothing of one.
+//
+// Mutation: drop the clause, and each command reads as one marker; word the line by the
+// tool alone, and the last call claims a command; by the marker alone, and another tool's
+// argument that spells it does.
+func TestTwoCommandsForAServerNeverReadAsOneCallMadeTwice(t *testing.T) {
+	t.Parallel()
+	var calls []Call
+	for _, c := range []Call{
+		{Name: "ssh_read", Args: map[string]any{"host": "api-1", "command": "df -h"}},
+		{Name: "ssh_read", Args: map[string]any{"host": "api-1", "command": "free -m"}},
+		{Name: "ssh_operate", Args: map[string]any{"host": "api-1", "command": "tee f", "stdin": "x", "reason": "disk"}},
+		{Name: "ssh_read", Args: map[string]any{"command": "df -h"}, Failed: true, Result: "no host"},
+		{Name: "ssh_read", Args: map[string]any{"host": "api-1"}, Failed: true, Result: "no command"},
+		{Name: "slack_post", Args: map[string]any{"text": kept.Unrecorded}},
+	} {
+		c.Args = kept.Arguments(c.Name, c.Args)
+		calls = append(calls, c)
+	}
+	const elsewhere = "its command is kept on the servers' audit alone, so another such call may be another command"
+	want := strings.Join([]string{
+		`- ssh_read({"host":"api-1"}; ` + elsewhere + ") → success",
+		`- ssh_read({"host":"api-1"}; ` + elsewhere + ") → success",
+		`- ssh_operate({"host":"api-1","reason":"disk"}; ` + elsewhere + ") → success",
+		"- ssh_read(" + elsewhere + ") → error: no host",
+		`- ssh_read({"host":"api-1"}) → error: no command`,
+		`- slack_post({"text":"(not kept on this record)"}) → success`,
+	}, "\n")
+	if got := FormatCalls(calls, Format(nil)); got != want {
 		t.Errorf("the calls render\n%s\nwant\n%s", got, want)
 	}
 }

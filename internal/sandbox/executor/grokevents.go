@@ -426,6 +426,9 @@ const (
 	grokRecordSpawn = "Task"
 )
 
+// grokUseTool is the tool a model calls an MCP server's tool through, naming it.
+const grokUseTool = "use_tool"
+
 // grokSpawned is how a sub-agent's call returned: not yet, with the sub-agent's
 // end, or leaving it at work in the background, as one asked for does at once
 // and a foreground one after 600 s (measured on 2.0.15).
@@ -558,7 +561,7 @@ func (d *grokEvents) started(e grokEvent) {
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
 	subject, given := compactInput(e.RawInput), e.RawInput
-	if tool == "use_tool" && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
+	if tool == grokUseTool && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
 		tool, subject, given = input.ToolName, compactInput(input.ToolInput), input.ToolInput
 	} else if s := kimiSubject(e.RawInput); s != "" {
 		subject = s

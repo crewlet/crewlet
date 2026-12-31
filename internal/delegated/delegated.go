@@ -120,6 +120,21 @@ func (k Kind) Delegable() bool {
 	return slices.Contains([]Kind{KindSSHOperate, KindPRMerge, KindDeploy}, k)
 }
 
+// conversations begins the conversation of every request put to its delegates: a slash,
+// where a message's has a colon (notify.SchedulePrefix's reason).
+const conversations = "delegated/"
+
+// Conversation is the conversation the held request id, of kind k, is decided in, its own
+// alone. IT NAMES THE KIND: whoever reads a kept session knows which conversation it is of,
+// and not what its runs were handed ([DecidesCommand]).
+func (k Kind) Conversation(id string) string { return conversations + string(k) + "/" + id }
+
+// DecidesCommand reports whether conversation is one a command for a server is decided in
+// ([Kind.Conversation]), so its runs' briefs hold the command.
+func DecidesCommand(conversation string) bool {
+	return strings.HasPrefix(conversation, KindSSHOperate.Conversation(""))
+}
+
 // DelegableKinds is every act a rule may name.
 func DelegableKinds() []Kind {
 	var out []Kind

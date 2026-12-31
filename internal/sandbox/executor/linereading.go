@@ -241,7 +241,10 @@ func addCall(b *transcriptBuilder, t *valueText, tool toolName, id string, shape
 			shaped, done = t.s.end(s.next()), true
 			p = shaped
 		default:
-			shaped, done = b.held(e, t.text(), s.next()), true
+			// What a tool two harnesses call others through was given names its tool
+			// anywhere in it, so it is read before it is cut.
+			input, _ := recordedInput(tool.shown, t.text())
+			shaped, done = b.held(e, input, s.next()), true
 			p = shaped
 		}
 		p, ev := tool.call(b, p, id, s.next())

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -114,6 +115,10 @@ var heldApprovers = []string{HeldApproversSSH, HeldApproversRelease, HeldApprove
 
 // heldDigestBytes is how long a digest a held call carries is: a SHA-256 in hex.
 const heldDigestBytes = 64
+
+// maxHeldCodeBytes bounds a delegation's code: crypto/rand.Text's 26 characters,
+// with room for the longer text its doc says a later Go may give.
+const maxHeldCodeBytes = 64
 
 // maxHeldBindingBytes bounds [HeldCall.Binding]: a digest, and behind it a space and what a
 // module's spend adds to a day (internal/module/plan), a number of twenty characters at most.
@@ -451,9 +456,14 @@ type HeldDelegation struct {
 	// a panel of two that must both allow.
 	Rule      int      `json:"rule"`
 	Delegates []string `json:"delegates"`
-	// Digest is the SHA-256 of the call's arguments, which a verdict names
-	// so it is of the call its delegate was shown.
+	// Digest is the SHA-256 of the call's arguments, for the access log's
+	// record of each verdict. NO DELEGATE IS TOLD IT: its turn's record keeps
+	// what it is told, and a digest there would confirm a guess (ADR-0107).
 	Digest string `json:"digest"`
+	// Code is a random word told to the delegates beside the request and to
+	// nobody else. A verdict repeats it, so it is of the call its delegate was
+	// shown: the arguments sealed under a held call never change.
+	Code string `json:"code"`
 	// Given is each delegate's answer, in the order given.
 	Given []HeldVerdict `json:"given,omitempty"`
 	// Escalated is set once the call is put to people.
@@ -616,9 +626,10 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 		case !delegated.Kind(h.Act).Delegable():
 			found = append(found, fieldRefusal("held_call.delegation", "is set on a call whose act is "+
 				"never delegated"))
-		case d.Rule < 1 || len(d.Delegates) < 1 || len(d.Delegates) > 2 || len(d.Digest) != heldDigestBytes:
+		case d.Rule < 1 || len(d.Delegates) < 1 || len(d.Delegates) > 2 || len(d.Digest) != heldDigestBytes ||
+			d.Code == "" || len(d.Code) > maxHeldCodeBytes:
 			found = append(found, fieldRefusal("held_call.delegation", "names no rule, one or two "+
-				"delegates, or the digest a verdict binds to"))
+				"delegates, the digest a verdict is recorded with, or the code it repeats"))
 		case len(d.Given) > 0 || d.Escalated != nil:
 			found = append(found, fieldRefusal("held_call.delegation", "carries an answer or an "+
 				"escalation on a call being held, and both come after it is held"))
@@ -689,14 +700,15 @@ func (s *CallSeal) SealArguments(turnID string, h HeldCall, args map[string]any)
 }
 
 // OpenArguments opens held call h's arguments, as run turnID's row carries it,
-// redacted as values ([redact.Args]): what every reader is shown but those
+// redacted as values ([redact.Args]) and as a record keeps a call to its tool
+// ([kept.Arguments]): what every reader is shown but those
 // [CallSeal.OpenRawArguments] names.
 func (s *CallSeal) OpenArguments(turnID string, h HeldCall) (map[string]any, error) {
 	args, err := s.OpenRawArguments(turnID, h)
 	if err != nil {
 		return nil, err
 	}
-	return redact.Args(args), nil
+	return kept.Arguments(h.Tool, redact.Args(args)), nil
 }
 
 // OpenArgumentsFor opens run's held call's arguments for one reader, by THE ONE

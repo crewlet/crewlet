@@ -1268,7 +1268,7 @@
           ]
         },
         "escalate_to": {
-          "description": "The people an escalation is put to, beside administrators: at least one. They read what was decided for them, and may approve what the rule's kinds ask as approvers do.",
+          "description": "The people an escalation is put to, beside administrators: at least one. They read what was decided for them, and may approve what the rule's kinds ask as approvers do. Administrators alone are shown the words of a decided command for a server, so name one where the rule delegates those.",
           "items": {
             "type": [
               "string",
@@ -1308,7 +1308,7 @@
           ]
         },
         "sample_one_in": {
-          "description": "One decision in this many is shown to the escalate_to people for a spot-check after the fact: 1 to 1000. Empty is 10.",
+          "description": "One decision in this many is shown to the escalate_to people for a spot-check after the fact: 1 to 1000. Empty is 10. The words of a command for a server are shown to the administrators among them.",
           "type": [
             "integer",
             "null"
