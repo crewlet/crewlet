@@ -111,15 +111,15 @@
 // hand-over rests on an own count read after the other's answer came in, or on two
 // looks a second apart that only the one before it told of, and one member gives a
 // stream's lead to the same other member once a minute at most. The
-// limit holds in that one direction: the other may give it back sooner, and a
-// third member has limits of its own. A short member elected again within that
+// other may give it back sooner, and a third has limits of its own. A short member elected again within that
 // minute leads until it is over, or until the other one's server starts anew.
 //
 // CONSUMERS go at the first look that finds the copy short, a mailbox's too, where a
 // lead waits a minute, since what one steps over is lost for good. BUT ONLY FOR WHAT IT
 // LACKED BEFORE THE QUESTION, beside a member as far in the log ([verdict.asAsked]): what is
-// read meanwhile looks lost too. As many letters read between the two counts hide a lack.
-// Then a closer look decides, but not on a few letters while more than some 0.2 s lie
+// read meanwhile looks lost too. As many messages dropped in between hide a lack.
+// Then a closer look decides, on the lead of a stream that is no mailbox as well,
+// but not on a few letters while more than some 0.2 s lie
 // between the counts, at 40 read a second: the first look after that finds them.
 //
 // The member looks again whenever it wins a consumer of a stream it is short of, or
@@ -1112,19 +1112,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			}
 			continue
 		}
-		d := r.finds(p, v, mine, theirs, now)
-		// WHAT ONE MEMBER HAS DROPPED AND THE OTHER NOT YET LOOKS LOST TOO, and the more a look sees or the
-		// more there are, the more of that. So what none found before moves a lead from the second one on.
-		more := (v.hidden || r.lagged[stream]) && d.known.IsZero()
-		if !mine.leads || (v.settles && !d.stands()) || (more && !d.lasts()) {
-			continue
-		}
-		last := r.handed[p]
-		if last.holds(theirs.server, now) {
-			continue
-		}
-		r.handed[p] = last.again(theirs.server, now)
-		hand = append(hand, handOver{p, r.names.of(p.member), mine.msgs, theirs.msgs, v.missing})
+		hand = append(hand, r.handsOver(p, v, r.finds(p, v, mine, theirs, now), mine, theirs, now)...)
 	}
 	for stream, theirs := range others {
 		// Counted in the group and not reported yet: this server is still starting.
@@ -1133,6 +1121,23 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		}
 	}
 	return hand, again
+}
+
+// handsOver is the lead of p's stream where it goes to p's member now, for the lack v that is noted as d.
+//
+// WHAT ONE MEMBER HAS DROPPED AND THE OTHER NOT YET LOOKS LOST TOO, and the more a look sees or the
+// more there are, the more of that. So what none found before moves a lead from the second one on.
+func (r *record) handsOver(p pair, v verdict, d difference, mine, theirs streamCopy, now time.Time) []handOver {
+	more := (v.hidden || r.lagged[p.stream]) && d.known.IsZero()
+	if !mine.leads || (v.settles && !d.stands()) || (more && !d.lasts()) {
+		return nil
+	}
+	last := r.handed[p]
+	if last.holds(theirs.server, now) {
+		return nil
+	}
+	r.handed[p] = last.again(theirs.server, now)
+	return []handOver{{p, r.names.of(p.member), mine.msgs, theirs.msgs, v.missing}}
 }
 
 // finds notes that a look at now found this member's own copy, mine, to lack what v says beside p's, other, and is that difference.

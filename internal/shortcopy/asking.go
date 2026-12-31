@@ -297,17 +297,28 @@ func (r *record) leavesNoted(p pair, now time.Time) {
 	}
 }
 
-// lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks letters beside p's,
-// other: its consumers go then as at a regular look.
-func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) bool {
-	if !mine.dropsOnAcks || other.least == 0 {
-		return false
+// lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks messages beside p's,
+// other: its consumers go then as at a regular look, and the lead of its stream where hand says so. A mailbox's lead waits for one.
+//
+// HERE ANY STREAM GOES BY ITS LOG: other had applied what was in before, or both were counted behind one entry. Judged by the counts, as at
+// a regular look, one that gets smaller all the time hides a small lack ([verdict.sinceAsked]), and forty askings call whole copies short.
+func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) (hand []handOver, lacks bool) {
+	if before.most == 0 || other.least < before.most {
+		return nil, false
 	}
-	v := compare(mine, before, other).asAsked(mine, before, other)
+	v := judge(before, other)
+	switch {
+	case mine.dropsOnAcks:
+		v = compare(mine, before, other).asAsked(mine, before, other)
+	case mine.level(other):
+		v = judge(mine, other)
+	}
 	if v.missing == 0 {
-		return false
+		return nil, false
 	}
 	delete(r.undecided, p)
-	r.finds(p, v, mine, other, now)
-	return true
+	if d := r.finds(p, v, mine, other, now); !mine.dropsOnAcks {
+		hand = r.handsOver(p, v, d, mine, other, now)
+	}
+	return hand, true
 }

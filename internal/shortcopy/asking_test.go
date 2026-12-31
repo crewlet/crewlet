@@ -9,6 +9,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // box is member's copy of a mailbox: msgs letters from first to last, all that its log holds up to least, and nothing past most.
@@ -320,9 +322,80 @@ func TestACloserLookGivesTheReadersUp(t *testing.T) {
 		r.groups["S"], r.own = ids("a", "b", "c"), copies(c.own, false)
 		r.hears(b, "B1", copies(c.other, false), noon)
 		r.closerAsked[b] = question{at: noon, own: copies(c.before, false)}
-		got := w.answeredCloser(b, copies(c.own, false), copies(c.other, false), noon)
+		got, _ := w.answeredCloser(b, copies(c.own, false), copies(c.other, false), noon)
 		if !slices.Equal(got, c.want) || len(r.differs) != len(c.want) {
 			t.Errorf("%s: it gives up the readers of %q, and found %+v; want %q", name, got, r.differs, c.want)
+		}
+	}
+}
+
+// leadsPlaced is the server of member a, which leads a stream that another could lead as well and holds a copy of it.
+type leadsPlaced struct {
+	*leadsOf
+	copy ownCopy
+}
+
+func (l leadsPlaced) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) { return l.copy.Jsz(opts) }
+
+func (l leadsPlaced) Raftz(opts *server.RaftzOptions) *server.RaftzStatus { return l.copy.Raftz(opts) }
+
+// THE LEAD THAT A CLOSER ANSWER GIVES UP GOES, with nobody looking again: the server is told. A mailbox's waits for a regular look.
+//
+// Mutation: tell nobody, or hand over a mailbox's too.
+func TestACloserAnswerMovesTheLead(t *testing.T) {
+	t.Parallel()
+	for name, told := range map[string][]string{"a bucket": {"S"}, "a mailbox": nil} {
+		mine, theirs := held("a", 99, 1, 100), held("b", 100, 1, 100)
+		mine.leader, mine.dropsOnAcks, theirs.dropsOnAcks = idOf("a"), told == nil, told == nil
+		mine.least, mine.most, theirs.least, theirs.most = 500, 500, 500, 500
+		leads := &leadsOf{stream: true, yields: true}
+		w := &Watch{ns: leadsPlaced{leads, ownCopy{&mine}}, leads: leads, closer: make(chan struct{}, 1), record: recordOf("a"),
+			stopped: func() ([]stoppedwrites.Stop, error) {
+				return []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}, stoppedwrites.ErrUnread
+			}}
+		r, p, noted := w.record, pair{"S", idOf("b")}, time.Now()
+		r.groups["S"], r.differs[p] = ids("a", "b", "c"), difference{since: noted.Add(-lookEvery), last: noted}
+		r.hears(p.member, "B1", copies(theirs, false), time.Now())
+		log := raftLog{Committed: 500, Applied: 500, State: server.Leader.String()}
+		logs := map[string]raftLog{"S-1": log}
+		r.closerAsked[p.member] = question{at: time.Now(), own: copies(mine, true), groups: []string{"S-1"}, from: logs, to: logs, theirs: copies(theirs, false)}
+		if w.judgesCloser(p.member); !slices.Equal(leads.told, told) || r.differs[p].last.Equal(noted) {
+			t.Errorf("%s: the server is told to give up %q, want %q; found %+v", name, leads.told, told, r.differs[p])
+		}
+	}
+}
+
+// A CLOSER LOOK FINDS WHAT ANY OTHER STREAM LACKS TOO, by its log, and its lead goes at once with its consumers. What is dropped in between
+// hides nothing where the two were counted behind one entry, and calls no whole copy short, as the counts alone would.
+//
+// Mutation: leave it to the regular look; go by the counts; take a member for level that hasn't dropped yet what this one has; or keep the
+// lead.
+func TestACloserLookFindsWhatAnyStreamLacks(t *testing.T) {
+	t.Parallel()
+	bucket := func(member string, msgs, last, index uint64) streamCopy {
+		return with(held(member, msgs, 1, last), func(c *streamCopy) {
+			c.least, c.most, c.place, c.leads = index, index, place{1, index}, member == "a"
+		})
+	}
+	for name, c := range map[string]struct {
+		before, own, other streamCopy
+		lacks              bool
+	}{
+		"one lacks":                                 {bucket("a", 99, 100, 500), bucket("a", 99, 100, 500), bucket("b", 100, 100, 500), true},
+		"one lacks, two came and four went":         {bucket("a", 99, 100, 500), bucket("a", 97, 102, 506), bucket("b", 98, 102, 506), true},
+		"one lacks, and one went behind the answer": {bucket("a", 99, 100, 500), bucket("a", 98, 100, 501), bucket("b", 100, 100, 500), true},
+		"whole": {bucket("a", 100, 100, 500), bucket("a", 100, 100, 500), bucket("b", 100, 100, 500), false},
+		"whole, one came, and two went after that":   {bucket("a", 100, 100, 500), bucket("a", 99, 101, 503), bucket("b", 101, 101, 501), false},
+		"whole, and one went before the other's did": {bucket("a", 99, 100, 501), bucket("a", 99, 100, 501), bucket("b", 100, 100, 500), false},
+	} {
+		w := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}
+		r, b := w.record, idOf("b")
+		r.groups["S"], r.own = ids("a", "b", "c"), copies(c.own, true)
+		r.hears(b, "B1", copies(c.other, false), noon)
+		r.closerAsked[b] = question{at: noon, own: copies(c.before, true)}
+		short, hand := w.answeredCloser(b, copies(c.own, true), copies(c.other, false), noon)
+		if lead := len(hand) == 1 && hand[0].pair == (pair{"S", b}); (len(short) == 1) != c.lacks || lead != c.lacks || len(r.differs) != len(short) {
+			t.Errorf("%s: it gives up the consumers of %q and the leads %+v, want them to go: %t", name, short, hand, c.lacks)
 		}
 	}
 }

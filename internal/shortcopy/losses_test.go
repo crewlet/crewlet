@@ -13,8 +13,8 @@ type kept struct {
 	last  uint64
 	index uint64
 	holds map[uint64]bool
-	// readEmpty is a mailbox of which more is read than comes.
-	readEmpty bool
+	// shrinks is that more goes than comes: a mailbox is read empty, old marks are swept from a bucket, a log is purged.
+	shrinks bool
 }
 
 // goesOn has one more message come, and what that ends go: a mailbox's oldest letter is read, and a bucket's key had an older value.
@@ -25,13 +25,17 @@ func (k *kept) goesOn() {
 	drops := func() { delete(k.holds, slices.Min(slices.Collect(maps.Keys(k.holds)))) }
 	switch k.kind {
 	case "mailbox":
-		for range map[bool]int{false: 1, true: 2}[k.readEmpty] {
-			drops()
-			k.index++
-		}
+		drops()
+		k.index++
 	case "bucket":
 		if delete(k.holds, k.last-100+k.last%7); len(k.holds) > 100 {
 			drops()
+		}
+	}
+	if k.shrinks {
+		for range map[string]int{"mailbox": 1, "bucket": 2, "event log": 2}[k.kind] {
+			drops()
+			k.index++
 		}
 	}
 }
@@ -52,7 +56,8 @@ func (k *kept) counts(member string, lost map[uint64]bool) streamCopy {
 
 // WHAT CAN'T BE TOLD YET HOLDS UP NO REAL LOSS: whichever part of whichever stream a copy lost, its readers go at the first look that any
 // rule could go by, or at the closer one that begins with it, also while messages come and go before the other's counts or after them. The
-// lead of a stream that is no mailbox goes then too, or at the next one. A whole copy gives up neither.
+// lead of a stream that is no mailbox goes then too, or at the next one. A whole copy gives up neither. ONE MESSAGE ALONE IS HIDDEN BY ONE
+// WRITE between the two counts, so here, where one always comes, it shows only where more goes than comes.
 //
 // THE LAST ONES SHOW ONCE THE STREAM GOES ON: until then the copy may as well be behind. That is no gap: where a member starts with a lower
 // end than its raft snapshot names, its server asks the leader for the rest, and where the store still knows its end, the copy lacks a block
@@ -72,47 +77,47 @@ func TestEachKindOfLossIsFoundAtOnce(t *testing.T) {
 	uses := []struct {
 		name          string
 		before, after int // What comes before the other member counts, and between that and this one's next reading.
-		readEmpty     bool
-	}{{"at rest", 0, 0, false}, {"in use", 8, 1, false}, {"asked late", 30, 1, false}, {"answered late", 2, 30, false}, {"read empty, answered late", 2, 30, true}}
+		shrinks       bool
+	}{{"at rest", 0, 0, false}, {"in use", 8, 1, false}, {"asked late", 30, 1, false}, {"answered late", 2, 30, false}, {"shrinking, answered late", 2, 30, true}, {"shrinking in use", 8, 1, true}}
 	losses := map[string]map[uint64]bool{"nothing": nil, "the first block": between(1, 20), "a block in the middle": between(40, 59),
-		"the last ones": between(96, 100), "three single ones": {45: true, 55: true, 80: true}, "read already": between(40, 42)}
-	never, once := []string{"- -", "- -", "- -", "- -", "- -"}, "read already" // That one lacks them at the first look alone.
-	for kind, found := range map[string]map[string][]string{                   // When the readers go, and when the lead, in each of these uses.
+		"the last ones": between(96, 100), "three single ones": {45: true, 55: true, 80: true}, "a single one": {80: true}, "read already": between(40, 42)}
+	never, once := slices.Repeat([]string{"- -"}, len(uses)), "read already" // That one lacks them at the first look alone.
+	for kind, found := range map[string]map[string][]string{                 // When the readers go, and when the lead, in each of these uses.
 		"mailbox": {
 			"nothing":               never,
-			"the first block":       {"0s 1m0s", "0s -", "- -", "0s -", "0s -"}, // Read before the other one counts, it is lost to nobody.
-			"a block in the middle": {"0s 1m0s", "0s -", "250ms -", "0s -", "0s -"},
-			"the last ones":         {"- -", "250ms -", "250ms -", "1m0s -", "250ms -"},
-			"three single ones":     {"0s 1m0s", "250ms -", "250ms -", "0s -", "1s -"},
-			once:                    {"0s -", "250ms -", "250ms -", "0s -", "- -"},
+			"the first block":       {"0s 1m0s", "0s -", "- -", "0s -", "0s -", "0s -"}, // Read before the other one counts, it is lost to nobody.
+			"a block in the middle": {"0s 1m0s", "0s -", "250ms -", "0s -", "0s -", "0s -"},
+			"the last ones":         {"- -", "250ms -", "250ms -", "1m0s -", "250ms -", "250ms -"},
+			"three single ones":     {"0s 1m0s", "250ms -", "250ms -", "0s -", "1s -", "250ms -"},
+			"a single one":          {"0s 1m0s", "- -", "- -", "- -", "1s -", "1s -"},
+			once:                    {"0s -", "250ms -", "250ms -", "0s -", "- -", "250ms -"},
 		},
 		"bucket": {
 			"nothing":               never,
-			"the first block":       {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
-			"a block in the middle": {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
-			"the last ones":         {"- -", "0s 0s", "0s 0s", "1m0s 1m5s"},
-			"three single ones":     {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
+			"the first block":       {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "0s 0s", "- -"}, // Swept before the other one counts.
+			"a block in the middle": {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "0s 0s", "0s 0s"},
+			"the last ones":         {"- -", "0s 0s", "0s 0s", "1m0s 1m5s", "250ms 250ms", "250ms 250ms"},
+			"three single ones":     {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "1s 1s", "250ms 250ms"},
+			"a single one":          {"0s 0s", "- -", "- -", "- -", "1s 1s", "1s 1s"},
 		},
 		"event log": {
 			"nothing":               never,
-			"the first block":       {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
-			"a block in the middle": {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
-			"the last ones":         {"- -", "0s 0s", "0s 0s", "1m0s 1m5s"},
-			"three single ones":     {"0s 0s", "0s 0s", "0s 0s", "0s 5s"},
+			"the first block":       {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "0s -", "0s 0s"},
+			"a block in the middle": {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "0s -", "0s 0s"},
+			"the last ones":         {"- -", "0s 0s", "0s 0s", "1m0s 1m5s", "250ms 250ms", "250ms 250ms"},
+			"three single ones":     {"0s 0s", "0s 0s", "0s 0s", "0s 5s", "1s 1s", "250ms 250ms"},
+			"a single one":          {"0s 0s", "0s 5s", "0s 5s", "0s 5s", "1s 1s", "1s 1s"},
 		},
 	} {
 		for loss, want := range found {
 			for n, use := range uses {
-				if use.readEmpty && kind != "mailbox" {
-					continue
-				}
 				readers, lead := "-", "-"
 				goes := func(what *string, at time.Duration, now bool) {
 					if now && *what == "-" {
 						*what = at.String()
 					}
 				}
-				k, lost := &kept{kind: kind, last: 100, index: 500, holds: between(1, 100), readEmpty: use.readEmpty}, losses[loss]
+				k, lost := &kept{kind: kind, last: 100, index: 500, holds: between(1, 100), shrinks: use.shrinks}, losses[loss]
 				goesOn := func(times int) {
 					for range times {
 						if k.goesOn(); len(k.holds) < 30 { // A burst comes, and the copies hold it alike.
@@ -141,7 +146,9 @@ func TestEachKindOfLossIsFoundAtOnce(t *testing.T) {
 								goesOn(1)
 							}
 							theirs := k.counts("b", nil)
-							goes(&readers, at+after, r.lacksCloser(p, k.counts("a", lost), before, theirs, now.Add(after)))
+							hand, lacks := r.lacksCloser(p, copies(k.counts("a", lost), true)["S"], before, theirs, now.Add(after))
+							goes(&readers, at+after, lacks)
+							goes(&lead, at+after, len(hand) > 0)
 						}
 					}
 					if loss == once {

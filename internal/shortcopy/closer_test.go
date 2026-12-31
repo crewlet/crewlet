@@ -485,7 +485,7 @@ func TestTheNextQuestionWaitsForTheLastOnesAnswer(t *testing.T) {
 
 // SUCH A LOOK GOES ON BY ITSELF where nobody asks: the member puts the question again until it is over, to the one member
 // that it is for, and only once the last one is answered. It takes the answers for that alone: they are no answers to
-// whoever asks just then, and move no stream's lead and no alarm.
+// whoever asks just then, and move no mailbox's lead and no alarm.
 //
 // Mutation: put it once, to everyone, or before the last one is answered; go by an answer alone for what it doesn't tell,
 // the stream's settings and whether the copy is written; count what its next start answers; or judge by them as by the
