@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -254,11 +255,22 @@ func ownStreams(b *config.Bootstrap) (anew bool, err error) {
 	}
 	if len(kept) > 0 {
 		return false, fmt.Errorf("%w: stream.store_dir %s holds %s, and no restore left them there. A restore onto a cluster "+
-			"never replaces them, with -force either. Give every server of the cluster a new, empty stream.store_dir, and keep the old ones",
-			ErrClusterHolds, b.Stream.StoreDir, words.AndMore(kept, namesInARefusal))
+			"never replaces them, with -force either. %s", ErrClusterHolds, b.Stream.StoreDir, words.AndMore(kept, namesInARefusal), newStores)
+	}
+	// WHAT A BROKER KEEPS BESIDE THEM outlasts its own files where somebody removed those alone, and nothing makes room of it in a restore.
+	if kept, err = shortcopy.StreamsBeside(b.Stream.StoreDir); err != nil {
+		return false, fmt.Errorf("engine: what is kept of streams in stream.store_dir %s can't be read: %w", b.Stream.StoreDir, err)
+	}
+	if len(kept) > 0 {
+		return false, fmt.Errorf("%w: stream.store_dir %s has none of a broker's own files any more, but its folders %s and %s still hold what one "+
+			"kept of %s. That may be the last copy of something, so a restore onto a cluster never replaces it, with -force either. %s",
+			ErrClusterHolds, b.Stream.StoreDir, lastwhole.Dir, shortcopy.AsideDir, words.AndMore(kept, namesInARefusal), newStores)
 	}
 	return false, nil
 }
+
+// newStores is what to do where a server's store may not be replaced.
+const newStores = "Give every server of the cluster a new, empty stream.store_dir, and keep the old ones"
 
 // namesInARefusal is how many streams or files a refusal names before it counts the rest.
 const namesInARefusal = 3

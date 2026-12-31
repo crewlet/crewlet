@@ -19,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
 // restoreTalk is a broker that servers of a restore talk over, and dial a connection to it of one's own.
@@ -549,13 +551,27 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 // THE NOTE TAKES THE MARK'S PLACE, and says of which backup it is: the same one again is only told to the others, and another one is a
 // restore of its own. Either file has a server's streams be a restore's, and with neither they are the company's.
 //
-// Mutations: keep the mark beside the note; take the note of another backup for this one's; replace streams that neither speaks of.
+// SO IS WHAT IS KEPT BESIDE THEM, which holds what may be nowhere else, and nothing makes room of it during a restore.
+//
+// Mutations: keep the mark beside the note; take the note of another backup for this one's; replace streams that neither speaks of; look
+// for the server's own files alone.
 func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
 	b.Stream.StoreDir = t.TempDir()
+	for folder, stream := range map[string]string{lastwhole.Dir: "CREWLET_A", shortcopy.AsideDir: "CREWLET_B"} {
+		only := b
+		only.Stream.StoreDir = t.TempDir()
+		if err := os.MkdirAll(filepath.Join(only.Stream.StoreDir, folder, stream, "1"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		anew, err := ownStreams(&only)
+		if anew || !errors.Is(err, ErrClusterHolds) || !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), stream) {
+			t.Errorf("with %s alone the store may be replaced, or the refusal doesn't say what is in it: %v (%v)", folder, anew, err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(b.Stream.StoreDir, "jetstream", "$G", "streams", "CREWLET_A"), 0o700); err != nil {
 		t.Fatal(err)
 	}

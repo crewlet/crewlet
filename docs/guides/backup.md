@@ -557,7 +557,9 @@ one lost power just then:
   servers at once**: together they would outvote the one that has the company.
 
 **`-force` never replaces a cluster in use**: the engine removes the note once its broker
-has a majority, and a server with streams and neither the marker nor the note refuses.
+has a majority, and a server with streams and neither the marker nor the note refuses. So
+does one that has only [what a broker keeps beside its streams](deployment.md#the-last-whole-copies),
+which may be nowhere else.
 
 **How long it takes:** roughly a minute per GB in the logs for backup and restore
 together, on a server with two cores. Copying the backup across and starting the engines
