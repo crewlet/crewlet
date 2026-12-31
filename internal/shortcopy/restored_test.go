@@ -179,3 +179,45 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 		}
 	}
 }
+
+// WHO HOLDS NOTHING OF A STREAM SAYS SO ITSELF: one that holds it isn't named, nor one that runs no streams yet, nor one that is silent.
+//
+// Mutations: name one that holds it; take one without JetStream for one without the stream.
+func TestWhoHoldsNothingSaysSoItself(t *testing.T) {
+	t.Parallel()
+	ns, err := server.NewServer(&server.Options{ServerName: "a", DontListen: true, NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns.Start()
+	t.Cleanup(ns.Shutdown)
+	conn, err := nats.Connect("", nats.InProcessServer(ns))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	holds := held("holds", 5, 1, 5)
+	its, err := ownCopy{&holds}.Jsz(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Subscribe(fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
+		for name, info := range map[string]*server.JSInfo{"holds": its, "waits": {Disabled: true}, "c": {}, "b": {}} {
+			body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: name}, Data: info})
+			if err == nil {
+				err = conn.Publish(m.Reply, body)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := Without(t.Context(), conn, "S", 5); err != nil || !slices.Equal(names, []string{"b", "c"}) {
+		t.Errorf("without the stream are %v (%v), want the two that said so", names, err)
+	}
+	if names, err := Without(t.Context(), conn, "ANOTHER", 3); err != nil || !slices.Equal(names, []string{"b", "c", "holds"}) {
+		t.Errorf("without another stream are %v (%v), want each that runs streams", names, err)
+	}
+}

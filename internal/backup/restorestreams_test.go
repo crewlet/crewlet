@@ -248,7 +248,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 	dstDir := brokertest.TempDir(t)
 	restored := brokerIn(t, "restored", dstDir)
 	dst := restored.conn
-	if _, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, 1, nil); err != nil {
+	if _, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 
@@ -414,7 +414,7 @@ func TestTheRoomThatStreamsNeedIsWhatABrokerWants(t *testing.T) {
 	}
 	onto := func(most int64) (soloBroker, error) {
 		dst := brokerFor(t, "restored", brokertest.TempDir(t), most)
-		_, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), dst.conn, jsapi.Embedded(), 0, 1, nil)
+		_, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), dst.conn, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
 		return dst, err
 	}
 	if _, refused := onto(needs - 1); refused == nil {
@@ -470,11 +470,11 @@ func TestAStreamKeptInSeveralCopiesIsNoneForOneServer(t *testing.T) {
 	if needs, takes, err := m.StreamsRoom(2, true); err != nil || needs != 2*ceiling || takes != 2*ceiling {
 		t.Errorf("StreamsRoom = (%d, %d, %v) where each is given two copies, want what both may hold", needs, takes, err)
 	}
-	if _, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), broker(t, "restored"), jsapi.Embedded(), 0, 1, nil); err == nil {
+	if _, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), broker(t, "restored"), jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil); err == nil {
 		t.Error("one server took a stream of three copies")
 	}
 	given := broker(t, "given")
-	if _, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), given, jsapi.Embedded(), 1, 1, nil); err != nil {
+	if _, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), given, jsapi.Embedded(), 1, backup.Onto{Servers: 1}, nil); err != nil {
 		t.Errorf("one server doesn't take it with one copy: %v", err)
 	}
 	if copies, err := (backup.Manifest{}).StreamsCopies(); err != nil || copies != 0 {
@@ -498,10 +498,10 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 	t.Run("a stream the broker already holds", func(t *testing.T) {
 		t.Parallel()
 		dst := broker(t, "occupied")
-		if _, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, 1, nil); err != nil {
+		if _, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil); err != nil {
 			t.Fatalf("the first restore: %v", err)
 		}
-		_, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, 1, nil)
+		_, err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
 		if err == nil || !strings.Contains(err.Error(), manifest.Streams[0].Name) {
 			t.Fatalf("a restore over a stream the broker holds = %v, want a refusal naming %s",
 				err, manifest.Streams[0].Name)
@@ -529,7 +529,7 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 		if err := os.WriteFile(file, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err = backup.Unverified(changed, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, 1, nil)
+		_, err = backup.Unverified(changed, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
 		if !errors.Is(err, backup.ErrUnverified) || !strings.Contains(err.Error(), logStream) {
 			t.Fatalf("a restore of a snapshot changed since it was verified = %v, want "+
 				"ErrUnverified naming %s", err, logStream)
@@ -559,7 +559,7 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 			}
 			tampered.Streams[i].State = raw
 		}
-		_, err := backup.Unverified(dir, tampered).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, 1, nil)
+		_, err := backup.Unverified(dir, tampered).RestoreStreams(ctx, dst, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
 		want := fmt.Sprintf("its snapshot ended at %d", records+1)
 		if err == nil || !strings.Contains(err.Error(), logStream) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("a restore ending short of its recorded snapshot = %v, want a refusal "+

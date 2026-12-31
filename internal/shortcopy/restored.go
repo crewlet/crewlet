@@ -43,48 +43,78 @@ const restoredLook = 2 * time.Second
 // follower's request for them has come, and the first one can be sent before the leader listens (nats-server v2.15.4, raft.go Peers,
 // jetstream_cluster.go checkClusterInfo and monitorStream, which sends the snapshot first). ONE THAT DOESN'T ANSWER HOLDS NOTHING,
 // whatever it said before: each look has answers of its own.
-func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies int) ([]string, error) {
+func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies int) (short []string, err error) {
+	err = eachHolding(ctx, system, func(said map[peerID]holding) bool {
+		short = shortOf(in, said, copies)
+		return len(short) == 0
+	})
+	if err != nil {
+		return nil, err
+	}
+	return short, nil // Who didn't answer holds nothing.
+}
+
+// Without names each server that says itself, asked for now over system, that it holds nothing of the stream, and stops asking once
+// that many do. ONE THAT DOESN'T ANSWER ISN'T NAMED: it may be one that hasn't heard of the stream's deletion.
+func Without(ctx context.Context, system *nats.Conn, stream string, servers int) (names []string, err error) {
+	err = eachHolding(ctx, system, func(said map[peerID]holding) bool {
+		names = names[:0]
+		for _, is := range said {
+			if _, holds := is.readers[stream]; !holds {
+				names = append(names, is.server)
+			}
+		}
+		return len(names) >= servers
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// eachHolding asks every server what it holds, with its readers, until enough answered or restoredLook is over. enough is asked after each
+// answer, and before the first.
+func eachHolding(ctx context.Context, system *nats.Conn, enough func(said map[peerID]holding) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, restoredLook)
 	defer cancel()
 	inbox := system.NewInbox()
 	answers, err := system.SubscribeSync(inbox)
 	if err != nil {
-		return nil, fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
+		return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
 	}
 	defer func() { _ = answers.Unsubscribe() }()
 	question := asked
 	question.Consumer = true
 	if err = askServer(system, countsAsked, everyServer, inbox, question); err != nil {
-		return nil, fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
+		return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
 	}
 	said := map[peerID]holding{}
-	for {
-		short := shortOf(in, said, copies)
-		if len(short) == 0 {
-			return nil, nil
-		}
+	for !enough(said) {
 		m, err := answers.NextMsgWithContext(ctx)
 		switch {
 		case ctx.Err() != nil:
-			return short, nil // Who didn't answer holds nothing.
+			return nil
 		case err != nil:
-			return nil, fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
+			return fmt.Errorf("shortcopy: ask the servers what they hold: %w", err)
 		}
 		var resp server.ServerAPIJszResponse
-		if json.Unmarshal(m.Data, &resp) == nil && resp.Server != nil && resp.Data != nil {
+		if json.Unmarshal(m.Data, &resp) == nil && resp.Server != nil && resp.Data != nil && !resp.Data.Disabled {
 			said[idOf(resp.Server.Name)] = holdingIn(resp.Data, resp.Server.Name)
 		}
 	}
+	return nil
 }
 
-// holding is what one server says it holds: its copies by stream, and how far each reader got, by stream and name.
+// holding is what the server called so says it holds: its copies by stream, and how far each reader got, by every stream and name.
 type holding struct {
+	server  string
 	copies  map[string]streamCopy
 	readers map[string]map[string]*server.ConsumerInfo
 }
 
 func holdingIn(info *server.JSInfo, name string) holding {
-	is := holding{readers: map[string]map[string]*server.ConsumerInfo{}}
+	is := holding{server: name, readers: map[string]map[string]*server.ConsumerInfo{}}
 	is.copies, _ = copiesIn(info, name)
 	for _, account := range info.AccountDetails {
 		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {

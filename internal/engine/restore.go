@@ -343,7 +343,10 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		opts.Progress.Say("%s", strings.TrimPrefix(note, ". "))
 	}
 	if cluster != nil {
-		into.servers = cluster.others + 1
+		servers := cluster.others + 1
+		into.onto = backup.Onto{Servers: servers, Gone: func(ctx context.Context, stream string) error {
+			return broker.AwaitGone(ctx, stream, servers, restoreSilence)
+		}}
 	}
 	in, err := restoreAll(ctx, b, v, &report, into, opts.Progress)
 	if err != nil {
@@ -460,7 +463,7 @@ func removeSnapshots(b *config.Bootstrap) error {
 type restoreInto struct {
 	broker  *jetstream.Coordination
 	replace []string // its streams that go first
-	servers int      // of its cluster, 0 where this is none or somebody else's
+	onto    backup.Onto
 
 	// objects is the S3 store that the backup's files go into, and bucket how much the
 	// broker's own may hold where they go into that one instead: nil and 0 for neither.
@@ -492,7 +495,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		report.Broker = broker.Where()
 		timing := jsprovision.Clustered(clusteredStream(b)).Timing()
 		for _, name := range into.replace {
-			if err = timing.DeleteStream(ctx, broker.JetStream(), name); err != nil {
+			if err = jsapi.DeleteStream(ctx, timing, broker.JetStream(), name); err != nil {
 				return nil, fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
 			}
 			progress.Say("deleted the stream %s the node held", name)
@@ -501,7 +504,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		if ontoCluster(b) {
 			copies = copiesOnCluster(b)
 		}
-		if in, err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), copies, into.servers, progress); err != nil {
+		if in, err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), copies, into.onto, progress); err != nil {
 			return nil, err
 		}
 		// ONLY WHERE THIS RESTORE BROUGHT THE REGISTER BACK: one that a cluster kept, or got

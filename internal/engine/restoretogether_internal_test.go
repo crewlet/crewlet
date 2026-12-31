@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -145,7 +146,7 @@ func TestARestoreGoesOntoServersThatFitTogether(t *testing.T) {
 // over it by name, and isn't told that all is done, however often the end is said. One that was there from the start is.
 //
 // Mutations: go by the server's name alone; tell the end to one that heard no beginning, or of another restore; take what a step says
-// for the reason.
+// for the reason; leave out which stream is held there still.
 func TestAServerThatWasStartedAgainIsNoneOfTheRestores(t *testing.T) {
 	t.Parallel()
 	dial := restoreTalk(t)
@@ -173,6 +174,10 @@ func TestAServerThatWasStartedAgainIsNoneOfTheRestores(t *testing.T) {
 
 	if err := r.over(t.Context(), conn, silent); !errors.Is(err, ErrRestoreServer) || !strings.Contains(err.Error(), `"node-2" went away`) {
 		t.Errorf("a step that gave up before the watch ends the restore over %v, want node-2", err)
+	}
+	held := fmt.Errorf("%w: node-2 of CREWLET_LOG", jetstream.ErrStillHeld)
+	if err := r.over(t.Context(), conn, held); !errors.Is(err, ErrRestoreServer) || !strings.Contains(err.Error(), "CREWLET_LOG") {
+		t.Errorf("a wait for a stream's deletion ends the restore over %v, want node-2 and the stream", err)
 	}
 	if err := r.over(watched, conn, silent); !errors.Is(err, ErrRestoreServer) {
 		t.Errorf("a step that the watch ended ends the restore over %v, want node-2", err)

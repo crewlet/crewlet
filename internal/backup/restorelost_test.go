@@ -59,6 +59,8 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 		restores int
 		refuses  bool  // the broker has a stream of that name
 		silent   int64 // how many questions for a reader nobody answers
+		known    int64 // how often the metadata leader still knows a stream that was deleted
+		gone     error // what the servers say of one
 		lost     string
 	}{
 		{name: "none was lost", has: right, restores: 1},
@@ -75,6 +77,8 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 		{name: "one says nothing at first", has: right, silent: 2, restores: 1},
 		{name: "it is lost each time", has: []*server.ConsumerInfo{info("mail", at(0, 0), at(0, 0), 0), feed, left}, times: 9, restores: servers + 1, lost: "mail"},
 		{name: "the broker has one of that name", refuses: true, restores: 1},
+		{name: "the metadata leader hears of the deletion last", has: []*server.ConsumerInfo{mail, left}, times: 1, known: 2, restores: 2},
+		{name: "a server doesn't say that it is gone", has: []*server.ConsumerInfo{mail, left}, times: 1, gone: errors.New("node-3 is silent"), restores: 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,7 +89,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 				t.Fatal(err)
 			}
 			asks, broker := connected(t)
-			var restores, deleted, asked atomic.Int64
+			var restores, deleted, asked, looked atomic.Int64
 			state := func() server.StreamState {
 				// The server that lost one counts it no more when it answers.
 				return server.StreamState{Msgs: 1, FirstSeq: max(c.first, 1), LastSeq: 9, Consumers: len(c.has)}
@@ -124,6 +128,10 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 				answer(t, m, server.JSApiConsumerInfoResponse{ApiResponse: server.ApiResponse{Error: server.NewJSConsumerNotFoundError()}})
 			})
 			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamInfoT, logStream)), func(m *nats.Msg) {
+				if deleted.Load() == restores.Load() && looked.Add(1) > c.known {
+					answer(t, m, server.JSApiStreamInfoResponse{ApiResponse: server.ApiResponse{Error: server.NewJSStreamNotFoundError()}})
+					return
+				}
 				is := state()
 				is.FirstSeq = max(is.FirstSeq, c.since)
 				answer(t, m, server.JSApiStreamInfoResponse{StreamInfo: &server.StreamInfo{Config: config, State: is}})
@@ -137,17 +145,33 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 			}
 
 			var said []string
+			gone := 0
 			in, err := backup.Unverified(dir, backup.Manifest{Streams: []backup.StreamArtifact{{Name: logStream, File: "log.snapshot",
 				Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), Config: json.RawMessage(`{"name":"` + logStream + `"}`),
 				State: json.RawMessage(`{"last_seq":9}`)}}}).
-				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 0, servers, func(line string) { said = append(said, line) })
-			if got := restores.Load(); got != int64(c.restores) || deleted.Load() != got-1 {
-				t.Errorf("restored %d times and deleted %d, want %d and one fewer: %v, %q", got, deleted.Load(), c.restores, err, said)
+				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 0, backup.Onto{Servers: servers, Gone: func(context.Context, string) error {
+					gone++
+					if looked.Load() <= c.known {
+						t.Error("the servers are asked while the metadata leader still knows the stream")
+					}
+					return c.gone
+				}}, func(line string) { said = append(said, line) })
+			deletions := int64(c.restores - 1)
+			if c.gone != nil {
+				deletions++ // The last one, which no restore follows.
+			}
+			if restores.Load() != int64(c.restores) || deleted.Load() != deletions || int64(gone) != deletions {
+				t.Errorf("restored %d times, deleted %d and asked for %d of them whether it is gone, want %d, %d and %d: %v, %q",
+					restores.Load(), deleted.Load(), gone, c.restores, deletions, deletions, err, said)
 			}
 			switch {
 			case c.lost != "":
 				if !errors.Is(err, backup.ErrReadersLost) || !strings.Contains(err.Error(), c.lost+" of "+logStream) {
 					t.Errorf("a stream whose reader is lost each time answers %v, want ErrReadersLost with both names", err)
+				}
+			case c.gone != nil:
+				if !errors.Is(err, c.gone) {
+					t.Errorf("a deletion that a server doesn't confirm answers %v, want its word", err)
 				}
 			case c.refuses:
 				if err == nil || errors.Is(err, backup.ErrReadersLost) {
@@ -205,7 +229,7 @@ func TestARestoreThatEndsBeforeItsSecondTryIsNone(t *testing.T) {
 	}
 	in, err := backup.Unverified(dir, backup.Manifest{Streams: []backup.StreamArtifact{{Name: logStream, File: "log.snapshot",
 		Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), Config: json.RawMessage(`{"name":"` + logStream + `"}`),
-		State: json.RawMessage(`{"last_seq":9}`)}}}).RestoreStreams(ctx, asks, jsapi.Embedded(), 0, 1, nil)
+		State: json.RawMessage(`{"last_seq":9}`)}}}).RestoreStreams(ctx, asks, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
 	if !errors.Is(err, context.Canceled) || in != nil {
 		t.Errorf("a restore that was ended while the stream was gone answers %v and %v, want that it was ended", in, err)
 	}
@@ -228,7 +252,7 @@ func TestAnOlderServersSnapshotNamesItsReaders(t *testing.T) {
 	in, err := backup.Unverified("testdata", backup.Manifest{Streams: []backup.StreamArtifact{{Name: stream, File: "stream-2.14.snapshot",
 		Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), State: json.RawMessage(`{"messages":11,"first_seq":1,"last_seq":11,"consumer_count":2}`),
 		Config: json.RawMessage(`{"name":"` + stream + `","subjects":["old"],"retention":"limits","storage":"file","num_replicas":1}`)}}}).
-		RestoreStreams(t.Context(), broker(t, "newer"), jsapi.Embedded(), 0, 1, func(line string) { said = append(said, line) })
+		RestoreStreams(t.Context(), broker(t, "newer"), jsapi.Embedded(), 0, backup.Onto{Servers: 1}, func(line string) { said = append(said, line) })
 	if err != nil || len(said) != 1 {
 		t.Fatalf("restore: %v, %q, want it restored once", err, said)
 	}

@@ -75,7 +75,7 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 	}
 	for _, given := range []int{0, copies} {
 		restored := 0
-		if _, err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, 3, func(line string) {
+		if _, err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, backup.Onto{Servers: 3}, func(line string) {
 			stream, in := strings.CutPrefix(line, "restored stream ")
 			if !in {
 				t.Log(line) // Again, since a server lost where a reader was.

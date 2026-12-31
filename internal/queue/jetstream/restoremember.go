@@ -1,18 +1,21 @@
 package jetstream
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // OpenRestoreMember is [OpenRestore] for a member of a cluster that is restored as a whole, whose servers a person starts one
@@ -148,4 +151,55 @@ func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copie
 	}
 	defer system.Close()
 	return shortcopy.ShortOfRestored(ctx, system, in, copies)
+}
+
+// ErrStillHeld ends the wait for a stream's deletion, which not every server said that it has applied.
+var ErrStillHeld = errors.New("jetstream: a server hasn't said that a deleted stream is gone there")
+
+// goneAgain is how long [Coordination.AwaitGone] waits before it asks again whoever still held the stream.
+const goneAgain = 100 * time.Millisecond
+
+// AwaitGone waits until every one of so many servers has said itself that it holds nothing of the stream, which was deleted. ONE THAT
+// HEARS NOTHING MISSED THE DELETION: a stream that is made or restored under the same name meanwhile meets what that one still holds.
+// It is an [ErrStillHeld] that names them where one hasn't said so within wait, or before ctx ended, whose cause it has then.
+func (c *Coordination) AwaitGone(ctx context.Context, stream string, servers int, wait time.Duration) error {
+	system, err := c.owned.auth.system.connect(c.owned.ns)
+	if err != nil {
+		return fmt.Errorf("jetstream: connect to ask the servers what they hold: %w", err)
+	}
+	defer system.Close()
+	bound, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	still := "one of them"
+	for {
+		without, err := shortcopy.Without(bound, system, stream, servers)
+		if err == nil && len(without) >= servers {
+			return nil
+		}
+		if err == nil && bound.Err() == nil { // A look that was cut short knows of fewer.
+			still = cmp.Or(words.And(c.besides(without)), still)
+		}
+		select {
+		case <-bound.Done():
+			if ctx.Err() != nil {
+				return fmt.Errorf("%w: %s of %s: %w", ErrStillHeld, still, stream, context.Cause(ctx))
+			}
+			return fmt.Errorf("%w: %s of %s within %s", ErrStillHeld, still, stream, wait)
+		case <-time.After(goneAgain):
+		}
+	}
+}
+
+// besides names the servers in the metadata group that aren't among names.
+func (c *Coordination) besides(names []string) (others []string) {
+	group, err := c.Group()
+	if err != nil {
+		return nil
+	}
+	for _, peer := range group.Peers {
+		if peer.Name != "" && !slices.Contains(names, peer.Name) {
+			others = append(others, peer.Name)
+		}
+	}
+	return others
 }

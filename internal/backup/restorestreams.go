@@ -63,6 +63,14 @@ func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)
 	return nil
 }
 
+// Onto is what the streams are restored onto, where the restore knows its servers. The zero value is any other broker.
+type Onto struct {
+	Servers int
+	// Gone waits until every one of them says that it holds nothing of a stream that was deleted. NO STREAM IS RESTORED AGAIN BEFORE
+	// THAT: a server that missed the deletion would have the second under what it holds of the first.
+	Gone func(ctx context.Context, stream string) error
+}
+
 // RestoreStreams restores every stream snapshot the backup holds through conn,
 // in the JetStream API api addresses, in the manifest's order, by the server's
 // own protocol (package doc, "Restoring").
@@ -74,7 +82,8 @@ func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)
 //
 // Each is kept in as many copies as it was, or in copies where that isn't 0. ITS CONSUMERS ARE THERE with it, each where the backup has
 // it, or it is restored again ([Verified.restoreWhole]). The answer is what every copy is held to ([shortcopy.ShortOfRestored]).
-func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, copies, servers int, progress Progress) ([]shortcopy.Restored, error) {
+func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, copies int, onto Onto,
+	progress Progress) ([]shortcopy.Restored, error) {
 	js, err := api.Client(conn)
 	if err != nil {
 		return nil, fmt.Errorf("restore: address the broker: %w", err)
@@ -95,7 +104,7 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 			return nil, err
 		}
 		kept := max(is.Replicas, 1)
-		state, err := v.restoreWhole(ctx, conn, api, js, artifact, readers, max(servers, kept), progress)
+		state, err := v.restoreWhole(ctx, conn, api, js, artifact, readers, onto, max(onto.Servers, kept), progress)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +123,7 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 // mark that a restore isn't over stands all the while, so one that ends between the two is begun anew. Two tests hold that together:
 // TestARestoreThatEndsBeforeItsSecondTryIsNone here, and the engine's TestARestoreThatFailsPartWayKeepsTheNodeFromStarting.
 func (v Verified) restoreWhole(ctx context.Context, conn *nats.Conn, api jsapi.API, js jetstream.JetStream, a StreamArtifact,
-	readers map[string]reader, servers int, progress Progress) (is server.StreamState, err error) {
+	readers map[string]reader, onto Onto, servers int, progress Progress) (is server.StreamState, err error) {
 	for again := 0; ; again++ {
 		if is, err = restoreStream(ctx, conn, api, v.dir, a); err != nil {
 			return is, err
@@ -128,7 +137,10 @@ func (v Verified) restoreWhole(ctx context.Context, conn *nats.Conn, api jsapi.A
 				ErrReadersLost, strings.Join(lost, ", "), a.Name, again+1)
 		}
 		progress.Say("restoring stream %s again: the broker lost where %d of its %d reader(s) were", a.Name, len(lost), len(readers))
-		if err = jsprovision.Clustered(servers > 1).Timing().DeleteStream(ctx, js, a.Name); err != nil {
+		if err = jsapi.DeleteStream(ctx, jsprovision.Clustered(servers > 1).Timing(), js, a.Name); err == nil && onto.Gone != nil {
+			err = onto.Gone(ctx, a.Name)
+		}
+		if err != nil {
 			return is, fmt.Errorf("restore: delete %s to restore it again: %w", a.Name, err)
 		}
 	}

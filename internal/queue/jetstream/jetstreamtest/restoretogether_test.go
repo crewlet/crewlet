@@ -16,6 +16,8 @@ import (
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -65,7 +67,7 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 
 	c := StartCluster(t, servers, js.Config{}) // For its ports and keys: each server starts anew on an empty store.
 	brokers := restoreMembers(t, c)
-	in, err := whole.RestoreStreams(t.Context(), brokers[1].Conn(), brokers[1].API(), servers, servers, nil)
+	in, err := whole.RestoreStreams(t.Context(), brokers[1].Conn(), brokers[1].API(), servers, onto(brokers[1], servers), nil)
 	if err != nil {
 		t.Fatalf("restore into the cluster: %v", err)
 	}
@@ -126,6 +128,13 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	}
 }
 
+// onto is the cluster of so many servers that broker is in, as a restore's command has it.
+func onto(broker *js.Coordination, servers int) backup.Onto {
+	return backup.Onto{Servers: servers, Gone: func(ctx context.Context, stream string) error {
+		return broker.AwaitGone(ctx, stream, servers, time.Minute)
+	}}
+}
+
 // restoreMembers has each server of c start anew for a restore, on an empty store.
 func restoreMembers(t *testing.T, c *Cluster) (brokers []*js.Coordination) {
 	t.Helper()
@@ -175,7 +184,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 			}
 		}
 	}
-	in, err := whole.RestoreStreams(t.Context(), brokers[1].Conn(), brokers[1].API(), servers, servers, nil)
+	in, err := whole.RestoreStreams(t.Context(), brokers[1].Conn(), brokers[1].API(), servers, onto(brokers[1], servers), nil)
 	if err != nil {
 		t.Fatalf("restore into the cluster: %v", err)
 	}
@@ -252,7 +261,7 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 	slow := brokers[1].Conn().Opts
 	until := time.Now().Add(checked + 10*time.Second)
 	slow.InProcessServer = slowly{slow.InProcessServer, func() {
-		if time.Now().Before(until) {
+		if time.Now().Before(until) { //fixedwait:measure how long the writes are slowed, which makes the scene and decides nothing
 			time.Sleep(time.Second) //fixedwait:simulated a backup that takes longer than a server waits for its check
 		}
 	}}
@@ -262,7 +271,7 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 	}
 	t.Cleanup(into.Close)
 	var said []string
-	in, err := whole.RestoreStreams(t.Context(), into, brokers[1].API(), servers, servers, func(line string) { said = append(said, line) })
+	in, err := whole.RestoreStreams(t.Context(), into, brokers[1].API(), servers, onto(brokers[1], servers), func(line string) { said = append(said, line) })
 	if err != nil {
 		t.Fatalf("restore into the cluster: %v, %q", err, said)
 	}
@@ -305,10 +314,11 @@ func (c *slowConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-// A SERVER THAT MISSED A STREAM'S DELETION HAS THE SECOND RESTORE'S once it hears again: not the messages that it still holds of the first,
-// nor where the readers were there. The stream is restored again where a server lost one of its readers.
+// A STREAM IS RESTORED AGAIN ONCE EVERY SERVER SAID THAT IT HOLDS NOTHING OF THE FIRST. One that hears nothing missed the deletion, and is
+// named. Without that it would have the second one's messages, and its readers at their beginning: it learns of them from the metadata group's
+// snapshot then, which leaves out where a restored reader is (nats-server v2.15.4, writeableConsumerAssignment).
 //
-// Mutation: take a reader that is ahead for one that is right.
+// Mutations: take the metadata leader's word for all; count one that is silent for one that holds nothing.
 func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 	const stream, records, read, servers = "CREWLET_PROBE", 5, 2, 3
 	mail := natsjs.ConsumerConfig{Durable: "mail", AckPolicy: natsjs.AckExplicitPolicy}
@@ -352,70 +362,66 @@ func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 		}
 		publish()
 	})
-	// The servers draw which one takes a backup, and which leads. Where it is the one that hears nothing the restore ends, and the scene
-	// begins anew.
-	seen := func(t *testing.T) bool {
+	c := StartPartitionableCluster(t, servers, js.Config{}) // For its ports and keys, and for the ways between them.
+	brokers := restoreMembers(t, c)
+	asks := brokers[1]
+	restore := func() []shortcopy.Restored {
 		t.Helper()
-		c := StartPartitionableCluster(t, servers, js.Config{}) // For its ports and keys, and for the ways between them.
-		brokers := restoreMembers(t, c)
-		asks := brokers[1]
-		restore := func(ctx context.Context) ([]shortcopy.Restored, error) {
-			return whole.RestoreStreams(ctx, asks.Conn(), asks.API(), servers, servers, nil)
-		}
-		isWhole := func(in []shortcopy.Restored) {
-			t.Helper()
-			eventually(t, 2*time.Minute, "every copy to be as it was restored", func() bool {
-				short, err := asks.Short(t.Context(), in, servers)
-				return err == nil && len(short) == 0
-			})
-		}
-		in, err := restore(t.Context())
+		in, err := whole.RestoreStreams(t.Context(), asks.Conn(), asks.API(), servers, onto(asks, servers), nil)
 		if err != nil {
 			t.Fatalf("restore into the cluster: %v", err)
 		}
-		isWhole(in)
-
-		// The first one's copies go on, so that what is left of them is known by it.
-		reader, err := asks.JetStream().Consumer(t.Context(), stream, "mail")
-		if err != nil {
-			t.Fatal(err)
-		}
-		reads(t, reader)
-		if _, err := asks.JetStream().Publish(t.Context(), stream, []byte("left over")); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, time.Minute, "the reader that got on to be held against the restore", func() bool {
+		eventually(t, 2*time.Minute, "every copy to be as it was restored", func() bool {
 			short, err := asks.Short(t.Context(), in, servers)
-			return err == nil && len(short) == 1
+			return err == nil && len(short) == 0
 		})
+		return in
+	}
+	in := restore()
 
-		// It hears nothing, and is heard: the others count on it still, and give it a copy.
-		heard := []func(){c.Hold(t, 1, 0), c.Hold(t, 2, 0)}
-		ctx, end := context.WithTimeout(t.Context(), 40*time.Second)
-		defer end()
-		if err = jsprovision.Clustered(true).Timing().DeleteStream(ctx, asks.JetStream(), stream); err == nil {
-			in, err = restore(ctx)
-		}
-		if err != nil {
-			t.Logf("without the one that hears nothing: %v", err)
-			return false
-		}
-		if short, err := asks.Short(t.Context(), in, servers); err != nil || len(short) != 1 {
-			t.Errorf("short is %v (%v) while one server has the first restore's, want the stream", short, err)
-		}
-		for _, hears := range heard {
-			hears()
-		}
-		isWhole(in)
-		return true
+	// The first one's copies go on, so that what is left of them is known by it.
+	reader, err := asks.JetStream().Consumer(t.Context(), stream, "mail")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for try, done := 1, false; !done; try++ {
-		if try > 12 {
-			t.Fatal("no stream was restored without the server that hears nothing")
-		}
-		t.Run(fmt.Sprint(try), func(t *testing.T) { done = seen(t) })
-		done = done || t.Failed()
+	reads(t, reader)
+	if _, err := asks.JetStream().Publish(t.Context(), stream, []byte("left over")); err != nil {
+		t.Fatal(err)
 	}
+	eventually(t, time.Minute, "the reader that got on to be held against the restore", func() bool {
+		short, err := asks.Short(t.Context(), in, servers)
+		return err == nil && len(short) == 1
+	})
+
+	// It hears nothing, and is heard: the others count on it still.
+	heard := []func(){c.Hold(t, 1, 0), c.Hold(t, 2, 0)}
+	if err := jsapi.DeleteStream(t.Context(), jsprovision.Clustered(true).Timing(), asks.JetStream(), stream); err != nil {
+		t.Fatal(err)
+	}
+	given := errors.New("it was ended")
+	ended, stop := context.WithTimeoutCause(t.Context(), 10*time.Second, given)
+	defer stop()
+	for _, wait := range []struct {
+		ctx   context.Context
+		bound time.Duration
+		is    error
+	}{{t.Context(), 5 * time.Second, js.ErrStillHeld}, {ended, time.Minute, given}} {
+		if err := asks.AwaitGone(wait.ctx, stream, servers, wait.bound); !errors.Is(err, js.ErrStillHeld) || !errors.Is(err, wait.is) ||
+			!strings.Contains(err.Error(), `"`+c.Configs[0].ServerName+`" of `+stream) {
+			t.Errorf("the wait for a server that hears nothing ends with %v, want its name and the stream's", err)
+		}
+	}
+	<-ended.Done()
+	if err := asks.AwaitGone(ended, stream, servers, time.Minute); !errors.Is(err, given) || strings.Contains(err.Error(), c.Configs[1].ServerName) {
+		t.Errorf("a wait that ended before anybody could answer ends with %v, want no name of one that said so", err)
+	}
+	for _, hears := range heard {
+		hears()
+	}
+	if err := asks.AwaitGone(t.Context(), stream, servers, time.Minute); err != nil {
+		t.Fatalf("the wait for one that hears again: %v", err)
+	}
+	restore()
 }
 
 // SERVERS THAT WAIT FOR EACH OTHER RUN NO STREAMS: they hear one another on their own addresses, touch nothing in their stores and are in no

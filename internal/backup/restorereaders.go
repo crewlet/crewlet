@@ -20,6 +20,8 @@ import (
 	"github.com/nats-io/nats-server/v2/server/archive"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -277,10 +279,10 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 // standsRight is whether the consumer called so of the stream called name is where was is. BY WHERE THE STREAM BEGINS NOW if not by
 // first, where it began as it was restored: its age limit goes on.
 func standsRight(ctx context.Context, js jetstream.JetStream, name, called string, first uint64, was reader) (bool, error) {
-	is, err := js.Consumer(ctx, name, called)
+	is, err := jsprovision.Lookup(ctx, func(ctx context.Context) (jetstream.Consumer, error) { return js.Consumer(ctx, name, called) })
 	if err != nil || was.at(is.CachedInfo(), first) {
 		return err == nil, err
 	}
-	stream, err := js.Stream(ctx, name)
-	return err == nil && was.at(is.CachedInfo(), stream.CachedInfo().State.FirstSeq), err
+	stream, err := jsapi.LookupStream(ctx, js, name)
+	return err == nil && was.at(is.CachedInfo(), stream.State.FirstSeq), err
 }

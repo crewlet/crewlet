@@ -534,6 +534,9 @@ server starts empty for that, also one that still waits: nothing is left of the 
 sequence, its messages and how far each reader had got. A server that doesn't answer has
 none. A server can lose a reader while its stream comes in: the restore then says that it
 restores that stream again, and does so at most once for each server before it gives up.
+It deletes the first one for that, and waits until every server has said that it is gone
+there. One that doesn't say so within 30 seconds ends the restore, which names the server
+and the stream.
 
 Once all copies are whole and synced on a server, the note `<store.path>.restored`
 takes the marker's place there, on the first server before the others. What to do where

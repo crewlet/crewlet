@@ -723,6 +723,9 @@ func (r *restoreCluster) over(ctx context.Context, conn *nats.Conn, err error) e
 		return err
 	}
 	if gone := r.gone(ctx, conn); gone != nil {
+		if errors.Is(err, jetstream.ErrStillHeld) {
+			return fmt.Errorf("%w: %w", err, gone) // It says which stream is left there.
+		}
 		return gone
 	}
 	if cause := context.Cause(ctx); errors.Is(cause, ErrRestoreServer) {
