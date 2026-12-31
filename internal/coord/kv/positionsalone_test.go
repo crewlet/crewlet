@@ -103,7 +103,7 @@ func TestThePositionsAreFoundAndNeverMade(t *testing.T) {
 	if u := <-updates; u.Key == nil || len(u.Key.Sealed) != 2 {
 		t.Errorf("beside no engine the watch goes on with %+v, want the key sealed again", u)
 	}
-	key.Use, key.UsedSince = 1, at
+	key.Use, key.UsedSince, key.Store = 1, at, "5107e5107e51"
 	if _, ok, err := alone.CreateFleetKey(ctx, key); err != nil || !ok {
 		t.Fatalf("CreateFleetKey beside no engine = (%v, %v)", ok, err)
 	}

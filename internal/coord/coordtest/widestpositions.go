@@ -875,7 +875,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	// A USE OF A KEY OF THE FLEET UNDER AS MANY OF THE FILES' AS IT MAY BE, each of the longest name.
 	at := fleettime.New(func() time.Time { return widestAt }, nil).Started()
 	key := coord.FleetKey{ID: strings.Repeat("f", 12), Rank: math.MaxInt, MadeAt: at, By: plain(coord.MaxNodeIDBytes),
-		Use: math.MaxInt, UsedSince: at, Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
+		Use: math.MaxInt, UsedSince: at, Store: strings.Repeat("f", 12), Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
 	add(PositionsWidest{Class: coord.FleetKeyClass, Key: coord.FleetKeyKey(key.Name()), Bound: coord.SmallValueBytes, Record: key,
 		Write: func(ctx context.Context, f coord.Fleet) error {
 			_, _, err := f.CreateFleetKey(ctx, key)

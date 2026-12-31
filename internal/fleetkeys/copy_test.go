@@ -124,7 +124,7 @@ func TestTheCopyIsWhatWasKeptLast(t *testing.T) {
 	a.MadeAt, b.MadeAt = at, at
 	a.Extra = map[string]json.RawMessage{"weather": json.RawMessage(`{"is":"mild"}`)}
 	use := b.Clone()
-	use.Use, use.UsedSince = 1, at
+	use.Use, use.UsedSince, use.Store = 1, at, aStore
 	for _, want := range [][]coord.FleetKey{{a, b, use}, {b}, {}, {a}} {
 		if err := own.KeepFleetKeys(t.Context(), want); err != nil {
 			t.Fatalf("KeepFleetKeys: %v", err)

@@ -39,6 +39,10 @@ type FleetKey struct {
 	// UsedSince is when it did, zero where Use is.
 	UsedSince fleettime.Started `json:"used_since,omitzero"`
 
+	// Store is the store that a use was written for, by the name that the first one there drew ([ValidFleetKeyID]). ONE THAT NAMES
+	// ANOTHER COUNTS FOR NOTHING: it was written for a store that was lost since, whose nodes are not the ones that run here.
+	Store string `json:"store,omitempty"`
+
 	// Sealed is its material, once under each key that a node's file held for it, so that any one of them opens it.
 	Sealed []string `json:"sealed"`
 
@@ -92,6 +96,9 @@ func (k FleetKey) Validate() error {
 	case k.Use < 0 || (k.Use == 0) != k.UsedSince.IsZero():
 		return fmt.Errorf("%w: %s says use %d of it, and since %s: it needs a number from 1 and when that was, or neither",
 			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince.Shown())
+	case (k.Use > 0) != ValidFleetKeyID(k.Store) || k.Use == 0 && k.Store != "":
+		return fmt.Errorf("%w: %s says use %d of it, for the store %q: a use names the store that it is for, by 12 hexadecimal digits, "+
+			"and nothing else does", ErrInvalidFleetKey, k.ID, k.Use, k.Store)
 	case len(k.Sealed) == 0 || len(k.Sealed) > MaxFleetKeySeals:
 		return fmt.Errorf("%w: %s is sealed %d times, which has to be once, and at most %d times", ErrInvalidFleetKey, k.ID,
 			len(k.Sealed), MaxFleetKeySeals)
@@ -120,8 +127,8 @@ func (k FleetKey) Clone() FleetKey {
 	return k
 }
 
-// ValidFleetKeyID reports whether id could name one: 12 hexadecimal digits, all of one length, since what is sealed under a
-// key holds its name.
+// ValidFleetKeyID reports whether id could name one, or the store that they are in: 12 hexadecimal digits, all of one length, since
+// what is sealed under a key holds its name.
 func ValidFleetKeyID(id string) bool {
 	return len(id) == 12 && strings.Trim(id, "0123456789abcdef") == ""
 }

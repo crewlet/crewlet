@@ -24,7 +24,7 @@ func startedNow(h *fleetHarness) fleettime.Started { return fleettime.New(h.now,
 
 // inUse is the entry that says that k came into use under that number.
 func inUse(h *fleetHarness, k coord.FleetKey, number int) coord.FleetKey {
-	k.Use, k.UsedSince = number, startedNow(h)
+	k.Use, k.UsedSince, k.Store = number, startedNow(h), aStore
 	return k
 }
 
@@ -48,7 +48,7 @@ func keysOf(h *fleetHarness) []coord.FleetKey {
 	return every
 }
 
-const oneKey, otherKey = "0a1b2c3d4e5f", "f0e1d2c3b4a5"
+const oneKey, otherKey, aStore = "0a1b2c3d4e5f", "f0e1d2c3b4a5", "5107e5107e51"
 
 var fleetKeyCases = []fleetCase{{
 	// OF TWO NODES THAT WRITE ONE AT ONCE, ONE IS TOLD, and so writes what both have to say.
@@ -169,8 +169,11 @@ var fleetKeyCases = []fleetCase{{
 			"a wide maker":       func(k *coord.FleetKey) { k.By = strings.Repeat("a", coord.MaxNodeIDBytes+1) },
 			"no instant":         func(k *coord.FleetKey) { k.MadeAt = fleettime.Started{} },
 			"a use before any":   func(k *coord.FleetKey) { k.Use, k.UsedSince = -1, startedNow(h) },
-			"a use at no time":   func(k *coord.FleetKey) { k.Use = 1 },
+			"a use at no time":   func(k *coord.FleetKey) { k.Use, k.Store = 1, aStore },
 			"a time of no use":   func(k *coord.FleetKey) { k.UsedSince = startedNow(h) },
+			"a use in no store":  func(k *coord.FleetKey) { k.Use, k.UsedSince = 1, startedNow(h) },
+			"a store in words":   func(k *coord.FleetKey) { k.Use, k.UsedSince, k.Store = 1, startedNow(h), "the-store" },
+			"a store of no use":  func(k *coord.FleetKey) { k.Store = aStore },
 			"no seal":            func(k *coord.FleetKey) { k.Sealed = nil },
 			"an empty seal":      func(k *coord.FleetKey) { k.Sealed = []string{""} },
 			"a wide seal":        func(k *coord.FleetKey) { k.Sealed = []string{strings.Repeat("a", coord.MaxFleetKeySealBytes+1)} },

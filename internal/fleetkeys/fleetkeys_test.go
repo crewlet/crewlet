@@ -170,7 +170,7 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	is := sealedUnder(t, id, rank, names...)
 	entries := []coord.FleetKey{is}
 	if use > 0 {
-		is.Use, is.UsedSince = use, now()
+		is.Use, is.UsedSince, is.Store = use, now(), storeIn(t, store)
 		entries = append(entries, is)
 	}
 	for _, is := range entries {
@@ -180,8 +180,32 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	}
 }
 
+// comes has a key that is there come into use under that number, by an entry that is sealed under those of a node's file alone.
+func comes(t *testing.T, store fleetkeys.Records, id string, rank, use int, names ...string) {
+	t.Helper()
+	is := sealedUnder(t, id, rank, names...)
+	is.Use, is.UsedSince, is.Store = use, now(), storeIn(t, store)
+	if _, ok, err := store.CreateFleetKey(t.Context(), is); err != nil || !ok {
+		t.Fatalf("CreateFleetKey(%s) = (%v, %v)", is.Name(), ok, err)
+	}
+}
+
 // Two of the fleet's keys, by the order of their ranks.
 const second, third = "222222222222", "333333333333"
+
+// aStore names a store whose first use a test brings.
+const aStore = "5107e5107e51"
+
+// storeIn is the name of the store that store is, as a use that is brought there has it.
+func storeIn(t *testing.T, store fleetkeys.Records) string {
+	t.Helper()
+	for _, is := range stands(t, store) {
+		if is.Use == 1 {
+			return is.Store
+		}
+	}
+	return aStore
+}
 
 // now is this instant, as a node that knows no fleet's time stamps it.
 func now() fleettime.Started { return fleettime.New(nil, nil).Started() }
@@ -308,7 +332,7 @@ func TestAKeyIsSealedAsAnyOfItsEntriesHasIt(t *testing.T) {
 	t.Parallel()
 	store, used := coordmemory.NewFleet(), sealedUnder(t, second, 2, "k1", "k2")
 	brings(t, store, second, 2, 0, "k1")
-	used.Use, used.UsedSince = 1, now()
+	used.Use, used.UsedSince, used.Store = 1, now(), aStore
 	if _, ok, err := store.CreateFleetKey(t.Context(), used); err != nil || !ok {
 		t.Fatalf("CreateFleetKey of the use = (%v, %v)", ok, err)
 	}
@@ -361,6 +385,37 @@ func TestANodeThatCantOpenTheFleetsKeysDoesNotStart(t *testing.T) {
 	}
 	if _, err := fleetkeys.Open(t.Context(), fleetkeys.Config{Records: store, Node: "node-b"}); !errors.Is(err, secrets.ErrNoKey) {
 		t.Errorf("a node with no key in its file starts: %v", err)
+	}
+}
+
+// A START IS REFUSED OVER A KEY THAT SOMETHING MAY BE UNDER, and over no other: the next one waits for the node, and one that another
+// came into use before never does. Which were in use before the first of a store that took a lost one's place, it doesn't say.
+func TestAStartIsRefusedOverAKeyThatSomethingMayBeUnder(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		uses    [3]int // the number under which each came into use, 0 where it hasn't
+		shut    int    // the one that the node can't open
+		refused bool
+	}{
+		"the one in use":                        {[3]int{1, 2, 0}, 1, true},
+		"one that was":                          {[3]int{1, 2, 0}, 0, true},
+		"one that may have been":                {[3]int{0, 1, 0}, 0, true},
+		"one of those of which none is":         {[3]int{}, 2, true},
+		"the next one":                          {[3]int{1, 0, 0}, 2, false},
+		"one that another came into use before": {[3]int{1, 0, 2}, 1, false},
+	} {
+		store := coordmemory.NewFleet()
+		for i, id := range []string{"111111111111", second, third} {
+			under := "k1"
+			if i == c.shut {
+				under = "k9"
+			}
+			brings(t, store, id, 1+i, c.uses[i], under)
+		}
+		_, err := fleetkeys.Open(t.Context(), node("node-a", store, &disk{}, "k1"))
+		if refused := errors.Is(err, fleetkeys.ErrShut); refused != c.refused || err != nil && !refused {
+			t.Errorf("a node that can't open %s starts with %v, want it refused: %v", what, err, c.refused)
+		}
 	}
 }
 
@@ -432,7 +487,7 @@ func TestWhatTheStoreLostIsPutBack(t *testing.T) {
 	goesBy(t, opens(t, emptied), second, first, third)
 	held := stands(t, emptied.Records)
 	if len(held) != 3 || !slices.Equal(inUse(held), []string{second}) || held[2].Use != 1 || !held[2].UsedSince.Equal(since) {
-		t.Errorf("the store has\n%+v\nwant the three keys, and %s alone in use, as the first and since %s", held, second, since)
+		t.Errorf("the store has\n%+v\nwant the three keys, and %s alone in use, as the first and since %s", held, second, since.Shown())
 	}
 
 	older := coordmemory.NewFleet()
