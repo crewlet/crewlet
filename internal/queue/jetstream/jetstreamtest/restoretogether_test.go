@@ -25,7 +25,7 @@ import (
 )
 
 // A CLUSTER THAT TOOK A LONE SERVER'S BACKUP IS WHOLE WITH ITS CONSUMERS: once nothing is short, all of its servers stop at once, and any
-// two of them have each stream, and each reader where it had got to.
+// two of them have each stream, and each reader where it had got to. So has the third, which comes back with an empty store.
 //
 // Mutations: find nothing short; keep the copies that the backup has; want as many copies of every consumer; go by the leader's word.
 func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
@@ -126,6 +126,19 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 			t.Errorf("the reader of %s stands at %d, want %d", name(i), at, read)
 		}
 	}
+
+	// THE THIRD COMES BACK WITH NOTHING, as one that lost its store. The metadata group's snapshot doesn't say where a restored reader is.
+	// The reader's own log does, since each server wrote it there as it ended (nats-server v2.15.4, monitorConsumer).
+	c.Configs[1].StoreDir = brokertest.TempDir(t)
+	back, err := js.OpenRestoreMember(t.Context(), c.Configs[1], false)
+	if err != nil {
+		t.Fatalf("server 1 on an empty store: %v", err)
+	}
+	t.Cleanup(back.Close)
+	eventually(t, 2*time.Minute, "the third to have what the others have", func() bool {
+		short, err := back.Short(t.Context(), in, servers)
+		return err == nil && len(short) == 0
+	})
 }
 
 // onto is the cluster of so many servers that broker is in, as a restore's command has it.
