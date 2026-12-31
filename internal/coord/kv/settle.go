@@ -64,9 +64,9 @@ type settledBucket struct {
 	// said is what the log is told of the bucket once.
 	said *said
 
-	// proof is its leader's last word that nobody leads beside it, which
-	// every read by key goes by for a moment ([leaderReader.last]), and what
-	// this node wrote to it of late ([settledBucket.settle]).
+	// proof is where its stream ended a moment ago, which every read by key is
+	// held to ([leaderReader.last]), by its leader's word or by what this node
+	// wrote to it ([settledBucket.settle]).
 	//
 	// said and proof are THE BUCKET'S, whichever connection a handle asks
 	// over ([settledBucket.over]): a write over one is read over another.
@@ -572,6 +572,15 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 		said: new(said), proof: new(jsapi.Proof)}
 }
 
+// of is the bucket whose stream facts were read of, so that what is written to it is held against no
+// other stream of its name ([jsapi.ProofOf]).
+func (b settledBucket) of(facts bucketFacts) settledBucket {
+	if facts.proof != nil {
+		b.proof = facts.proof
+	}
+	return b
+}
+
 // over is the bucket through kv, a handle that js, another connection of this
 // node's, opened on it.
 func (b settledBucket) over(js jetstream.JetStream, kv jetstream.KeyValue) settledBucket {
@@ -784,7 +793,7 @@ func (b settledBucket) mark(ctx context.Context, op, key string, opts []jetstrea
 // THE BUCKET'S PROOF IS TOLD, so that no read of this node's takes the key from
 // before it: a write stored is held against each for a moment. One refused was
 // overtaken by another's, and one with no answer may be stored at a revision
-// nobody knows, so either ends the word the reads go by.
+// nobody knows, so either ends what the reads go by.
 func (b settledBucket) settle(ctx context.Context, op, key string, size int,
 	write func(context.Context) (uint64, error)) (uint64, error) {
 
@@ -809,6 +818,6 @@ func (b settledBucket) settle(ctx context.Context, op, key string, size int,
 		}
 		return 0, err
 	}
-	b.proof.Wrote(bucketSubjects(b)+key, revision, began)
+	b.proof.Wrote(revision, began)
 	return revision, nil
 }

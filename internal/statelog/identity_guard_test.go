@@ -52,7 +52,8 @@ func TestOnlyStreamCreatedAtReadsAStreamsCreationInstant(t *testing.T) {
 			"identity with statelog.StreamCreatedAt, which reads the instant the stream's "+
 			"creator stamped and falls back to this one only for a stream carrying none "+
 			"(ADR-0083). internal/shortcopy's copiesIn reads it to know whether a stream's "+
-			"COPIES are other ones: an exception for that question, not for its package", h.file, h.line, h.fn, h.owner)
+			"COPIES are other ones, and internal/jsapi's madeAt and ProofOf to know which "+
+			"stream a sequence is of: exceptions for those questions, not for their packages", h.file, h.line, h.fn, h.owner)
 	}
 	for _, u := range found.untyped {
 		t.Errorf("%s:%d in %s selects Created on %s, whose type this walk cannot "+
@@ -178,6 +179,8 @@ const (
 var allowedReads = map[string]string{
 	"internal/statelog/identity.go: StreamCreatedAt":    "the reading every other consumer of a stream's identity goes through",
 	"internal/queue/jetstream/feed.go: feed.streamBorn": "nothing: it hands it to StreamCreatedAt",
+	"internal/jsapi/listing.go: madeAt":                 "which of the streams that had one name counts its messages so",
+	"internal/jsapi/proven.go: ProofOf":                 "the same, of the stream that is written to",
 	"internal/shortcopy/shortcopy.go: copiesIn":         "whether a stream's COPIES are other ones, which a restore makes them",
 }
 

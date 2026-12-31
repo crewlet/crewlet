@@ -97,8 +97,8 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 
 	short, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jsapi.ErrUnread) {
-		t.Errorf("a create of the held key = revision %d, %v; want ErrUnread", at, err)
+	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jetstream.ErrKeyExists) {
+		t.Errorf("a create of the held key = revision %d, %v; want ErrKeyExists, as another member's copy says", at, err)
 	}
 	asked := settled(via, kv, InProcess, true, positionsHolding)
 	if kve, err := namedByLeader(short, asked, "held"); err == nil || errors.Is(err, jetstream.ErrKeyNotFound) {

@@ -113,7 +113,7 @@ func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsCon
 	// bucket is reported, not refused ([reportRetention]), with the remedy that
 	// fixes it.
 	reportRetention(ctx, bucket.Bucket(), 0, facts)
-	list := settled(js, bucket, cfg.Reach, cfg.Clustered, epochsHolding)
+	list := settled(js, bucket, cfg.Reach, cfg.Clustered, epochsHolding).of(facts)
 	held, read, err := bindHold(ctx, hold, list)
 	if err != nil {
 		return nil, err

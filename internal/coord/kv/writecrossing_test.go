@@ -1024,17 +1024,6 @@ func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T)
 			t.Errorf("a change whose read nobody answered ended with %v, want the store unavailable", err)
 		}
 	})
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), reason)
-		defer cancel()
-		read, err := newLeaderReader(store.js, store.runs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if kve, err := read.led(ctx, encodeKey("t1")); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("a message nobody answered for = %v, %v; want the caller's own end", kve, err)
-		}
-	})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	for what, held := range map[string]*jsapitest.Held{"the leader's word": words, "the message": messages} {

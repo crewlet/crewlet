@@ -125,10 +125,9 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 }
 
 // A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
-// a leader that was replaced does, the pass is lost, whomever the leader of the index has heard
-// from. One that was taken out of the group while it hung is named by nobody.
+// a leader that was replaced does, the pass is lost.
 //
-// Mutation: in passOf leave UpTo unset, or set it only where the leader is not settled.
+// Mutation: in passOf leave UpTo unset.
 func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
@@ -138,15 +137,13 @@ func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	bucket := f.budgets.(settledBucket)
-	for _, settled := range []bool{true, false} {
-		from := jsapi.Index{Last: index.Last, Settled: settled}
-		if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); err != nil {
-			t.Errorf("settled %t: a pass over a copy that ends where it must = %v", settled, err)
-		}
-		from.Last++
-		if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); !errors.Is(err, jsapi.ErrLedBefore) {
-			t.Errorf("settled %t: a pass over a copy that ends one before = %v, want it lost for that", settled, err)
-		}
+	from := jsapi.Index{Last: index.Last}
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); err != nil {
+		t.Errorf("a pass over a copy that ends where it must = %v", err)
+	}
+	from.Last++
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); !errors.Is(err, jsapi.ErrLedBefore) {
+		t.Errorf("a pass over a copy that ends one before = %v, want it lost for that", err)
 	}
 }
 
@@ -283,113 +280,59 @@ func TestAPassThatDidNotComeToItsEndIsMadeAgain(t *testing.T) {
 	}
 }
 
-// A PASS THAT MISSED A KEY THE LEADER ANSWERS FOR AS THE INDEX HAD IT is made again: whoever
-// answers so has not got what the pass missed the key for.
+// A KEY THAT A PASS MISSED IS READ BY ITSELF though nobody wrote it again, and is in the listing: the
+// answer shows how far its copy reaches, so it needs no second pass.
 //
-// Mutation: in answerUnder take what certify could not prove for the answer, or for a failure.
-func TestAPassWithoutAKeyThatNobodyWroteAgainIsMadeAgain(t *testing.T) {
+// Mutation: in certify leave out what the pass did not deliver.
+func TestAKeyThatAPassMissedIsReadByItself(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	want := map[string]int{"a": 1, "b": 2}
 	for scope, used := range want {
 		putBudget(t.Context(), t, f.budgets, scope, used)
 	}
-	kv := passing(f.budgets, func(nth int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
-		if nth == 1 {
-			delete(latest, encodeKey("a"))
-		}
+	kv := passing(f.budgets, func(_ int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
+		delete(latest, encodeKey("a"))
 		return latest, nil
 	})
 	got, err := listScopes(t.Context(), f, kv)
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("listed %v, %v; want %v", got, err, want)
 	}
-	if n := kv.passes.Load(); n != 2 {
-		t.Errorf("the listing made %d passes, want 2", n)
+	if n := kv.passes.Load(); n != 1 {
+		t.Errorf("the listing made %d passes, want 1", n)
 	}
 }
 
-// NO KEY IS READ BY ITSELF ONCE A PASS MET A SERVER THAT LED BEFORE, though the leader has heard
-// from every member: it answers beside the leader, and would answer for one key too, without a
-// word of whose copy it is. The listing makes another pass, and where none is whole within its
-// own bound it is unavailable.
+// A LISTING WHOSE PASSES ARE LOST READS EVERY KEY BY ITSELF, whatever they were lost to, a server that
+// led before among it: that one answers for as long as its disk hangs, and no pass would be whole until
+// then. Each key's answer shows how far its copy reaches, so it needs no pass to be sure of.
 //
-// Mutation: in answerUnder let a settled leader's third lost pass read by key whatever it was
-// lost to, a pass of another copy whatever came before it, go by the last pass alone, or take an
-// unproven answer for no sign of such a server.
-func TestNoKeyIsReadByItselfOnceAnOlderLeaderAnswered(t *testing.T) {
+// Mutations: in answerUnder make passes until one is whole; take what a lost one delivered.
+func TestAListingWhosePassesAreLostReadsEveryKeyByItself(t *testing.T) {
 	t.Parallel()
-	met := fmt.Errorf("%w: %w", jsapi.ErrPassLost, jsapi.ErrLedBefore)
-	for _, tc := range []struct {
-		name string
-		lost func(nth int32) error
-		why  error // what an unavailable listing says, or nil for one that is answered
-		// missed is a first pass without the key, which nobody wrote again.
-		missed bool
+	for name, tc := range map[string]struct {
+		why    error
+		passes int32
 	}{
-		{"until one is whole", func(nth int32) error {
-			if nth <= passesMost+1 {
-				return met
-			}
-			return nil
-		}, nil, false},
-		{"every one of them", func(int32) error { return met }, jsapi.ErrLedBefore, false},
-		{"the first, and the others are lost", func(nth int32) error {
-			if nth == 1 {
-				return met
-			}
-			return jsapi.ErrPassLost
-		}, jsapi.ErrPassLost, false},
-		{"the first, and the others are no leader's", func(nth int32) error {
-			if nth == 1 {
-				return met
-			}
-			return jsapi.ErrOtherCopy
-		}, jsapi.ErrOtherCopy, false},
-		{"none, but the first missed a key it answers for as before", func(nth int32) error {
-			if nth == 1 {
-				return nil
-			}
-			return jsapi.ErrPassLost
-		}, jsapi.ErrPassLost, true},
+		"lost":                          {jsapi.ErrPassLost, passesMost},
+		"lost to a server led before":   {fmt.Errorf("%w: %w", jsapi.ErrPassLost, jsapi.ErrLedBefore), passesMost},
+		"the server makes no such pass": {jsapi.ErrOtherCopy, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			nc := embeddedNATS(t)
-			// A caller without a deadline: a listing goes on for as long as its client waits.
-			client, err := jetstream.New(nc, jetstream.WithDefaultTimeout(time.Second))
-			if err != nil {
-				t.Fatal(err)
+			f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+			want := map[string]int{"a": 1, "b": 2}
+			for scope, used := range want {
+				putBudget(t.Context(), t, f.budgets, scope, used)
 			}
-			f := openFleetOf(t, client, fmt.Sprintf("f%d", bucketSeq.Add(1)), func(*FleetConfig) {})
-			putBudget(t.Context(), t, f.budgets, "a", 1)
-			wire := countWireReads(t, nc, f.budgets)
-			read, err := newLeaderReader(f.js, f.budgets)
-			if err != nil {
-				t.Fatal(err)
+			kv := failing(f.budgets, 1<<30, tc.why)
+			got, err := listScopes(t.Context(), f, kv)
+			if err != nil || !maps.Equal(got, want) {
+				t.Errorf("listed %v, %v; want %v", got, err, want)
 			}
-			reads := 0
-			if tc.missed {
-				reads = 1
-			}
-			kv := passing(f.budgets, func(nth int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
-				if tc.missed && nth == 1 {
-					delete(latest, encodeKey("a"))
-				}
-				return latest, tc.lost(nth)
-			})
-			found, err := answerUnder(t.Context(), f.js, read, kv, []string{jetstream.AllKeys}, "the budgets", false)
-			switch {
-			case tc.why == nil && (err != nil || !maps.Equal(scopesOf(t, found.latest), map[string]int{"a": 1})):
-				t.Errorf("listed %v, %v; want the first whole pass's", scopesOf(t, found.latest), err)
-			case tc.why != nil && (!errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, tc.why)):
-				t.Errorf("the listing = %v, want it unavailable for %v", err, tc.why)
-			}
-			if n := kv.passes.Load(); n <= passesMost {
-				t.Errorf("the listing made %d passes, want more than %d", n, passesMost)
-			}
-			if n := wire.leaderReads(t); n != reads {
-				t.Errorf("the listing read %d keys by themselves, want %d", n, reads)
+			if n := kv.passes.Load(); n != tc.passes {
+				t.Errorf("the listing made %d passes, want %d", n, tc.passes)
 			}
 		})
 	}
@@ -467,7 +410,7 @@ func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			go func() {
-				found, err := read.each(ctx, keys, read.led)
+				found, err := read.each(ctx, keys, 0)
 				done <- answer{found, err}
 			}()
 			// ONE ASKED AGAIN, held for longer than a read waits, is the key it was.
@@ -529,7 +472,7 @@ func TestARunIsAskedForByItselfAcrossALink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	go func() {
-		found, err := read.each(ctx, keys, read.led)
+		found, err := read.each(ctx, keys, 0)
 		if err == nil && len(found) != len(keys) {
 			err = fmt.Errorf("%d of %d keys were read", len(found), len(keys))
 		}
@@ -634,101 +577,32 @@ func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	}
 }
 
-// WHAT A LISTING READS BY ITSELF WHILE A MEMBER IS AWAY SHOWS THAT IT IS CURRENT, as its pass did: a
-// leader that was replaced isn't asked for it, neither because it says it leads nor on a word that was
-// good before the member went.
+// WHAT A LISTING READS BY ITSELF REACHES AS FAR AS ITS PASS DID, though the node went by an earlier end
+// a moment before: a leader that was replaced answers for the key with what it held, and is held to the
+// listing's own index.
 //
-// Mutations: in [answerUnder] have every such key read by [leaderReader.led], or by [leaderReader.last].
-func TestAListingsOwnReadIsHeldToItsIndexWhileAMemberIsAway(t *testing.T) {
+// Mutation: in [leaderReader.each] leave out the revision that the pass reached.
+func TestAListingsOwnReadIsHeldToItsIndex(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
 	f, peer := openFleetForTest(t, nc, "listed"), openFleetForTest(t, nc, "listed")
 	putBudget(t.Context(), t, f.budgets, "a", 1)
 	old := oldLeaderOf(t, ns, f.budgets, encodeKey("a"))
-	// BY ANOTHER NODE, so that this one's own writes say nothing of it.
-	putBudget(t.Context(), t, peer.budgets, "a", 2)
-	var away atomic.Bool
-	infos := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(f.budgets)))
-	go func() {
-		for {
-			asked, err := infos.Next(t.Context())
-			if err != nil {
-				return
-			}
-			if !away.Load() {
-				_ = asked.Pass()
-				continue
-			}
-			_ = asked.Changed(func(info *server.StreamInfo) {
-				info.Cluster = &server.ClusterInfo{Name: "three", Leader: "a", Replicas: []*server.PeerInfo{
-					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
-			})
-		}
-	}()
 	read, err := newLeaderReader(f.js, f.budgets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// THE WORD FROM BEFORE is kept by a read of a key that isn't there.
-	if _, err := read.last(t.Context(), encodeKey("none")); !errors.Is(err, jetstream.ErrKeyNotFound) {
-		t.Fatalf("read of a key that isn't there = %v", err)
-	}
-	away.Store(true)
+	// AN END THAT NO TIME ENDS, the one from before the other node's write: sent an hour from now, it is
+	// gone by for as long as the case runs.
+	read.of.proof.Wrote(1, time.Now().Add(time.Hour))
+	putBudget(t.Context(), t, peer.budgets, "a", 2)
 	old.left.Store(1 << 30)
 	found, err := answerUnder(t.Context(), f.js, read, losing(f.budgets, encodeKey("a")), []string{jetstream.AllKeys}, "the budgets", false)
+	old.left.Store(0)
 	if err != nil {
 		t.Fatalf("the listing = %v", err)
 	}
 	if got := scopesOf(t, found.latest); !maps.Equal(got, map[string]int{"a": 2}) {
 		t.Errorf("listed %v, want a at the 2 that another node wrote", got)
-	}
-	if n := old.held.Count(); n != 0 {
-		t.Errorf("whoever takes itself for the leader was asked for the key %d times, want never", n)
-	}
-}
-
-// A NODE'S OWN WRITE COUNTS WHERE NOTHING CAN PROVE A READ, on a broker of somebody else's with a
-// member away: the record was just stored, so whoever takes itself for the leader and holds the one
-// before it is not to be believed, and is asked until one that holds it answers. A node that didn't
-// write it has no better word there, and takes what it hears.
-//
-// Mutation: in [jsapi.Leader.Proven] take the last resort's answer as it comes.
-func TestAReadThatNothingProvesIsHeldToTheNodesOwnWrite(t *testing.T) {
-	t.Parallel()
-	ns, nc := embeddedServer(t)
-	f, peer := openFleetForTest(t, nc, "others"), openFleetForTest(t, nc, "others")
-	var before, stored uint64
-	heard := 0
-	// THE ONE IN TWENTY IS ENOUGH: on a box as slow as that the write may be old before it is read back.
-	for i := 0; i < 20 && heard == 0; i++ {
-		key := fmt.Sprintf("k%d", i)
-		var err error
-		if before, err = f.budgets.Put(t.Context(), key, []byte("before")); err != nil {
-			t.Fatal(err)
-		}
-		if i == 0 {
-			theirs(t, ns, f.budgets)
-		}
-		old := oldLeaderOf(t, ns, f.budgets, key)
-		if stored, err = f.budgets.Put(t.Context(), key, []byte("stored")); err != nil {
-			t.Fatal(err)
-		}
-		old.left.Store(2)
-		kve, err := f.get(t.Context(), f.budgets, key)
-		if err != nil {
-			t.Fatalf("read back: %v", err)
-		}
-		if kve.Revision() == stored && old.left.Load() <= 0 {
-			heard++
-		}
-		old.left.Store(1)
-		if kve, err := peer.get(t.Context(), peer.budgets, key); err != nil || kve.Revision() != before {
-			t.Errorf("the read of a node that didn't write it = %v, %v; want what whoever leads there says, revision %d",
-				kve, err, before)
-		}
-		old.held.Release()
-	}
-	if heard == 0 {
-		t.Errorf("no read back passed over the record before its write")
 	}
 }

@@ -64,9 +64,9 @@ expectation of zero, a subject's first write among them, and it reads it
 fresh, after the write's own read of its subject: a floor read before that, or
 remembered from an earlier read, can miss the floor that licensed deleting the
 subject's last record. So the fence reads its own domain's floor **by its
-key**, as the `positions` stream's leader holds it — one or two requests, and a
-consumer only where [a member is away](#the-three-valued-answer) and no copy that is
-asked is current — beside its read of the log's ends, and
+key**, as the `positions` stream's leader holds it — two or three small requests, and a
+consumer only where [no member says that its copy is current](#the-three-valued-answer) —
+beside its read of the log's ends, and
 compares this node's checkpoint against the higher of that floor and the log's
 first surviving sequence. Every other reader of the floors names the domains
 it asks about too, each domain's key on its own, so the floor class is never
@@ -97,8 +97,8 @@ from no majority within three seconds is asked for again, as if there were no le
 one: for a moment once it is back from such a cut, and while its disk hangs for as long as
 that lasts, also when its copy was taken out of the stream meanwhile and no answer names it
 any more. So a pass counts only once its copy reaches the revision the index ended at, which
-an older leader's doesn't, and a key read by itself only where its answer is newer than that,
-or where an index that reaches as far no longer names it. Asked for a pass, both servers may
+an older leader's doesn't, and a key read by itself only from a copy that shows the same
+([below](#every-read-is-the-leaders)). Asked for a pass, both servers may
 deliver to its one listener. Each numbers its deliveries from one, so a number that goes back
 is a second server's, and that pass doesn't count either.
 A listing of the whole bucket meets the bucket's newest message anyway. One of some keys asks
@@ -109,19 +109,14 @@ the consumer's heartbeat shows the end, a tenth of a second later.
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member
 that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
-first moment. A listing then can lack what was written since the election. So can one whose keys
-were read one by one (below) while an older leader answered that no pass had met: the answer for
-one key doesn't say whose copy it is.
+first moment. A listing then can lack what was written since the election.
 
 **Nothing is mended in a pass.** One that did not come to its end, because its consumer was
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
 another is made. After three of those every key the index names is read from the leader by
 itself, sixteen at a time, and the log says so once a bucket
-(`coordination_listing_read_key_by_key`). Where a pass met an older leader or a member is away,
-the answer for one key may be that leader's, so more passes are made instead,
-for as long as a read nobody answers is asked (below), and a listing still without one is
-**unavailable**. A broker whose server makes no such pass has every key read by
-itself then too, each as current as a read by key is.
+(`coordination_listing_read_key_by_key`): slower, and as sure, since each answer shows how far
+its copy reaches. A broker whose server makes no such pass has every key read by itself at once.
 
 A pass on its own **cannot tell that it is complete**. It ends at the count
 its consumer began with, and every bucket here keeps one
@@ -176,23 +171,32 @@ either, since such a log has no gaps of its own.
 
 **A leader that was replaced goes on answering as one, and is not believed.** One cut off from
 its peers does so for ten to twenty seconds, until the broker's lost-quorum check tells it, and
-one whose disk hangs for as long as it hangs, through any node. So a key is read with a word that
-nobody else leads. In its answer to the key index a leader says when it last heard from each
-copy: while it hears from **every** one, no other can lead, and its answer to the read stands.
-That word is kept for half a second for all reads of the bucket, so reads that follow one another
-ask for it once. **An answer can be up to half a second old where a leader was replaced within it and
-doesn't know.** What the node itself wrote is never read back from before its write: the node
-keeps the revision for the three seconds in which a leader that was replaced can still answer, and
-takes nothing older for that key. For the first half second that write stands for a word too, since
-a copy that holds it holds all that was stored before it. A compare-and-set that lost ends the word,
-as does a write whose answer was lost, so the next read asks anew.
+one whose disk hangs for as long as it hangs, through any node, also once its copy was taken out of
+the stream and no answer names it any more. Nothing it says tells it from the leader. So **a message
+is taken for a key's newest only where a copy shows that it reaches the stream's end**:
 
-While a member is away, the leader's word doesn't carry that far, and the copy that answers has
-to show that it is current: the node asks for the index, then for the key from any member, whose
-answer says where its copy ends, and takes one that reaches as far as the index did. Where none
-does, it makes a pass over the leader's copy, as a listing does. That is two or three requests in
-place of one. A bucket of an external cluster on servers that make no such pass has its keys read
-from whoever answers as the leader while a member is away, and the log says so once a bucket
+1. The node asks whoever takes itself for the leader for the key and, beside it, for the key index,
+   which says where the stream ends. An index is taken only from a leader that heard from a majority
+   within three seconds. A key it doesn't name is absent.
+2. A message at that end, or past it, shows by itself how far its copy reaches.
+3. For any other, a member is asked whether it holds a newer one. The answer is that message, or that
+   there is none and where that member's copy ends. It counts from a copy that reaches the end, and it
+   is small whatever the key holds. A copy that ends sooner, or holds nothing for the key, says nothing,
+   and another is asked.
+
+**The end is kept for half a second** for all reads of the bucket, so reads that follow one another ask
+for it once: a read is mostly two requests, one after the other. **An answer can be up to half a second
+old where a leader was replaced within it and doesn't know.** A key that isn't found is never absent by
+an end that was kept: the index is asked anew. What the node itself wrote is an end too, so nothing is
+read back from before its write. An end that was heard is held for three seconds against a leader that
+states a lower one, as long as one that was replaced can go on stating any. It is held against no other
+stream: a bucket that was made anew counts from one again. A compare-and-set that lost ends what is
+kept, as does a write whose answer was lost, so the next read asks anew.
+
+**A member that says nothing**, because its disk hangs or it was just cut off, is waited for a round
+trip and 30 ms. Then others are asked beside it, one every 30 ms and four in all, and a pass over the
+leader's copy begins, as a listing makes one, for an account in which no member answers. A bucket of
+an external cluster that allows neither has its keys read from whoever answers as the leader, and the log says so once a bucket
 (`coordination_key_read_unproven`).
 
 The moment that is left for a listing (above) is left here too.
@@ -425,16 +429,15 @@ rows) would rise over a row it could not see and delete records a node still
 needed. So:
 
 - **A key is read with `STREAM.MSG.GET`**, which only the stream leader
-  answers, by [a word that nobody else leads](#the-three-valued-answer); while a member is away,
-  from a copy that shows it reaches as far as the leader's index did. A member that cannot see a
-  leader answers so (`503`, error code
-  10008), never a stale value; one that has not noticed its leader is gone
+  answers, and the answer is [held to the stream's end](#the-three-valued-answer), so
+  that one of a leader that was replaced isn't taken. A member that cannot see a leader
+  answers so (`503`, error code 10008), never a stale value; one that has not noticed its leader is gone
   answers nothing. Either way the read is asked again until its bound, and is
   the third value only once the election outlasts it
   ([above](#the-three-valued-answer)).
 - **A listing is read from the leader's copy and certified against its key index.** The
   stream's per-subject index is read from the leader before the pass, and every key it
-  names that the pass did not deliver is read with that leader get, before any row is
+  names that the pass did not deliver is read as a key is, before any row is
   handed to the caller (see [the listing](#the-three-valued-answer) above). One that holds
   nothing by then has gone (aged, removed) since. An index
   a leaderless member answers from its own store names no leader, and is asked

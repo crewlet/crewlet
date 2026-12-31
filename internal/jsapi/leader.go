@@ -126,6 +126,9 @@ type Leader struct {
 	// page's term is given beside the read term ([Leader.Subjects]); shared
 	// by every copy [Leader.Carrying] makes, since they ask the one leader.
 	paged *atomic.Int64
+	// patience is how long a member is given beyond a round trip before another is asked beside
+	// it: [memberWait], but in a case that counts who was asked.
+	patience time.Duration
 }
 
 // NewLeader addresses the leader reads of stream in the API js speaks.
@@ -156,7 +159,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	}
 	return &Leader{conn: requesterOf(js), stream: stream, nc: js.Conn, api: api,
 		msgGet: msgGet, info: info, remove: remove, purge: purge,
-		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
+		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64), patience: memberWait}, nil
 }
 
 // Carrying is l for a stream whose messages may be as large as messageBytes,

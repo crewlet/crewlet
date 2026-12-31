@@ -61,39 +61,9 @@ func oldLeaderOf(t *testing.T, ns *server.Server, kv jetstream.KeyValue, key str
 	return old
 }
 
-// theirs has ns answer for kv's stream as a broker of somebody else's with one member of three away:
-// it makes a pass's consumer an ordinary one, and knows no direct read of several subjects.
-func theirs(t *testing.T, ns *server.Server, kv jetstream.KeyValue) {
-	t.Helper()
-	stream := bucketStream(kv)
-	for question, answer := range map[string]func(*jsapitest.Read) error{
-		jsapitest.StreamInfo(stream): func(asked *jsapitest.Read) error {
-			return asked.Changed(func(info *server.StreamInfo) {
-				info.Cluster = &server.ClusterInfo{Name: "theirs", Leader: "a", Replicas: []*server.PeerInfo{
-					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
-			})
-		},
-		fmt.Sprintf(server.JSDirectMsgGetT, stream): func(asked *jsapitest.Read) error {
-			return asked.Refuse(server.NewJSNoMessageFoundError())
-		},
-		jsapitest.ConsumerCreate(stream): func(asked *jsapitest.Read) error { return asked.Say([]byte(`{"config":{}}`)) },
-	} {
-		held := jsapitest.Hold(t, ns, question)
-		go func() {
-			for {
-				asked, err := held.Next(t.Context())
-				if err != nil {
-					return
-				}
-				_ = answer(asked)
-			}
-		}()
-	}
-}
-
 // A NODE READS NOTHING FROM BEFORE ITS OWN WRITE, whatever the write was: a leader that was replaced
-// answers from before it for a while, and its word that nobody else leads may still be good as the
-// write goes to the next one. What it says is passed over until one that holds the write answers.
+// answers from before it for a while, and what it said of the stream's end may still be good as the
+// write goes to the next one. What it says is held to the write, and a copy that has it answers.
 //
 // Mutations: in [settledBucket.settle] tell the proof of no write; write past it, as the handle's own
 // Put, Delete or Purge do.
@@ -177,6 +147,112 @@ func TestANodeReadsNothingFromBeforeItsOwnWrite(t *testing.T) {
 				}
 			}
 			t.Errorf("after the node's own write the key reads %q, want %q", got, tc.want)
+		})
+	}
+}
+
+// madeAnew deletes the stream of kv and makes it again as it was set, with nothing in it.
+func madeAnew(t *testing.T, client jetstream.JetStream, kv jetstream.KeyValue) {
+	t.Helper()
+	stream, err := client.Stream(t.Context(), bucketStream(kv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.DeleteStream(t.Context(), bucketStream(kv)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.CreateStream(t.Context(), stream.CachedInfo().Config); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A BUCKET MADE ANEW IS READ AT ONCE by a node that goes on: it counts from one again, below what the
+// node wrote to the one before it, which says nothing of this one. Held to that, a read would ask again
+// every tenth of a second for three seconds, and a claim or a renewal with less left would be lost.
+//
+// COUNTED IN MESSAGES, not in time: sixty and more go out in those three seconds.
+//
+// Mutations: [settledBucket.of] leaves the bucket the proof it had, which knows no stream; [raiseAge]
+// answers facts without theirs; or [jsapi.Proof] holds a later stream to the end of the one before it.
+func TestABucketMadeAnewIsReadAtOnce(t *testing.T) {
+	t.Parallel()
+	const most = 30
+	const owner = "node-a:1"
+	// onlyWrote is a node whose first question about the bucket comes once that was made anew.
+	onlyWrote := func(t *testing.T, l *lane) *coord.Lease {
+		t.Helper()
+		for range 50 {
+			if _, err := l.kv.Put(t.Context(), "k", []byte("old")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	}
+	finds := func(t *testing.T, l *lane) error {
+		t.Helper()
+		if _, err := l.read.last(t.Context(), "k"); !errors.Is(err, jetstream.ErrKeyNotFound) {
+			return fmt.Errorf("the key reads %w, want absent", err)
+		}
+		return nil
+	}
+	for name, tc := range map[string]struct {
+		duties bool
+		before func(t *testing.T, l *lane) *coord.Lease
+		after  func(t *testing.T, s *Store, held *coord.Lease) error
+	}{
+		"a first read, by a node that only wrote": {before: onlyWrote,
+			after: func(t *testing.T, s *Store, _ *coord.Lease) error { t.Helper(); return finds(t, s.leases) }},
+		"a first read of a bucket whose age was raised": {duties: true, before: onlyWrote,
+			after: func(t *testing.T, s *Store, _ *coord.Lease) error { t.Helper(); return finds(t, s.duties) }},
+		"a renewal": {
+			after: func(t *testing.T, s *Store, held *coord.Lease) error {
+				t.Helper()
+				if ok, err := s.Renew(t.Context(), knownSeat(0), owner, held.Epoch, knownTTL); err != nil || ok {
+					return fmt.Errorf("Renew = (%v, %w), want the lease gone", ok, err)
+				}
+				return nil
+			},
+		},
+		"another's claim": {
+			after: func(t *testing.T, s *Store, held *coord.Lease) error {
+				t.Helper()
+				if won := claimUngated(t.Context(), t, s, knownSeat(0), "node-b:1", knownTTL); won.Epoch <= held.Epoch {
+					return fmt.Errorf("won at epoch %d, want one past %d", won.Epoch, held.Epoch)
+				}
+				return nil
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, nc := embeddedServer(t)
+			const prefix = "anew"
+			if _, err := jsOf(nc).CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
+				Bucket: prefix + dutiesSuffix, TTL: time.Hour}); err != nil { // Younger than the longest duty.
+				t.Fatal(err)
+			}
+			s := openStoreAt(t, jsOf(nc), InProcess, knownTTL, prefix)
+			of := s.leases
+			if tc.duties {
+				of = s.duties
+			}
+			var held *coord.Lease
+			if tc.before != nil {
+				held = tc.before(t, of)
+			} else {
+				for n := range 5 { // The stream's end is past what the one made anew will reach.
+					claimUngated(t.Context(), t, s, knownSeat(n+1), owner, knownTTL)
+				}
+				held = claimUngated(t.Context(), t, s, knownSeat(0), owner, knownTTL)
+			}
+			madeAnew(t, jsOf(nc), of.kv)
+			var err error
+			if sent := published(nc, func() { err = tc.after(t, s, held) }); sent > most {
+				t.Errorf("it took %d messages, want %d at most", sent, most)
+			}
+			if err != nil {
+				t.Error(err)
+			}
 		})
 	}
 }
@@ -281,7 +357,7 @@ func (u unansweredBucket) Put(ctx context.Context, key string, value []byte) (ui
 }
 
 // A WRITE WHOSE ANSWER WAS LOST ENDS THE LEADER'S WORD, since it may be stored at a revision nobody
-// told: the next read asks whether anybody else leads, and doesn't go by a word from before it.
+// told: the next read asks where the stream ends, and doesn't go by a word from before it.
 //
 // Mutation: in [settledBucket.settle] end the word on a refusal alone.
 func TestAWriteWithNoAnswerEndsTheLeadersWord(t *testing.T) {

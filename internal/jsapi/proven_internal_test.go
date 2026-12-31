@@ -1,112 +1,149 @@
 package jsapi
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
-// A LEADER'S WORD IS GONE BY FOR HALF A SECOND FROM WHEN IT WAS ASKED, since an answer taken on it
-// is as old as that at most; less what an answer takes to come. One that was asked for before a
-// caller was told otherwise is not kept, however late it comes, nor one older than what is held.
+// THE END OF A STREAM IS GONE BY FOR HALF A SECOND FROM WHEN IT WAS ASKED, since an answer that a replaced
+// leader's copy gives by it is as old as that. A write of the process's own is as good, from when it was
+// SENT. What was asked for before a caller was told otherwise is not gone by, however late it comes, nor
+// does an older question take a newer one's place.
 //
-// Mutations: count from when the word came; leave out the way of the answer; keep whatever comes
-// after [Proof.End]; let an older one take a newer one's place.
-func TestALeadersWordIsGoneByForAMoment(t *testing.T) {
+// Mutations: count from when the word came, or from when the write was stored; go by whatever comes after
+// [Proof.End]; let an older one take a newer one's place.
+func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var p Proof
-		good := func(what string, arrival time.Duration, want bool) {
+		good := func(what string, want bool, end uint64) {
 			t.Helper()
-			if _, got := p.until("log.a", arrival); got != want {
-				t.Errorf("%s: gone by %v, want %v", what, got, want)
+			if to, got := p.kept(); got != want || got && to.upTo != end {
+				t.Errorf("%s: gone by %v up to %d, want %v up to %d", what, got, to.upTo, want, end)
 			}
 		}
-		good("none was given", 0, false)
-
-		const trip = 100 * time.Millisecond
-		asked := time.Now()
-		time.Sleep(trip)
-		p.keep(asked, trip)
-		good("as it came", 0, true)
-		if end, _ := p.until("log.a", 0); end != asked.Add(provenFor) {
-			t.Errorf("an answer on it may come until %v after it was asked, want %v", end.Sub(asked), provenFor)
+		heard := func(last uint64, asked time.Time) {
+			t.Helper()
+			if err := p.keep(Index{Last: last}, asked, known{}); err != nil {
+				t.Fatalf("the leader's word was not taken: %v", err)
+			}
 		}
-		good("for an answer whose bytes take the rest", provenFor-2*trip, false)
-		time.Sleep(provenFor - 2*trip - time.Millisecond)
-		good("while an answer still comes in time", 0, true)
-		time.Sleep(time.Millisecond)
-		good("once none does", 0, false)
+		const trip = 100 * time.Millisecond
+		for what, tell := range map[string]func(last uint64, asked time.Time){
+			"the leader's word": heard,
+			"an own write":      func(last uint64, sent time.Time) { p.Wrote(last, sent) },
+		} {
+			p = Proof{}
+			good(what+": none yet", false, 0)
+			asked := time.Now()
+			time.Sleep(trip)
+			tell(7, asked)
+			good(what+", as it came", true, 7)
+			time.Sleep(provenFor - trip - time.Millisecond)
+			good(what+", at the end of it", true, 7)
+			time.Sleep(time.Millisecond)
+			good(what+", once it is over", false, 0)
 
-		before := time.Now()
-		time.Sleep(time.Millisecond)
-		p.End()
-		p.keep(before, 0)
-		good("asked for before the caller was told otherwise", 0, false)
-		older := time.Now()
-		time.Sleep(provenFor / 2)
-		p.keep(time.Now(), 0)
-		p.keep(older, 0)
-		time.Sleep(provenFor / 2)
-		good("with an older one come after it, once that one would be over", 0, true)
-		p.End()
-		good("the caller was told otherwise", 0, false)
+			before := time.Now()
+			time.Sleep(time.Millisecond)
+			p.End()
+			tell(8, before)
+			good(what+", asked for before a caller was told otherwise", false, 0)
+			older := time.Now()
+			time.Sleep(provenFor / 2)
+			tell(9, time.Now())
+			tell(9, older)
+			time.Sleep(provenFor / 2)
+			good(what+", with an older one come after it", true, 9)
+			p.End()
+			good(what+", and a caller was told otherwise", false, 0)
+		}
 	})
 }
 
-// WHAT THE PROCESS WROTE IS HELD AGAINST EVERY READ OF THAT SUBJECT for as long as a leader that was
-// replaced can answer, the last write of several whichever is told last; and a stream written to all
-// day keeps no more of it than was written of late. For a moment the write is a leader's word as well,
-// from when it was SENT, until a caller is told otherwise: then it is held against reads alone.
+// WHAT IS KNOWN OF A STREAM'S END IS HELD AGAINST A LEADER THAT STATES LESS, the process's own last write
+// above all, for as long as one that was replaced states anything; and no longer, so that a stream that
+// lost its last messages is read again. Questions that cross are not held against each other, and nothing
+// known of one stream is held against another of its name, but the word of the one before it is not taken.
 //
-// Mutations: let [Proof.Wrote] keep whatever comes last; hold a write for [provenFor] only; count the
-// word from when the write was stored; let it stand after [Proof.End]; have [Proof.End] drop the
-// floor; sweep nothing.
-func TestAWriteIsHeldAgainstReadsForAsLongAsAnOldLeaderAnswers(t *testing.T) {
+// Mutations: hold a write for [provenFor] only, or for good; keep whatever write is told last; hold a word
+// to what was known as it came; let what is known of a stream before stand; take an older stream's word;
+// have [Proof.End] drop what is known.
+func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
+		first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		var p Proof
-		floor := func(when, subject string, want uint64) {
+		says := func(what string, index Index, taken bool) {
 			t.Helper()
-			if got := p.floor(subject); got != want {
-				t.Errorf("%s: a read of %s is held to %d, want %d", when, subject, got, want)
+			before, asked := p.known(), time.Now()
+			if err := p.keep(index, asked, before); errors.Is(err, errBehind) == taken || (err == nil) != taken {
+				t.Errorf("%s: a word of %d = %v, want it taken %v", what, index.Last, err, taken)
 			}
 		}
-		word := func(when string, want bool) {
-			t.Helper()
-			if _, got := p.until("log.a", 0); got != want {
-				t.Errorf("%s: the write stands for a leader's word %v, want %v", when, got, want)
-			}
-		}
-		floor("with nothing written", "log.a", 0)
-
-		const trip = 100 * time.Millisecond
-		sent := time.Now()
-		time.Sleep(trip)
-		p.Wrote("log.a", 7, sent)
-		p.Wrote("log.a", 5, sent)
-		floor("after two whose answers crossed", "log.a", 7)
-		floor("after two whose answers crossed", "log.b", 0)
-		word("as it was stored", true)
-		if end, _ := p.until("log.a", 0); end != sent.Add(provenFor) {
-			t.Errorf("an answer on it may come until %v after it was sent, want %v", end.Sub(sent), provenFor)
-		}
+		says("with nothing known", Index{Last: 5, Made: first}, true)
+		p.Wrote(9, time.Now())
+		p.Wrote(8, time.Now()) // told of last, though stored before
+		says("before an own write", Index{Last: 8, Made: first}, false)
+		says("at it", Index{Last: 9, Made: first}, true)
 		p.End()
-		word("once a caller was told otherwise", false)
-		floor("once a caller was told otherwise", "log.a", 7)
-		time.Sleep(ownFor - time.Millisecond)
-		floor("while an old leader still answers", "log.a", 7)
-		word("long after", false)
-		time.Sleep(time.Millisecond)
-		floor("once none does", "log.a", 0)
+		says("before it, once a caller was told otherwise", Index{Last: 8, Made: first}, false)
 
-		for i := range 10_000 {
-			p.Wrote(fmt.Sprintf("log.%d", i), uint64(i)+8, time.Now())
-			time.Sleep(time.Millisecond)
+		before, asked := p.known(), time.Now()
+		p.Wrote(12, time.Now())
+		if err := p.keep(Index{Last: 9, Made: first}, asked, before); err != nil {
+			t.Errorf("a word asked for before a write that was stored meanwhile = %v, want it taken", err)
 		}
-		if most := int(2 * ownFor / time.Millisecond); len(p.wrote) > most {
-			t.Errorf("%d writes are kept of ten thousand, one a millisecond; want %d at most", len(p.wrote), most)
+		if to, good := p.kept(); !good || to.upTo != 12 {
+			t.Errorf("then gone by %v up to %d, want the write's 12", good, to.upTo)
 		}
+		time.Sleep(knownFor - time.Millisecond)
+		says("while an old leader still answers", Index{Last: 11, Made: first}, false)
+		time.Sleep(time.Millisecond)
+		says("once none does", Index{Last: 11, Made: first}, true)
+		if to, good := p.kept(); !good || to.upTo != 11 {
+			t.Errorf("then gone by %v up to %d, want the 11 the leader has left", good, to.upTo)
+		}
+
+		second := first.Add(time.Second)
+		says("of a stream made anew", Index{Last: 1, Made: second}, true)
+		if to, good := p.kept(); !good || to.upTo != 1 {
+			t.Errorf("then gone by %v up to %d, want the new stream's 1", good, to.upTo)
+		}
+		says("of the one before it", Index{Last: 99, Made: first}, false)
+		says("of the new one again", Index{Last: 2, Made: second}, true)
 	})
+}
+
+// A SLOW ANSWER SAYS LITTLE OF THE NEXT and a quick one all: a small one that waited on a link behind a
+// large message would have a silent member waited for as long.
+//
+// Mutations: take each as it is; never take a longer one; or none of a write.
+func TestWhatASmallAnswerTakesFollowsTheQuickOnes(t *testing.T) {
+	t.Parallel()
+	var p Proof
+	for _, tc := range []struct{ came, want time.Duration }{
+		{4 * time.Second, 4 * time.Second},
+		{40 * time.Millisecond, 40 * time.Millisecond},
+		{8040 * time.Millisecond, 1040 * time.Millisecond},
+		{40 * time.Millisecond, 40 * time.Millisecond},
+	} {
+		if p.took(tc.came); p.trip != tc.want {
+			t.Errorf("after an answer that took %v the next is expected in %v, want %v", tc.came, p.trip, tc.want)
+		}
+	}
+	for range 40 {
+		p.took(time.Second)
+	}
+	if p.trip < 900*time.Millisecond {
+		t.Errorf("after forty answers of a second each the next is expected in %v", p.trip)
+	}
+	// A write before any question says it as well: a node that only wrote is as far from the broker.
+	var wrote Proof
+	wrote.Wrote(1, time.Now().Add(-4*time.Second))
+	if wrote.trip < 4*time.Second {
+		t.Errorf("after a first write that took 4s the next answer is expected in %v", wrote.trip)
+	}
 }

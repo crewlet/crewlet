@@ -183,12 +183,11 @@
 // # A pass is read from the leader's own copy
 //
 // The broker puts an ordinary consumer, and so the client's watch, on any member's
-// copy. One whose volume failed is written no more and goes on delivering what held
-// then, as live: a seat reads as held by a node long gone. So a pass has a consumer
-// that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
-// it delivers, a removal's marker too, the leader held as the listing ran. One that did
-// not come to its end is thrown away for another, and after [passesMost] every key the
-// index names is read by itself ([answerUnder]).
+// copy. One whose volume failed goes on delivering what held then, as live: a seat
+// reads as held by a node long gone. So a pass has a consumer that only the stream's
+// LEADER makes, over its own copy ([jsapi.Leader.Newest]). One that did not come to its
+// end is thrown away for another, and after [passesMost] every key the index names is
+// read by itself ([answerUnder]).
 //
 // A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
 // cut off, and the others elect another after four; for as long as its disk hangs where
@@ -196,8 +195,7 @@
 // index is taken only from a leader that heard from a majority within the last three seconds,
 // and a pass ALWAYS SHOWS THAT ITS COPY REACHES the index's last revision ([jsapi.Pass]),
 // which an older leader's doesn't: by the bucket's newest message, read beside the keys asked
-// for, or by a heartbeat. One both deliver to is lost too ([jsapi.ErrLedBefore]). LEFT IS A
-// KEY READ BY ITSELF after passes lost to something else: its answer may be the older one's.
+// for, or by a heartbeat. One both deliver to is lost too ([jsapi.ErrLedBefore]).
 //
 // ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
 // the pass, so a lease delivered RELEASED or lapsed is asked for again
@@ -216,10 +214,9 @@
 // key with a message at one instant, and past the 100,000 keys one answer holds
 // the pages overlap ([jsapi.Leader.Subjects]), since a key removed before a
 // page boundary shifts the next page back across it. Each named key the pass
-// did not deliver is read by itself from the leader ([certify],
-// [leaderReader]), and is absent by an index at least as late as the first
-// ([leaderReader.gone]): keys age and are removed all the time, so a listing
-// does not begin again for one. While a group has no leader, every member answers from its
+// did not deliver is read by itself ([certify]), from a copy that reaches that index's
+// end, and is absent by an index at least as late: keys age and are removed all the
+// time, so a listing does not begin again for one. While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
@@ -228,7 +225,8 @@
 //
 // `$JS.API.DIRECT.GET` with `multi_last` asks for the last message on every
 // matching subject in ONE request with no consumer. Two independent reasons
-// rule it out for a key class, either one enough:
+// rule it out for a key class, either one enough. (A read of one key asks it only
+// for something newer, and takes no short copy's answer and no empty one.)
 //
 //   - ANY REPLICA ANSWERS IT, so it can miss a record the quorum holds
 //     (internal/queue/jetstream/stream.go sets allowDirect false for the same
@@ -248,13 +246,12 @@
 // the fleet store reads by key (fleet.go) and a listing's certifying read
 // ([certify]) go through ONE read, [jsapi.Leader.Proven] by [leaderReader]:
 // `$JS.API.STREAM.MSG.GET` with `last_by_subj`, which only the stream leader
-// answers, and while a member is away a direct get that states how far its copy
+// answers, and a direct get for a newer one, which states how far its copy
 // reaches. NONE is the bucket handle's own Get, and none may be:
 // TestNothingReadsAKeyThroughADirectGet reads this package's source for one.
 //
-// That Get is a direct one, answered by whichever replica the broker picks, from
-// its own copy, which can be behind a write the quorum has acknowledged and
-// doesn't say so. A backend serves
+// That Get is a direct one, answered from whichever replica's copy, which can be
+// behind a write the quorum has acknowledged and doesn't say so. A backend serves
 // its own writes per resource (coord.Backend): a behind copy made TryAcquire's
 // read-back refuse a claim that WON, a renew or a release answer FALSE (which a
 // seat host acts on by shedding the seat), and a fleet record's read answer
@@ -264,17 +261,14 @@
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
-// A LEADER THAT WAS REPLACED IS NOT TAKEN FOR ONE here either. Its word that every member
-// follows it is good for half a second ([jsapi.Proof]), so an answer can be that old and no
-// older; and while a member is away the copy that answers has to reach the index's end,
-// a direct read of one key the index names among them ([jsapi.Leader.Proven]). What THIS NODE
-// wrote is never read back from before the write, whichever of its handles wrote and reads: the
-// bucket keeps the revision for as long as a replaced leader can answer ([settledBucket.settle]).
-// Another node's write may be missed for about two seconds, where a leader is cut off from its
-// successor alone. A lost comparison ends the word kept. Only on a cluster of
-// somebody else's, where nothing says whose copy a pass reads, is the leader's word taken
-// as it is while a member is away (`coordination_key_read_unproven`). A barrier append per
-// read would close the half second, and make every heartbeat's read a write.
+// A LEADER THAT WAS REPLACED IS NOT TAKEN FOR ONE here either: its answer counts once a copy that
+// reaches the stream's end holds nothing newer. That end is good for half a second ([jsapi.Proof]),
+// so an answer can be that old and no older. What THIS NODE wrote is never read back from before
+// the write, whichever of its handles wrote and reads ([settledBucket.settle]). Another node's may
+// be missed for about two seconds, where a leader is cut off from its successor alone. A lost
+// comparison ends the end kept. Only a cluster of somebody else's that allows neither a direct get
+// nor a pass has its leader taken at its word (`coordination_key_read_unproven`). A barrier append
+// per read would close the half second, and make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key
 //
@@ -614,8 +608,9 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 		kv, list   jetstream.KeyValue
 		read, look *leaderReader
 	}
-	for i, bucket := range []jetstream.KeyValue{leases, duties} {
-		list := settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding)
+	for i, facts := range []bucketFacts{leaseFacts, dutyFacts} {
+		bucket := [...]jetstream.KeyValue{leases, duties}[i]
+		list := settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding).of(facts)
 		lanes[i].list = list
 		if lanes[i].look, err = newLeaderReader(js, list); err != nil {
 			return nil, fmt.Errorf("coord/kv: address %s's leader: %w", bucket.Bucket(), err)
@@ -732,7 +727,9 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	raised, from := bucket, time.Duration(0)
 	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
 		func(ctx context.Context, held jetstream.StreamConfig) error {
-			if facts = factsOf(held); facts.age == 0 || facts.age >= want.TTL {
+			proof := facts.proof
+			facts = factsOf(held)
+			if facts.proof = proof; facts.age == 0 || facts.age >= want.TTL {
 				return nil // a peer's start raised it since, or a request of this one's did
 			}
 			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
@@ -779,6 +776,8 @@ type bucketFacts struct {
 	// nothing about its copies: one of them may be on its way.
 	count    int
 	metadata map[string]string
+	// proof is one that knows which stream this is, for the bucket's reads.
+	proof *jsapi.Proof
 }
 
 // readBucket reads them of what the stream is set to, re-asked while it isn't there
@@ -791,7 +790,9 @@ func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.Ke
 	if err != nil {
 		return bucketFacts{}, fmt.Errorf("coord/kv: read %s status: %w", bucket.Bucket(), err)
 	}
-	return factsOf(set.Config), nil
+	facts := factsOf(set.Config)
+	facts.proof = jsapi.ProofOf(set)
+	return facts, nil
 }
 
 func factsOf(cfg jetstream.StreamConfig) bucketFacts {
