@@ -495,8 +495,8 @@ func TestAFlushTheLeaderNeverDecidedMayHaveLanded(t *testing.T) {
 		t.Fatalf("the chat read bucket is a %T, not settled", f.chatReads)
 	}
 	pending := &inFlightForever{}
-	f.chatReads = settledBucket{KeyValue: underneath.KeyValue,
-		js: termed{term: 50 * time.Millisecond, publish: pending.publish}, holding: chatReadsHolding}
+	underneath.js = termed{term: 50 * time.Millisecond, publish: pending.publish}
+	f.chatReads = underneath
 
 	_, err := f.AdvanceChatRead(ctx, "founder", coord.ChatReadDelta{
 		Cursors: map[string]int64{coordtest.ChatID("room-c"): 11}, At: chatReadAt0,

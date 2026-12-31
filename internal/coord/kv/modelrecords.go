@@ -230,7 +230,7 @@ func (c entryClass[T]) remove(ctx context.Context, f *FleetStore, entry string, 
 	if version == 0 {
 		return false, nil
 	}
-	err := f.positions.Purge(ctx, c.key(entry), jetstream.LastRevision(version))
+	err := f.positions.Purge(ctx, c.key(entry), lastRevision(version))
 	switch {
 	case err == nil:
 		return true, nil

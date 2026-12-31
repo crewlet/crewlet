@@ -58,6 +58,28 @@ import "time"
 type Settings struct{ Created time.Time }
 `,
 
+	"internal/jsapi/proven.go": `package jsapi
+
+import "time"
+
+type Proof struct{ made time.Time }
+
+func ProofOf(set Settings) *Proof { return &Proof{made: set.Created} }
+`,
+
+	"internal/jsapi/listing.go": `package jsapi
+
+import (
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+)
+
+func madeAt(info *server.JSApiStreamInfoResponse) time.Time { return info.Created }
+
+func besideWhichItIs(info *server.JSApiStreamInfoResponse) time.Time { return info.Created }
+`,
+
 	// EVERY SHAPE A READER TAKES, the three this rule was written after first,
 	// each reverted to the field.
 	"internal/readers/readers.go": `package readers
@@ -294,10 +316,11 @@ func inTestdata(info *jetstream.StreamInfo) { _ = info.Created }
 }
 
 // streamInstantFixtureHits is every read of a stream's instant the fixture
-// holds outside the three readers, as "package.declaration: owner".
+// holds outside the five readers, as "package.declaration: owner".
 var streamInstantFixtureHits = []string{
 	"internal/statelog.besideTheReader: jetstream.StreamInfo",
 	"internal/shortcopy.besideTheCopies: server.StreamDetail",
+	"internal/jsapi.besideWhichItIs: server.StreamInfo",
 	"internal/queue/jetstream.feed.besideTheFeed: jsapi.Settings",
 	"internal/readers.domainLog.stats: jetstream.StreamInfo",
 	"internal/readers.syncer.checkIdentity: jetstream.StreamInfo",
