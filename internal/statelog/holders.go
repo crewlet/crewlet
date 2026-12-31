@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -159,6 +160,9 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			}
 		}
 	}
+	if in.Voids, err = in.voids(ctx, append(slices.Clip(register), own), lines, dropped, count, onLog); err != nil {
+		return err
+	}
 	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
 	if err != nil || len(lost) == 0 {
 		return err
@@ -167,6 +171,54 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		return err
 	}
 	return count.each(ctx, lost, lines.of[newest].rows, in.Kept)
+}
+
+// voids is [ReanchorInputs.Voids] over register, this node's own row included. NOT OF A DROPPED GENERATION, whose rows nobody took.
+func (in ReanchorInputs) voids(ctx context.Context, register []RegisterRow, lines openedLines, dropped map[uint32]standingRecord,
+	count *lostCount, onLog func(context.Context, HeldRecord) (bool, error)) (voids []LostRecord, err error) {
+
+	if in.served() {
+		return nil, nil
+	}
+	if _, _, caseErr := in.Case(); caseErr != nil {
+		return nil, nil //nolint:nilerr // nothing is re-anchored, so nothing goes void
+	}
+	named := func(r LostRecord) bool {
+		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
+		return slices.ContainsFunc(voids, is) || in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) ||
+			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven })
+	}
+	for _, gen := range slices.Backward(slices.Sorted(maps.Keys(lines.of))) {
+		if _, out := dropped[gen]; out || !in.goesPast(in.StreamCreatedAt, gen) {
+			continue
+		}
+		lost, lostErr := lines.of[gen].lost(ctx, gen, in.StreamCreatedAt, onLog)
+		if lostErr != nil {
+			return nil, lostErr
+		}
+		of, lostErr := lostRecords(ctx, lost, register, lines, onLog)
+		if lostErr != nil {
+			return nil, lostErr
+		}
+		if lostErr = count.each(ctx, lost, lines.of[gen].rows, of); lostErr != nil {
+			return nil, lostErr
+		}
+		for _, r := range of {
+			if !named(r) {
+				voids = append(voids, r)
+			}
+		}
+	}
+	return voids, nil
+}
+
+// recordsOf is lost as an answer lists it.
+func recordsOf(lost []LostRecord) HeldRecords {
+	var held HeldRecords
+	for _, r := range lost {
+		held = append(held, r.Held)
+	}
+	return held
 }
 
 // ownTail is the record that these rows end at where the log doesn't hold it, judged as any other that a log lost. A LOG THAT WAS

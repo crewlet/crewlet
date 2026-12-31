@@ -152,9 +152,36 @@ func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.Rea
 // aside: they come with the log or a snapshot. [ReanchorInputs.Case] goes by it, so it asks no case.
 func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
 
-// losing is refusal, which may be nil, and what this node had read before its database was replaced
-// ([ReadBefore]): ONE FLAG ACCEPTS BOTH, so one refusal says both.
+// voidsAsked is which of [ReanchorInputs.Voids] the operator is asked about: what a node that isn't evicted may still hold. WHAT ONLY
+// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it.
+func (in ReanchorInputs) voidsAsked() []LostRecord {
+	return slices.DeleteFunc(slices.Clone(in.Voids), func(r LostRecord) bool {
+		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted && h.Node != in.Node })
+	})
+}
+
+// voidsSaid is [ReanchorInputs.voidsAsked] for a sentence, record by record: who may still hold each, since one node seldom has all.
+func (in ReanchorInputs) voidsSaid() string {
+	asked := in.voidsAsked()
+	said := make([]string, len(asked))
+	for i, r := range asked {
+		nodes := make([]string, len(r.Holders))
+		for k, h := range r.Holders {
+			nodes[k] = h.Node
+		}
+		said[i] = r.String() + ", which " + words.And(nodes) + " may still hold"
+	}
+	return fmt.Sprintf("this reanchor goes past generations of %s that were opened over more than the log and this node's rows hold: %s. "+
+		"Whoever takes this node's rows no longer has it. To keep it, go on with the rows of a node that holds it, not with these. "+
+		"Otherwise re-run with the discard flag", in.Stream, strings.Join(said, "; "))
+}
+
+// losing is refusal, which may be nil, and what this node had read before its database was replaced ([ReadBefore]) and what the
+// generations it goes past were opened over ([ReanchorInputs.Voids]): ONE FLAG ACCEPTS ALL OF IT, so one refusal says it.
 func (in ReanchorInputs) losing(refusal error) error {
+	if len(in.voidsAsked()) > 0 {
+		refusal = joined(refusal, in.voidsSaid())
+	}
 	if in.ReadBefore == nil {
 		if in.ReadUnread == "" {
 			return refusal

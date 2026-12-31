@@ -271,6 +271,11 @@ type ReanchorInputs struct {
 	// node included ([WhoHolds]).
 	Kept []LostRecord
 
+	// Voids is what each generation that this reanchor goes past was opened over and neither the log nor these rows hold, the newest
+	// first, and who may hold it ([WhoHolds]). WHO TOOK THE ROWS IT WAS OPENED OVER HAS IT, and loses it with these ones. Not what
+	// [Followed.Held] names.
+	Voids []LostRecord
+
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
 	OwnTail *LostRecord
 
@@ -1144,7 +1149,8 @@ type ReanchorPlan struct {
 	ServedBy, WritesWaitOn []string
 
 	// Gone is what the operator accepted going on without ([ReanchorInputs.Gone], and in the
-	// RECREATED case [ReanchorInputs.beginning]), nil where nothing is. Lost is, for the REPLACED case, how far rows that these ones lack had
+	// RECREATED case [ReanchorInputs.beginning]), nil where nothing is. Lost is what the generations it goes past were opened over
+	// ([ReanchorInputs.Voids]), and for the REPLACED case first how far rows that these ones lack had
 	// read ([Followed.Lost]). BY WHAT THE LOG HOLDS WHEN IT RUNS: more can be gone by then than
 	// the refusal named that the operator answers with [ReanchorGuard.Force].
 	Gone *GoneRecords
@@ -1782,7 +1788,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 			return ReanchorPlan{}, in.unnumbered()
 		}
 	}
-	if in.lostRead() && !guard.Discard {
+	if (in.lostRead() || len(in.voidsAsked()) > 0) && !guard.Discard {
 		return ReanchorPlan{}, in.losing(nil)
 	}
 	next := in.Next()
@@ -1818,6 +1824,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
+	plan.Lost = recordsOf(in.Voids)
 	if guard.Force {
 		plan.GivenUp, plan.Unread = in.givenUp(), in.UnreadRows
 	}
@@ -1990,6 +1997,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	plan := ReanchorPlan{Generation: in.Followed.Generation, Case: ReanchorReplaced, Cursor: in.Followed.Cursor,
 		From: in.Followed.From, Discarded: newerOf(in.Skipped.Newest, in.BroughtBack().Newest),
 		OpenerGone: in.Skipped.OpenerGone, ReadBefore: in.ReadBefore}
+	plan.Lost = recordsOf(in.Voids)
 	if in.Followed.Trimmed {
 		plan.OpenerGone = max(plan.OpenerGone, in.Followed.Generation)
 	}
@@ -2016,7 +2024,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, refuseReanchor("%s is at generation %d, the last the packed position can carry",
 			in.Stream, plan.Generation-1)
 	}
-	plan.Gone, plan.Lost = in.Followed.gone(), in.Followed.lost()
+	plan.Gone, plan.Lost = in.Followed.gone(), append(in.Followed.lost(), plan.Lost...)
 	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks() && !in.lostRead(), in.givenUp()
 	return plan, nil
 }
