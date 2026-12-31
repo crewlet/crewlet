@@ -33,8 +33,8 @@ var ErrConnectionLost = fmt.Errorf("jetstream: the broker connection is closed f
 // ([jsprovision.Unanswered], [jetstream.ErrNoStreamResponse], [reconnecting]), for
 // an election the call did not outlast ([jsprovision.Leaderless]), a message its
 // server could not read ([jsapi.ErrUnread]) and passes that all broke off
-// ([jsapi.ErrPassLost]); anything else (the broker's own refusal, this node's fault)
-// unmarked. The state is read AFTER the failure: a caller's deadline stays as it is.
+// ([jsapi.ErrPassLost]); anything else (the broker's own refusal, this node's fault) unmarked. The
+// state is read AFTER the failure: a connection back in between leaves a caller's deadline as it is.
 func (q *Queue) brokerFailed(ctx context.Context, err error) error {
 	switch {
 	case err == nil, errors.Is(err, queue.ErrNotLive), errors.Is(err, queue.ErrUnavailable),

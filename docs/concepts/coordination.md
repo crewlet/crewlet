@@ -282,10 +282,14 @@ A consumer that says nothing for **five seconds** (the broker's own idle interva
 of consumer) is taken for lost, and another pass is made. Where a value the pass may deliver is
 large, it may still be crossing: a node's link, or a slow route between two members. So after
 four seconds of silence the reader asks the leader for a small word, which arrives behind
-everything the leader had sent before it. Only a pass still silent a second after that word is
+everything that leader had sent before it (where another member leads by then, its word can come
+first, which costs one more pass). Only a pass still silent a second after that word is
 lost. Until the word comes the reader goes on waiting, for as long as the largest value takes to
 cross at the slowest pace allowed, as stored rather than base64-encoded: for the sandbox runs 185
 seconds across a link, and about thirty between two members. Whatever arrives starts the wait again.
+Where not even the word comes in all that time, what the leader sends may not get through at all,
+though its answers do: a connection between two members can be dead while the one beside it works.
+Another pass could wait as long, so every key is read by itself at once, not after three passes.
 
 The marker sweep reads through a watch, on any member's copy, headers alone: nothing
 certifies it, it owes nobody a complete answer, and what it misses goes on its next tick.

@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +145,54 @@ func TestTheLeadersNextWordIsAskedForAgain(t *testing.T) {
 	}
 	if err := <-spoken; err != nil {
 		t.Errorf("the leader's word = %v", err)
+	}
+}
+
+// AND WITH THE PASS'S OWN TERM: where an answer takes seconds, as across a long link, one given less never
+// comes, and a pass that was lost is waited for as long as the largest message may take.
+//
+// Its body is never asked for: what is waited for may be a link that is full.
+//
+// Mutations: give it a small answer's term; ask for the message whole.
+func TestTheLeadersNextWordHasThePassesOwnTerm(t *testing.T) {
+	t.Parallel()
+	srv, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const term = 4 * jsprovision.ReadTerm
+	ended := make(chan error, 1)
+	go func() {
+		ended <- leader.Newest(ctx, jsapi.Pass{Filters: []string{"log.>"}, Term: term, Quiet: 4 * jsapi.PassIdle}, func(jsapi.Delivery) {})
+	}()
+	pass, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Made, and never heard of again.
+	if err := pass.Say([]byte(`{"config":{"direct":true},"num_pending":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	word, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatalf("no word was asked for: %v", err)
+	}
+	if !strings.Contains(string(word.Request()), `"headers_only":true`) {
+		t.Errorf("the word is asked for with a message's whole body: %s", word.Request())
+	}
+	time.Sleep(3 * jsprovision.ReadTerm / 2) //fixedwait:simulated an answer that takes that long to come
+	if err := word.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ended; !errors.Is(err, jsapi.ErrPassLost) {
+		t.Errorf("a pass whose consumer said nothing ended with %v", err)
+	}
+	if asked := creates.Count() - 1; asked != 1 {
+		t.Errorf("the word was asked for %d times, want once, and its answer waited for", asked)
 	}
 }
 

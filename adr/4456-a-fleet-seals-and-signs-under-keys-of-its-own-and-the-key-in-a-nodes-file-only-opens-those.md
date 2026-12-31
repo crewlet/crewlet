@@ -29,6 +29,8 @@
   - `internal/engine.TestTheFleetsKeysAreRenewedByThemselves`
   - `internal/engine.TestAnEngineRenewsTheKeysAndMovesAllThatIsSealed`
   - `internal/backup.TestTheObjectsAreSnapshottedAfterEveryLogAndTheKeysLast`
+  - `internal/engine.TestAKeyThatSomebodyAsksForIsInUseByTheAnswer`
+  - `internal/engine.TestWhoAsksForAKeyIsToldWhomItWaitsFor`
   - `cmd/crewlet.TestAnImportMakesTheFirstKeyAndLaterCommandsGoByIt`
   - `cmd/crewlet.TestAnotherKeyInTheFileMovesNoSecret`
 - **Cost-when-tried:** the keys in the files sealed and signed everything. To renew one, a person wrote the new key into every node's file, started each node again, made it the active one in every file, started each again, ran two commands, and then waited a week and more, going by a list, until nothing under the old key could be left. Whoever took it out too early lost what still was.
@@ -113,3 +115,17 @@ on, for the sake of a date. The `fleet_key_waits` alarm names it, and what its f
 where the keys of the files that it was sealed under are gone, gives way to another once it is as old as a key in use may be.
 
 **A backup takes the keys after all that is sealed under them**, or it could have a record without its key.
+
+## Amendment: somebody asks for another key
+
+**`POST /secrets/rekey` renews the key at once, by the same rule.** The node that is asked takes both steps, as any node may, and waits up to five
+seconds for the others. In a healthy fleet the answer therefore says that the new key is in use, and nobody has to ask again. It is also what renews
+the keys of a fleet in which no node has the role of the duty.
+
+**It can't be hurried past a node that lacks the key**, for the reason that holds the duty up. The answer names that node, and what its file needs.
+
+**Asking twice makes no two keys.** Within a minute of the last renewal, or while one waits, a request is the same renewal. A next key that nobody who
+runs can open is the exception: past that minute the request makes another one in its place.
+
+**The request moves nothing itself.** What an older key sealed moves by the duty, as after any renewal: an old key goes on opening it meanwhile, so
+nothing waits for that.

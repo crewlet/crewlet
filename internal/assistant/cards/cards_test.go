@@ -275,7 +275,7 @@ func TestALinkHoldsEachParameterToItsGrammar(t *testing.T) {
 		"a project key as a task":  {"item", map[string]string{"id": "ENG"}},
 		"a path as a page":         {"page", map[string]string{"id": "../../settings/secrets"}},
 		"a parameter not taken":    {"home", map[string]string{"id": "x"}},
-		"a screen the table lacks": {"secrets", nil},
+		"a screen the table lacks": {"vault", nil},
 		"a turn named by a key":    {"turn", map[string]string{"id": "ENG-1"}},
 		"another page's name":      {"integration", map[string]string{"kind": "store"}},
 		"a path as an integration": {"integration", map[string]string{"kind": "../../settings"}},

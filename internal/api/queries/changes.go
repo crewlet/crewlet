@@ -37,17 +37,20 @@ const (
 	// ChangeFleet is what the whole fleet has one value of, changed ([types.FleetSettingsChanged]), or a store that its files
 	// are to go on without ([types.ObjectStoreGivenUp]).
 	ChangeFleet ChangeKind = "fleet"
+	// ChangeKey is the key that the whole fleet encrypts under: another one that somebody asked for, or that came into use
+	// ([types.FleetKeyActed]).
+	ChangeKey ChangeKind = "key"
 )
 
 // ChangeKinds is every kind.
-var ChangeKinds = []ChangeKind{ChangeCompany, ChangeNode, ChangeStart, ChangeOrder, ChangeFleet}
+var ChangeKinds = []ChangeKind{ChangeCompany, ChangeNode, ChangeStart, ChangeOrder, ChangeFleet, ChangeKey}
 
 // Valid reports whether k is one this build answers with.
 func (k ChangeKind) Valid() bool { return slices.Contains(ChangeKinds, k) }
 
 // ChangesAnswer is what changed under the company between two instants: its own
 // configuration, what each node runs on, each node's starts, what a person told it to
-// do and what the whole fleet has one value of, newest first.
+// do and what the whole fleet has one of, newest first.
 type ChangesAnswer struct {
 	Since time.Time `json:"since"`
 	Until time.Time `json:"until"`
@@ -67,11 +70,11 @@ type ChangeRow struct {
 	ID   string     `json:"id"`
 	At   time.Time  `json:"at"`
 	Kind ChangeKind `json:"kind"`
-	// Node is the node it happened on, "" for the company's configuration and the
-	// fleet's settings, which are every node's.
+	// Node is the node it happened on, "" for the company's configuration, the
+	// fleet's settings and its key, which are every node's.
 	Node string `json:"node"`
-	// Author is who activated the revision, gave the order or changed the fleet's
-	// settings, and Revision the revision's id, each "" for anything a node says of itself.
+	// Author is who activated the revision, gave the order or changed what the fleet
+	// has one of, and Revision the revision's id, each "" for anything a node says of itself.
 	Author   string `json:"author" untrusted:"name"`
 	Revision string `json:"revision"`
 	// Said is what changed, in one sentence: a revision's summary is its author's words,
@@ -115,6 +118,7 @@ func (s Sources) changes(ctx context.Context, p Params) (any, error) {
 		{ChangeOrder, types.NodeOrdered{}.EventType(), &refused},
 		{ChangeFleet, types.FleetSettingsChanged{}.EventType(), &refused},
 		{ChangeFleet, types.ObjectStoreGivenUp{}.EventType(), &refused},
+		{ChangeKey, types.FleetKeyActed{}.EventType(), &refused},
 	} {
 		// AT ONE INSTANT, the first page's: floors a moment apart are windows of their own.
 		listed, read, err := s.Events.List(ctx, store.ListQuery{Type: of.event, Since: since, Until: until,
@@ -153,7 +157,7 @@ func changeRow(kind ChangeKind, rec store.EventRecord) ChangeRow {
 		row.Node, row.Said = rec.Tags["node"], "Started"
 	case ChangeOrder:
 		row.Node, row.Author = rec.Tags["ordered_node"], rec.Actor
-	case ChangeFleet: // Of no node, and least of the one that took the request.
+	case ChangeFleet, ChangeKey: // Of no node, and least of the one that took the request.
 		row.Author = rec.Actor
 	default:
 		row.Node = rec.Tags["node"]

@@ -145,19 +145,16 @@ func (q *Queue) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept
 // ORDINARY CONSUMER, which the broker puts on any member's copy: one that is behind, or that a failed
 // disk stopped, reads as fewer entries than there are, without an error.
 //
-// OF THE DEAD LETTERS' STREAM AND NO OTHER: it is kept by age, and such a pass over a mailbox would
+// OF THE DEAD LETTERS' STREAM AND NO OTHER: it is kept by age, and such a pass over a mailbox can
 // leave the leader's copy short of what is acknowledged meanwhile.
 func (q *Queue) fromLeader(ctx context.Context, subjects []string, headers bool) ([]jsapi.Delivery, error) {
 	leader, err := jsapi.NewLeader(q.js, streamDeadLetter)
 	if err != nil {
 		return nil, err
 	}
-	timing, largest := q.provisioning(), int(q.nc.MaxPayload())
+	timing := q.provisioning()
 	held, err := leader.Within(timing.Lookup).Messages(ctx, jsapi.Pass{Filters: subjects, HeadersOnly: headers,
-		Term: timing.OwnTerm, Quiet: jsapi.PassQuiet(largest, q.link.pace)})
-	if errors.Is(err, jsapi.ErrPassLost) {
-		err = fmt.Errorf("a dead letter may be %d bytes large, and may still be crossing: %w", largest, err)
-	}
+		Term: timing.OwnTerm, Quiet: jsapi.PassQuiet(int(q.nc.MaxPayload()), q.link.pace)})
 	return held, q.brokerFailed(ctx, err)
 }
 

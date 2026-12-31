@@ -19,7 +19,7 @@ import (
 //
 // Mutations: take the nothing as it comes; ask before a message is taken too; look for it past the
 // end; hold the pass to no end; make one over a stream that its readers
-// empty, whose leader's copy it leaves short.
+// empty, whose leader's copy it can leave short.
 func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 	t.Parallel()
 	t.Run("a leader that was replaced", func(t *testing.T) {

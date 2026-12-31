@@ -1,7 +1,7 @@
 /**
  * What changed in the day before a finding opened (`changes`): the company's
- * configuration, what each node runs on, each node's starts, what a person told it and what
- * the whole fleet has one value of.
+ * configuration, what each node runs on, each node's starts, what a person told it, and the
+ * settings and the encryption key that the whole fleet has one of.
  *
  * ONLY FOR A FINDING WITH NO READY FIX, since what broke something is most often what
  * moved just before it. NOTHING CHANGED IS SAID, not left out: it rules that out.
@@ -68,7 +68,7 @@ function Left({ answer: a, whole }: { answer: ChangesAnswer; whole: boolean }) {
     Date.parse(a.kept_from) > Date.parse(a.since)
       ? "The event log no longer reaches back over all of that day."
       : a.changes.length === 0 && a.coverage.complete
-        ? "Nothing: neither the configuration, the fleet's settings nor what any node runs on, and no node started, restarted or drained."
+        ? "Nothing: neither the configuration, the fleet's settings, the encryption key nor what any node runs on, and no node started, restarted or drained."
         : a.more && whole
           ? "These are the newest: that day holds more than one list does."
           : "";
@@ -82,7 +82,7 @@ function Left({ answer: a, whole }: { answer: ChangesAnswer; whole: boolean }) {
 
 /**
  * One change: whose it is or where, and when, over what it was, which says who changed the fleet's
- * settings.
+ * settings or its key.
  */
 function Changed({ change: c }: { change: ChangeRow }) {
   const settings = fleetSettingsLink();
@@ -96,6 +96,10 @@ function Changed({ change: c }: { change: ChangeRow }) {
         ) : c.kind === "fleet" ? (
           <Link href={href(settings.path, settings.query)} size="caption">
             Every node
+          </Link>
+        ) : c.kind === "key" ? (
+          <Link href={href(["settings", "secrets"])} size="caption">
+            Secrets
           </Link>
         ) : (
           <Link href={href(["settings", "nodes", c.node])} size="caption">

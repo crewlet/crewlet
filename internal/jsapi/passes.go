@@ -41,9 +41,10 @@ func PassQuiet(messageBytes int, pace time.Duration) time.Duration {
 // Passes has one make a pass until one comes to its end.
 //
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its own,
-// which waits an election out. After [PassesMost], and at once where the server makes no such pass
-// ([ErrOtherCopy]), otherwise reads what the passes did not, given their number and the last one's
-// end.
+// which waits an election out. After [PassesMost], otherwise reads what the passes did not, given
+// their number and the last one's end. AT ONCE where another pass is likely no better: the server
+// makes no such pass ([ErrOtherCopy]), or no word of the leader got here ([errNoWord]), as over a
+// connection between two members that is dead while the one that carries the API's answers is not.
 //
 // WITH NO OTHER WAY TO READ (nil) more passes are made, for as long as a read of the leader is
 // asked ([Leader.asked]), which cuts none that is under way: a server that led before and answers
@@ -54,10 +55,11 @@ func (l *Leader) Passes(ctx context.Context, one func() error, otherwise func(ma
 	for made := 1; ; made++ {
 		err := one()
 		lost, other := errors.Is(err, ErrPassLost), errors.Is(err, ErrOtherCopy)
+		vain := other || errors.Is(err, errNoWord)
 		switch {
 		case !lost && !other:
 			return err
-		case otherwise != nil && (other || made >= PassesMost):
+		case otherwise != nil && (vain || made >= PassesMost):
 			return otherwise(made, err)
 		case other:
 			return err
@@ -87,7 +89,7 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 //
 // ONLY OVER A STREAM KEPT BY AGE OR LIMITS, any other is refused ([ErrOtherCopy]): one kept by interest
 // and a work queue remove what their readers are done with, a pass counts as a reader on the leader
-// alone, and what is acknowledged meanwhile would go from the leader's copy alone.
+// alone, and what is acknowledged meanwhile can then go from the leader's copy alone.
 func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
 	return l.messages(ctx, server.DeliverAll, p)
 }

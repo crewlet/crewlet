@@ -3,19 +3,23 @@ package jsapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // PASSES ARE MADE UNTIL ONE COMES TO ITS END. Three that are lost say that none gets through, and
 // whoever has another way to read goes that way; for whoever has none, more are made for as long as a
-// read of the leader is asked. A server that makes no such pass is asked for one alone.
+// read of the leader is asked. A server that makes no such pass is asked for one alone, and so is one of
+// which nothing arrives here, where there is another way.
 //
 // Mutations: give up on the third with no other way to read; ask a server that makes no such pass
-// again; make a pass again whatever ended it; make them without an end, or with no pause.
+// again; make a pass again whatever ended it; make them without an end, or with no pause; make another where not one word of the leader arrived.
 func TestPassesAreMadeUntilOneComesToItsEnd(t *testing.T) {
 	t.Parallel()
 	const client = 5 * time.Second
@@ -34,6 +38,7 @@ func TestPassesAreMadeUntilOneComesToItsEnd(t *testing.T) {
 		{name: "five lost", failed: 5, err: ErrPassLost, made: PassesMost, alone: 6, other: true},
 		{name: "every one lost", failed: 1 << 30, err: ErrPassLost, made: PassesMost, other: true, want: context.DeadlineExceeded},
 		{name: "no such pass", failed: 1 << 30, err: ErrOtherCopy, made: 1, alone: 1, other: true, want: ErrOtherCopy},
+		{name: "not a word of the leader", failed: 1 << 30, err: fmt.Errorf("%w: %w", ErrPassLost, errNoWord), made: 1, other: true, want: context.DeadlineExceeded},
 		{name: "anything else", failed: 1 << 30, err: broken, made: 1, alone: 1, want: broken},
 	} {
 		for _, has := range []bool{true, false} {
@@ -101,5 +106,41 @@ func TestAReadingIsTriedForAsLongAsALeadersReadIsAsked(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: tried for %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A LOST PASS IS MADE AGAIN WHERE THE LEADER'S WORD CAME, since what it sends gets here; where not even that
+// came in the pass's whole wait, whoever has another way to read goes it at once, and waits no second time.
+//
+// Mutations: say of a pass whose word came that none did; make another pass where none did.
+func TestAPassIsMadeAgainOnlyWhereTheLeadersWordCame(t *testing.T) {
+	t.Parallel()
+	const quiet = PassIdle + time.Minute
+	for _, tc := range []struct {
+		came bool
+		made int
+		took time.Duration
+	}{{true, PassesMost, PassesMost * PassIdle}, {false, 1, quiet}} {
+		synctest.Test(t, func(t *testing.T) {
+			l, made, otherwise, began := &Leader{timeout: time.Hour}, 0, false, time.Now()
+			err := l.Passes(t.Context(), func() error {
+				made++
+				_, err := word(t.Context(), quiet, func(ctx context.Context) (*nats.Msg, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}, func(ctx context.Context) error {
+					if tc.came {
+						return nil
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				})
+				return l.lost(t.Context(), err)
+			}, func(int, error) error { otherwise = true; return nil })
+			if took := time.Since(began); err != nil || !otherwise || made != tc.made || took != tc.took {
+				t.Errorf("the word came %t: %d passes in %v, then another way %t, %v; want %d in %v",
+					tc.came, made, took, otherwise, err, tc.made, tc.took)
+			}
+		})
 	}
 }

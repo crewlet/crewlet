@@ -150,6 +150,30 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "token:ops",
 		summary: "token:ops gave up an object store that the company's files were never in: refused (object_store_not_left)",
 	}, {
+		name: "another encryption key that somebody asked for",
+		payload: NewFleetKeyActed(FleetKeyActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: FleetKeyRenew, KeyID: "0b0b0b0b0b0b", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder renewed the encryption key",
+	}, {
+		name: "one that waits for a node",
+		payload: NewFleetKeyActed(FleetKeyActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: FleetKeyRenew, KeyID: "0b0b0b0b0b0b", Outcome: AuditPending}),
+		actor:   "jane-founder",
+		summary: "jane-founder renewed the encryption key: pending",
+	}, {
+		name: "one asked of a node that can't renew it",
+		payload: NewFleetKeyActed(FleetKeyActed{ActorName: "token:ops", ActorKind: "operator", OperatorID: "token:ops",
+			Action: FleetKeyRenew, Outcome: AuditRefused, Refusal: "fleet_key_shut"}),
+		actor:   "token:ops",
+		summary: "token:ops renewed the encryption key: refused (fleet_key_shut)",
+	}, {
+		name: "one that came into use, whoever asked for it",
+		payload: NewFleetKeyActed(FleetKeyActed{ActorName: "Crewlet", ActorKind: "system",
+			Action: FleetKeyUse, KeyID: "0b0b0b0b0b0b", Outcome: AuditApplied}),
+		actor:   "Crewlet",
+		summary: "Crewlet brought another encryption key into use",
+	}, {
 		name: "a change of the whole fleet's settings that names none",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "token:ops", ActorKind: "operator",
 			OperatorID: "token:ops", Outcome: AuditFailed}),
@@ -329,6 +353,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewObjectStoreGivenUp(ObjectStoreGivenUp{Outcome: o}).Failed; got != want {
 			t.Errorf("a store given up that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewFleetKeyActed(FleetKeyActed{Outcome: o}).Failed; got != want {
+			t.Errorf("another key asked for that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
 			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)
