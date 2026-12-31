@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/words"
@@ -151,6 +152,9 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "The backup holds no streams: restore the stream estate at the "+
 			"external NATS cluster from the same moment (`nats account restore`).")
 	}
+	if boot.Stream.URL != "" {
+		fmt.Fprint(stdout, copiesElsewhere(m))
+	}
 	fmt.Fprintln(stdout, "Start the node, then run `crewlet iam invalidate-all` before anybody "+
 		"is told the restore is finished: every session and token issued since the backup "+
 		"was taken is valid again until then.")
@@ -159,6 +163,15 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 			"`crewlet email status` says why, and what to look at first.")
 	}
 	return nil
+}
+
+// copiesElsewhere is what a restore of m onto a broker that somebody else runs doesn't know, empty where nothing in it is kept twice.
+func copiesElsewhere(m backup.Manifest) string {
+	if copies, err := m.StreamsCopies(); err != nil || copies < 2 {
+		return ""
+	}
+	return "Whether every copy of the streams is whole isn't known: the restore knows what each stream's leader holds. Before a server of " +
+		"the NATS cluster stops, compare what each counts itself, with its system account: `nats server request jetstream --all`.\n"
 }
 
 // listCopies prints the backups in the bucket boot names, each with the address -from

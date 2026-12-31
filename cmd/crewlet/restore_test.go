@@ -310,3 +310,20 @@ func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
 		t.Errorf("the dry run does not say it replaces the backup's streams:\n%s", stdout)
 	}
 }
+
+// ON A CLUSTER THAT SOMEBODY ELSE RUNS the restore doesn't know whether every copy is whole, and says so with what tells: nothing where each
+// stream is kept once, or none came.
+//
+// Mutations: say it of one copy; say it never.
+func TestARestoreSaysWhichCopiesItDidNotSee(t *testing.T) {
+	t.Parallel()
+	for copies, want := range map[int]bool{0: false, 1: false, 3: true} {
+		var m backup.Manifest
+		if copies > 0 {
+			m.Streams = []backup.StreamArtifact{{Name: "EVENTS", Config: fmt.Appendf(nil, `{"num_replicas":%d}`, copies), State: []byte("{}")}}
+		}
+		if says := copiesElsewhere(m); strings.Contains(says, "nats server request jetstream --all") != want {
+			t.Errorf("of streams in %d copies it says %q, want how to compare them: %t", copies, says, want)
+		}
+	}
+}
