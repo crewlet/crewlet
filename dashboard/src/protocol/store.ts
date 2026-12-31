@@ -23,6 +23,7 @@ import type {
   ChatChange,
   ChatPresencePush,
   ChatPresenceState,
+  ChatReadPush,
   ChatReadState,
   FeedRow,
   EventEnvelope,
@@ -611,6 +612,9 @@ export class Store {
 
   private subs = new Map<Slice, Set<() => void>>();
 
+  /** The read state held is from before the socket this tab has now ([applyChatRead]). */
+  private chatReadCarried = false;
+
   /**
    * A monotonic counter per slice.
    *
@@ -869,6 +873,9 @@ export class Store {
 
   setConnected(value: boolean): void {
     this.link(value);
+    // A NEW SOCKET, whose first read state takes the place of the one held over
+    // it ([applyChatRead]).
+    if (value) this.chatReadCarried = true;
     // A dropped socket CLEARS the health slice rather than freezing it. A stale
     // "healthy" is a lie with a timestamp nobody can see. Not `lastHealth`,
     // which is what the node last said rather than whether it is up.
@@ -1063,6 +1070,14 @@ export class Store {
    * `updated_at` cannot order them, being each flush's own instant from
    * whichever node took it.
    *
+   * UNLESS IT TAKES THE PLACE OF WHAT IS HELD, whatever the two revisions: a
+   * broker put back from an older copy of its store goes on below the ones it
+   * gave before. A push says so (`replaces`: what the record held as the engine
+   * began to watch it), and the first state after a new socket opened does it
+   * unsaid ([setConnected]), for a store that went back while this tab was
+   * away. Whatever is newer than such a state follows it: the watch delivers
+   * every later change, and a reconnect asks the rail again.
+   *
    * BUT ONLY WITHIN ONE SEAT. The revision orders two states of one seat's
    * record — on the coordination KV it is the bucket's own sequence, shared
    * by everybody's — so a state NAMING ANOTHER SEAT is not older or newer
@@ -1074,14 +1089,21 @@ export class Store {
    * again. It replaces the held state, and everything else this tab held
    * about the last seat goes with it ([forgetSeat]).
    */
-  applyChatRead(state: ChatReadState | null | undefined): void {
-    if (!state) return;
+  applyChatRead(said: ChatReadState | ChatReadPush | null | undefined): void {
+    if (!said) return;
+    const { replaces = false, ...state }: ChatReadState & { replaces?: boolean } = said;
     const held = this.state.chatRead;
     if (held && held.handle !== state.handle) {
       this.forgetSeat();
-    } else if (held && (state.revision ?? 0) < (held.revision ?? 0)) {
+    } else if (
+      held &&
+      !replaces &&
+      !this.chatReadCarried &&
+      (state.revision ?? 0) < (held.revision ?? 0)
+    ) {
       return;
     }
+    this.chatReadCarried = false;
     this.state.chatRead = state;
     this.emit("chatRead");
   }
