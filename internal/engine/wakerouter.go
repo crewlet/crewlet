@@ -56,6 +56,14 @@ const routeMeetBackstop = 10 * time.Second
 // (measured); between distant ones it takes a round trip a message.
 const routeReadLimit = 64
 
+// routeReadsAtOnce is how many held inboxes this node's routers read at a time. A
+// node whose link was down has all of them read at once ([queue.EventQueue.Hear]):
+// four requests a seat where nothing waits and one more for each letter, one after
+// the other. Sixteen reads at a time take two hundred busy seats some two seconds
+// where the leader is forty milliseconds away, and keep a node that comes back from
+// asking the leader for all of it at once.
+const routeReadsAtOnce = 16
+
 // routeOutcome is what a router decided for one wake and job, the
 // [metrics.SeatWakesRouted] counter's `outcome`.
 type routeOutcome string
@@ -872,6 +880,18 @@ type seatRouters struct {
 	// marks is the receipts being written off a read's path ([Engine.tookOver]),
 	// waited out as the routers stop.
 	marks sync.WaitGroup
+	// reads holds a place for each read of an inbox now under way ([Engine.heldMail]).
+	reads chan struct{}
+}
+
+// readsAtOnce is the places for [routeReadsAtOnce] reads, made by the first who asks.
+func (s *seatRouters) readsAtOnce() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reads == nil {
+		s.reads = make(chan struct{}, routeReadsAtOnce)
+	}
+	return s.reads
 }
 
 // seatRoute is what a seat's router and its screen of a flowing inbox
@@ -1118,7 +1138,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	listed []sandbox.PendingRun) boxAsks {
 
 	memo.prune(listed)
-	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
+	mail, err := e.heldMail(ctx, subject, group)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
 		return nil
@@ -1159,6 +1179,19 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		}
 	}
 	return asks
+}
+
+// heldMail reads what an inbox (subject, group) holds for its seat's router, one of
+// [routeReadsAtOnce] such reads of this node at most.
+func (e *Engine) heldMail(ctx context.Context, subject, group string) ([]*events.Event, error) {
+	reads := e.wakeRouters.readsAtOnce()
+	select {
+	case reads <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-reads }()
+	return e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 }
 
 // workedOn reports whether worked, the completion ledger's answer, has a key of
