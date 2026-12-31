@@ -523,8 +523,9 @@ a peer's snapshot, goes back to its own and backs up. It takes everything below 
 first record for gone, so on the usage log it may ask a peer for a snapshot it could have
 done without.
 
-Don't remove the key. That helps nothing: a missing row is written anew the same way, only
-later, since nothing wakes the trim for it.
+Don't remove the key. A missing row is written anew the same way, only later, since nothing
+wakes the trim for it. And a reanchor beside a damaged row warns you that it can't tell whether
+its generation is free, but not where the row is gone.
 
 **Without a row, or beside a damaged one, a usage log that starts past its first record is
 ambiguous**: a trim may have removed what stood there, or newer records replaced it. A node
@@ -534,10 +535,14 @@ single node, its usage figures stand still for about a minute after the start, a
 A trim's first run writes the row, moments after a company's first node starts. Where no node
 has the `workers` role, no trim runs, so there is never a row.
 
-Two things keep the trim from writing the row, and then the alarm stays:
+Three things keep the trim from writing the row, and then the alarm stays:
 
 - **No node can run the trim.** It takes a data node with the `workers` role whose
   own copies are in service. That node's `retention_trim_failed` line says what else is wrong.
+- **No node's rows are on the log any more**, as after it was deleted and built again. The trim
+  waits for a [reanchor](#re-anchoring-a-recreated-or-restored-log) there, so don't wait for the
+  trim: re-anchor the most caught-up node with `-force`, unless a node that re-anchored the log
+  could still come back. The next trim then writes the row.
 - **A node that re-anchored the log stands in a later generation.** The row may have
   been its trim's, so only a node in that generation writes it: that one, or another
   once it has adopted a snapshot of it, which it does by itself. If the node is gone

@@ -240,7 +240,9 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 				return in
 			}(),
 			guard: confirmed(),
-			names: "over other rows. The trim's row for " + probeStream + " is damaged until a trim has written it anew",
+			names: "over other rows. The trim's row for " + probeStream + " is damaged, and a trim writes it anew only on a node whose " +
+				"rows are in service on this log: see \"An unreadable trim floor\" in docs/guides/retention.md. If another node's are, " +
+				"ask again in a minute. If none's are, no trim comes before this reanchor, so don't wait for one: re-run with the force flag",
 		},
 		"the last generation the packed form can carry": {
 			in: func() statelog.ReanchorInputs {

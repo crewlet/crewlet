@@ -474,6 +474,59 @@ func TestADamagedRowIsNotWrittenOverALaterGeneration(t *testing.T) {
 	}
 }
 
+// WITH EVERY NODE'S ROWS OFF THE LOG THE TRIM WAITS FOR THE REANCHOR, so the reanchor sends nobody to wait for the trim: its log was
+// deleted and built again, no node is in service on it, and none writes the damaged row anew. The refusal says so and names the
+// force flag, that goes through, and the next trim writes the row.
+//
+// Mutation: tell the operator to ask again once a trim has written the row.
+func TestAReanchorOfARebuiltLogDoesNotWaitForTheTrimThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietRetention(t, e)
+	running := s.Domain(worklet.Domain{}.Name())
+	name := running.domain.Name()
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
+	js, err := natsjs.New(q.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuildLog(t, js, worklet.Domain{}.Stream())
+	damagesRow(t, back, name, `{"domain":`)
+	waitUntil(t, 30*time.Second, "the node to find its log rebuilt", func() bool {
+		s.publishPositions(t.Context())
+		return errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
+	})
+	r := trimsAs(e, "node-t")
+	if err := ticksOne(t, r, running); err == nil || !strings.Contains(err.Error(), "neither publishes a floor there nor purges") {
+		t.Fatalf("the premise: the tick answers %v, want it to wait until the rows are on the live log", err)
+	}
+	reanchor := func(force bool) error {
+		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus: %v", err)
+		}
+		_, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+			By: reanchorOperator, Discard: true, Force: force})
+		return err
+	}
+	const says = "If none's are, no trim comes before this reanchor, so don't wait for one: re-run with the force flag"
+	if err := reanchor(false); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), says) {
+		t.Fatalf("the plain reanchor answers %v, want a refusal that says %q", err, says)
+	}
+	if err := reanchor(true); err != nil {
+		t.Fatalf("the forced reanchor answers %v", err)
+	}
+	waitApplied(t, running)
+	if err := ticksOne(t, r, running); err != nil {
+		t.Fatalf("the tick after the reanchor answers %v", err)
+	}
+	if row, _, err := back.Fleet.Floor(t.Context(), name); err != nil || row.By != r.nodeID {
+		t.Errorf("after the reanchor the row is %+v (%v), want this tick's", row, err)
+	}
+}
+
 // WHERE NOBODY CAN TELL WHICH GENERATION THE FLEET IS AT, a damaged row stays too, since it may be of a later one. But not the
 // usage log's: each node re-anchors that for itself, so a later generation there hides nothing and would hold its row up for good.
 //

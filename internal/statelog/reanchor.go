@@ -509,13 +509,13 @@ func untold(unread error) bool {
 const inAMinute = "Ask again in a minute"
 
 // askAgain is what to do about stream's floor, which unread kept from being read, before any flag. A DAMAGED ROW STAYS
-// until a trim writes it anew ([floorClears]), which can take an eviction first, so no time is named there.
+// until a trim writes it anew ([floorClears]), which only a node in service on the log does, so waiting helps beside one alone.
 func askAgain(stream string, unread error) string {
 	if !errors.Is(unread, coord.ErrFloorUnreadable) {
 		return inAMinute
 	}
-	return fmt.Sprintf("The trim's row for %s is damaged until a trim has written it anew: see \"An unreadable trim "+
-		"floor\" in docs/guides/retention.md. Ask again after that", stream)
+	return fmt.Sprintf("The trim's row for %s is damaged, and a trim writes it anew only on a node whose rows are in service on "+
+		"this log: see \"An unreadable trim floor\" in docs/guides/retention.md. If another node's are, ask again in a minute", stream)
 }
 
 // Next is the generation a reanchor opens: the one after every one this domain has used, an
@@ -1927,11 +1927,18 @@ func (d ReanchorDeps) asksForAll(ctx context.Context, spec StreamSpec, in Reanch
 }
 
 // unnumbered is the refusal of opening a generation while the trim's floor can't be read.
+//
+// BESIDE A DAMAGED ROW IT NAMES WHERE NO WAIT HELPS: with every node's rows off the log, as after it was built again, the
+// trim that would write the row waits for this reanchor.
 func (in ReanchorInputs) unnumbered() error {
+	last := "If the floor stays unreadable and no other node is left whose rows could stand there, re-run with the force flag"
+	if errors.Is(in.FloorUnread, coord.ErrFloorUnreadable) {
+		last = "If none's are, no trim comes before this reanchor, so don't wait for one: re-run with the force flag, unless a " +
+			"node that re-anchored this log could still come back"
+	}
 	return refuseReanchor("the floor that %s's trim published couldn't be read, so whether the trim removed the "+
 		"record of a later generation isn't known, and this reanchor could open that number a second time, over "+
-		"other rows. %s. If the floor stays unreadable and no other node is left whose rows could "+
-		"stand there, re-run with the force flag", in.Stream, askAgain(in.Stream, in.FloorUnread))
+		"other rows. %s. %s", in.Stream, askAgain(in.Stream, in.FloorUnread), last)
 }
 
 // unasked is what else nobody can say without the positions register, so that the force flag goes past it.
