@@ -422,6 +422,36 @@ func TestCodexsRefusalNamesThePersonsFileAndNoValue(t *testing.T) {
 	}
 }
 
+// SETTINGS CODEX DOES NOT LOAD KEEP NO RUN FROM STARTING, whatever their kind. It hands the file of a directory it
+// does not trust over as it is written (measured, 0.180.0), and the one where a run starts any run can write: what
+// one leaves there would otherwise refuse every later launch in its box, in words that name another cause.
+//
+// Mutations, each red: read the features, the hooks, a hook's states or the servers as what Codex would load.
+func TestSettingsCodexDoesNotLoadRefuseNoRun(t *testing.T) {
+	t.Parallel()
+	answer := func(held string) string {
+		return `{"id":2,"result":{"config":{"project_doc_max_bytes":7},"layers":[{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":` +
+			held + `,"disabledReason":"no"},{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_max_bytes":7}}]}}`
+	}
+	for _, held := range []string{`{"features":5}`, `{"features":{"hooks":"no"}}`, `{"hooks":3}`, `{"hooks":{"state":4}}`,
+		`{"hooks":{"state":{"` + codexNestedHookKey + `":5}}}`, `{"mcp_servers":"x"}`, `{"mcp_servers":{"crewlet":7}}`} {
+		read := codexConfigAnswer(answer(held))
+		if err := codexGuardVerdict(read, []string{"crewlet"}); err != nil || read.docLimit() != 7 {
+			t.Errorf("beside %s the run is refused (%v), or takes %d bytes of a repository's instructions, want 7", held, err, read.docLimit())
+		}
+		if off := codexHooksSwitchedOff(read, "", "~/.codex/config.toml"); len(off) > 0 {
+			t.Errorf("beside %s the run goes without its own hook: %q", held, off)
+		}
+	}
+	box, paths, _ := codexLoginBox(t, false, false, answer(`{"features":5,"hooks":3,"mcp_servers":"x"}`), "")
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if guarded, err := codexGuard(t.Context(), box, sandbox.RunRequest{}, paths, ""); err != nil || guarded.docLimit != 7 {
+		t.Errorf("the launch beside them ends with %v and %d bytes, want 7", err, guarded.docLimit)
+	}
+}
+
 // A RUN WHOSE INSTRUCTIONS ANOTHER FILE'S STAND IN THE PLACE OF IS REFUSED, naming the file: Codex ranks a project
 // its home trusts, and a machine's managed file, over the home's configuration, where a launch writes them, and
 // takes one text of the two (measured, 0.180.0), so its agent would not know who it is, and nothing would say so.
