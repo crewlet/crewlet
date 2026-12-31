@@ -42,7 +42,6 @@
 package atlaswake
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -351,27 +350,16 @@ func Encode(r Request) (types.RawWebhook, error) {
 	if err != nil {
 		return types.RawWebhook{}, fmt.Errorf("atlaswake: encode the wake of %s: %w", r.Handle, err)
 	}
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return types.RawWebhook{}, fmt.Errorf("atlaswake: encode the wake of %s: %w", r.Handle, err)
-	}
 	// FIRST-PARTY, as every engine producer's delivery is, so a node of a
 	// build that has no parser for this source hands it to a peer that has
 	// rather than acknowledge it away (types.RawWebhook.FirstParty).
-	return types.RawWebhook{Body: body, BodyRaw: raw, FirstParty: true}, nil
+	return types.RawWebhook{BodyRaw: raw, FirstParty: true}, nil
 }
 
-// Decode is the request a delivery carries, the exact bytes first.
+// Decode is the request a delivery carries.
 func Decode(w types.RawWebhook) (Request, error) {
-	raw := w.BodyRaw
-	if len(bytes.TrimSpace(raw)) == 0 {
-		var err error
-		if raw, err = json.Marshal(w.Body); err != nil {
-			return Request{}, fmt.Errorf("%w: %w", ErrNotARequest, err)
-		}
-	}
 	var r Request
-	if err := json.Unmarshal(raw, &r); err != nil {
+	if err := json.Unmarshal(w.BodyRaw, &r); err != nil {
 		return Request{}, fmt.Errorf("%w: %w", ErrNotARequest, err)
 	}
 	if err := check(r); err != nil {
