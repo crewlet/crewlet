@@ -490,15 +490,20 @@ func foldWrittenKeys(have []string, records []types.WrittenRecord) ([]string, bo
 	return out, len(out) != len(have)
 }
 
-// CarrierOf is whom run works for as an ask carries it ([types.WorkingFor],
-// ADR-0109): what handed the run on where something did, else its requester's
-// seat, else its requesting credential at the apps its writes carried, else
-// its own seat's work; nil for none of these.
+// CarrierOf is whom run works for as an ask carries it ([types.WorkingFor], ADR-0109),
+// read off its row in the order its ceiling is composed: what handed the run on where
+// something did, else a stranger where nobody knows who woke it, which its ceiling's
+// kind alone tells from its seat's own work, else its requester's seat, else its
+// requesting credential at the apps its writes carried, else its own seat's work; nil
+// for none of these. What the run hands on goes by it, whom it may join, and whom it
+// shares a requester with ([runPrincipal]).
 func CarrierOf(run PendingRun) *types.WorkingFor {
 	switch {
 	case run.WorkingFor != nil:
 		return run.WorkingFor.Clone()
-	case run.Requester != "":
+	case run.CeilingKind == authz.CeilingStranger:
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case run.Requester != "" && run.Requester != run.AgentHandle:
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: run.Requester}
 	case run.RequesterLogin != "":
 		return &types.WorkingFor{Kind: types.WorkingForCredential, Login: run.RequesterLogin,
@@ -509,22 +514,13 @@ func CarrierOf(run PendingRun) *types.WorkingFor {
 	return nil
 }
 
-// WorksFor is [CarrierOf] of a run judged by what its work may have: a stranger's where only its ceiling
-// says that nobody knows who woke it, whom [CarrierOf] names by its own seat.
-func WorksFor(run PendingRun) *types.WorkingFor {
-	if run.WorkingFor == nil && run.CeilingKind == authz.CeilingStranger {
-		return &types.WorkingFor{Kind: types.WorkingForStranger}
-	}
-	return CarrierOf(run)
-}
-
 // AddWords puts the words of the outsider that of names with r's work ([types.WithWords]), for a turn that
 // came to have them after it began. They stand on r's own carrier, so whatever goes by whom r works for
 // ([CarrierOf]) has them by itself, and on the one that its box pushes for. Whom the work is for stays, and
 // is named now where only r's requester or its seat said it. False where the words are there already, or the
 // work is the outsider's own.
 func (r *PendingRun) AddWords(of string) bool {
-	works := WorksFor(*r)
+	works := CarrierOf(*r)
 	with := types.WithWords(works, r.AgentHandle, of)
 	had, _ := works.OutsidersWords()
 	if has, _ := with.OutsidersWords(); has == had {

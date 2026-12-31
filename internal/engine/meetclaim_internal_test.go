@@ -162,7 +162,8 @@ func TestAStartedSeatContinuesTheCallersConversationElseItsTaskElseTheMeets(t *t
 // which.
 //
 // Mutation: keep out a run that works for the caller's requester under another pin
-// ([meetHolder.joined]), and this goes red.
+// ([meetHolder.joined]), or read who speaks without the seat a meet's message names
+// ([wakeOrigin.outside]), and this goes red.
 func TestACalledSeatJoinsInItsRunOnTheWorkWhomeverEachWorksFor(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
@@ -181,6 +182,11 @@ func TestACalledSeatJoinsInItsRunOnTheWorkWhomeverEachWorksFor(t *testing.T) {
 		{"more permissions than the run's", more, few, apart},
 		{"the run's permissions", few, few, " wrote it for whom this turn works for, under this run's permissions."},
 		{"another requester", under("cto", iam.GrantWorklet), few, " wrote it for cto."},
+		{"no app, for a stranger", &types.WorkingFor{Kind: types.WorkingForStranger}, few,
+			"Lead (lead) wrote it for somebody outside the company."},
+		{"no app, for a stranger, of a run for its caller", &types.WorkingFor{Kind: types.WorkingForStranger},
+			forSeat("lead"), "Lead (lead) is whom this turn works for, but did not write it for themselves. " +
+				"Lead (lead) wrote it for somebody outside the company."},
 	} {
 		n := strconv.Itoa(i)
 		for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {

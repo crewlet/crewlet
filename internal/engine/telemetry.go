@@ -317,8 +317,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		t.interactions, req.Handle)
 	t.workingFor = workingForIn(req.Events, req.Handle)
 	// WITH THE WORDS THAT STAND IN ITS CONVERSATION, where that is an email's (emailwords.go).
-	began, _, err := e.wordsThere(ctx, asRun(&turnctx.Turn{ConversationKey: t.convKey, Requester: t.requester,
-		RequesterLogin: t.requesterLogin, RequesterApps: t.requesterApps, WorkingFor: t.workingFor, Senders: t.senders}, t.handle))
+	began, _, err := e.wordsThere(ctx, t.asRun())
 	if err != nil {
 		return turnTelemetry{}, err
 	}
