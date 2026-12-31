@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -35,7 +34,7 @@ import (
 // seat's wake router".
 
 // routeBackstop is how long a router waits for a nudge before it reads the
-// held inbox again. The nudge rides a best-effort stream subscription, so a
+// held inbox again. The nudge is a broadcast ([queue.EventQueue.Hear]), so a
 // missed one only delays a join by this much; each read asks both lanes of the
 // inbox and fetches all that they hold over again, up to [routeReadLimit], so the
 // figure is that cost per busy seat: two minutes keeps a seat's runs of an hour
@@ -1014,10 +1013,9 @@ func (e *Engine) stopRouters() {
 	routers.marks.Wait()
 }
 
-// routerStreamBudget bounds a router's withdrawal of its nudges' subscriptions,
-// made as it ends on a context of its own: a broker that does not answer
-// leaves the ephemeral subscription to the broker's own reaping.
-const routerStreamBudget = 5 * time.Second
+// routerHearBudget bounds a router's withdrawal from its nudges, made as it ends
+// on a context of its own.
+const routerHearBudget = 5 * time.Second
 
 // runRouter is r's goroutine, until ctx ends: once prev (the seat's router
 // before it) has ended, it reads the seat's held inbox at once, then on every
@@ -1040,17 +1038,12 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		return
 	}
 	q := e.backends.Queue
-	for _, pattern := range []string{subject, queue.LaneOf(subject)} {
-		// BOTH: a backend stores lane mail under the lane's subject or the
-		// inbox's ([queue.SubjectFor]), and a nudge must reach either way.
-		unsub, err := q.SubscribeStream(ctx, pattern, func(context.Context, string, *events.Event) { r.poke() })
-		if err != nil {
-			log.WarnContext(ctx, "seat_router_unnudged", "seat", handle, "subject", pattern,
-				"error", err.Error(), "detail", "the router reads the seat's inbox at its backstop alone")
-			continue
-		}
+	if unsub, err := q.Hear(ctx, subject, r.poke); err != nil {
+		log.WarnContext(ctx, "seat_router_unnudged", "seat", handle, "subject", subject,
+			"error", err.Error(), "detail", "the router reads the seat's inbox at its backstop alone")
+	} else {
 		defer func() {
-			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), routerStreamBudget)
+			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), routerHearBudget)
 			defer cancel()
 			_ = unsub(stop)
 		}()

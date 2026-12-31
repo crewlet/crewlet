@@ -2140,6 +2140,9 @@ const ephemeralInactive = time.Minute
 // gap reported ([feed]).
 func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
 	opts ...queue.StreamOption) (queue.Unsubscribe, error) {
+	if err := queue.StreamPattern(pattern); err != nil {
+		return nil, err
+	}
 	// Not through streamFor, so it carries its own copy of the check.
 	if q.isClosed() {
 		return nil, ErrClosed

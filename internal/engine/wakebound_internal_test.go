@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -139,9 +141,9 @@ func TestATurnHoldsEveryTextItsWakeCarries(t *testing.T) {
 			}
 			_, whole := wakeSays(t, wake)
 			_, less := wakeSays(t, cut)
-			if len(whole) >= notify.MaxWakeText || len(less) >= len(whole) {
-				t.Errorf("the letters take %d bytes whole and %d cut, want both under %d", len(whole), len(less),
-					notify.MaxWakeText)
+			if err := queue.EventFits(topics.AgentInbox(uuid.New()), whole); err != nil || len(less) >= len(whole) {
+				t.Errorf("the letters take %d bytes whole and %d cut, want both to fit the mailbox: %v", len(whole),
+					len(less), err)
 			}
 			t.Logf("whole up to %d characters, its letter %d bytes and its turn's state %d; cut, %d and %d", short,
 				len(whole), full, len(less), state)

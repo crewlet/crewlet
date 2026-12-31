@@ -282,8 +282,8 @@ func TestAnEventTooLargeToCarryDoesNotHoldTheRest(t *testing.T) {
 }
 
 // A BATCH AT ITS BOUND FITS THE BROKER'S MESSAGE: cut at a mebibyte of events,
-// the carrier must stay under queue.MaxPayloadBytes with its envelope, or a
-// full batch is one the broker refuses.
+// the carrier must stay within what its stream stores (queue.LargestEvent) with
+// its envelope, or a full batch is one the broker refuses.
 func TestABatchAtItsBoundFitsTheBroker(t *testing.T) {
 	t.Parallel()
 	body := make([]byte, custodyBatchBytes/custodyBatch)
@@ -296,8 +296,10 @@ func TestABatchAtItsBoundFitsTheBroker(t *testing.T) {
 	}
 	carrier := events.New(types.CustodyBatch{Events: evs}, events.TraceContext{})
 	raw := encode(carrier)
-	if raw == nil || len(raw) >= queue.MaxPayloadBytes {
-		t.Fatalf("a full batch encodes to %d bytes, against the broker's %d",
-			len(raw), queue.MaxPayloadBytes)
+	if raw == nil {
+		t.Fatal("a full batch does not encode")
+	}
+	if err := queue.EventFits(topics.CustodyRecords, raw); err != nil {
+		t.Fatalf("a full batch does not fit: %v", err)
 	}
 }

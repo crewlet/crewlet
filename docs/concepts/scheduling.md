@@ -469,8 +469,8 @@ later tick tries it again, as its schedule then stands in the organization. It
 waits for one of three things:
 
 - **Its runner seat's mailbox** (inbox and priority lane). A fire is claimed only
-  once that is confirmed, because the claim is spent when written and a seat's
-  inbox drops what is published while no mailbox covers it.
+  once that is confirmed, because the claim is spent when written and no turn
+  takes a wake from an inbox without a mailbox.
 - **The coordination store**, when a claim gets no answer. That claim may have
   landed all the same, so its record names it: asked again, the node that made it
   finds its own claim and sends the fire.

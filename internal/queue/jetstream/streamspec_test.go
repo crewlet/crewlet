@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // EVERY FIELD OF streamSpec IS CLASSIFIED, by reflection over the struct
@@ -47,6 +49,34 @@ func TestEveryStreamSpecFieldIsClassified(t *testing.T) {
 			t.Errorf("classifyStreamSpec names %q, which is not a streamSpec "+
 				"field: a class left behind by a rename reads as coverage "+
 				"the struct does not have", name)
+		}
+	}
+}
+
+// A STREAM STORES WHAT ITS TOPICS MAY PUBLISH and nothing larger, whoever writes
+// it: a delivery past [queue.MaxInboundBytes] could not be read back across a leaf's
+// link, and wakes past [queue.MaxWakeBytes] hold up the members' heartbeats.
+//
+// Mutation: leave a mailboxes' stream without a largest message, or give one of the
+// three another's.
+func TestAStreamStoresTheLargestMessageItsTopicsTake(t *testing.T) {
+	t.Parallel()
+	specs := engineStreams(0)
+	onDemand, err := specForSubject("seat.mailbox", 0)
+	if err != nil {
+		t.Fatalf("specForSubject: %v", err)
+	}
+	for _, spec := range append(specs, onDemand) {
+		if spec.name == streamFailures {
+			continue // Marks of this package's own, which no topic is published to.
+		}
+		stores := int(spec.maxMsgSize)
+		if stores == 0 {
+			stores = queue.MaxPayloadBytes // What the server's own ceiling leaves.
+		}
+		topic := strings.TrimSuffix(spec.subjects[0], ".>") + ".probe"
+		if largest := queue.LargestMessage(topic); stores != largest {
+			t.Errorf("%s stores messages of up to %d bytes, and %s takes %d", spec.name, stores, topic, largest)
 		}
 	}
 }

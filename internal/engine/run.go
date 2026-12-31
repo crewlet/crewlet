@@ -2453,11 +2453,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.limitLastWholeCopies()
 
 	// Every mailbox a wake travels through, before anything below can send one:
-	// each seat's inbox and priority lane, and the inbound edge's durable. Both
-	// streams drop what is published to a subject no consumer covers, and the
+	// each seat's inbox and priority lane, and the inbound edge's durable. The
 	// scheduler, change feeds and notification router publish the moment they
-	// start, so mailboxes made after them lost a boot's first wakes (a feed
-	// replaying a person's message). The wake queue ([Engine.wakes]) backstops a
+	// start, and each wake to a seat without one would make it on the way. The
+	// wake queue ([Engine.wakes]) backstops a
 	// seat whose create the broker refused, not the boot path. Best effort per
 	// seat as everywhere; the inbound edge's is fatal, like the router's own
 	// subscribe ([Engine.ensureInboundMailbox]).

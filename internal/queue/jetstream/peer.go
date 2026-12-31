@@ -179,9 +179,8 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 	// The window is (what this GROUP has finished with, what the STREAM
 	// still holds]. Each bound can only err wide: the stream's counts are
 	// synchronous with the publish ack, and the ack floor lags backwards. A
-	// wider window costs a message this group acked that another still
-	// holds; a narrower one loses mail. From the ack floor, not the head: under interest retention
-	// the first N on a shared subject are another group's.
+	// wider window costs a letter acked above the floor; a narrower one
+	// loses mail.
 	from := info.AckFloor.Stream + 1
 	if inHand >= 0 && inHand >= info.NumAckPending && info.Delivered.Stream >= from {
 		// NOTHING UNACKNOWLEDGED WAITS FOR A REDELIVERY: what the consumer
@@ -211,22 +210,13 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 // member's copy, and one that is behind, or that a failed disk stopped, shows
 // less mail than was accepted, and says nothing of it. Nor does this leave
 // anything behind: no write to the metadata group, and nobody who wants the mail
-// that its seat is done with.
-//
-// ACROSS A LEAF'S LINK it is a consumer all the same ([Queue.peek]), with what its
-// copy lacks: the leader's reply to one near the transport's ceiling closes that
-// link (package doc, "A message too large for a leader's reply is read raw"), and
-// nothing says how large the next one is.
+// that its seat is done with, and a work queue refuses such a consumer. Across a
+// leaf's link too: no letter is too large for it ([queue.LargestMessage]).
 func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint64, most int) ([]*events.Event, error) {
-	largest := int(q.nc.MaxPayload())
-	if !q.leaderCarries(largest) {
-		return q.peek(ctx, stream, []string{subject}, from, most)
-	}
-	leader, err := jsapi.NewLeader(q.js, stream)
+	leader, err := q.mailLeader(stream, queue.LargestMessage(subject))
 	if err != nil {
 		return nil, fmt.Errorf("read the mail on %s: %w", subject, err)
 	}
-	leader = leader.Carrying(largest, q.link.pace)
 	var out []*events.Event
 	for len(out) < most {
 		msg, readErr := leader.Next(ctx, subject, from)
@@ -243,6 +233,16 @@ func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint6
 		out, from = append(out, ev), msg.Sequence+1
 	}
 	return out, nil
+}
+
+// mailLeader reads the letters of a mailboxes' stream from its leader, each given
+// what one of largest bytes takes to arrive.
+func (q *Queue) mailLeader(stream string, largest int) (*jsapi.Leader, error) {
+	leader, err := jsapi.NewLeader(q.js, stream)
+	if err != nil {
+		return nil, err
+	}
+	return leader.Carrying(largest, q.link.pace), nil
 }
 
 // decoded is the event a message carries. One that can't be read is REPORTED,
@@ -309,9 +309,8 @@ const peekPage = 256
 //
 // A BACKSTOP, NOT A LIFETIME: every peek deletes its own consumer, so this
 // covers only a reader that died mid-walk; a live one pulls again every
-// [letterQuiet]. Kept short because a leaked ack-none consumer holds INTEREST,
-// and on an interest-retention stream keeps messages the real subscription
-// acked: an inspection that changes what the stream retains.
+// [letterQuiet]. Kept short because each one left is a replicated object the
+// metadata group carries.
 const peekBackstop = 30 * time.Second
 
 // peek reads up to limit messages from subjects, in the stream's order,

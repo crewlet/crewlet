@@ -20,7 +20,7 @@ import (
 
 // The dead-letter verbs, over `CREWLET_DLQ`: the one stream every
 // subscription's budget writes to, kept by age (`stream.event_retention_hours`)
-// and never by interest (package doc, "Dead letters"). An entry's keeper header
+// and never for a group (package doc, "Dead letters"). An entry's keeper header
 // rides in [letterHeader] and its body is the payload, so a reader that needs
 // only what is kept reads no payload. Every read is the leader's: a listing
 // ([Queue.DeadLettersOn]) of its own copy's headers ([Queue.fromLeader]), the

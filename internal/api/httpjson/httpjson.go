@@ -2204,7 +2204,7 @@ func plainWord(s string) bool {
 // one. A deadline taken HERE starts when the handler asks for the body.
 //
 // THIRTY SECONDS: that archive has at most 32 MiB (pack.MaxArchive), about 9 Mbit/s
-// sustained, and a webhook 6, far above the trickle cut off.
+// sustained, and a webhook 4.5, far above the trickle cut off.
 // ReadHeaderTimeout (10 s) and IdleTimeout (60 s) bound the other phases.
 const BodyReadTimeout = 30 * time.Second
 

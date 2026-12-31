@@ -88,16 +88,35 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 		q.broker.mu.Unlock()
 		return ErrBrokerDown
 	}
+	targets := q.broker.listeningLocked(subject)
+	q.broker.mu.Unlock()
+	hand(targets, subject, payload)
+	return nil
+}
+
+// Hear calls h each time a letter is stored on topic, a mailbox, or its lane.
+func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubscribe, error) {
+	if h == nil {
+		return nil, ErrNilHandler
+	}
+	return queue.HearOf(ctx, q, topic, h)
+}
+
+// listeningLocked is the listeners whose pattern matches subject. Called with mu held.
+func (b *Broker) listeningLocked(subject string) []*listenSub {
 	var targets []*listenSub
-	for _, l := range q.broker.listeners {
+	for _, l := range b.listeners {
 		// topics.Match, never a private copy, for the reason
 		// feedStreamsLocked gives.
 		if topics.Match(l.pattern, subject) {
 			targets = append(targets, l)
 		}
 	}
-	q.broker.mu.Unlock()
+	return targets
+}
 
+// hand gives each of targets the message, but one that has no room for it.
+func hand(targets []*listenSub, subject string, payload []byte) {
 	dropped := 0
 	for _, l := range targets {
 		// EACH LISTENER ITS OWN COPY, because a broker is a serialization
@@ -115,7 +134,6 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 		log.Debug("broadcast_dropped_for_slow_listeners", "subject", subject,
 			"listeners", dropped)
 	}
-	return nil
 }
 
 // Listen makes this client a listener on pattern.

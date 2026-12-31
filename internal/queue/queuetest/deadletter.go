@@ -638,7 +638,8 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 	// detector outlasted on a member's own connection. keepFor only ends a hang.
 	bounded, endBounded := context.WithTimeout(ctx, keepFor)
 	defer endBounded()
-	const topic, group = "passed.large", "grp"
+	// A LOG'S TOPIC, since a mailbox's letter is smaller (queue.LargestMessage).
+	const topic, group = "crewlet.events.passed", "grp"
 	handed, handedOnce := make(chan struct{}), sync.Once{}
 	subscribe(ctx, t, q, topic, group, func(_ context.Context, ev *events.Event) queue.Result {
 		if labelOf(ev) == "large" {

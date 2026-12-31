@@ -635,6 +635,27 @@ func TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine(t *testing.T) {
 	}
 }
 
+// A LETTER WAKES THE ROUTER THAT WAITS, rather than lying on the inbox until its
+// backstop: one that has read what was there is woken by what is stored next.
+//
+// Mutation: hear of another topic than the inbox, and the second message waits out
+// the backstop, past the test's own deadline.
+func TestALetterWakesTheRouterThatWaits(t *testing.T) {
+	t.Parallel()
+	r := newChartRig(t)
+	// BEFORE THE ROUTER, which its first read finds without a word.
+	first := r.post(t, "lead", "chat:C1", "and fix the logo", 7)
+	r.e.followSeat("swe", true)
+	t.Cleanup(r.e.stopRouters)
+	waitFor(t, "the router's first read", func() bool {
+		return slices.Equal(r.filed(t), []string{first.ID.String()})
+	})
+	second := r.post(t, "lead", "chat:C1", "and mind the EU region", 8)
+	waitFor(t, "the message stored while the router waits", func() bool {
+		return slices.Equal(r.filed(t), []string{first.ID.String(), second.ID.String()})
+	})
+}
+
 // parkedReply is what run's turn answers when it resumes ([runSteers.turnReply]),
 // had it parked owing nothing of its own.
 func parkedReply(t *testing.T, runs *runSteers, run sandbox.PendingRun) turn.Reply {

@@ -68,14 +68,14 @@ func TestAReadEndedAtItsBytesIsFull(t *testing.T) {
 
 // A REDELIVERY IS NEVER TURNED AWAY FOR ITS SIZE: the broker puts one it could not fit
 // into a pull behind every other it owes again, so a smaller one behind it would run first.
-// No two of the first three fit one turn, whose events are put in order again.
+// The second fits no turn beside the first, and the third would.
 //
 // Mutation: hold every read of a drain to its bytes, and 3 runs before 2.
 func TestARedeliveryIsNeverTurnedAwayForItsSize(t *testing.T) {
 	t.Parallel()
 	q := newQueue(t)
 	seat := seatMailOn(t, q)
-	for _, e := range []*events.Event{sized(1, 5), sized(2, 7), sized(3, 2), ev(4)} {
+	for _, e := range []*events.Event{sized(1, 5), sized(2, 5), sized(3, 2), ev(4)} {
 		if err := q.Publish(t.Context(), seat.topic, e); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
