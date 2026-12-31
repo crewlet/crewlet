@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -250,28 +253,50 @@ func TestALandingIsAskedAboutForAsLongAsABrowserWaits(t *testing.T) {
 }
 
 // A SESSION THAT ENDS WHILE THE VENDOR ANSWERS KEEPS NOTHING EITHER: the grant is revoked
-// there and is nowhere here, and so it is where this node can't tell any more. The CONTROL
-// is one that stands.
+// there and is nowhere here, and so it is where this node can't tell any more. What was held
+// before stays. One that can again in a moment keeps it. The CONTROL is one that stands.
 //
-// Mutation: ask before the code is exchanged alone.
+// Mutations: ask before the code is exchanged alone; ask once.
 func TestASessionThatEndsAsTheVendorAnswersKeepsNothing(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)
 	v := newOAuthVendor(t)
 	a, b := oauthNodes(t, v, "dcr")
+	lost := func() error { b.core.Store(nil); return nil }
+	signedOut := func() error {
+		_, err := d.node.IAMWriter().CloseSession(t.Context(), d.lineage, d.admin, "a case", caseOp())
+		return err
+	}
 	for _, tc := range []struct {
 		name   string
 		during func() error
+		again  bool  // this node can tell once it was asked
+		over   bool  // the grant that the case before kept is held
 		says   error // nil where the grant is kept
 	}{
-		{"this node can't tell any more", func() error { b.core.Store(nil); return nil }, errStarterUnknown},
-		{"signed out", func() error {
-			_, err := d.node.IAMWriter().CloseSession(t.Context(), d.lineage, d.admin, "a case", caseOp())
-			return err
-		}, errStarterOut},
-		{"it stands", func() error { return nil }, nil},
+		{name: "this node can't tell any more", during: lost, says: errStarterUnknown},
+		{name: "it can't tell for a moment", during: lost, again: true},
+		{name: "signed out, where one was held before", during: signedOut, over: true, says: errStarterOut},
+		{name: "signed out", during: signedOut, says: errStarterOut},
+		{name: "it stands", during: func() error { return nil }},
 	} {
 		b.core.Store(d.node.core.Load())
+		if !tc.over {
+			if _, err := b.SignOutMCPServer(t.Context(), "vendor", signingJane); err != nil && !errors.Is(err, ErrMCPNotSignedIn) {
+				t.Fatalf("%s: give up what the case before kept: %v", tc.name, err)
+			}
+		}
+		b.landingWait = starterAskPause / 10
+		if tc.again {
+			b.landingWait = 0
+		}
+		b.starterAsks = func(ctx context.Context, name string) error {
+			err := b.starterStands(ctx, name)
+			if tc.again {
+				b.core.Store(d.node.core.Load())
+			}
+			return err
+		}
 		d.signIn()
 		started, err := a.StartMCPSignIn(t.Context(), "vendor", iam.ActorFor(d.administrator()))
 		d.must(tc.name+": start the sign-in", err)
@@ -303,9 +328,9 @@ func TestASessionThatEndsAsTheVendorAnswersKeepsNothing(t *testing.T) {
 			continue
 		}
 		var refused *SignInRefusal
-		if !errors.As(err, &refused) || !strings.Contains(refused.Reason, tc.says.Error()) || held || !slices.Equal(revoked, []string{issued}) {
-			t.Errorf("%s: finished = %v with a grant held = %v and %v revoked, want it refused, nothing held and %q revoked",
-				tc.name, err, held, revoked, issued)
+		if !errors.As(err, &refused) || !strings.Contains(refused.Reason, tc.says.Error()) || held != tc.over || !slices.Equal(revoked, []string{issued}) {
+			t.Errorf("%s: finished = %v with a grant held = %v and %v revoked, want it refused, held = %v and %q revoked",
+				tc.name, err, held, revoked, tc.over, issued)
 		}
 		if record.Status != coord.OAuthSignInFailed || !strings.Contains(record.Detail, tc.says.Error()) {
 			t.Errorf("%s: the page reads the sign-in as %s, %q; want it failed over %q", tc.name, record.Status, record.Detail, tc.says)
@@ -407,5 +432,126 @@ func TestOnlyACredentialWithAnEndStands(t *testing.T) {
 		if stands, err := d.node.CredentialStands(t.Context(), name); stands != want || (err == nil) != want {
 			t.Errorf("%q stands = %v (%v), want %v", name, stands, err, want)
 		}
+	}
+}
+
+// WHAT THE VENDOR DOESN'T END OF A GRANT THAT NOBODY KEEPS IS SAID, and how a person ends it
+// there: nothing here holds it any more, so nobody could find out later. The CONTROL is one
+// that is revoked.
+//
+// Mutations: say nothing of it; call one that has no address for it revoked.
+func TestAGrantThatNobodyKeepsAndTheVendorDoesNotEndIsSaid(t *testing.T) {
+	t.Parallel()
+	const byHand = ". Remove Crewlet in vendor's own settings to end the access there"
+	for keeps, says := range map[string]string{
+		"":            "",
+		"refuses":     "; nothing was kept, and vendor did not revoke the access (",
+		"offers none": "; nothing was kept, and the access may still stand at vendor" + byHand,
+	} {
+		v := newOAuthVendor(t)
+		v.keeps = keeps
+		a, b := oauthNodes(t, v, "dcr")
+		started, err := a.StartMCPSignIn(t.Context(), "vendor", signingJane)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, state := v.authorize(t, started.AuthorizeURL)
+		b.starterAsks = func(context.Context, string) error { return errStarterOut }
+		_, err = completeMCP(t.Context(), b, SignInLanding{State: state, Code: code, Issuer: v.srv.URL})
+		refused, ok := errors.AsType[*SignInRefusal](err)
+		if !ok || !strings.HasPrefix(refused.Reason, errStarterOut.Error()+says) || strings.HasSuffix(refused.Reason, byHand) != (says != "") ||
+			keeps == "" && refused.Reason != errStarterOut.Error() {
+			t.Errorf("%q: it says %v", keeps, err)
+		}
+		if held, err := b.HeldMCPGrant(t.Context(), "vendor"); err != nil || held {
+			t.Errorf("%q: a grant is held: %t, %v", keeps, held, err)
+		}
+	}
+}
+
+// swaps is a fleet whose first write over a secret comes too late, as one does where somebody
+// else has signed in meanwhile, and which records no grant where a case says so.
+type swaps struct {
+	grantFleet
+	late, unrecorded *atomic.Bool
+	// unheard is that the next write over a secret, which lands, is said to have failed.
+	unheard *atomic.Bool
+}
+
+func (o swaps) UpdateSecret(ctx context.Context, s coord.SecretRecord, version uint64) (bool, error) {
+	if o.late.CompareAndSwap(true, false) {
+		return false, nil
+	}
+	wrote, err := o.grantFleet.UpdateSecret(ctx, s, version)
+	if o.unheard.CompareAndSwap(true, false) && err == nil {
+		return false, errors.New("the store gave no answer")
+	}
+	return wrote, err
+}
+
+func (o swaps) UpdateOAuthGrant(ctx context.Context, fam coord.GrantFamily, g coord.OAuthGrant) (coord.OAuthGrant, bool, error) {
+	if o.unrecorded.Load() {
+		return coord.OAuthGrant{}, false, errors.New("the store is away")
+	}
+	return o.grantFleet.UpdateOAuthGrant(ctx, fam, g)
+}
+
+// WHOEVER SIGNS IN AGAIN HAS THE NEW GRANT SEALED AND RECORDED BEFORE THE ONE IT REPLACES IS
+// REVOKED: a vendor takes its time, and until the record names what is sealed a renewal finds
+// nobody signed in. It is revoked once, however often the write is tried, and also where the
+// record can't be written, since nobody else could end it then.
+//
+// Mutations: revoke it first; revoke it before the record; revoke it at every try; leave it
+// where nothing could be recorded; take a write that nobody answered for one that failed.
+func TestASignInAgainIsKeptBeforeWhatItReplacesIsRevoked(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ late, unheard, unrecorded bool }{
+		"somebody else was first":         {late: true},
+		"nobody heard that it was sealed": {unheard: true},
+		"it can't be recorded":            {late: true, unrecorded: true},
+	} {
+		v := newOAuthVendor(t)
+		a, b := oauthNodes(t, v, "dcr")
+		// kept is the refresh token that is sealed, and whether the record names its grant.
+		kept := func() (string, bool) {
+			row, _, err := fleetsecrets.New(a.backends.Fleet, a.cipher).Estate().Held(t.Context(), grantRow(coord.MCPGrantFamily, "vendor"))
+			var g sealedGrant
+			if err != nil || json.Unmarshal([]byte(row.Value), &g) != nil {
+				t.Errorf("what is sealed reads %+v, %v", g, err)
+			}
+			named, _, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.MCPGrantFamily, "vendor")
+			if err != nil {
+				t.Errorf("read the grant's record: %v", err)
+			}
+			return g.Refresh, named.Grant == g.Grant
+		}
+		signIn(t, v, a, b)
+		first, _ := kept()
+		var meanwhile string
+		var named bool
+		v.mu.Lock()
+		v.revoking = func() { meanwhile, named = kept() }
+		v.mu.Unlock()
+		over := swaps{b.backends.Fleet, &atomic.Bool{}, &atomic.Bool{}, &atomic.Bool{}}
+		over.late.Store(tc.late)
+		over.unheard.Store(tc.unheard)
+		over.unrecorded.Store(tc.unrecorded)
+		b.backends.Fleet = over
+
+		started, err := a.StartMCPSignIn(t.Context(), "vendor", signingJane)
+		if err != nil {
+			t.Fatalf("start the second sign-in: %v", err)
+		}
+		code, state := v.authorize(t, started.AuthorizeURL)
+		if _, err = completeMCP(t.Context(), b, SignInLanding{State: state, Code: code, Issuer: v.srv.URL}); (err != nil) != tc.unrecorded {
+			t.Errorf("%s: the second sign-in ends in %v", name, err)
+		}
+		v.mu.Lock()
+		if over.late.Load() || over.unheard.Load() || !slices.Equal(v.revoked, []string{first}) || meanwhile != v.current ||
+			meanwhile == first || named == tc.unrecorded {
+			t.Errorf("%s: %q is revoked while %q is kept and named = %t, want %q revoked once %q is",
+				name, v.revoked, meanwhile, named, first, v.current)
+		}
+		v.mu.Unlock()
 	}
 }
