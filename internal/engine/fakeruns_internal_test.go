@@ -160,10 +160,18 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 // servedBridge is a bridge on a listener of its own.
 func servedBridge(t *testing.T) *mcpbridge.Bridge {
 	t.Helper()
+	bridge, _ := bridgeServedAs(t, "")
+	return bridge
+}
+
+// bridgeServedAs is [servedBridge] whose boxes are told the address base, and the one
+// that it is served at, which "" tells them.
+func bridgeServedAs(t *testing.T, base string) (*mcpbridge.Bridge, string) {
+	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
-		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
+		Material: runtoken.OneKey("k", "test-key"), BaseURL: cmp.Or(base, server.URL),
 	})
 	// Every bridge route, as internal/api's mountBridge mounts them.
 	mux := http.NewServeMux()
@@ -171,7 +179,7 @@ func servedBridge(t *testing.T) *mcpbridge.Bridge {
 	mux.Handle(mcpbridge.ServerPattern, bridge.Handler())
 	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())
 	server.Config.Handler = mux
-	return bridge
+	return bridge, server.URL
 }
 
 // withRunReadings gives a hand-built engine the readings of its runs every
@@ -274,17 +282,24 @@ func runToItsEnd(t *testing.T, e *Engine, rig *runRig, req Request) {
 	if !res.Suspended {
 		t.Fatalf("the turn ended without parking on its executor's run: %+v", res)
 	}
-	if err := rig.collect(t, req.RunID); err != nil {
-		t.Fatalf("collecting the run of %s: %v", req.RunID, err)
+	rig.toItsEnd(t, req.RunID)
+}
+
+// toItsEnd is the second half of [runToItsEnd]: turnID's parked turn, from its run's
+// completion to its record's end.
+func (r *runRig) toItsEnd(t *testing.T, turnID string) {
+	t.Helper()
+	if err := r.collect(t, turnID); err != nil {
+		t.Fatalf("collecting the run of %s: %v", turnID, err)
 	}
-	pending := e.sandbox.Load().pending
-	if row, found, err := pending.Get(t.Context(), req.RunID); err != nil || (found && row.Ending == nil) {
+	pending := r.engine.sandbox.Load().pending
+	if row, found, err := pending.Get(t.Context(), turnID); err != nil || (found && row.Ending == nil) {
 		t.Fatalf("the run of %s is still on the record after its resume, its ending undecided (%+v, %v): "+
-			"the turn did not end", req.RunID, row.Status, err)
+			"the turn did not end", turnID, row.Status, err)
 	}
-	eventually(t, "the ending of the run of "+req.RunID+" to record its turn's end and delete its record",
+	eventually(t, "the ending of the run of "+turnID+" to record its turn's end and delete its record",
 		func() bool {
-			_, found, err := pending.Get(t.Context(), req.RunID)
+			_, found, err := pending.Get(t.Context(), turnID)
 			return err == nil && !found
 		})
 }
