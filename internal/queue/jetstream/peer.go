@@ -63,7 +63,7 @@ func (q *Queue) backlogFor(ctx context.Context, topic, group string, limit int, 
 		lane := queue.LaneOf(topic)
 		held, laneErr := q.backlogOf(ctx, stream, lane, consumerName(lane, group), limit, aside, aside.lane)
 		if laneErr != nil {
-			return nil, laneErr
+			return nil, q.brokerFailed(ctx, laneErr)
 		}
 		out = append(out, held...)
 	}
@@ -73,7 +73,7 @@ func (q *Queue) backlogFor(ctx context.Context, topic, group string, limit int, 
 	held, err := q.backlogOf(ctx, stream, topic, consumerName(topic, group), limit-len(out), aside,
 		aside.background)
 	if err != nil {
-		return nil, err
+		return nil, q.brokerFailed(ctx, err)
 	}
 	return append(out, held...), nil
 }
