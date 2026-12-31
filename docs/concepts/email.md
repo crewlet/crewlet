@@ -493,6 +493,8 @@ Such a process holds no key, no password and nothing of the engine's environment
 
 **Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
+**Whoever broke into the process that finds out who wrote an email** could pass that one email off as anybody's but an agent's, one of your own people's among them. It reaches no other email, no file, no key and no other machine, since the engine asks the DNS for it.
+
 All of this takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
 
 | | At most |
