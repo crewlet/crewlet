@@ -691,11 +691,10 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
-			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
-			"time, and other text files up to 1 MiB each. So are the MCP servers it adds, the plugins it installs for the " +
-			"user (a new box fetches them again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` " +
-			"and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not a secret, whose file may go with it, what a program " +
-			"fetched there (`node_modules`), or a setting that would decide how a run is started: its model, sign-in, " +
+			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/` and `settings.json`, a setting " +
+			"at a time. So are the MCP servers it adds, the plugins it installs for the user (a new box fetches them " +
+			"again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, " +
+			"`AGENTS.md` and `.mcp.json`. Not a setting that would decide how a run is started: its model, sign-in, " +
 			"permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
@@ -781,12 +780,10 @@ var harnessMemory = map[string]memoryStore{
 		Told: "What a Codex run writes in `~/.codex` is in the seat's later runs too: `AGENTS.md`, loaded whole into " +
 			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules`, " +
 			"`hooks.json`, whose hooks run from the next run on, `config.toml`, a setting at a time, with the MCP " +
-			"servers it adds and the plugins it installs, a plugin of its own in `plugins/<name>`, listed in " +
-			"`~/.agents/plugins/marketplace.json`, and other text files up to 1 MiB each. So " +
-			"are, where `~/workspace` is no checkout, its `AGENTS.md`, the skills of its `.agents/skills` and the same in its " +
-			"`.codex`. Not Codex's copy of a plugin, its `memories/`, a secret, whose file may go with it, what a program " +
-			"fetched there (`node_modules`), or a setting that would decide how a run is started: its provider, sign-in " +
-			"or own tools.",
+			"servers it adds and the plugins it installs, and a plugin of its own in `plugins/<name>`, listed in " +
+			"`~/.agents/plugins/marketplace.json`. So are, where `~/workspace` is no checkout, its `AGENTS.md`, the skills " +
+			"of its `.agents/skills` and the same in its `.codex`. Not Codex's copy of a plugin, its `memories/`, or a " +
+			"setting that would decide how a run is started: its provider, sign-in or own tools.",
 		Why: "the folder: every name Codex's program keeps there for itself is left out (read, each path joined to " +
 			"codex_home at rust-v0.180.0, and what a home held after runs: testdata/codex/0.180.0/folder/home.json), and " +
 			"a new home holding the rest gives the next run each (measured, 0.180.0: subagents, skills, instructions, " +
@@ -1128,17 +1125,25 @@ func MemoryNotes(members []MemoryMember) string {
 	return memoryNotes(harnessMemory, members)
 }
 
+// memoryFoldersTold ends the notes of a chain that keeps a harness's folder ([memoryStore.keepsFolder]): what
+// holds of each such folder alike.
+const memoryFoldersTold = "Any other text file up to 1 MiB in such a folder is kept too: not a secret, whose file may go " +
+	"with it, or what a program fetched there (`node_modules`)."
+
 // memoryNotes is [MemoryNotes] over rows.
 func memoryNotes(rows map[string]memoryStore, members []MemoryMember) string {
 	var notes []string
-	seen := map[string]bool{}
+	seen, folder := map[string]bool{}, false
 	for _, m := range members {
 		row, ok := rows[m.Runner]
 		if !ok || seen[m.Runner] || !row.keptAt(m) || row.Told == "" {
 			continue
 		}
-		seen[m.Runner] = true
+		seen[m.Runner], folder = true, folder || row.keepsFolder()
 		notes = append(notes, row.Told)
+	}
+	if folder {
+		notes = append(notes, memoryFoldersTold)
 	}
 	return strings.Join(notes, "\n")
 }
@@ -1237,6 +1242,14 @@ func memoryKeepers(rows map[string]memoryStore, members []MemoryMember) (keepers
 // off there by its harness ([memoryStore.HomeOff]).
 func (row memoryStore) keptAt(m MemoryMember) bool {
 	return row.State == memoryOn && (row.HomeOff == nil || !row.HomeOff(m))
+}
+
+// keepsFolder reports whether the seat keeps a folder of the harness's own, with files of any name a run
+// writes there ([memoryScope.Folder]).
+func (row memoryStore) keepsFolder() bool {
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+		return s.Folder != nil && s.Kind == executorkeep.FileConfig
+	})
 }
 
 // globMatch reports whether glob, name by name, matches names whole: `**`

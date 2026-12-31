@@ -630,16 +630,26 @@ func TestNothingAgyLoadsAgentsOrPluginsFromIsCarried(t *testing.T) {
 // whichever member a launch picks finds its own note, a chain naming one
 // harness twice is told once, and a harness whose memory is not carried, or
 // that needs no note, adds nothing a run of it could act on wrongly; a
-// vendor's note is told apart ([memoryElsewhere]), never as a keeper's.
+// vendor's note is told apart ([memoryElsewhere]), never as a keeper's. WHAT
+// HOLDS OF EVERY FOLDER KEPT IS SAID ONCE, after the notes that name one.
+//
+// Mutations, each red: end every folder's note with it; say it to a chain that
+// keeps none, or of a folder of skills.
 func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 	t.Parallel()
+	folder := func(kind executorkeep.FileKind) []memoryScope {
+		return []memoryScope{{Dir: ".x", Kind: kind, Folder: &memoryFolder{}}}
+	}
 	rows := map[string]memoryStore{
-		"told":   {State: memoryOn, Told: "TOLD keeps it here."},
-		"second": {State: memoryOn, Told: "SECOND keeps it there."},
-		"silent": {State: memoryOn},
-		"off":    {State: memoryOff, Told: "OFF would say this."},
-		"vendor": {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
-		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
+		"folder":  {State: memoryOn, Told: "FOLDER keeps ~/.x.", Scopes: folder(executorkeep.FileConfig)},
+		"another": {State: memoryOn, Told: "ANOTHER keeps ~/.x.", Scopes: folder(executorkeep.FileConfig)},
+		"skills":  {State: memoryOn, Told: "SKILLS keeps some.", Scopes: folder(executorkeep.FileSkill)},
+		"told":    {State: memoryOn, Told: "TOLD keeps it here."},
+		"second":  {State: memoryOn, Told: "SECOND keeps it there."},
+		"silent":  {State: memoryOn},
+		"off":     {State: memoryOff, Told: "OFF would say this."},
+		"vendor":  {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
+		"homed":   {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain []string
@@ -653,6 +663,8 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		{[]string{"homed"}, "HOMED keeps it."},
 		{[]string{"homed@/scratch"}, ""},
 		{[]string{"vendor", "told"}, "TOLD keeps it here."},
+		{[]string{"folder", "told", "another"}, "FOLDER keeps ~/.x.\nTOLD keeps it here.\nANOTHER keeps ~/.x.\n" + memoryFoldersTold},
+		{[]string{"skills", "told"}, "SKILLS keeps some.\nTOLD keeps it here."},
 	} {
 		if got := memoryNotes(rows, membersOf(tc.chain)); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)

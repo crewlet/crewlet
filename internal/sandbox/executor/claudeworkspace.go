@@ -43,13 +43,8 @@ var claudeWorkFolderScope = memoryScope{Dir: claudeWorkFolder, Kind: executorkee
 // are kept, and the files beside its `.claude`.
 var claudeWorkScopes = []memoryScope{
 	{Dir: claudeWorkFolder + "/skills", Kind: executorkeep.FileSkill, Shared: true, WorkspaceRepo: true, Folder: claudeSkillsScope.Folder},
-	claudeWorkFile("CLAUDE.md", executorkeep.FileInstructions),
-	claudeWorkFile("CLAUDE.local.md", executorkeep.FileInstructions),
-	claudeWorkFile("AGENTS.md", executorkeep.FileInstructions),
-	claudeWorkFile(path.Base(claudeWorkServersStored), executorkeep.FileConfig),
-}
-
-// claudeWorkFile is the scope of the one file name of that directory.
-func claudeWorkFile(name string, kind executorkeep.FileKind) memoryScope {
-	return memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: kind, File: true, Shared: true, WorkspaceRepo: true}
+	workspaceFile("CLAUDE.md", executorkeep.FileInstructions),
+	workspaceFile("CLAUDE.local.md", executorkeep.FileInstructions),
+	workspaceFile("AGENTS.md", executorkeep.FileInstructions),
+	workspaceFile(path.Base(claudeWorkServersStored), executorkeep.FileConfig),
 }
