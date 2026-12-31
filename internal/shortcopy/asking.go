@@ -1,0 +1,294 @@
+package shortcopy
+
+import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go"
+)
+
+const (
+	// answersIn is how long a regular question to a member stands in the way of the next one to it. One that is lost, or put to a
+	// server that is gone, holds up that member's alone, and until the tick after ([relookEvery]) at most.
+	answersIn = relookEvery - time.Second
+
+	// questionsKept is how many regular questions are remembered with what this member held before each. A server that is that far
+	// behind gets twelve a minute, so its answers count for a minute and a half. One to an older question decides nothing.
+	questionsKept = 20
+)
+
+// asking is one regular question: this member's copies just before it was put, which are what its answers are held against, however
+// late they come. AFTERWARDS IS TOO LATE: every letter read since is gone from them and still counted in the answer.
+type asking struct {
+	number uint64
+	own    map[string]streamCopy
+	// stood is up to where a server, by its id, had applied each group's log before it counted.
+	stood map[string]map[string]uint64
+}
+
+// waiting is a regular question that a member hasn't answered: which, since when, and whether something came up meanwhile that asks
+// for one more.
+type waiting struct {
+	number uint64
+	at     time.Time
+	again  bool
+}
+
+// heardOf is a server that a member runs, and when it was last heard of.
+type heardOf struct {
+	id string
+	at time.Time
+}
+
+// undecidedLook is when the latest look at a copy decided nothing ([record.asAsked]), and when a closer one was last begun for that.
+type undecidedLook struct{ last, closer time.Time }
+
+// cutFront is a copy that begins later than another one: where, and since when.
+type cutFront struct {
+	at    time.Time
+	first uint64
+}
+
+// isThere notes the server that member runs. One question to the server before it holds up none to this one.
+func (r *record) isThere(member peerID, id string, now time.Time) {
+	if member == r.self || id == "" {
+		return
+	}
+	if r.servers[member].id != id {
+		delete(r.waits, member)
+	}
+	r.servers[member] = heardOf{id, now}
+}
+
+// mayBeAsked is whom a regular question is put to now. ONE AT A TIME FOR EACH MEMBER: whatever comes up while its answer is on the way
+// is one more question after it ([record.isDone]). Asked at every lead that is won, a busy server would answer later each time, and a
+// member that never answers would hold up those that do if the question were one for all.
+//
+// EVERYBODY where a member of a group isn't known yet, no more often than one that doesn't answer is asked.
+func (r *record) mayBeAsked(now time.Time) (whom []string) {
+	maps.DeleteFunc(r.servers, func(_ peerID, s heardOf) bool { return now.Sub(s.at) > 2*lookEvery })
+	unknown := len(r.groups) == 0
+	for _, members := range r.groups {
+		unknown = unknown || slices.ContainsFunc(members, func(m peerID) bool { return m != r.self && r.servers[m].id == "" })
+	}
+	if unknown && now.Sub(r.everyone) >= answersIn {
+		r.everyone = now
+		return []string{everyServer}
+	}
+	for member, s := range r.servers {
+		if q, asked := r.waits[member]; asked && now.Sub(q.at) < answersIn {
+			q.again = true
+			r.waits[member] = q
+			continue
+		}
+		whom = append(whom, s.id)
+	}
+	slices.Sort(whom)
+	return whom
+}
+
+// asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
+func (r *record) asksNow(whom []string, own map[string]streamCopy, now time.Time) uint64 {
+	r.numbered++
+	r.questions = append(r.questions, asking{r.numbered, own, map[string]map[string]uint64{}})
+	r.questions = r.questions[max(0, len(r.questions)-questionsKept):]
+	for member, s := range r.servers {
+		if slices.Contains(whom, everyServer) || slices.Contains(whom, s.id) {
+			r.waits[member] = waiting{number: r.numbered, at: now}
+		}
+	}
+	return r.numbered
+}
+
+// question is the one of that number; one that isn't kept any more is empty.
+func (r *record) question(number uint64) asking {
+	i := slices.IndexFunc(r.questions, func(q asking) bool { return q.number == number })
+	if i < 0 {
+		return asking{}
+	}
+	return r.questions[i]
+}
+
+// isDone ends the wait for member's answer to the question of that number, and is whether one more is due.
+func (r *record) isDone(member peerID, number uint64) (again bool) {
+	q, asked := r.waits[member]
+	if !asked || q.number != number {
+		return false
+	}
+	delete(r.waits, member)
+	return q.again
+}
+
+// overdue is whether a member is to be asked once more whose answer isn't waited for any longer.
+func (r *record) overdue(now time.Time) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(r.waits)), func(q waiting) bool { return q.again && now.Sub(q.at) >= answersIn })
+}
+
+// numberIn is the number of the question that an answer to subject is for, 0 for none.
+func (w *Watch) numberIn(subject string) uint64 {
+	rest, _ := strings.CutPrefix(subject, w.answers+".")
+	number, _, _ := strings.Cut(rest, ".")
+	n, err := strconv.ParseUint(number, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// ask puts a regular question to whom: servers by their ids, or [everyServer].
+//
+// THE LOGS OF THE MAILBOXES BEFORE THE COUNTS, and this member's own after its counts ([record.asAsked]).
+func (w *Watch) ask(whom ...string) {
+	if len(whom) == 0 {
+		return
+	}
+	own, err := w.ownCopies()
+	groups := []string{}
+	if err == nil {
+		groups = w.endsIn(own)
+	}
+	w.mu.Lock()
+	inbox := w.answers + "." + strconv.FormatUint(w.record.asksNow(whom, own, time.Now()), 10)
+	clear(w.record.lagged)
+	w.mu.Unlock()
+	for _, id := range whom {
+		w.unasked(w.asksOne(id, inbox, groups))
+	}
+}
+
+func (w *Watch) asksOne(whom, inbox string, groups []string) error {
+	for _, group := range groups {
+		if err := askLog(w.system, whom, inbox, standsSaid, group); err != nil {
+			return err
+		}
+	}
+	if err := askWrites(w.system, whom, inbox); err != nil {
+		return err
+	}
+	return askCounts(w.system, whom, inbox+countsSaid)
+}
+
+// endsIn notes in own, which was just counted, the entry of its log past which nothing is in each mailbox's copy, and is their groups.
+func (w *Watch) endsIn(own map[string]streamCopy) (groups []string) {
+	for _, c := range own {
+		if c.dropsOnAcks {
+			groups = append(groups, c.group)
+		}
+	}
+	slices.Sort(groups)
+	logs := w.ownLogs(groups)
+	for stream, c := range own {
+		if log := logs[c.group]; c.dropsOnAcks && log.runs() {
+			c.most = log.Committed
+			own[stream] = c
+		}
+	}
+	return groups
+}
+
+// stood takes a server's word on how far it had applied a mailbox's log before it counted.
+func (w *Watch) stood(m *nats.Msg) {
+	from, group, log, ok := logIn(m, standsSaid)
+	if !ok || !log.runs() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	q := w.record.question(w.numberIn(m.Subject))
+	if q.stood == nil {
+		return
+	}
+	if q.stood[from.ID] == nil {
+		q.stood[from.ID] = map[string]uint64{}
+	}
+	q.stood[from.ID][group] = log.Applied
+}
+
+// fills fills in what else the server of that id said to q about copies, its answer.
+func (q asking) fills(id string, copies map[string]streamCopy) {
+	for stream, c := range copies {
+		c.least = q.stood[id][c.group]
+		copies[stream] = c
+	}
+}
+
+// asAsked is v, what a look at now says of this member's own copy beside p's, other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
+// copy as it was before the question: what was read since looks the same, and moved the leads of whole copies' consumers by the thousand.
+//
+// A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
+// (least and most), every write and every drop in it was made there too, and other may hold what came since and no more.
+// WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
+//
+// ONE THAT BEGINS LATER may have dropped its first letters by itself (stream.ackMsg of nats-server 2.15.4). So that many count only once
+// other still holds one of them a lookEvery later, when a read one is gone there too.
+func (r *record) asAsked(p pair, v verdict, mailbox bool, before, other streamCopy, now time.Time) verdict {
+	if v.missing == 0 {
+		return v
+	}
+	nothing := verdict{compared: true, open: true, undecided: true, unsure: v.unsure, hides: v.hides}
+	if !mailbox {
+		if b := judge(before, other); b.compared && b.missing == 0 && before.last <= other.last {
+			return nothing
+		}
+		return v
+	}
+	if before.group != other.group || before.most == 0 || other.least < before.most || other.last < before.last ||
+		other.msgs <= before.msgs+other.last-before.last {
+		return nothing
+	}
+	v.missing = other.msgs - before.msgs - (other.last - before.last)
+	if !before.dropsFirst || before.first <= other.first {
+		return v
+	}
+	if front := before.first - other.first; v.missing > front {
+		v.missing -= front
+		return v
+	}
+	is, seen := r.fronts[p]
+	if !seen || other.first >= is.first {
+		r.fronts[p] = cutFront{now, before.first}
+		return nothing
+	}
+	if now.Sub(is.at) < lookEvery {
+		return nothing
+	}
+	return v
+}
+
+// wonders notes that a look at p's copy decided nothing, though this member's own seemed to lack something. THE NEXT ONE COMES AT THE NEXT
+// TICK, and a closer one begins at once: it asks four times a second, and where both were counted behind one entry a single letter
+// shows. ONCE A MINUTE, for whole copies in use look like this too ([record.restsFor]).
+func (r *record) wonders(p pair, now time.Time) {
+	is := r.undecided[p]
+	if is.last = now; now.Sub(is.closer) >= r.restsFor(versus{pair{p.stream, r.self}, p.member}, now) {
+		is.closer = now
+		r.parts(p, r.self, now)
+	}
+	r.undecided[p] = is
+}
+
+// leavesNoted leaves a difference that a look at now could tell nothing of as it is: it neither lapses for that nor stands sooner.
+func (r *record) leavesNoted(p pair, now time.Time) {
+	if d, found := r.differs[p]; found {
+		d.kept = now
+		r.differs[p] = d
+	}
+}
+
+// lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks letters beside p's,
+// other: its consumers go then as at a regular look.
+func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) bool {
+	if !mine.dropsOnAcks || other.least == 0 {
+		return false
+	}
+	v := r.asAsked(p, compare(mine, before, other), true, before, other, now)
+	if v.missing == 0 {
+		return false
+	}
+	delete(r.undecided, p)
+	r.finds(p, v, mine, other, now)
+	return true
+}

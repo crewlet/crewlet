@@ -44,6 +44,7 @@ func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 		{3 * time.Second, "b", 197, nil},
 	} {
 		now := noon.Add(c.after)
+		r.before = own
 		r.look(own, theirs(c.member, c.msgs), now)
 		if got := r.giveUp(now); !slices.Equal(got, c.want) {
 			t.Errorf("after %s, against %s with %d: gives up %q, want %q", c.after, c.member, c.msgs, got, c.want)
