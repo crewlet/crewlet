@@ -45,16 +45,19 @@ func keptOpening(shown string, whole, share int) string {
 	return text
 }
 
-// recordedPrompt is a prompt as a record holds it: redacted ([redactedPrompt]),
-// then held to its share ([keptPrompt]).
-func recordedPrompt(p prompts.Prompt) prompts.Prompt { return keptPrompt(redactedPrompt(p)) }
+// recordedPrompt is a prompt of e's turn as a record holds it: redacted
+// ([emitter.redactedPrompt]), then held to its share ([keptPrompt]).
+func (e emitter) recordedPrompt(p prompts.Prompt) prompts.Prompt {
+	return keptPrompt(e.redactedPrompt(p))
+}
 
 // shownPrompt is text of a prompt as a record shows it: redacted, and without the
-// words of a command for a server that a delegate was handed to decide, which no
-// record keeps but the servers' audit (ADR-0107). Only the engine writes such a
-// fence into a prompt, which neutralises one that somebody's words spell.
-func shownPrompt(text string) string {
-	return redact.Secrets(provenance.Without(text, provenance.SourceServerCommand, kept.Unrecorded))
+// words of a command for a server that the turn's task hands its delegate to decide,
+// which no record keeps but the servers' audit (ADR-0107). UNDER THE TASK'S OWN TOKEN
+// ALONE ([emitter.command]): a prompt holds a tool's error and a model's words as they
+// stand, and whatever they spell is shown.
+func (e emitter) shownPrompt(text string) string {
+	return redact.Secrets(provenance.Without(text, e.command, provenance.SourceServerCommand, kept.Unrecorded))
 }
 
 // redactedPrompt is p's text redacted whole, its outline rewritten to the
@@ -62,8 +65,8 @@ func shownPrompt(text string) string {
 // whole's. Where they are not (a credential the rules read across two parts),
 // the record keeps the whole's redaction and no outline, which a reader falls
 // back from to the prompt's headings, as it does from one that does not tile.
-func redactedPrompt(p prompts.Prompt) prompts.Prompt {
-	whole := shownPrompt(p.Text)
+func (e emitter) redactedPrompt(p prompts.Prompt) prompts.Prompt {
+	whole := e.shownPrompt(p.Text)
 	if whole == p.Text {
 		return p
 	}
@@ -79,7 +82,7 @@ func redactedPrompt(p prompts.Prompt) prompts.Prompt {
 			// A tail no part names is the last part's, as Valid reads it.
 			end = len(p.Text)
 		}
-		part := shownPrompt(p.Text[at:end])
+		part := e.shownPrompt(p.Text[at:end])
 		out.Sections[i].Bytes = len(part)
 		joined.WriteString(part)
 		at = end

@@ -282,7 +282,7 @@ func (e *Engine) wakeDelegates(ctx context.Context, run sandbox.PendingRun) {
 			ParentSpanID: run.SpanID})
 		ev.ID = uuid.NewSHA1(delegatedNamespace, []byte(held.ID+"/"+handle))
 		ev.Source = delegatedSource
-		conversation := "delegated/" + held.ID
+		conversation := delegated.Kind(held.Act).Conversation(held.ID)
 		notify.Stamp(ev, conversation, conversation)
 		if err := e.wakes().Publish(ctx, topics.AgentInbox(id), ev); err != nil {
 			log.WarnContext(ctx, "delegated_review_unpublished", "delegate_seat", handle, "request", held.ID,

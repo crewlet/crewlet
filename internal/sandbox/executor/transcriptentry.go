@@ -90,10 +90,10 @@ func (b *transcriptBuilder) shapes(kind EntryKind, ordinal int) bool {
 // every one ([redact.OwnWords]). A MATCH IS DECIDED ON WHAT ITS READER IS SHOWN,
 // never on the recorded text, where a term inside a credential confirmed a
 // guess at it; MayHold on the recorded text, failing no hit, picks what is
-// redacted. What it is shown leaves out what no record keeps ([recordedWords]).
+// redacted. A brief is shown without a command it hands over ([recordedBrief]).
 func (b *transcriptBuilder) held(e TranscriptEntry, raw string, ordinal int) pendingEntry {
-	if b.shapes(e.Kind, ordinal) {
-		raw = recordedWords(raw)
+	if b.handsCommand(e.Kind) && b.shapes(e.Kind, ordinal) {
+		raw = recordedBrief(raw)
 	}
 	switch {
 	case ordinal < b.from:

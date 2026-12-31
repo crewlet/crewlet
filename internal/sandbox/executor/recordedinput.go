@@ -69,12 +69,22 @@ func recordedInput(tool, input string) (string, bool) {
 	return string(out), true
 }
 
-// recordedWords is a text of a harness's record as a record keeps it: without the words
-// of a command for a server that a delegate's prompt handed it to decide. That prompt is
+// handsCommand reports whether an entry of kind is a brief that hands the run a command for a
+// server to decide: the run's own, the one text of its record the engine writes. What a
+// tool answered, what the model wrote and what a subagent was told read as they stand,
+// whatever they spell.
+func (b *transcriptBuilder) handsCommand(kind EntryKind) bool {
+	return b.filter.decides && kind == EntryBrief && b.thread == ""
+}
+
+// recordedBrief is such a brief as a record keeps it: without the command. A brief tells its
+// task before any words nobody fenced (internal/agent/runner), so the first fence of a
+// command in it is the engine's, and what stands under that token alone is left out. It is
 // far inside [TranscriptValueMaxBytes], since a held call's arguments are at most
-// [sandbox.MaxHeldArgsBytes], so a text streamed past the bound has none to leave out.
-func recordedWords(text string) string {
-	return provenance.Without(text, provenance.SourceServerCommand, kept.Unrecorded)
+// [sandbox.MaxHeldArgsBytes], so a text streamed past the bound is no such brief.
+func recordedBrief(text string) string {
+	of := provenance.BoundaryOf(text, provenance.SourceServerCommand)
+	return provenance.Without(text, of, provenance.SourceServerCommand, kept.Unrecorded)
 }
 
 // writtenInput is input itself, or the text it is where it is a JSON string: a harness may

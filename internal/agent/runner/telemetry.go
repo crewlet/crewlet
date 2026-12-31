@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -115,6 +116,11 @@ type emitter struct {
 	// folded ([emitter.spendDays]). Either may be nil.
 	budget  toolloop.BudgetMeter
 	metrics *metrics.Recorder
+
+	// command is the token the turn's task fences a command for a server under, ""
+	// where it hands none over ([emitter.shownPrompt]): the task's own, never the
+	// segment's, since a turn that parked keeps the task its first segment made.
+	command provenance.Boundary
 }
 
 func (r *Runner) emitter() emitter {
@@ -124,6 +130,7 @@ func (r *Runner) emitter() emitter {
 		tally:   &r.spend,
 		onPhase: r.cfg.OnPhase,
 		budget:  r.cfg.Budget, metrics: r.cfg.Metrics,
+		command: provenance.BoundaryOf(r.cfg.Task, provenance.SourceServerCommand),
 	}
 }
 
@@ -413,9 +420,9 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 		return
 	}
 	// REDACTED AND HELD TO A RECORD'S SHARE OF EACH PROMPT, part by part, as
-	// the record holds them (recordedPrompt); the prompt the model was sent is
+	// the record holds them ([emitter.recordedPrompt]); the prompt the model was sent is
 	// not changed.
-	system, user = recordedPrompt(system), recordedPrompt(user)
+	system, user = e.recordedPrompt(system), e.recordedPrompt(user)
 	e.publish(ctx, events.New(types.AgentTurnProgress{
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
@@ -806,7 +813,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 	if !e.on() {
 		return
 	}
-	system, user := recordedPrompt(rec.System), recordedPrompt(rec.User)
+	system, user := e.recordedPrompt(rec.System), e.recordedPrompt(rec.User)
 	available, availableElided := keptNames(rec.Available)
 	ev := types.AgentPhaseCompleted{
 		Agent:            e.turn.AgentID,

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
@@ -397,11 +398,11 @@ func TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps(t *testing.T)
 		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}, Digest: strings.Repeat("ab", 32)}}}
 	args := map[string]any{"host": "db-1", "command": "mysql -popen-sesame-7", "stdin": "open-sesame-8\n",
 		"reason": "rotate the login"}
+	b := provenance.NewBoundary()
 	brief := types.DelegatedReviewRead{DelegatedReview: types.DelegatedReview{Requester: "sre", Rule: 1,
-		Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.
-		FencedBrief(provenance.NewBoundary())
+		Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.FencedBrief(b)
 	const mark = "(left out)"
-	recorded := provenance.Without(brief, provenance.SourceServerCommand, mark)
+	recorded := provenance.Without(brief, b, provenance.SourceServerCommand, mark)
 	for _, words := range []string{"mysql -popen-sesame-7", "open-sesame-8"} {
 		if !strings.Contains(brief, words) || strings.Contains(recorded, words) {
 			t.Errorf("%q: in the prompt %v, on the record %v; want it in the prompt alone", words,
@@ -411,6 +412,38 @@ func TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps(t *testing.T)
 	for _, words := range []string{"sre asks to run a command", "db-1", "rotate the login", mark} {
 		if !strings.Contains(recorded, words) {
 			t.Errorf("the record does not say %q:\n%s", words, recorded)
+		}
+	}
+}
+
+// A DELEGATE DECIDES IN ITS REQUEST'S OWN CONVERSATION, which says what is decided in
+// it, so whoever reads a run of it back knows whether it was handed a command.
+//
+// Mutation: put every request in a conversation of one name, or leave the kind out of it.
+func TestADelegateDecidesInItsRequestsOwnConversation(t *testing.T) {
+	t.Parallel()
+	q := &keptQueue{}
+	e := &Engine{backends: &Backends{Queue: q}}
+	e.epoch.current.Store(companyWith(t, `
+name: Nimbus
+providers:
+  sandbox: {fake: true}
+  llm:
+    scripted: {model: claude-x}
+roles:
+  - {name: Security, handle: security, llm: scripted}
+`))
+	for _, kind := range delegated.DelegableKinds() {
+		q.took = nil
+		e.wakeDelegates(t.Context(), sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{ID: "req-1",
+			Act: string(kind), Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}}}})
+		if len(q.took) != 1 {
+			t.Fatalf("%d wakes for a %s request, want its delegate's", len(q.took), kind)
+		}
+		of := notify.ConversationIdentityOf(q.took[0])
+		if of != kind.Conversation("req-1") || notify.KeyOf(q.took[0]) != of ||
+			delegated.DecidesCommand(of) != (kind == delegated.KindSSHOperate) {
+			t.Errorf("a %s request is decided in %q, want its own conversation, named by its kind", kind, of)
 		}
 	}
 }

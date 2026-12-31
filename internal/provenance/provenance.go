@@ -550,14 +550,31 @@ func Passages(text string, src Source) []Passage {
 	}
 }
 
-// Without is text with mark in place of the words of every whole fence of src
-// ([Passages]), each fence's own two lines and all else as it stands: what a record
-// shows of a prompt whose passages of src it does not keep.
-func Without(text string, src Source, mark string) string {
-	for _, p := range Passages(text, src) {
-		opening, _, _ := strings.Cut(p.Fence, "\n")
-		closing := p.Fence[strings.LastIndexByte(p.Fence, '\n')+1:]
-		text = strings.Replace(text, p.Fence, opening+"\n"+mark+"\n"+closing, 1)
+// BoundaryOf is the token of the first whole fence of src in text, "" where it holds
+// none. FOR A TEXT THE ENGINE COMPOSED, which up to that fence holds nobody else's words
+// but fenced or neutralised, so the first fence of src in it is the engine's own.
+func BoundaryOf(text string, src Source) Boundary {
+	held := Passages(text, src)
+	if len(held) == 0 {
+		return ""
+	}
+	return Boundary(held[0].Fence[len("["+markerWord+":"):][:boundaryLen])
+}
+
+// Without is text with mark in place of the words of every whole fence of src under b,
+// each fence's own two lines and all else as it stands: what a record shows of a prompt
+// whose passages of src it does not keep. A FENCE UNDER ANY OTHER BOUNDARY STANDS WHOLE:
+// it is only text shaped like one, and were it left out too, whoever wrote it would
+// choose what no reader is shown. Nothing is left out under an invalid b.
+func Without(text string, b Boundary, src Source, mark string) string {
+	labels := "[" + markerWord + ":" + string(b) + " source=" + string(src) + " "
+	for _, fence := range Fences(text, b) {
+		if !strings.HasPrefix(fence, labels) {
+			continue
+		}
+		opening, _, _ := strings.Cut(fence, "\n")
+		closing := fence[strings.LastIndexByte(fence, '\n')+1:]
+		text = strings.Replace(text, fence, opening+"\n"+mark+"\n"+closing, 1)
 	}
 	return text
 }

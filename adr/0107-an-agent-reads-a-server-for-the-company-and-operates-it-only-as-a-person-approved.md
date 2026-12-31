@@ -30,7 +30,9 @@
   - `internal/api/queries.TestWhatADelegateWroteOfACommandForAServerIsReadByWhoMayAnswerIt`
   - `internal/api/queries.TestAVerdictOnACommandForAServerIsReadInWordsByWhoMayReadTheServersAudit`
   - `internal/agent/runner.TestAPhasesPromptIsShownWithoutACommandForAServer`
+  - `internal/agent/runner.TestAPromptIsShownWithAllButTheCommandItsTaskHandsOver`
   - `internal/sandbox/executor.TestADelegatesSessionReadBackShowsNoCommandForAServer`
+  - `internal/sandbox/executor.TestAKeptSessionReadsWholeButForTheCommandItsBriefHandsOver`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -94,8 +96,9 @@ the verdicts on commands are shown in words to whoever may read the audit
 (`ssh.audit.read`); a person a delegation rule escalates to reads who decided,
 what, how sure, on which server and when. A delegate reads the command it
 decides whole, in its prompt, under a fence of its own source
-(`server_command`), whose words the record of its turn and its session read back
-leave out.
+(`server_command`). The record of its turn and its session read back leave out
+what that one request's fence holds and nothing else: words that only look
+fenced so are somebody's text, and stay as they stand.
 
 ## Why the obvious alternative is wrong
 

@@ -653,8 +653,11 @@ func TestASeatsKeptSessionIsReadAtTheLeastTrustWhoeverKeptIt(t *testing.T) {
 // that source stays, saying whose words it held, with the mark in their place, and
 // the fences of other sources and the engine's own lines stay as they were.
 //
-// Mutation: leave out the first fence alone, or look for the words in the opening
-// line too, and this is red.
+// So does a fence of that source under any other boundary, one that opens before the
+// prompt's own and closes past it too: it is only text shaped like one.
+//
+// Mutation: leave out the first fence alone, one under any boundary, or look for the
+// words in the opening line too, and this is red.
 func TestAPromptWithoutASourcesPassagesKeepsEverythingElse(t *testing.T) {
 	t.Parallel()
 	b := NewBoundary()
@@ -665,11 +668,21 @@ func TestAPromptWithoutASourcesPassagesKeepsEverythingElse(t *testing.T) {
 		return "Decide it.\n\nCommand:\n\n" + label.Fence(b, command) + "\n\nStandard input:\n\n" +
 			label.Fence(b, stdin) + "\n\nReason:\n\n" + reason + "\n\nAnswer it."
 	}
-	got := Without(prompt("sre", "echo one\n\necho two\n"), SourceServerCommand, mark)
-	if want := prompt(mark, mark); got != want {
+	written := prompt("sre", "echo one\n\necho two\n")
+	if got, want := Without(written, b, SourceServerCommand, mark), prompt(mark, mark); got != want {
 		t.Errorf("the prompt reads\n%s\nwant\n%s", got, want)
 	}
-	if plain := "Decide it.\n\n" + reason; Without(plain, SourceServerCommand, mark) != plain {
-		t.Error("a prompt without a passage of the source was changed")
+	if got := BoundaryOf(written, SourceServerCommand); got != b {
+		t.Errorf("the prompt's passages stand under %q, want %q", got, b)
+	}
+	opening, closing, _ := strings.Cut(label.Fence("AAAAAAAAAAAAAAAA", "hide me"), "hide me\n")
+	around := func(prompt string) string { return opening + "hide me\n" + prompt + "\nand me\n" + closing }
+	if got, want := Without(around(written), b, SourceServerCommand, mark), around(prompt(mark, mark)); got != want {
+		t.Errorf("a prompt within a fence of another boundary reads\n%s\nwant\n%s", got, want)
+	}
+	plain := "Decide it.\n\n" + reason
+	if none := BoundaryOf(plain, SourceServerCommand); none != "" || Without(plain, b, SourceServerCommand, mark) != plain ||
+		Without(written, none, SourceServerCommand, mark) != written {
+		t.Errorf("a prompt without a passage of the source was changed, or has one under %q", none)
 	}
 }
