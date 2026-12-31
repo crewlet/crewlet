@@ -228,6 +228,8 @@ type sent struct {
 	copies int         // how many of it arrived
 	may    int         // how many may have, for all that the company knows
 	over   bool        // nobody can do more for it
+	// went is how the try went whose yes the book took, and empty while it has taken none.
+	went email.Encryption
 }
 
 // text is what an agent wrote, and what becomes of whoever has to do with it.
@@ -897,11 +899,15 @@ func (h *history) isOver(m email.Message) {
 func (h *history) deliver(server int, m email.Message) *job {
 	by, to, left := h.by(server), m.Party.Address.Domain(), false
 	end := func(o email.Outcome) *job {
-		return &job{id: m.ID, to: to, run: func(int) *job {
+		return &job{id: m.ID, to: to, run: func(choice int) *job {
+			o.Encryption = email.Encryptions[choice%len(email.Encryptions)] // also of a try that delivers nothing
 			h.call(book.VerbEnd, m.ID)
 			went := h.mine(h.book.End(h.Context(), m.ID, by, o), "end")
-			h.tell("a delivery of a %s ends (%q, unsure %v): %v", kindOf(m), o.State, o.Unsure, went)
-			if went && left && !o.Unsure && o.State != email.StateDelivered {
+			h.tell("a delivery of a %s ends (%q, unsure %v, encryption %q): %v", kindOf(m), o.State, o.Unsure, o.Encryption, went)
+			switch {
+			case went && o.State == email.StateDelivered:
+				h.sentRow(m.ID).went = o.Encryption
+			case went && left && !o.Unsure:
 				h.sentRow(m.ID).may--
 			}
 			h.isOver(m)
