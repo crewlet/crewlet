@@ -1424,11 +1424,10 @@ func (s *Service) assertReplayable(ctx context.Context, m Manifest, cursors map[
 		}
 		if !statelog.Replayable(at.Seq, first) {
 			return fmt.Errorf("%w: the store copy stands at %s sequence %d "+
-				"and the captured log lost what stood below %d while the copy ran, so a "+
-				"restore would apply a prefix with a hole in it and report nothing. A trim "+
-				"removed the records between them, or, on the usage log without the trim's "+
-				"word on it, newer ones may only have replaced them. If it was a trim, its "+
-				"hold did not cover the copy: look for %s in this node's log (a hold "+
+				"and the captured log lost what stood below %d: the records between them "+
+				"were trimmed while the copy ran, so a restore would apply a "+
+				"prefix with a hole in it and report nothing. The trim hold did "+
+				"not cover the copy; look for %s in this node's log (a hold "+
 				"the trim has watched go unrenewed is read as abandoned), then "+
 				"take the backup again",
 				ErrLogGap, artifact.Name, at.Seq, first, statelog.HoldNotRenewedEvent)

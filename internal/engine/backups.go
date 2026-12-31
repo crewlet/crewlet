@@ -271,15 +271,23 @@ func (e *Engine) waitCopies(ctx context.Context) {
 // goneFromLog is [backup.Options.GoneBelow] at now: first on a log that claims identity,
 // and on the usage log what the trim removed or age may have. A trim's row about another
 // stream than the copy's says nothing of either one here: first too.
+//
+// NO ROW, OR A DAMAGED ONE, IS NO GAP, but nobody can tell ([statelog.ErrRemovedUnstated]): newer
+// records may only have replaced the ones the copy lacks. The next copy stands past them, and once
+// a trim has written the row its number stays, so what is replaced after that counts for nothing.
 func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at statelog.FileCursor,
 	first, last uint64, now time.Time) (uint64, error) {
 	for _, domain := range registeredDomains() {
 		if domain.Stream().Name != stream || domain.ClaimsIdentity() {
 			continue
 		}
-		floors, _ := readFloorsOf(ctx, fleet, []string{domain.Name()}).unsaid()
-		row, _, err := floors.row(domain.Name())
-		if err != nil {
+		floors := readFloorsOf(ctx, fleet, []string{domain.Name()})
+		row, found, err := floors.row(domain.Name())
+		switch {
+		case err == nil && !found, errors.Is(err, coord.ErrFloorUnreadable):
+			return 0, fmt.Errorf("the trim's row for %s is missing or damaged, and the trim writes it anew on its next run, "+
+				"as its node starts and every %d minutes: %w", stream, int(statelog.TrimInterval.Minutes()), statelog.ErrRemovedUnstated)
+		case err != nil:
 			return 0, fmt.Errorf("read what the trim removed of %s: %w", stream, err)
 		}
 		if ofAnotherStream(row, at.StreamCreatedAt) {

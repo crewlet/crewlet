@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -606,7 +607,9 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 // A BACKUP JUDGES THE USAGE LOG AS THE NODE RESTORING IT DOES, and every other log by
 // where it starts; a row about another stream than the copy's says nothing of either.
 //
-// Mutations: take that row, or none, for "nothing was removed"; refuse beside a damaged one.
+// NO ROW, OR A DAMAGED ONE, IS NEITHER, and no gap: nobody can tell, and the error says when that ends.
+//
+// Mutations: take the other stream's row for "nothing was removed"; take no row, or a damaged one, for the log's start.
 func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
@@ -620,10 +623,11 @@ func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 		row     *coord.TrimFloor
 		damaged bool
 		want    uint64
+		untold  bool
 	}{
 		"another log":             {domain: worklet.Domain{}, row: row(3, made), want: 9},
-		"no row":                  {domain: usage.Domain{}, want: 9},
-		"a damaged row":           {domain: usage.Domain{}, damaged: true, want: 9},
+		"no row":                  {domain: usage.Domain{}, untold: true},
+		"a damaged row":           {domain: usage.Domain{}, damaged: true, untold: true},
 		"a row that doesn't say":  {domain: usage.Domain{}, row: row(0, time.Time{}), want: 9},
 		"removed below it":        {domain: usage.Domain{}, row: row(3, made), want: 3},
 		"of a stream made since":  {domain: usage.Domain{}, row: row(3, made.Add(time.Hour)), want: 9},
@@ -639,8 +643,71 @@ func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 			fleet = &oneFloorUnread{fleetRegister: fleet, domain: tc.domain.Name()}
 		}
 		got, err := goneFromLog(t.Context(), fleet, tc.domain.Stream().Name, at, 9, 20, now)
+		if tc.untold {
+			if !errors.Is(err, statelog.ErrRemovedUnstated) || !strings.Contains(err.Error(), "on its next run, as its node starts and every 15 minutes") {
+				t.Errorf("%s: gone below %d (%v), want that nobody can tell and when that ends", name, got, err)
+			}
+			continue
+		}
 		if err != nil || got != tc.want {
 			t.Errorf("%s: gone below %d (%v), want %d", name, got, err, tc.want)
+		}
+	}
+}
+
+// THAT NOBODY CAN TELL ENDS WITH THE TRIM'S NEXT RUN, and doesn't come back: the row it writes anew says "all below where the
+// log starts now", and a later run keeps that number. So a backup taken after it is accepted over records that were only
+// replaced since, though the log starts further on. Did the doubt move with the log's start, a small company, whose few
+// subjects are written over and over, would get no backup until a trim removes something.
+//
+// Mutation: have each run take the number from the log's start again.
+func TestABackupOverReplacedUsageIsTakenOnceTheRowIsWrittenAnew(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	e.stopUsage()
+	days, at := usage.Domain{}.Name(), time.Now()
+	running := s.Domain(days)
+	replaces := func(from int) jetstream.LogStats {
+		t.Helper()
+		for i := range 3 {
+			publishTurns(t, running, s.nodeID, at.UTC().AddDate(0, 0, -1).Format(time.DateOnly), from+i)
+		}
+		waitApplied(t, running)
+		stats, err := running.log.Stats(t.Context())
+		if err != nil || stats.FirstSeq != stats.LastSeq {
+			t.Fatalf("the premise: the log holds %d to %d (%v), want the last record alone", stats.FirstSeq, stats.LastSeq, err)
+		}
+		return stats
+	}
+	gone := func(copied uint64, stats jetstream.LogStats) (uint64, error) {
+		return goneFromLog(t.Context(), e.backends.Fleet, running.spec.Name, statelog.FileCursor{
+			Position: statelog.Position{Stream: running.spec.Name, Generation: 1, Seq: copied}, StreamCreatedAt: stats.CreatedAt, StoredAt: at,
+		}, stats.FirstSeq, stats.LastSeq, at)
+	}
+
+	before := replaces(1)
+	damagesRow(t, e.backends, days, `{"domain":`)
+	if below, err := gone(before.FirstSeq-2, before); !errors.Is(err, statelog.ErrRemovedUnstated) {
+		t.Fatalf("beside the damaged row a copy behind the log's start lacks what is below %d (%v), want that nobody can tell", below, err)
+	}
+	r := trimsAs(e, "node-t")
+	if err := ticksOne(t, r, running); err != nil {
+		t.Fatalf("the trim's tick: %v", err)
+	}
+	// THE LATER BACKUP: its copy stands where the log ended then, and newer records replaced every one after it.
+	after := replaces(4)
+	if statelog.Replayable(before.LastSeq, after.FirstSeq) {
+		t.Fatalf("the premise: the log starts at %d, want it past the copy at %d", after.FirstSeq, before.LastSeq)
+	}
+	for _, when := range []string{"after the row was written anew", "after the next tick too"} {
+		if below, err := gone(before.LastSeq, after); err != nil || below != before.FirstSeq || !statelog.Replayable(before.LastSeq, below) {
+			t.Errorf("%s the copy at %d lacks what is below %d (%v), want %d, where the log started then", when, before.LastSeq, below, err, before.FirstSeq)
+		}
+		if err := ticksOne(t, r, running); err != nil {
+			t.Fatalf("the trim's next tick: %v", err)
 		}
 	}
 }
