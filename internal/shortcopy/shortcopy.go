@@ -773,6 +773,8 @@ type record struct {
 	closerAsked map[peerID]question
 	// begun is when each member was last asked so that looks could begin by its answer ([record.opens]).
 	begun map[peerID]time.Time
+	// newest is when the newest mailbox was made, and newSince since when there always was a new one ([record.settingUp]).
+	newest, newSince time.Time
 	// readers is who reads each stream by the last word of each member on that, this one's too, and counted what each
 	// one said last of the copies whose place it was asked for ([record.asksAbout]).
 	readers map[peerID]readers
@@ -1028,6 +1030,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	r.forget(own)
 	clear(r.groups)
 	r.own = own
+	r.notesNew(own, now)
 	r.standsStill(own, false, now)
 	defer func() {
 		r.weigh(others, r.before, now)

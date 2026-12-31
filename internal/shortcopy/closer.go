@@ -39,10 +39,13 @@ const (
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
 
-	// newFor is how long a stream that was just made is left alone by such looks: while its readers are made and its first letters
-	// come it is never at rest. With 200 mailboxes made one after another some look went on all the time, at every member, and took
-	// as much CPU as all else. A stream of that age was made in one to seven seconds there.
+	// newFor is how long a mailbox is new: while its readers are made and its first letters come it is never at rest, which took one to
+	// seven seconds where 200 were made one after another. WHILE ANY IS NEW NO LOOK BEGINS but for a crash: else some look goes on all
+	// the time at every member, and takes as much CPU as all else. Afterwards the same askings serve them all.
 	newFor = closeFor
+	// newAtMost is how long looks wait for that, so where mailboxes keep being made the others are looked at all the same. 200 took
+	// one and a half to four and a half minutes.
+	newAtMost = 2 * time.Minute
 )
 
 // closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
@@ -142,11 +145,30 @@ func (r *record) restsFor(of versus, now time.Time) time.Duration {
 	return lookEvery
 }
 
-// rests is whether the next look at that copy is still to wait. A stream's age goes by the clock of whoever had it made, so one from
-// further ahead than that waits for nothing.
+// rests is whether the next look at that copy is still to wait: for its own rest, or until no mailbox is new any more.
 func (r *record) rests(of versus, now time.Time) bool {
-	age := now.Sub(r.own[of.stream].created)
-	return now.Before(r.rest[of]) || -newFor < age && age < newFor
+	return now.Before(r.rest[of]) || r.settingUp(now) && !r.settling(of.member, now) && !r.settling(of.against, now)
+}
+
+// settingUp is whether a mailbox is new, and hasn't always been one for newAtMost.
+func (r *record) settingUp(now time.Time) bool {
+	return now.Sub(r.newest) < newFor && now.Sub(r.newSince) < newAtMost
+}
+
+// notesNew notes when the newest mailbox among own was made, and since when there always was a new one. A stream's time goes by the
+// clock of whoever had it made, so one from further ahead than newFor counts for none: it would be new for as long as that is ahead.
+func (r *record) notesNew(own map[string]streamCopy, now time.Time) {
+	r.newest = time.Time{}
+	for _, c := range own {
+		if c.dropsOnAcks && c.created.After(r.newest) && c.created.Before(now.Add(newFor)) {
+			r.newest = c.created
+		}
+	}
+	if now.Sub(r.newest) >= newFor {
+		r.newSince = time.Time{}
+	} else if r.newSince.IsZero() {
+		r.newSince = now
+	}
 }
 
 // looking is whether such a look goes on at now.

@@ -594,30 +594,51 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	}
 }
 
-// A MAILBOX THAT WAS JUST MADE IS LEFT ALONE by closer looks, for while it is set up it is never at rest: with many made one after
-// another some look would go on all the time. Then it is looked at. A stream whose maker's clock is further ahead waits for nothing.
+// WHILE A MAILBOX IS NEW NO CLOSER LOOK BEGINS, at any of them, for with many made one after another some look would go on all the time. TWO
+// MINUTES AT MOST, though new ones keep coming, and NOT AFTER A CRASH, for whose copies the mail waits. A stream whose maker's clock is
+// further ahead holds nothing up.
 //
-// Mutations: look at it at once; wait for a clock that is ahead for as long as that takes.
-func TestAMailboxJustMadeIsLeftAlone(t *testing.T) {
+// Mutations: look at once; leave alone the new one only; wait for as long as new ones come, or as a clock is ahead; wait after a crash
+// too; count another kind of stream; or count the two minutes from the first new one ever.
+func TestNoCloserLookBeginsWhileAMailboxIsNew(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		age   time.Duration
-		looks bool
+		ages    []time.Duration // How old the newest mailbox was at each regular look, five seconds apart, the last one now.
+		log     bool            // It is no mailbox.
+		crashed string
+		looks   bool
 	}{
-		"made this moment":                 {},
-		"just before it is old enough":     {age: newFor - time.Second},
-		"old enough":                       {age: newFor, looks: true},
-		"by a clock some seconds ahead":    {age: time.Second - newFor},
-		"by a clock that is minutes ahead": {age: -5 * time.Minute, looks: true},
+		"made this moment":                   {ages: []time.Duration{0}},
+		"just before it is old enough":       {ages: []time.Duration{newFor - time.Millisecond}},
+		"old enough":                         {ages: []time.Duration{newFor}, looks: true},
+		"by a clock some seconds ahead":      {ages: []time.Duration{time.Second - newFor}},
+		"by a clock that is an hour ahead":   {ages: []time.Duration{-time.Hour}, looks: true},
+		"new ones for almost two minutes":    {ages: make([]time.Duration, 24)},
+		"new ones for two minutes":           {ages: make([]time.Duration, 25), looks: true},
+		"new ones again after a pause":       {ages: append(append(make([]time.Duration, 24), newFor), 0, 0)},
+		"the other member back from a crash": {ages: []time.Duration{0}, crashed: "b", looks: true},
+		"this member back from a crash":      {ages: []time.Duration{0}, crashed: "a", looks: true},
+		"a third member back from a crash":   {ages: []time.Duration{0}, crashed: "c"},
+		"a log was made and no mailbox":      {ages: []time.Duration{0}, log: true, looks: true},
 	} {
 		r, b := startedRecord("a"), idOf("b")
-		mine := with(mail("a", 990), func(c *streamCopy) { c.created = noon.Add(-tc.age) })
-		r.own, r.groups["S"] = copies(mine, false), ids("a", "b")
+		r.groups["S"], r.groups["NEW"] = ids("a", "b"), ids("a", "b")
+		for i, age := range tc.ages {
+			at := noon.Add(-time.Duration(len(tc.ages)-1-i) * relookEvery)
+			r.own = copies(mail("a", 990), false)
+			r.own["NEW"] = with(mail("a", 990), func(c *streamCopy) { c.created, c.dropsOnAcks = at.Add(-age), !tc.log })
+			r.notesNew(r.own, at)
+		}
+		if tc.crashed != "" {
+			r.said[b], r.said[idOf("c")] = report{at: noon, came: noon}, report{at: noon, came: noon}
+			r.runs[idOf(tc.crashed)] = run{crashed: true, began: noon.Add(-time.Second)}
+		}
 		_, asks := r.open("S", b, noon)
-		_, _, over := r.looksCloser(versus{pair{"S", r.self}, b}, verdict{compared: true, level: true, readers: "one"}, noon)
-		_, goesOn := r.closer[versus{pair{"S", r.self}, b}]
+		of := versus{pair{"S", r.self}, b}
+		_, _, over := r.looksCloser(of, verdict{compared: true, level: true, readers: "one"}, noon)
+		_, goesOn := r.closer[of]
 		if asks != tc.looks || (goesOn || over) != tc.looks {
-			t.Errorf("%s: it asks for such a look: %t, and an answer is taken for one: %t; want both %t", name, asks, goesOn || over, tc.looks)
+			t.Errorf("%s: it asks for a look at an old one: %t, and an answer is taken for one: %t; want both %t", name, asks, goesOn || over, tc.looks)
 		}
 	}
 }
@@ -727,5 +748,20 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 		if l, goesOn := r.closer[of]; goesOn != tc.goesOn || goesOn && !l.began.Equal(noon) {
 			t.Errorf("%s: a look goes on: %t, begun at %s, want %t and the same one since %s", name, goesOn, l.began, tc.goesOn, noon)
 		}
+	}
+}
+
+// EVERY REGULAR LOOK NOTES WHETHER A MAILBOX IS NEW, for by that the closer ones wait.
+//
+// Mutation: leave it out there.
+func TestARegularLookNotesTheNewestMailbox(t *testing.T) {
+	t.Parallel()
+	r := startedRecord("a")
+	r.look(copies(with(mail("a", 990), func(c *streamCopy) { c.created = noon }), false), copies(mail("b", 990), false), noon.Add(time.Second))
+	if !r.settingUp(noon.Add(time.Second)) {
+		t.Error("a mailbox was made a second before the look, and none counts as new")
+	}
+	if r.settingUp(noon.Add(newFor)) {
+		t.Error("it counts as new for longer than that, though no look saw another one")
 	}
 }
