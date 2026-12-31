@@ -215,8 +215,7 @@ func copilotTrustsLeft(ctx context.Context, box sandbox.Sandbox, paths Paths, lo
 	for i, root := range repoconfig.Roots(repoconfig.Copilot) {
 		fmt.Fprintf(&b, "[ -z \"$(find %s ! -type d 2> /dev/null | head -n 1)\" ] || printf 'held%d\\0'\n", q(work+"/"+root), i)
 	}
-	// A FILE, since it has a line for each folder the file trusts.
-	res, err := sourced(ctx, box, paths, b.String()+"exit 0")
+	res, err := box.Exec(ctx, b.String()+"exit 0", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}

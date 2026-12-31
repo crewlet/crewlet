@@ -1019,8 +1019,8 @@ func TestAMuseRunLeavesOutTheNestedHookTheHomeRejects(t *testing.T) {
 		`{"enabled":false}}}`
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
-		box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			switch p := PathsFor(box); scriptOf(ctx, box, cmd) {
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			switch p := PathsFor(box); cmd {
 			case noteHelperUname:
 				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box, p.museSettings().settle()):

@@ -136,7 +136,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 				"giving up the skills of a run that did not start"))
 		}
 	}()
-	res, err = sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
+	res, err = box.Exec(ctx, holdRunSkills(skills, dir, held, paths), sandbox.ExecOptions{})
 	if err != nil {
 		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
 	}

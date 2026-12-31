@@ -25,6 +25,16 @@ import (
 // was cut off, nor starts a program but that `cat`: each start is a cost every command
 // of a launch pays.
 
+// argMaxBytes is the longest argument a program is started with in every box: Linux
+// refuses one of 128 KiB (MAX_ARG_STRLEN), its closing NUL counted.
+const argMaxBytes = 128<<10 - 1
+
+// fitsArgument reports whether cmd can be a shell's argument. ONE THAT CAN'T IS RUN BY THE
+// FRAME'S OWN SHELL ([framedRun]), a direct box's too, which frames no other: a command
+// names the home's paths as often as it has places to look at, and one path may be nearly
+// 4 KiB.
+func fitsArgument(cmd string) bool { return len(cmd) <= argMaxBytes }
+
 const (
 	// frameUnread is what a frame says on stderr where it was not handed its
 	// whole script, so its exit (125) is told from a command's own.
@@ -63,6 +73,21 @@ func framed(script string, payload io.Reader) (frame string, stdin io.Reader, er
 		return frameAll, stdin, nil
 	}
 	return frameLines, io.MultiReader(stdin, payload), nil
+}
+
+// framedRun is the end of a frame's script, which runs cmd: in a shell of its own that
+// is handed it as arg, a word of the script's, or, where no argument holds it, in the
+// frame's. Without an input of its own (fed) its stdin is /dev/null, never the frame's.
+func framedRun(cmd, arg string, fed bool) string {
+	stdin := " </dev/null"
+	if fed {
+		stdin = ""
+	}
+	if fitsArgument(cmd) {
+		return "exec /bin/sh -c " + arg + stdin
+	}
+	// Quoted, so cmd ends where it does; and its exit is the shell's, not [frameEnd]'s.
+	return "eval " + shellword.Quote(cmd) + stdin + "\nexit"
 }
 
 // frameLeftUnread reports an exec whose frame was not handed its whole script, by

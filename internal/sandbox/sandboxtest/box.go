@@ -63,6 +63,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"AnExecWhoseInputFailsIsAnError", testAnExecWhoseInputFailsIsAnError},
 		{"ExecsAtOnceEachRunInTheirOwnEnvironment", testExecsAtOnceEachRunInTheirOwnEnvironment},
 		{"ACommandIsHandedAValueByteForByte", testACommandIsHandedAValueByteForByte},
+		{"ACommandRunsWhateverItsLength", testACommandRunsWhateverItsLength},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

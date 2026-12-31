@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -938,13 +939,11 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 // [executor.Paths.HarnessScript], and hands the box's login shell a command
 // sourcing the first, so no launch meets the one argument Linux takes
 // (MAX_ARG_STRLEN, 128 KiB), which Claude Code's script passes at 140 KB under
-// a home of 200 bytes. Nor does any command before it: under a home of 3,800
-// bytes, or the longest a Codex run's socket allows, every command any runner
-// hands the box is under that, a seat's skills to lay out among them.
+// a home of 200 bytes. Nor does the script of any shell a command before it
+// starts, under a home of 3,800 bytes or the longest a Codex run's socket allows.
 //
-// Mutation: hand the shell the script itself again, the wrapper the
-// harness's script, or the clear's steps their names as arguments, and every
-// runner goes red.
+// Mutation: hand the shell the script itself again, or the wrapper the
+// harness's script, and every runner goes red.
 func TestNoLaunchIsAnArgument(t *testing.T) {
 	t.Parallel()
 	long := "/" + strings.Repeat("h", 3799)
@@ -977,9 +976,9 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 				_, err := runner.Start(t.Context(), b, req)
 				for _, e := range fake.Execs() {
 					// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
-					if len(e.Command) >= 128<<10 {
-						t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes: %.200s",
-							len(e.Command), e.Command)
+					if n := longestShellScript(e.Command); n >= 128<<10 {
+						t.Errorf("a shell was started with a script of %d bytes, past the one argument Linux takes: %.200s",
+							n, e.Command)
 					}
 				}
 				if err != nil {
@@ -1009,6 +1008,24 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 			})
 		}
 	}
+}
+
+// longestShellScript is the length of the longest script command hands a shell it
+// starts, `sh -c '…'` or `sh -lc '…'`, as that shell reads it.
+func longestShellScript(command string) (longest int) {
+	for _, at := range regexp.MustCompile(`sh -l?c '`).FindAllStringIndex(command, -1) {
+		n, rest, quoted := 0, command[at[1]:], true
+		for quoted {
+			held, after, _ := strings.Cut(rest, "'")
+			rest, quoted = strings.CutPrefix(after, `\''`) // a quote of the script's own
+			n += len(held)
+			if quoted {
+				n++
+			}
+		}
+		longest = max(longest, n)
+	}
+	return longest
 }
 
 // homedAt is a box whose home is home, for a case about a long one.

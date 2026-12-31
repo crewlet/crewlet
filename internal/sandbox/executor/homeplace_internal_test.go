@@ -244,7 +244,7 @@ func (h *placedHome) do(err error) {
 // runs runs cmd, a lock a killed one left broken after a few polls.
 func (h *placedHome) runs(cmd string) (int, string) {
 	h.t.Helper()
-	if cmd = soonLock(h.t, cmd); len(cmd) >= 128<<10 { // past one argument: from a file, as the engine hands it ([Paths.ClearScript])
+	if cmd = soonLock(h.t, cmd); len(cmd) >= 128<<10 { // past one argument: from a file, which a box's shell reads as it does its own
 		file := h.t.TempDir() + "/script.sh"
 		putAt(h.t, file, cmd)
 		cmd = ". " + shellword.Quote(file)
