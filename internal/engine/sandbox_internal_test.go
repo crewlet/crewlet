@@ -653,7 +653,8 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 
-	if ours, err := e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "swe", "", "sandbox_suspension_missing",
+	if ours, err := e.failSuspension(t.Context(), e.sandbox.Load(), "t1", turnTelemetry{handle: "swe"},
+		segmentCharge{}, parkedJob{}, "sandbox_suspension_missing",
 		"the turn suspended but recorded no conversation", nil); err != nil || !ours {
 		t.Fatalf("failSuspension = %v, %v; want the run this frame's to end", ours, err)
 	}

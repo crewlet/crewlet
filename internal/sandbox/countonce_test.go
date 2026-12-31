@@ -483,7 +483,7 @@ var countedEndings = []countedEnding{
 		name:    "a settle of a launch that never suspended",
 		arrange: func(t *testing.T, rig *coordRig) { rig.launching("t1") },
 		end: func(t *testing.T, rig *coordRig) {
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, types.ExecutorFailureSuspensionUnrecorded,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, types.ExecutorFailureSuspensionUnrecorded,
 				"the turn could not write its parked state onto the run"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}
@@ -1526,7 +1526,7 @@ func TestAWriteWhoseStoreCallPanicsLeavesNothingOutOnItsRun(t *testing.T) {
 		{name: "an ending's delete", method: "Finish",
 			arrange: func(_ *testing.T, rig *coordRig) { rig.launching("t1") },
 			write: func(t *testing.T, rig *coordRig) {
-				_, _ = rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, types.ExecutorFailureSuspensionUnrecorded,
+				_, _ = rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, types.ExecutorFailureSuspensionUnrecorded,
 					"the turn could not write its parked state onto the run")
 			}},
 	} {

@@ -219,7 +219,7 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 				w := handedOn
 				run.WorkingFor = &w
 			})
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
 				types.ExecutorFailureSuspensionUnrecorded, "the parked turn state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}

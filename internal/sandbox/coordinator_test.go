@@ -1751,7 +1751,7 @@ func TestEveryWayARunStopsReportsIt(t *testing.T) {
 		}, []string{"swe/t1"}},
 		{"a suspension the engine could not record", func(t *testing.T, rig *coordRig) {
 			rig.launching("t1")
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
@@ -4469,7 +4469,7 @@ func TestFailingARunThatCouldNotSuspendReclaimsItsBox(t *testing.T) {
 	run := rig.launching("t1")
 	rig.coordinator.countRun("swe", StatusRunning)
 
-	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
 		types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4496,7 +4496,7 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 
-	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
 		types.ExecutorFailureSuspensionUnrecorded, "the write timed out"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4511,12 +4511,49 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 	}
 }
 
+// staleRead answers the run as it was read before it ended.
+type staleRead struct {
+	PendingStore
+	run PendingRun
+}
+
+func (s staleRead) Get(context.Context, string) (PendingRun, bool, error) { return s.run, true, nil }
+
+// A RUN ENDED BETWEEN ITS READ AND ITS ENDING GOES BY THE SEAT AS WELL: where the seat went
+// meanwhile, its next holder ended it, and the caller hands the turn's messages on.
+//
+// Mutation: judge the seat only as the run is read.
+func TestFailingARunTheNextHolderEndsMeanwhileSaysTheSeatIsLost(t *testing.T) {
+	t.Parallel()
+	for name, held := range map[string]bool{"the seat held": true, "the seat lost": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.launching("t1")
+			run := rig.get("t1")
+			fail := func() (bool, error) {
+				return rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
+					types.ExecutorFailureSuspensionUnrecorded, "too long")
+			}
+			if ours, err := fail(); err != nil || !ours {
+				t.Fatalf("the premise: FailRun = %v, %v", ours, err)
+			}
+			rig.coordinator.pending = staleRead{rig.pending, run}
+			asked := 0
+			rig.coordinator.lease = func(string) (Fence, bool) { asked++; return Fence{}, held || asked == 1 }
+			if ours, err := fail(); ours || errors.Is(err, ErrSeatNotHeld) == held {
+				t.Errorf("FailRun = %v, %v; want a run somebody else ended, and the seat lost %v", ours, err, !held)
+			}
+		})
+	}
+}
+
 // A run that is already gone was settled by somebody else, who reclaimed its
 // box and said so.
 func TestFailingARunThatIsAlreadyGoneDoesNothing(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before",
+	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before", Fence{},
 		types.ExecutorFailureSuspensionUnrecorded, "gone"); err != nil || ours {
 		t.Fatalf("FailRun of a missing run = %v, %v; want it somebody else's", ours, err)
 	}

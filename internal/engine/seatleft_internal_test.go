@@ -3,9 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,10 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
@@ -27,17 +26,21 @@ import (
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
-// silencedRuns is a run store that stops answering a read of a run once gone says so, and
-// takes no park where refuses names why.
+// silencedRuns is a run store that answers no read of a run while silent says so, reads the
+// run as stands where that is set, and takes no park where refuses names why.
 type silencedRuns struct {
 	sandbox.PendingStore
-	gone    *atomic.Bool
+	silent  bool
+	stands  *sandbox.PendingRun
 	refuses error
 }
 
 func (s *silencedRuns) Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error) {
-	if s.gone.Load() {
+	switch {
+	case s.silent:
 		return sandbox.PendingRun{}, false, errors.New("the coordination store did not answer")
+	case s.stands != nil:
+		return *s.stands, true, nil
 	}
 	return s.PendingStore.Get(ctx, turnID)
 }
@@ -49,29 +52,40 @@ func (s *silencedRuns) MarkSuspended(ctx context.Context, turnID string, sus san
 	return s.PendingStore.MarkSuspended(ctx, turnID, sus)
 }
 
-// seatGoesWith is the process log, on which a refused park sets gone: the engine says that a
-// park is refused before it ends the run.
-type seatGoesWith struct {
-	*stopLineBuffer
-	gone *atomic.Bool
+// parkingQueue runs parks, once, as a turn announces that it parks, which it does before the
+// park is written.
+type parkingQueue struct {
+	queue.EventQueue
+	parks func(turnID string)
 }
 
-func (w seatGoesWith) Write(p []byte) (int, error) {
-	if strings.Contains(string(p), `"sandbox_suspension_`) {
-		w.gone.Store(true)
+func (q *parkingQueue) Publish(ctx context.Context, topic string, ev *events.Event) error {
+	err := q.EventQueue.Publish(ctx, topic, ev)
+	if done, ok := events.DataAs[*types.AgentTurnCompleted](ev); ok && done.Suspended && q.parks != nil {
+		parks := q.parks
+		q.parks = nil
+		parks(done.TurnID)
 	}
-	return w.stopLineBuffer.Write(p)
+	return err
 }
 
-// coordinatorOf is a coordinator of e's over pending, whose node has the seat while has says so.
-func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, epoch int64, has func() bool) *sandbox.Coordinator {
+// seatClaim is what a node may say of its seat: the epoch of the lease it has, 0 for none, and
+// whether it can still prove it.
+type seatClaim struct {
+	epoch  int64
+	proven bool
+}
+
+// coordinatorOf is a coordinator of e's over pending, on a node whose seat stands as at says.
+func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, at *seatClaim) *sandbox.Coordinator {
 	t.Helper()
 	c, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet: sandboxtest.Fleet(nil), Answers: testAnswers(), Audience: noAudience{}, Queue: e.backends.Queue,
 		Pending: pending, Manager: e.Company().catalogue, Resume: &resumer{engine: e}, Node: node, Pushes: noPushes{},
 		Lease: func(string) (sandbox.Fence, bool) {
-			return sandbox.Fence{Owner: node + ":1", Epoch: epoch}, has()
+			return sandbox.Fence{Owner: node + ":1", Epoch: at.epoch}, at.epoch != 0
 		},
+		Provable: func(string) bool { return at.proven },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -80,103 +94,194 @@ func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node s
 	return c
 }
 
+// seatMoves plays one message of swe's on node-a, whose seat moves to node-b as its turn parks.
+type seatMoves struct {
+	e       *Engine
+	store   *silencedRuns
+	inner   sandbox.PendingStore
+	a       *seatClaim
+	next    *sandbox.Coordinator
+	d       *Dispatcher
+	wake    *events.Event
+	logs    *stopLineBuffer
+	ledger  *ledgerstore.MemoryCompletions
+	turns   []string
+	broke   error
+	skipped int
+}
+
+func newSeatMoves(t *testing.T, wake *events.Event, parks func(m *seatMoves, turnID string)) *seatMoves {
+	t.Helper()
+	m := &seatMoves{logs: captureLogs(t), wake: wake, a: &seatClaim{3, true}, ledger: ledgerstore.NewMemoryCompletions()}
+	m.e, _ = spendingEngine(t)
+	m.e.backends.Queue = &parkingQueue{m.e.backends.Queue, func(turnID string) { parks(m, turnID) }}
+	m.inner = sandbox.NewCoordStore(m.e.backends.Fleet, m.e.FleetTime)
+	m.store = &silencedRuns{PendingStore: m.inner}
+	rigRunsOn(t, m.e, m.store, modelPlayer(t, billingRun))
+	m.e.useSandbox(m.store, coordinatorOf(t, m.e, m.store, "node-a", m.a))
+	m.next = coordinatorOf(t, m.e, m.inner, "node-b", &seatClaim{7, true})
+	m.e.Company().Config.Providers.LLM = map[string]config.LLMProvider{runnerKey: {RunIn: config.Placements[0]}}
+	m.d = &Dispatcher{Prompts: m.e.notifyPrompts, Completions: m.ledger, Ledgered: inbox.Ledgered,
+		Observe: func(_ context.Context, ev *events.Event) {
+			if _, ok := events.DataAs[*types.TurnTriggerSkipped](ev); ok {
+				m.skipped++
+			}
+		},
+		Conditions: func(string) inbox.Conditions {
+			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, Held: false}
+		},
+		Turn: func(ctx context.Context, req Request) (res turn.Result, err error) {
+			req.ConversationKey = chatlet.Source + ":room-1:msg-0"
+			m.turns = append(m.turns, req.RunID)
+			res, m.broke = m.e.runTurn(ctx, req)
+			return res, m.broke
+		},
+	}
+	return m
+}
+
+func (m *seatMoves) dispatch(t *testing.T) queue.Result {
+	return m.d.Dispatch(t.Context(), "swe", []*events.Event{m.wake})
+}
+
+// recovers has node-b take the seat, which ends the run it finds launching.
+func (m *seatMoves) recovers(t *testing.T, turnID string) {
+	t.Helper()
+	if err := m.next.RecoverSeat(t.Context(), "swe", "node-b:1", 7, noSeatInbox, nil); err != nil {
+		t.Errorf("the next holder's recovery: %v", err)
+	}
+	if run, found, err := m.inner.Get(t.Context(), turnID); err != nil || found {
+		t.Errorf("the run the seat moved from is %q (found %v, %v), want it ended and gone", run.Status, found, err)
+	}
+}
+
+// is what became of the message: worked, told of in its conversation, given up.
+func (m *seatMoves) is(t *testing.T) (worked bool, told, skipped int) {
+	t.Helper()
+	for _, line := range m.logs.records(t) {
+		if detail, _ := line["detail"].(string); line["msg"] == "conversation_notice_unsaid" &&
+			strings.Contains(detail, tooLongNotice.what) {
+			told++
+		}
+	}
+	key := workkey.Derive([]string{m.wake.ID.String()})
+	return len(m.ledger.Worked(t.Context(), "swe", []string{key})) == 1, told, m.skipped
+}
+
 // A NODE THAT LOST THE SEAT HANDS THE TURN ON where its park is refused: it says nothing in
 // the conversation and gives no message up, and none counts as worked or as failed. The
-// seat's next holder ends the run and works the messages, or tells the conversation, once.
-// While the seat is still this node's, a store that doesn't answer changes nothing.
+// seat's next holder ends the run, before that park or after it, and works the messages, or
+// tells the conversation, once. While the seat is this node's nothing changes.
 //
-// Mutations, each red: take an unread run of a lost seat for this frame's to end, and the
-// conversation is told twice; drop the error, and the messages count as worked; answer a
-// park that a newer lease refused with none, and so do they.
+// Mutations, each red: take an unread run of a lost seat for this frame's to end; take a run
+// that is gone for one this node ended, or without asking which lease launched it, or whether
+// this node can prove its own; answer a park that a newer lease refused with no error.
 func TestARefusedParkOfASeatThatMovedIsItsNextHolders(t *testing.T) {
+	lost := &seatClaim{}
 	for name, tc := range map[string]struct {
-		long    bool  // the turn is too long to park
-		refuses error // what the store says to its park
-		held    bool  // the seat is still this node's
+		long    bool       // the turn is too long to park
+		silent  bool       // no read of the run is answered as it parks
+		refuses error      // what the store says to its park
+		early   bool       // the next holder has ended the run by then
+		a       *seatClaim // how the seat stands on the parking node by then
+		settled bool       // the message is that node's to settle
 	}{
-		"too long":                            {long: true},
-		"too long, and the seat still held":   {long: true, held: true},
-		"a state no row takes":                {refuses: sandbox.ErrStateTooLarge},
-		"a run that has a newer lease by now": {refuses: sandbox.ErrSeatNotHeld},
+		"too long, the run unread":                     {long: true, silent: true, a: lost},
+		"too long, the run unread, the seat held":      {long: true, silent: true, a: &seatClaim{3, true}, settled: true},
+		"too long, the run launching":                  {long: true, a: lost},
+		"too long, the run ended":                      {long: true, early: true, a: lost},
+		"a state no row takes":                         {silent: true, refuses: sandbox.ErrStateTooLarge, a: lost},
+		"a run that has a newer lease":                 {refuses: sandbox.ErrSeatNotHeld, a: lost},
+		"the run ended":                                {early: true, a: lost},
+		"the run ended, the seat taken again":          {early: true, a: &seatClaim{9, true}},
+		"the run ended, the seat's lease past its end": {early: true, a: &seatClaim{3, false}},
+		"the run ended, the seat held":                 {early: true, a: &seatClaim{3, true}, settled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			logs, gone := captureLogs(t), &atomic.Bool{}
-			logging.Configure(slog.LevelInfo, logging.FormatJSON, seatGoesWith{logs, gone})
-			e, _ := spendingEngine(t)
-			inner := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
-			store := &silencedRuns{PendingStore: inner, gone: gone, refuses: tc.refuses}
-			rigRunsOn(t, e, store, modelPlayer(t, billingRun))
-			e.useSandbox(store, coordinatorOf(t, e, store, "node-a", 3, func() bool { return tc.held || !gone.Load() }))
-			e.Company().Config.Providers.LLM = map[string]config.LLMProvider{runnerKey: {RunIn: config.Placements[0]}}
 			wake := wakeSaying(t, "short")
 			if tc.long {
 				wake = tooLongToPark(t)
 			}
-			ledger, skipped := ledgerstore.NewMemoryCompletions(), 0
-			var turns []string
-			d := &Dispatcher{Prompts: e.notifyPrompts, Completions: ledger, Ledgered: inbox.Ledgered,
-				Observe: func(_ context.Context, ev *events.Event) {
-					if _, ok := events.DataAs[*types.TurnTriggerSkipped](ev); ok {
-						skipped++
-					}
-				},
-				Conditions: func(string) inbox.Conditions {
-					return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, Held: false}
-				},
-				Turn: func(ctx context.Context, req Request) (turn.Result, error) {
-					req.ConversationKey = chatlet.Source + ":room-1:msg-0"
-					turns = append(turns, req.RunID)
-					return e.runTurn(ctx, req)
-				},
-			}
-			key := workkey.Derive([]string{wake.ID.String()})
-			worked := func() bool { return len(ledger.Worked(t.Context(), "swe", []string{key})) == 1 }
-			told := func() (n int) {
-				for _, line := range logs.records(t) {
-					if detail, _ := line["detail"].(string); line["msg"] == "conversation_notice_unsaid" &&
-						strings.Contains(detail, tooLongNotice.what) {
-						n++
-					}
+			m := newSeatMoves(t, wake, func(m *seatMoves, turnID string) {
+				*m.a = *tc.a
+				if tc.early {
+					m.recovers(t, turnID)
 				}
-				return n
+				m.store.silent, m.store.refuses = tc.silent, tc.refuses
+			})
+			ends := 0
+			if tc.long {
+				ends = 1
 			}
 
-			got := d.Dispatch(t.Context(), "swe", []*events.Event{wake})
-			if tc.held {
-				if got.Outcome != queue.OutcomeAck || !worked() || told() != 1 || skipped != 1 {
-					t.Fatalf("the delivery ended %+v, worked %v, told %d times, given up %d times; want it given up and told once",
-						got, worked(), told(), skipped)
+			got := m.dispatch(t)
+			worked, told, skipped := m.is(t)
+			if tc.settled {
+				if got.Outcome != queue.OutcomeAck || !worked || told != ends || skipped != ends {
+					t.Fatalf("the delivery ended %+v, worked %v, told %d times, given up %d times; want it settled here, told %d times",
+						got, worked, told, skipped, ends)
 				}
 				return
 			}
-			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferSeatMoved || worked() || told() != 0 || skipped != 0 {
+			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferSeatMoved || worked || told != 0 || skipped != 0 {
 				t.Fatalf("the delivery ended %+v, worked %v, told %d times, given up %d times; want it handed on and nothing said",
-					got, worked(), told(), skipped)
+					got, worked, told, skipped)
 			}
 
-			// THE NEXT HOLDER, on a store that answers again.
-			gone.Store(false)
-			store.refuses = nil
-			next := coordinatorOf(t, e, inner, "node-b", 7, func() bool { return true })
-			if err := next.RecoverSeat(t.Context(), "swe", "node-b:1", 7, noSeatInbox, nil); err != nil {
-				t.Fatalf("the next holder's recovery: %v", err)
+			// THE NEXT HOLDER, on a store that answers.
+			if !tc.early {
+				m.recovers(t, m.turns[0])
 			}
-			if run, found, err := inner.Get(t.Context(), turns[0]); err != nil || found {
-				t.Fatalf("the run the seat moved from is %s (found %v, %v), want it ended", run.Status, found, err)
-			}
-			e.useSandbox(inner, next)
-			if got := d.Dispatch(t.Context(), "swe", []*events.Event{wake}); got.Outcome != queue.OutcomeAck || !worked() {
-				t.Errorf("the next holder's delivery ended %+v, worked %v; want it settled", got, worked())
-			}
-			want := 0
-			if tc.long {
-				want = 1
-			}
-			if len(turns) != 2 || told() != want || skipped != want {
-				t.Errorf("%d turns ran, the conversation was told %d times and %d messages were given up; want 2, %d and %d",
-					len(turns), told(), skipped, want, want)
+			m.e.useSandbox(m.inner, m.next)
+			got = m.dispatch(t)
+			worked, told, skipped = m.is(t)
+			if got.Outcome != queue.OutcomeAck || !worked || len(m.turns) != 2 || told != ends || skipped != ends {
+				t.Errorf("the next holder's delivery ended %+v, worked %v, after %d turns, told %d times and given up %d times; "+
+					"want it settled after 2, and %d of each", got, worked, len(m.turns), told, skipped, ends)
 			}
 		})
+	}
+}
+
+// A STOP THAT CAN BE READ STAYS A STOP, whoever has the seat by then: a person ended that
+// work, so its messages are not run again. Read off this node's own decision, or off the row
+// another node's left.
+//
+// Mutation: ask for the seat first, and the messages are handed on.
+func TestAStopReadAtTheParkStaysAStopThoughTheSeatMoved(t *testing.T) {
+	jane := janeStops()
+	for name, parks := range map[string]func(*testing.T, *seatMoves, string){
+		"decided here": func(t *testing.T, m *seatMoves, _ string) {
+			m.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: jane.Seat, Pause: &jane})
+		},
+		"decided on another node": func(t *testing.T, m *seatMoves, turnID string) {
+			run, found, err := m.inner.Get(t.Context(), turnID)
+			if err != nil || !found {
+				t.Fatalf("the launched run = %v, %v", found, err)
+			}
+			run.Ending, run.Stop = &sandbox.RecordedEnding{}, &sandbox.RunStop{By: jane.By, ByKind: string(jane.ByKind)}
+			m.recovers(t, turnID)
+			m.store.stands = &run
+		},
+	} {
+		for _, long := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, too long %v", name, long), func(t *testing.T) {
+				wake := wakeSaying(t, "short")
+				if long {
+					wake = tooLongToPark(t)
+				}
+				m := newSeatMoves(t, wake, func(m *seatMoves, turnID string) {
+					parks(t, m, turnID)
+					*m.a = seatClaim{}
+				})
+				got := m.dispatch(t)
+				worked, told, skipped := m.is(t)
+				if !turn.Stopped(m.broke) || got.Outcome != queue.OutcomeAck || !worked || told != 0 || skipped != 0 {
+					t.Errorf("the turn ended with %v and its delivery %+v, worked %v, told %d times, given up %d times; want it stopped",
+						m.broke, got, worked, told, skipped)
+				}
+			})
+		}
 	}
 }
 
@@ -190,10 +295,10 @@ func TestAParkWithNothingToWriteIsHandedOnToo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, _ := starting(t, refusingModels(t))
-			gone := &atomic.Bool{}
-			store := &silencedRuns{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), gone: gone}
+			at := &seatClaim{3, true}
+			store := &silencedRuns{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 			rigRunsOn(t, e, store, nil)
-			e.useSandbox(store, coordinatorOf(t, e, store, "node-a", 3, func() bool { return !gone.Load() }))
+			e.useSandbox(store, coordinatorOf(t, e, store, "node-a", at))
 			opened, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-code", AgentHandle: "swe", Role: "SWE"},
 				sandbox.Fence{Owner: "node-a:1", Epoch: 3})
 			if err != nil {
@@ -222,7 +327,7 @@ func TestAParkWithNothingToWriteIsHandedOnToo(t *testing.T) {
 					tel.deadline = tel.deadline.Plus(200 * 365 * 24 * time.Hour)
 				}
 			}
-			gone.Store(true)
+			*at, store.silent = seatClaim{}, true
 			resumable, err := e.persistSuspension(t.Context(), r, "run-code", tel, segmentCharge{})
 			if resumable || !errors.Is(err, seatpkg.ErrSeatMoved) || errors.Is(err, turn.ErrPermanent) {
 				t.Errorf("persistSuspension = %v, %v; want the turn handed on", resumable, err)

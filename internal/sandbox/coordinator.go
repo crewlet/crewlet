@@ -664,6 +664,13 @@ type CoordinatorOptions struct {
 	// nothing). Nil answers the zero fence, held.
 	Lease func(handle string) (fence Fence, held bool)
 
+	// Provable reports whether this node can still prove that it holds a seat's lease,
+	// which Lease doesn't ask: a node that was frozen past its lease holds the seat by
+	// Lease until its next heartbeat, while another has taken it and ended its runs. Asked
+	// only before a run that is over is taken for one this node ended ([Coordinator.FailRun]).
+	// Nil proves every seat.
+	Provable func(handle string) bool
+
 	// BoxHost says where the node that hosts a box is, as the fleet sees it, asked by a seat's
 	// holder whose settled run left its box on another node ([Coordinator.awaitHost]). An error is
 	// not known, never gone. Nil is a node with no fleet: such a box is let go.
@@ -1218,6 +1225,8 @@ type Coordinator struct {
 	wasSpent func(ctx context.Context, handle string, ev *events.Event) bool
 	// lease is [CoordinatorOptions.Lease]; see [Coordinator.leaseOf].
 	lease func(handle string) (Fence, bool)
+	// provable is [CoordinatorOptions.Provable].
+	provable func(handle string) bool
 	// boxHost is [CoordinatorOptions.BoxHost].
 	boxHost func(ctx context.Context, node string) (BoxHost, error)
 
@@ -1430,6 +1439,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		spent:        opts.Spent,
 		wasSpent:     opts.WasSpent,
 		lease:        opts.Lease,
+		provable:     opts.Provable,
 		boxHost:      opts.BoxHost,
 	}
 	if c.now == nil {
@@ -5069,39 +5079,60 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 
 // FailRun settles a run the turn that launched it cannot suspend into: its job runs
 // in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
-// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided: a park
-// reported failed can have landed, which the poll resumes, a row gone was ended by
-// somebody else, and one the turn launched again is that launch's. launch is that
-// job, empty where the turn recorded no conversation and so names none: then it is
-// whichever job the row launches, since nothing else says that it is over. A RECORD
-// THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
-// store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
-// ours is whether that job was still the turn's to end, false where somebody else ended
-// it or launched the turn again. Where the seat is no longer this node's, [ErrSeatNotHeld].
-func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) (ours bool, err error) {
+// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided. launch is
+// that job, empty where the turn recorded no conversation and so names none: then it is
+// whichever job the row launches. A RECORD THE STORE DID NOT READ OUT is ended all the
+// same, kept until the store answers ([Coordinator.oweEnding]).
+//
+// ours is whether that job was still the turn's to end: false where the turn comes back
+// without it, parked after all or launched again, or somebody else ended the run. Where
+// this node has lost the seat it had under launched, [ErrSeatNotHeld], and nothing is ended.
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string, launched Fence,
+	reason, detail string) (ours bool, err error) {
 	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
 		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
+	if err == nil && found &&
+		(launch != "" && run.LaunchID != launch || run.Ending == nil && run.Status != StatusLaunching) {
+		return false, nil
+	}
+	fence, held := c.launchedHere(handle, launched)
+	over := err == nil && (!found || run.Ending != nil)
+	if !held || over && !c.proves(handle) {
+		return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+	}
 	if err != nil {
-		fence, held := c.leaseOf(handle)
-		if !held {
-			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
-		}
 		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
 		return true, nil
 	}
-	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
+	if !found || run.Status != StatusLaunching {
 		return false, nil
 	}
 	e.fence, e.launch = fenceOf(run), run.LaunchID
-	if _, ours = c.finishLicensed(ctx, run, e); !ours {
-		c.syncSeat(ctx, run.AgentHandle)
+	if _, ours = c.finishLicensed(ctx, run, e); ours {
+		return true, nil
 	}
-	return ours, nil
+	c.syncSeat(ctx, run.AgentHandle)
+	// ENDED SINCE IT WAS READ, by this node or the seat's next holder.
+	if _, held = c.launchedHere(handle, launched); !held || !c.proves(handle) {
+		return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+	}
+	return false, nil
 }
+
+// launchedHere is [Coordinator.leaseOf], held only while it is the lease a job was
+// launched under: a seat this node lost and took again is a new holder's, whose recovery
+// ended that job. The zero launched names no lease, so any is taken.
+func (c *Coordinator) launchedHere(handle string, launched Fence) (Fence, bool) {
+	now, held := c.leaseOf(handle)
+	return now, held && (launched == Fence{} || now == launched)
+}
+
+// proves is [CoordinatorOptions.Provable], true where none is wired.
+func (c *Coordinator) proves(handle string) bool { return c.provable == nil || c.provable(handle) }
 
 // announceEnding publishes a decided ending's announcement (the lost run, to the
 // board and its seat) under the identity the decision recorded: TWO PUBLISHES, the
