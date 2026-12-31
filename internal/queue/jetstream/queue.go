@@ -1937,12 +1937,35 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 	// Deleting an absent subscription is success, not an error: the caller's
 	// intent is "this must not exist", and it does not.
 	was := err == nil
-	if topics.IsMailbox(topic) {
-		if err := q.discardMail(ctx, stream, topic); err != nil {
-			return was, fmt.Errorf("discard the mail on %s: %w", topic, q.brokerFailed(ctx, err))
+	if !topics.IsMailbox(topic) {
+		return was, nil
+	}
+	if !was {
+		// ONLY WHERE THE NAMED GROUP WASN'T THERE: a mailbox has one group, so
+		// beside one that was, there is no other to ask for.
+		if err := q.readByNoOther(ctx, topic, group); err != nil {
+			return false, err
 		}
 	}
+	if err := q.discardMail(ctx, stream, topic); err != nil {
+		return was, fmt.Errorf("discard the mail on %s: %w", topic, q.brokerFailed(ctx, err))
+	}
 	return was, nil
+}
+
+// readByNoOther refuses where a group other than the one named reads the mailbox topic
+// ([queue.AnothersMailbox]).
+func (q *Queue) readByNoOther(ctx context.Context, topic, group string) error {
+	subs, err := q.ListSubscriptions(ctx, topic)
+	if err != nil {
+		return fmt.Errorf("ask who reads %s before its mail is discarded: %w", topic, err)
+	}
+	for _, sub := range subs {
+		if sub.Group != group {
+			return queue.AnothersMailbox(topic, group, sub.Group)
+		}
+	}
+	return nil
 }
 
 // discardMail removes what stream holds on topic and its lane, up to the last

@@ -905,6 +905,16 @@ func (s *subscription) arrive(ev *events.Event, size int) {
 	s.mail = append(s.mail, ev)
 }
 
+// readerLocked is the group that reads the mailbox topic, and false where none does.
+func (b *Broker) readerLocked(topic string) (string, bool) {
+	for key := range b.subs {
+		if key.topic == topic {
+			return key.group, true
+		}
+	}
+	return "", false
+}
+
 // ensureLocked is the subscription of (topic, group), made with the letters that wait
 // for one where there was none. A mailbox's second group is refused, as its stream does.
 func (b *Broker) ensureLocked(topic, group string) (*subscription, error) {
@@ -913,10 +923,8 @@ func (b *Broker) ensureLocked(topic, group string) (*subscription, error) {
 		return sub, nil
 	}
 	if topics.IsMailbox(topic) {
-		for other := range b.subs {
-			if other.topic == topic {
-				return nil, queue.SecondGroup(topic, group)
-			}
+		if _, read := b.readerLocked(topic); read {
+			return nil, queue.SecondGroup(topic, group)
 		}
 	}
 	sub := &subscription{topic: topic, group: group, redeliveries: map[uuid.UUID]int{},
@@ -1104,22 +1112,18 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 		return false, ErrBrokerDown
 	}
 	sub, ok := q.broker.subs[key]
+	if !ok && topics.IsMailbox(topic) {
+		if reader, read := q.broker.readerLocked(topic); read {
+			q.broker.mu.Unlock()
+			return false, queue.AnothersMailbox(topic, group, reader)
+		}
+	}
 	var discarded []*events.Event
 	for _, letter := range q.broker.unread[topic] {
 		discarded = append(discarded, letter.ev)
 	}
 	delete(q.broker.unread, topic)
 	delete(q.broker.subs, key)
-	if topics.IsMailbox(topic) {
-		// THE TOPIC'S LETTERS, whichever group was named: the broker removes
-		// them by their subject.
-		for _, other := range q.broker.subs {
-			if other.topic == topic {
-				discarded = append(discarded, other.mail...)
-				other.mail = nil
-			}
-		}
-	}
 	if ok {
 		discarded = append(discarded, sub.mail...)
 	}

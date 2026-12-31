@@ -88,6 +88,30 @@ func (s *suite) runMailbox(t *testing.T) {
 		seen.awaitLabels(t, "the letter published after the delete, alone", "later")
 	})
 
+	t.Run("a_delete_by_a_group_that_does_not_read_it_takes_nothing", func(t *testing.T) {
+		t.Parallel()
+		// The letters are found by their topic, so whoever named the wrong group
+		// would take the mail of the one that reads it.
+		//
+		// Mutation: discard whichever group was named, and both letters are gone.
+		q := s.start(ctx, t)
+		topic := inbox()
+		if _, err := q.EnsureSubscription(ctx, topic, "g"); err != nil {
+			t.Fatalf("EnsureSubscription: %v", err)
+		}
+		publish(ctx, t, q, topic, newEvent("a"))
+		publish(ctx, t, q, topic, person())
+		why := queue.AnothersMailbox(topic, "other", "g").Error()
+		if deleted, err := q.DeleteSubscription(ctx, topic, "other"); deleted || err == nil ||
+			!strings.Contains(err.Error(), why) {
+			t.Errorf("DeleteSubscription by another group = (%v, %v), want (false, %q)", deleted, err, why)
+		}
+		requireListed(ctx, t, q, topic, queue.Subscription{Topic: topic, Group: "g"})
+		seen := newJournal()
+		subscribe(ctx, t, q, topic, "g", recordingHandler(seen))
+		seen.awaitLabelsInAnyOrder(t, "the letters of the group that reads it", "person", "a")
+	})
+
 	t.Run("mail_is_listed_by_its_topic_read_or_not", func(t *testing.T) {
 		t.Parallel()
 		// Mutations: list the subjects as the broker holds them, and a lane's letter

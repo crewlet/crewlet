@@ -952,6 +952,13 @@ func SecondGroup(topic, group string) error {
 		topic, group, topics.EventsPrefix)
 }
 
+// AnothersMailbox is why a delete of group's subscription on topic is refused: reader
+// is the mailbox's group, and the letters such a delete takes would be reader's.
+func AnothersMailbox(topic, group, reader string) error {
+	return fmt.Errorf("queue: %s is a mailbox that group %q reads and %q doesn't, so its letters "+
+		"stay; a delete names the group that reads it", topic, reader, group)
+}
+
 // StreamPattern reports why a broadcast subscription can't read topicPattern, or
 // nil when it can: a mailbox's letters are its group's alone, and a second reader
 // is refused or takes them away. [EventQueue.Hear] says when one has come.
@@ -1100,12 +1107,12 @@ type EventQueue interface {
 	// count), and a tri-state would describe a race the broker does not expose.
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 
-	// DeleteSubscription destroys the subscription and its retained
-	// mail, its priority lane's included: every letter on a mailbox's
-	// topic, where no subscription is found too, so a retry finishes one
-	// that stopped half way. A letter published after it waits for a new
-	// group. Must not require a local consumer: decommissioning a role
-	// cannot depend on which node happened to run the seat.
+	// DeleteSubscription destroys the subscription and its retained mail, its
+	// priority lane's included: every letter on a mailbox's topic, where no
+	// subscription is found too, so a retry finishes one that stopped half way.
+	// A letter published after it waits for a new group. Where ANOTHER group
+	// reads the mailbox it is refused ([AnothersMailbox]). Must not require a
+	// local consumer: decommissioning a role cannot depend on which node ran it.
 	//
 	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not
 	// hear — ErrUnavailable — has still done that: what it leaves is a
