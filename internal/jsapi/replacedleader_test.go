@@ -18,7 +18,7 @@ import (
 // nothing costs more, and a pass only where the stream goes on past there.
 //
 // Mutations: take the nothing as it comes; ask before a message is taken too; look for it past the
-// end; hold the pass to no end.
+// end; hold the pass to no end; make one over a stream kept by interest, whose leader's copy it leaves short.
 func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 	t.Parallel()
 	t.Run("a leader that was replaced", func(t *testing.T) {
@@ -36,6 +36,7 @@ func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 		}
 	})
 	past := states(func(info *server.StreamInfo) { info.State.LastSeq = 1000 })
+	mailbox := states(func(info *server.StreamInfo) { info.Config.Retention = server.InterestPolicy })
 	for name, tc := range map[string]struct {
 		info, get, pass answer
 		seq             uint64
@@ -44,11 +45,12 @@ func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 	}{
 		"one that holds it": {info: truly, get: truly, pass: truly, seq: 2, want: "new"},
 		// Asked for what is there, for the newest, and by its place once a pass found it.
-		"one that lacks it":        {info: truly, get: inTurn(truly, none, theOld), pass: truly, seq: 2, want: "new", infos: 1, passes: 1},
-		"a pass over a short copy": {info: inTurn(truly, past), get: truly, pass: truly, seq: 3, infos: 2, passes: 2},
-		"nothing of it there":      {info: truly, get: truly, pass: truly, seq: 3, infos: 1, passes: 1},
-		"past the end":             {info: truly, get: truly, pass: truly, seq: 9, infos: 1},
-		"a broker that makes none": {info: truly, get: truly, pass: noPass, seq: 3, infos: 1, passes: 1},
+		"one that lacks it":         {info: truly, get: inTurn(truly, none, theOld), pass: truly, seq: 2, want: "new", infos: 1, passes: 1},
+		"a pass over a short copy":  {info: inTurn(truly, past), get: truly, pass: truly, seq: 3, infos: 2, passes: 2},
+		"nothing of it there":       {info: truly, get: truly, pass: truly, seq: 3, infos: 1, passes: 1},
+		"past the end":              {info: truly, get: truly, pass: truly, seq: 9, infos: 1},
+		"a broker that makes none":  {info: truly, get: truly, pass: noPass, seq: 3, infos: 1, passes: 1},
+		"a stream kept by interest": {info: mailbox, get: truly, pass: truly, seq: 3, infos: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -255,7 +255,7 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
 	newest, err := l.leader.NewestOn(ctx, subject, jsapi.Pass{HeadersOnly: true, Term: timing.OwnTerm,
-		Quiet: jsapi.PassQuiet(0, l.q.link.pace)})
+		Quiet: jsapi.PassQuiet(l.largest, l.q.link.pace)})
 	switch {
 	case errors.Is(err, jsapi.ErrOtherCopy):
 		return l.lastByWord(ctx, subject)

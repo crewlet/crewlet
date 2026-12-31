@@ -114,6 +114,9 @@ type Leader struct {
 	// lost, and the read beyond the lookup ceiling
 	// ([jsprovision.Timing.Crossing]).
 	handling, crossing time.Duration
+	// quiet is how long a pass of its own waits for a word ([Pass.Quiet]) where the stream's
+	// messages may be large ([Leader.Carrying]), and no more than [PassIdle] elsewhere.
+	quiet time.Duration
 	// timeout bounds a read whose context has no deadline — the client's
 	// OWN default, taken from the client, the bound the read had while it
 	// was one request ([jsprovision.ReadBoundedWith]): a page's and the
@@ -176,7 +179,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 // In process a megabyte reply is still built and decoded ([Handling], #1153).
 func (l *Leader) Carrying(messageBytes int, pace time.Duration) *Leader {
 	c := *l
-	c.handling, c.crossing = Handling(messageBytes), Crossing(messageBytes, pace)
+	c.handling, c.crossing, c.quiet = Handling(messageBytes), Crossing(messageBytes, pace), PassQuiet(messageBytes, pace)
 	return &c
 }
 
@@ -494,11 +497,12 @@ func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message
 // first from there on is looked for on one that shows it reaches the stream's end
 // ([Leader.Messages]), by its headers alone.
 //
-// A broker of somebody else's that makes no such pass has no more to say than the first answer did.
+// A MAILBOX IS TAKEN AT ITS LEADER'S WORD, since no pass is made over a stream kept by interest, and
+// so is a broker of somebody else's that makes none.
 func (l *Leader) none(ctx context.Context, subject string, from uint64) (Message, error) {
 	for {
-		held, err := l.Messages(ctx, Pass{Filters: []string{subject}, HeadersOnly: true,
-			Term: jsprovision.OwnTerm(true), Quiet: PassIdle + l.crossing}, from, 1)
+		held, err := l.messages(ctx, server.DeliverByStartSequence, Pass{Filters: []string{subject}, HeadersOnly: true,
+			Term: jsprovision.OwnTerm(true), Quiet: max(l.quiet, PassIdle), first: max(from, 1)})
 		switch {
 		case errors.Is(err, ErrOtherCopy), err == nil && len(held) == 0:
 			return Message{}, ErrNoMessage

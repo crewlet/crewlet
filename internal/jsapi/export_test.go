@@ -3,6 +3,8 @@ package jsapi
 import (
 	"context"
 	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
 )
 
 // ProvenFor is how long the end of a stream is gone by.
@@ -24,3 +26,9 @@ func (l *Leader) Patient(wait time.Duration) *Leader {
 
 // Spoken returns once a word of the leader has arrived behind all that it had sent.
 func (l *Leader) Spoken(ctx context.Context) error { return l.spoken(ctx) }
+
+// FirstFrom is the first message under p's filters from sequence from on, or none.
+func (l *Leader) FirstFrom(ctx context.Context, p Pass, from uint64) ([]Delivery, error) {
+	p.first = from
+	return l.messages(ctx, server.DeliverByStartSequence, p)
+}

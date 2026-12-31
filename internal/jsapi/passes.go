@@ -85,18 +85,23 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// Not for a stream kept by interest: what everybody else is done with meanwhile is then removed
-// from the leader's copy alone ([Leader.Newest]'s file says why).
+// A STREAM KEPT BY INTEREST IS REFUSED ([ErrOtherCopy]): what everybody else is done with meanwhile is
+// then removed from the leader's copy alone ([Leader.Newest]'s file says why).
 func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
+	return l.messages(ctx, server.DeliverAll, p)
+}
+
+// messages is [Leader.Messages], or no more than the first of them from [Pass.first] on.
+func (l *Leader) messages(ctx context.Context, policy server.DeliverPolicy, p Pass) ([]Delivery, error) {
 	var found []Delivery
 	if err := l.Passes(ctx, func() error {
 		found = nil
 		index, held, err := l.holds(ctx, p.Filters)
-		if err != nil || !held {
+		if err != nil || !held || index.Last < p.first {
 			return err
 		}
 		p.UpTo = index.Last
-		return l.over(ctx, server.DeliverAll, p, func(d Delivery) { found = append(found, d) })
+		return l.over(ctx, policy, p, func(d Delivery) { found = append(found, d) })
 	}, nil); err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's messages from its leader: %w", l.stream, err)
 	}
@@ -141,12 +146,16 @@ func (l *Leader) NewestOn(ctx context.Context, subject string, p Pass) (Delivery
 }
 
 // holds is what the leader says of itself with the first of filters that it holds a message under,
-// or with the last where it holds none under any: counted, never listed ([Leader.Names]).
+// or with the last where it holds none under any: counted, never listed ([Leader.Names]). For a pass,
+// so it refuses a stream that none may be made over.
 func (l *Leader) holds(ctx context.Context, filters []string) (index Index, held bool, err error) {
 	for _, filter := range filters {
 		info, err := l.stated(ctx, filter)
 		if err != nil {
 			return Index{}, false, err
+		}
+		if info.Config.Retention == server.InterestPolicy {
+			return Index{}, false, fmt.Errorf("%w: %s is kept by interest, which a pass would count as", ErrOtherCopy, l.stream)
 		}
 		if index = indexOf(info); info.Total > 0 {
 			return index, true, nil
