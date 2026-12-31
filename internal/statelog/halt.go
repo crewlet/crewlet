@@ -324,6 +324,9 @@ func (h Halt) said() string {
 // recreation no live reading has confirmed may be this runner's own stale
 // instant ([Runner.RecreationStale]).
 //
+// A place that couldn't be read is one once the loop's own load failed at it too: a read that
+// fails once is over before anybody could act on it.
+//
 // A database that is not open first, since there are no rows to judge. Then the
 // verdicts, in the refusals' own order ([findingOf]), since each refuses the rows
 // before the loop meets it.
@@ -343,7 +346,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	if r.unplaced != nil {
 		silent := halt(StopUnplaced)
 		silent.Why = r.unplaced.Error()
-		return silent, true
+		return silent, r.unplacedAgain
 	}
 	switch findingOf(r.foreign, r.passed, r.diverged, r.lostRead, r.ahead) {
 	case foundRecreated:

@@ -41,6 +41,7 @@ type Reader struct {
 	reachedOn func() (statelog.Position, time.Time)
 	lag       func() time.Duration
 	await     func(context.Context, statelog.Position) error
+	unread    func() error
 
 	// tx is the one snapshot every read is made in ([Reader.in]), nil for a
 	// reader that takes one per read.
@@ -84,6 +85,10 @@ type ReaderOptions struct {
 	// reader with no runner never reaches a position, and reporting arrival would
 	// send a caller to decide on rows that are not there.
 	Await func(context.Context, statelog.Position) error
+
+	// Unread is why the database can't say where these rows stand ([statelog.Stance.Unread]),
+	// and nil while it can. Nothing is answered from such rows: how old they are, nobody knows.
+	Unread func() error
 }
 
 // NewReader builds the identity estate's read side.
@@ -92,7 +97,7 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 		return nil, errors.New("iamdomain: a reader needs the replicated estate")
 	}
 	r := &Reader{db: opts.DB,
-		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await}
+		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await, unread: opts.Unread}
 	if r.reached == nil {
 		r.reached = func() statelog.Position { return statelog.Position{} }
 	}
@@ -101,6 +106,9 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 	}
 	if r.lag == nil {
 		r.lag = func() time.Duration { return 0 }
+	}
+	if r.unread == nil {
+		r.unread = func() error { return nil }
 	}
 	return r, nil
 }
@@ -196,6 +204,9 @@ type Vouch struct {
 // [Reader.MachineToken] avoid too. An ABSENT row is vouched for over the ROOT:
 // an undecodable record may be the enrolment or rename that took this login.
 // Three-valued on the deferral: a failed index read says nothing either way.
+//
+// THE ONE READ THAT ANSWERS FROM ROWS NOBODY CAN PLACE IN THE LOG ([ReaderOptions.Unread]), and
+// vouches for none of them: a token no row binds is what a node is mended through.
 func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	Sighting, Vouch, error) {
 
@@ -214,6 +225,13 @@ func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 		vouch.Deferred, err = deferredFor(ctx, tx, out.ID)
 		return err
 	})
+	if login != "" && r.unread() != nil && errors.Is(err, statelog.ErrStoreUnreadable) {
+		// The least lag that nobody goes by: how far behind they are isn't known.
+		out, vouch = Sighting{}, Vouch{Lag: max(r.lag(), statelog.StallGrace+time.Second)}
+		err = r.db.Read(store.Identity(ctx), func(tx *sql.Tx) error {
+			return sightingIn(ctx, tx, sightingByLogin, login, &out)
+		})
+	}
 	if err != nil {
 		return Sighting{}, Vouch{}, err
 	}
@@ -818,7 +836,7 @@ const anyPersonStatement = `SELECT EXISTS(SELECT 1 FROM iam_people WHERE kind = 
 // work: it decides nobody's request.
 func (r *Reader) PeopleCount(ctx context.Context, end uint64) (int, error) {
 	var held int
-	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+	err := r.read(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, countedPeopleStatement, string(iam.KindPerson),
 			string(iam.StageRetired)).Scan(&held); err != nil {
 			return fmt.Errorf("iamdomain: count the company's people: %w", err)
@@ -960,9 +978,27 @@ func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if r.tx != nil {
 		return fn(r.tx)
 	}
+	return r.read(store.Identity(ctx), fn)
+}
+
+// read is one read transaction on rows whose place in the log is known. Judged INSIDE it: the
+// places of a file are taken before anybody can read it, so this is the word on this file or on
+// a later one ([statelog.TakePlaces]).
+func (r *Reader) read(ctx context.Context, fn func(*sql.Tx) error) error {
 	// NO GUARD FOR A CLOSED ESTATE: Read answers [store.ErrNoEstate] while no
 	// file is open (an adoption between rename and reopen), the same answer.
-	if err := r.db.Read(store.Identity(ctx), fn); err != nil {
+	var unread error
+	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+		if unread = r.unread(); unread != nil {
+			return unread
+		}
+		return fn(tx)
+	})
+	if unread != nil {
+		return fmt.Errorf("%w: it can't say how far this node's rows have the identity log, so "+
+			"nothing can be established about any identity here: %w", statelog.ErrStoreUnreadable, unread)
+	}
+	if err != nil {
 		if errors.Is(err, store.ErrNoEstate) {
 			return fmt.Errorf("%w: the replicated estate is not open on this "+
 				"node, so nothing can be established about any identity here",

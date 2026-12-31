@@ -159,19 +159,10 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		}, "not open, so it answers nothing from any log's copy (permission denied). This node tries to open the file again"},
 		// NO PLACE IN THE DATABASE, whatever the rows before it were found to be.
 		{statelog.StopUnplaced, func(t *testing.T) *applyHarness {
-			h, file := appliedThrough(t, 1), appliedThrough(t, 1)
+			h := appliedThrough(t, 1)
 			passByPeer(t, h)
-			if err := file.estate.Tx(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 'unreadable'`)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			other := newApplyHarness(t, otherLog{})
-			if err := statelog.TakePlaces(t.Context(), file.estate.Reader(),
-				[]*statelog.Runner{h.runner, other.runner}); err != nil {
-				t.Fatal(err)
-			}
+			losesItsPlace(t, h)
+			failsToLoad(t, h)
 			return h
 		}, "can't say how far this node's rows have the log"},
 	} {

@@ -271,7 +271,7 @@ func (r *Reader) Removed(ctx context.Context, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+	err := r.read(ctx, func(tx *sql.Tx) error {
 		out = out[:0]
 		for chunk := range slices.Chunk(ids, removedChunk) {
 			among, args := inList(chunk)

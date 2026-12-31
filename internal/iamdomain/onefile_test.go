@@ -113,3 +113,42 @@ func TestAReadThatNamesItsPlaceIsOfOneFile(t *testing.T) {
 		})
 	}
 }
+
+// ROWS THAT NOBODY CAN PLACE IN THE LOG ANSWER NOTHING, to a read that says how current it is and
+// to one that doesn't, and are read again once it is known. But for a login: that no row binds it
+// is said, and vouched for by nobody.
+//
+// Mutation: answer from them; or refuse the login too, or vouch for it.
+func TestRowsOfNoKnownPlaceAnswerNothing(t *testing.T) {
+	t.Parallel()
+	node, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() {
+		if err := node.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const nobody = "018f3a9c-0000-7000-8000-0000000000aa"
+	var unread error
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: estate.Reader(), Unread: func() error { return unread }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := errors.New("the row can't be read")
+	for name, read := range map[string]func() error{
+		"Resolve":     func() error { _, err := reader.Resolve(t.Context(), nobody, nobody); return err },
+		"Removed":     func() error { _, err := reader.Removed(t.Context(), []string{nobody}); return err },
+		"PeopleCount": func() error { _, err := reader.PeopleCount(t.Context(), 0); return err },
+	} {
+		unread = damaged
+		if err := read(); !errors.Is(err, statelog.ErrStoreUnreadable) || !errors.Is(err, damaged) {
+			t.Errorf("%s over rows of no known place = %v, want it refused, and why", name, err)
+		}
+		if unread = nil; read() != nil {
+			t.Errorf("%s once their place is known = %v", name, read())
+		}
+	}
+	unread = damaged
+	if seen, vouch, err := reader.PersonByLoginVouched(t.Context(), "token:ops"); err != nil || seen.ID != "" || vouch.Lag <= statelog.StallGrace {
+		t.Errorf("a login no row binds = %+v, vouched for %+v (%v), want no row, past the grace", seen, vouch, err)
+	}
+}

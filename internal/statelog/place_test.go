@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -87,6 +89,13 @@ func TestALogTheFileCannotPlaceHoldsUpNoOther(t *testing.T) {
 	}
 	if at := h.runner.Reached(); at != file.runner.Reached() || h.runner.Lost() != nil || h.runner.Stance().Unread != nil {
 		t.Errorf("the other log stands at %s (%v), want %s", at, h.runner.Lost(), file.runner.Reached())
+	}
+	had, _ := other.runner.ReachedOn()
+	if err := statelog.TakePlaces(t.Context(), file.estate.Reader(), []*statelog.Runner{other.runner, h.runner}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := other.runner.ReachedOn(); had != before.At || again != had {
+		t.Errorf("the last place known is %s, and %s after another such file, want %s", had, again, before.At)
 	}
 	stance := other.runner.Stance()
 	if !stance.At.IsZero() || !other.runner.Reached().IsZero() || stance.Unread == nil ||
@@ -202,4 +211,147 @@ func (otherLog) Stream() statelog.StreamSpec {
 	spec := probeDomain{}.Stream()
 	spec.Name = "OTHER_LOG"
 	return spec
+}
+
+// WHAT WAS SAID OVER THE LAST FILE'S ROWS ISN'T SAID OF THESE: what stopped the loop there, though
+// the log has nothing here to stand by, and a peer's truncation, which was judged at another
+// generation. What they left out is this file's to say.
+//
+// Mutation: keep any of the three.
+func TestARunnerTakesNoVerdictToAnotherFile(t *testing.T) {
+	t.Parallel()
+	halted := newApplyHarness(t, refusingDomain{})
+	halted.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	halted.fetch.offer(2, env(2, "edit", "b", "op-refused", nil))
+	if err := halted.run(2); !errors.Is(err, statelog.ErrStopped) || halted.runner.Stopped() == nil {
+		t.Fatalf("a record nobody can read = %v, want the loop stopped", err)
+	}
+	take := func(on, from *applyHarness) {
+		t.Helper()
+		if err := statelog.TakePlaces(t.Context(), from.estate.Reader(), []*statelog.Runner{on.runner}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take(halted, newApplyHarness(t, probeDomain{}))
+	if err := halted.runner.Stopped(); err != nil {
+		t.Errorf("on another file it is still stopped: %v", err)
+	}
+
+	h, later := appliedThrough(t, 3), appliedThrough(t, 3)
+	if established, _ := h.runner.ObserveTruncation(h.runner.Stance(), &statelog.Truncation{Peer: "node-newer", Seq: 9, Last: 3}); !established {
+		t.Fatal("a peer past the log's end establishes nothing")
+	}
+	if err := later.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = generation + 1`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_left_out
+			(stream, seq, generation, kind, subject, writer, op_id, stored_at) VALUES (?, 2, 0, 'edit', 'a', 'node-b', 'op-2', 1)`, probeStream)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	take(h, later)
+	if err := h.runner.Truncated(); err != nil {
+		t.Errorf("at the next generation it still refuses writes: %v", err)
+	}
+	if left := h.runner.LeftOut(); len(left) != 1 || left[0].Newest.Seq != 2 {
+		t.Errorf("it left out %+v, want what the file says", left)
+	}
+}
+
+// losesItsPlace has h's runner take its place from h's own file, whose row of it can't be read,
+// and answers what puts the row back.
+func losesItsPlace(t *testing.T, h *applyHarness) (mend func()) {
+	t.Helper()
+	set := func(to string) {
+		t.Helper()
+		if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = `+to)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`'g' || generation`)
+	other := newApplyHarness(t, otherLog{})
+	if err := statelog.TakePlaces(t.Context(), h.estate.Reader(), []*statelog.Runner{h.runner, other.runner}); err != nil {
+		t.Fatal(err)
+	}
+	if h.runner.Lost() == nil {
+		t.Fatal("the row reads, so nothing here is under test")
+	}
+	return func() { set(`CAST(substr(generation, 2) AS INTEGER)`) }
+}
+
+// failsToLoad runs h's loop until its own load has failed at that row.
+func failsToLoad(t *testing.T, h *applyHarness) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- h.runner.Run(ctx) }()
+	defer func() { cancel(); <-ended }()
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+		if _, stands := h.runner.Halted(time.Now()); stands {
+			return
+		}
+	}
+	t.Fatal("waited 15s for the loop's load to fail")
+}
+
+// ONE FAILED READ IS NO DAMAGE: nothing is answered meanwhile, no alarm stands over it, and the
+// loop's own load ends it. One that fails there too is what the alarm is for, and ends the same way.
+//
+// Mutation: raise the alarm over the first; or keep it, or the refusal, once the row reads.
+func TestOneFailedReadOfAPlaceIsNoStop(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 1)
+	for _, again := range []bool{false, true} {
+		mend, next := losesItsPlace(t, h), uint64(2)
+		if again {
+			next = 3
+		}
+		if halt, stands := h.runner.Halted(time.Now()); stands {
+			t.Errorf("one failed read raises %+v", halt)
+		}
+		if err := h.runner.StreamIdentity(); !errors.Is(err, statelog.ErrStoreUnreadable) {
+			t.Errorf("a write meanwhile is judged by %v, want the row unread", err)
+		}
+		if again {
+			failsToLoad(t, h)
+		}
+		mend()
+		h.fetch.offer(next, env(next, "edit", "a", fmt.Sprintf("op-%d", next), nil))
+		if err := h.run(next); err != nil {
+			t.Fatalf("once the row reads the loop ends with %v", err)
+		}
+		if halt, stands := h.runner.Halted(time.Now()); stands || h.runner.Lost() != nil {
+			t.Errorf("once the row reads there is still %+v (%v), and %v", halt, stands, h.runner.Lost())
+		}
+	}
+}
+
+// A PLACE NOBODY EVER KNEW IS UNKNOWN, never the log's beginning, which any peer's rows hold.
+//
+// Mutation: name the beginning.
+func TestAPlaceNeverKnownIsNotTheBeginning(t *testing.T) {
+	t.Parallel()
+	fresh, file := newApplyHarness(t, probeDomain{}), appliedThrough(t, 1)
+	if _, keyed := fresh.runner.ReachedOn(); keyed.IsZero() {
+		t.Fatal("before any load the runner names no log, so nothing here is under test")
+	}
+	placeOther(t, file, 1)
+	if err := file.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 'unreadable' WHERE stream = ?`, probeStream)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := newApplyHarness(t, otherLog{})
+	if err := statelog.TakePlaces(t.Context(), file.estate.Reader(), []*statelog.Runner{fresh.runner, other.runner}); err != nil {
+		t.Fatal(err)
+	}
+	if at, keyed := fresh.runner.ReachedOn(); !keyed.IsZero() || !at.IsZero() {
+		t.Errorf("it had got to %s of the log made at %s, want unknown", at, keyed)
+	}
 }

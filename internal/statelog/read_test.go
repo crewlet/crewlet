@@ -1040,6 +1040,7 @@ func TestARefusalWaitingCannotClearIsNeverToldToComeBack(t *testing.T) {
 		{statelog.ReasonFloorUnknown, true},
 		{statelog.ReasonEvictionUnknown, true},
 		{statelog.ReasonUsageUnknown, true},
+		{statelog.ReasonStoreUnreadable, true},
 		{statelog.ReasonEvicted, false},
 		{statelog.ReasonDeferred, false},
 		{statelog.ReasonDeleted, false},

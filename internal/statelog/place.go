@@ -85,7 +85,10 @@ func (r *Runner) takePlace(p filePlace) {
 	if p.unread != nil {
 		// NO VERDICT IS TOUCHED, as none is reached on such a place ([Stance.Unread]): the load
 		// that reads the row judges each again.
-		r.unplaced = p.unread
+		if r.unplaced == nil && r.rows > 0 {
+			r.stood = r.reached
+		}
+		r.unplaced, r.unplacedAgain = p.unread, false
 		r.stopped, r.short, r.givenUp = nil, nil, 0
 		r.cursor, r.checkpointAt, r.newestAt, r.opener = Position{Stream: r.spec.Name}, time.Time{}, time.Time{}, Opener{}
 		r.deferred, r.hasDefer = Deferral{}, false

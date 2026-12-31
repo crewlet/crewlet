@@ -364,8 +364,11 @@ type Runner struct {
 	runs            uint64
 
 	// unplaced is why the replicated database can't say where these rows stand
-	// ([TakePlaces]), nil once a load read it.
-	unplaced error
+	// ([TakePlaces]), nil once a load read it, and unplacedAgain that a load failed at it too.
+	// stood is the place they had reached before, of no stream where none was ever loaded.
+	unplaced      error
+	unplacedAgain bool
+	stood         Position
 
 	// lost is why the node has no replicated database open ([Runner.EstateLost]).
 	lost error
@@ -613,9 +616,19 @@ func (r *Runner) Reached() Position {
 // ReachedOn is [Runner.Reached] with the creation instant of the stream it is a
 // position on ([Runner.KeyedTo]), in one reading: a reanchor moves both, and either one
 // beside the other's old value names a place in a history it isn't of.
+//
+// THE LAST PLACE KNOWN while the database can't say ([Stance.Unread]): no row is answered from
+// it then, and a peer that answers instead must hold at least as much. Where none was ever
+// known it is on no stream, which is unknown and never the log's beginning.
 func (r *Runner) ReachedOn() (at Position, keyedTo time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unplaced != nil {
+		if r.stood.Stream == "" {
+			return Position{}, time.Time{}
+		}
+		return r.stood, r.keyedLocked()
+	}
 	return r.reached, r.keyedLocked()
 }
 
@@ -977,6 +990,9 @@ func (r *Runner) Identity() IdentityReading {
 	foreign, passed, diverged, lost, ahead := r.foreign, r.passed, r.diverged, r.lostRead, r.ahead
 	unplaced := r.unplaced
 	r.mu.Unlock()
+	if unplaced != nil {
+		unplaced = fmt.Errorf("%w: %w", ErrStoreUnreadable, unplaced)
+	}
 	return IdentityReading{
 		Err:      cmp.Or(identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead), unplaced),
 		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
@@ -2430,7 +2446,7 @@ func (r *Runner) backOff(ctx context.Context, pause time.Duration) time.Duration
 
 // loadCursor reads this domain's checkpoint at boot.
 func (r *Runner) loadCursor(ctx context.Context) error {
-	return r.db.Read(ctx, func(tx *sql.Tx) error {
+	err := r.db.Read(ctx, func(tx *sql.Tx) error {
 		p, err := r.placeIn(ctx, tx)
 		if err != nil {
 			return err
@@ -2457,12 +2473,18 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		return nil
 	})
+	if err != nil && ctx.Err() == nil {
+		r.mu.Lock()
+		r.unplacedAgain = r.unplaced != nil
+		r.mu.Unlock()
+	}
+	return err
 }
 
 // standLocked has the runner stand where p says the rows do, and re-derives each verdict
 // that was about where they stood. Called under mu.
 func (r *Runner) standLocked(p filePlace) {
-	r.unplaced = nil
+	r.unplaced, r.unplacedAgain = nil, false
 	at, created := p.row.at, p.row.created
 	// The abandoned generations travel with the checkpoint: this loop may be
 	// resuming part-way through them, after a restart or over a peer's snapshot.

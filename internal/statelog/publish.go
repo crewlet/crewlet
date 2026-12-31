@@ -1850,6 +1850,15 @@ func (p *Publisher) checkIdentity(req Request) error {
 	if err == nil || p.leftBehind(req) {
 		return nil
 	}
+	if errors.Is(err, ErrStoreUnreadable) {
+		return &Unavailable{
+			Reason: ReasonStoreUnreadable,
+			Detail: fmt.Sprintf("this node's database can't say how far its rows have this log, so nothing can be "+
+				"decided from them and %s was not published — the reason is in this node's log", req.Subject),
+			OpID:  req.OpID,
+			Cause: err,
+		}
+	}
 	first := ""
 	if req.NodeGate && (errors.Is(err, ErrLogDiverged) || errors.Is(err, ErrAheadOfLog)) {
 		// THE OTHER NODE'S REANCHOR IS HEARD OF BY THE NEXT HEARTBEAT, and re-anchoring here as well would be the wrong step.

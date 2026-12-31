@@ -3071,6 +3071,9 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 	for _, running := range s.running() {
 		name := running.domain.Name()
 		at, keyed, _, err := statelog.CursorFor(ctx, s.estate().Reader(), running.spec.Name)
+		if unread := running.runner.Stance().Unread; err == nil && unread != nil {
+			err = unread // its checkpoint reads, and what goes with it doesn't: the load moves it
+		}
 		if err == nil {
 			// The runner first, against the live instant the caller judged
 			// the file by, or it stops again on the checkpoint it now holds.

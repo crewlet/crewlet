@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -281,9 +282,16 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := n.read(t); !errors.As(err, &refused) || refused.Code != statelog.RefuseStoreUnreadable {
 		t.Errorf("a read of the damaged log = %v, want %s", err, statelog.RefuseStoreUnreadable)
 	}
-	if halt, stands := pages.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopUnplaced ||
-		!strings.Contains(halt.Why, pages.spec.Name) {
-		t.Errorf("the alarm goes by %+v (%v), want %s and why", halt, stands, statelog.StopUnplaced)
+	waitUntil(t, 20*time.Second, "the alarm to name the damaged log, and why", func() bool {
+		halt, stands := pages.runner.Halted(time.Now())
+		return stands && halt.Cause == statelog.StopUnplaced && strings.Contains(halt.Why, pages.spec.Name)
+	})
+	var unwritten *statelog.Unavailable
+	if _, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: "Refused", Body: "a"}); !errors.As(err, &unwritten) || unwritten.Reason != statelog.ReasonStoreUnreadable {
+		t.Errorf("a write to the damaged log = %v, want %s", err, statelog.ReasonStoreUnreadable)
+	}
+	if upTo := e.LogGenerations(t.Context()); upTo[pages.spec.Name] != statelog.MaxGeneration || upTo[identity.spec.Name] == statelog.MaxGeneration {
+		t.Errorf("a backup can be of generations up to %v, want any of the damaged log alone", upTo)
 	}
 
 	// A peer past the beginning's generation, which says nothing of rows nobody can place.
@@ -388,6 +396,70 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, 20*time.Second, "the page to be read again", func() bool { return n.read(t) == nil })
+}
+
+// THE IDENTITY LOG IS NO EXCEPTION: rows nobody can place in it answer for no caller, a peer that is
+// asked instead must hold what this node had, and the lag grows from the next beat on, so whatever
+// goes by it alone ends too. A token bound to no seat goes on, since a node is mended through one.
+// All of it is over once the row reads.
+//
+// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read.
+func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
+	e, back, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
+	quietHeartbeat(n.s)
+	writesIdentity(t, e, "before")
+	identity := n.s.Domain(iamdomain.Domain{}.Name())
+	ask := func() error {
+		_, err := e.SessionRows().Resolve(t.Context(), callerLineage, callerPerson)
+		return err
+	}
+	if err := ask(); err != nil {
+		t.Fatalf("beforehand a caller's rows are %v", err)
+	}
+	before := e.core.Load().iamReader.Through()
+	// The usage log at a generation of its own, which a place nobody can read isn't a return from.
+	days := n.s.Domain(usage.Domain{}.Name())
+	n.s.haltAppliers()
+	at := days.runner.Committed()
+	at.Generation = 3
+	if err := days.runner.Rejoined(at, days.runner.KeyedTo(), days.runner.KeyedTo()); err != nil {
+		t.Fatal(err)
+	}
+	damaged(t, n, identity, days)
+	if err := n.s.restoreEstate(n.s.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(); !errors.Is(err, statelog.ErrStoreUnreadable) {
+		t.Errorf("a caller's rows = %v, want nothing answered", err)
+	}
+	if bound, err := e.BoundSeat(t.Context(), "token:ops"); err != nil || bound.Found {
+		t.Errorf("a token no row binds = %+v (%v), want it to act as itself", bound, err)
+	}
+	if at := e.core.Load().iamReader.Through(); at != before || before.At.Seq == 0 {
+		t.Errorf("a peer is asked for rows through %s, want what this node had, %s", at.At, before.At)
+	}
+	n.s.observeUsageGenerations(nil)
+	if seen := *n.s.usageSeen.Load(); seen[n.s.nodeID] != 3 {
+		t.Errorf("this node's usage is seen at %v, want the generation it had, 3", seen)
+	}
+	n.s.publishPositions(t.Context())
+	if lag := identity.lagAt(time.Now().Add(2 * statelog.StallGrace)); lag <= statelog.StallGrace {
+		t.Errorf("its lag two graces after a beat is %s, want it past one", lag)
+	}
+
+	n.s.haltAppliers()
+	if err := back.Store.CloseReplicated(); err != nil {
+		t.Fatal(err)
+	}
+	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, []*runningLog{identity, days})
+	if err := n.s.restoreEstate(n.s.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(); err != nil {
+		t.Errorf("once the row reads, a caller's rows are %v", err)
+	}
 }
 
 // A FILE THAT CAN SPEAK FOR NO LOG STAYS CLOSED to everybody, and is opened by a later try, as

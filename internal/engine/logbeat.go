@@ -72,8 +72,9 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	of.unanswered, of.generations = look.err != nil, by.rowsErr
 	if look.stance.Unread != nil {
 		// NOTHING IS JUDGED BY A PLACE NOBODY KNOWS: the row names the log's beginning, which
-		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]).
-		of.pos = positionOf(running, look.stance)
+		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]). WORK IS OWED,
+		// so the lag grows as over a frozen checkpoint: the last one read would say caught up.
+		of.pos, of.behind = positionOf(running, look.stance), true
 		return of
 	}
 	if by.rowsErr == nil {
