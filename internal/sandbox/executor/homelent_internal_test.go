@@ -172,11 +172,14 @@ func TestASharedPathIsTheLinkAgainWhereverAnEndIsKilled(t *testing.T) {
 		then  [2]int // whose look comes next, and after it
 
 		further bool // each home's path leads to the link
+		deleted bool // as the end that is killed begins
 	}{
-		{"the first's, looked at first", false, 0, [2]int{0, 1}, false},
-		{"the first's, looked at last", false, 0, [2]int{1, 0}, false},
-		{"the last's", true, 1, [2]int{1, 1}, false},
-		{"the first's, a link further on", false, 0, [2]int{0, 1}, true},
+		{"the first's, looked at first", false, 0, [2]int{0, 1}, false, false},
+		{"the first's, looked at last", false, 0, [2]int{1, 0}, false, false},
+		{"the last's", true, 1, [2]int{1, 1}, false, false},
+		{"the first's, a link further on", false, 0, [2]int{0, 1}, true, false},
+		{"the first's, a link further on that is gone", false, 0, [2]int{0, 1}, true, true},
+		{"the last's, a link further on that is gone", true, 1, [2]int{1, 1}, true, true},
 	} {
 		for j, argv := range [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}} {
 			if (i+j)%2 != 0 { // each shell at some of them: a tree and two ends for each program
@@ -185,13 +188,20 @@ func TestASharedPathIsTheLinkAgainWhereverAnEndIsKilled(t *testing.T) {
 			t.Run(c.name+"/"+argv[0], func(t *testing.T) {
 				t.Parallel()
 				s := newSharedLink(t, argv, c.further)
+				changes := s.changes
+				if c.deleted { // a link until it goes, so what changed is in its file
+					changes = func(line string) { putAt(t, s.end, line+readAt(s.end)); s.mine = line + s.mine }
+				}
 				s.starts(0)
-				s.changes("before the second\n")
+				changes("before the second\n")
 				s.starts(1)
-				s.changes("beside both\n")
+				changes("beside both\n")
 				if c.ended {
 					s.must(s.back[0])
-					s.changes("after the first\n")
+					changes("after the first\n")
+				}
+				if c.deleted {
+					s.do(os.Remove(s.path))
 				}
 				seen, named := map[string]bool{}, 0
 				for _, step := range s.steps(s.back[c.kill]) {
@@ -780,8 +790,8 @@ func TestALinkGoneFromAnotherRunsWayIsMadeAgainByItsOwn(t *testing.T) {
 						said := ""
 						for _, i := range order {
 							words := s.must(map[bool]string{true: "che=1 chl=1; "}[killed] + s.back[i])
-							if strings.Contains(words, "makes it the link") {
-								t.Errorf("run %d leaves it to another: %q", i+1, words)
+							if strings.Contains(words, "makes it the link") || strings.Contains(words, "is left so") {
+								t.Errorf("run %d leaves it to another, or for good: %q", i+1, words)
 							}
 							said += words
 						}
@@ -803,11 +813,82 @@ func TestALinkGoneFromAnotherRunsWayIsMadeAgainByItsOwn(t *testing.T) {
 	}
 }
 
-// A PATH LEFT TO ANOTHER RUN IS SAID TO BE THE LINK AGAIN ONLY IF A PLAIN FILE IS THERE THEN: deleted after that, it stays gone where that
-// run has it further on its way, and what was changed there is in the link's file.
+// A LINK FURTHER ON THE WAY THAT IS GONE AS A RUN ENDS IS MADE AGAIN, and that is said, whichever run ends first, whether it went while
+// all were at work or once one had left the others a plain file there, and by a clear as by an end. Nothing is made where its directory
+// went, or what it led to, and that is said. One that leads elsewhere by now, or is a directory, is somebody's own doing: it stays, named.
 //
-// Mutation, red: say that the other run makes it the link, whatever is there.
-func TestAPathLeftToAnotherRunAndDeletedStaysGone(t *testing.T) {
+// Mutations, each red: make no such link; make it though its directory is gone; say nothing of one that leads elsewhere.
+func TestALinkOnTheWayThatWasDeletedIsTheLinkAgain(t *testing.T) {
+	t.Parallel()
+	const again, not = " was deleted during the run, and is the link to " + sharedLeads + " again\n", " was not made the link to " + sharedLeads + " again that it was: "
+	for what, c := range map[string]struct {
+		does  func(s *sharedLink)
+		says  string
+		stays string // what the link reads at the end, where it isn't as it was
+	}{
+		"deleted":                     {func(s *sharedLink) { s.do(os.Remove(s.path)) }, again, sharedLeads},
+		"deleted, and what it led to": {func(s *sharedLink) { s.do(os.Remove(s.path)); s.do(os.Remove(s.end)) }, not + "%s/elsewhere/tool.json is gone\n", ""},
+		"gone with its directory":     {func(s *sharedLink) { s.do(os.RemoveAll(filepath.Dir(s.path))) }, not + "its directory is gone\n", ""},
+		"led elsewhere": {func(s *sharedLink) {
+			s.do(os.Remove(s.path))
+			putAt(s.t, s.root+"/dotfiles/other.json", "other\n")
+			linkTo(s.t, "other.json", s.path)
+		}, ", a link to " + sharedLeads + " as the run started, leads to %s/dotfiles/other.json by now, and is left so\n", "other.json"},
+		"a directory now": {func(s *sharedLink) { s.do(os.Remove(s.path)); s.do(os.Mkdir(s.path, 0o700)) }, ", a link to " + sharedLeads + " as the run started, is no link any more, and is left so\n", ""},
+	} {
+		for _, order := range [][]int{{0}, {0, 1}, {1, 0}} {
+			for _, between := range []bool{false, true}[:len(order)] {
+				t.Run(fmt.Sprintf("%s/%d of the runs, the %s first, between the ends %t", what, len(order), sharedHomes[order[0]], between), func(t *testing.T) {
+					t.Parallel()
+					underEveryShell(t, func(t *testing.T, argv []string) {
+						for _, killed := range []bool{false, true} {
+							s := newSharedLink(t, argv, true)
+							for i := range order {
+								s.starts(i)
+							}
+							said := ""
+							for n, i := range order {
+								if between == (n == 1) {
+									c.does(s)
+								} else if between {
+									s.changes("during both\n")
+								}
+								words := s.must(map[bool]string{true: "che=1 chl=1; "}[killed] + s.back[i])
+								if between && n == 0 && !strings.Contains(words, ", and makes it the link as it ends if a plain file or nothing is there then\n") {
+									t.Errorf("the first end says %q", words)
+								}
+								said += words
+							}
+							says, stays := strings.ReplaceAll(c.says, "%s", s.root), c.stays
+							if _, err := os.Lstat(s.end); between && err == nil && what == "deleted, and what it led to" {
+								says, stays = again, sharedLeads // that file is back for what the first end had taken up for it
+							}
+							if !strings.Contains(said, s.path+says) {
+								t.Errorf("killed %t: it says %q, want %q", killed, said, says)
+							}
+							if to, _ := os.Readlink(s.path); to != stays {
+								t.Errorf("killed %t: the link reads %q at the end, want %q; said %q", killed, to, stays, said)
+							}
+							if _, err := os.Lstat(s.end); err == nil && linesOf(readAt(s.end)) != linesOf(s.mine) {
+								t.Errorf("killed %t: the link's file reads %q, want the lines of %q; said %q", killed, readAt(s.end), s.mine, said)
+							}
+							if what == "deleted" {
+								s.isOver("at the end", said)
+							}
+							if words := s.must("che=1 chl=1; " + s.back[order[len(order)-1]]); words != "" {
+								t.Errorf("killed %t: a clear after it says %q", killed, words)
+							}
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// SO IS ONE LEFT TO A RUN THAT HAS IT FURTHER ON ITS WAY by the run whose own path it is, which ends first: gone after that, the other's end
+// makes it the link again.
+func TestAPathLeftToAnotherRunAndDeletedIsTheLinkAgain(t *testing.T) {
 	t.Parallel()
 	underEveryShell(t, func(t *testing.T, argv []string) {
 		s := newSharedLink(t, argv, false)
@@ -818,17 +899,158 @@ func TestAPathLeftToAnotherRunAndDeletedStaysGone(t *testing.T) {
 		s.starts(1)
 		s.changes("during both\n")
 		said := s.must(s.back[0])
-		if !strings.Contains(said, ", and makes it the link as it ends if a plain file is there then\n") {
+		if !strings.Contains(said, ", and makes it the link as it ends if a plain file or nothing is there then\n") {
 			t.Errorf("the first end says %q", said)
 		}
 		s.do(os.Remove(s.path))
 		said += s.must(s.back[1])
-		if _, err := os.Lstat(s.path); !os.IsNotExist(err) || !strings.Contains(readAt(s.end), "during both\n") {
-			t.Errorf("at the path: %v, want nothing; the link's file reads %q; said %q", err, readAt(s.end), said)
+		if s.isOver("at the end", said) != 0 || !strings.Contains(said, s.path+" was deleted during the run, and is the link to "+sharedLeads+" again\n") {
+			t.Errorf("it says %q", said)
 		}
 		if again := s.must("che=1 chl=1; " + s.back[1]); again != "" {
 			t.Errorf("a clear after it says %q", again)
 		}
+	})
+}
+
+// EVERY DELETED LINK ON THE WAY IS THE LINK AGAIN, two in a row too, and one before a link that a save made a file.
+//
+// Mutation, red: forget the links before the one the hold goes on to.
+func TestEveryDeletedLinkOnTheWayIsTheLinkAgain(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(s *sharedLink, third string){
+		"two in a row": func(s *sharedLink, third string) { s.do(os.Remove(s.path)); s.do(os.Remove(third)) },
+		"one before a file": func(s *sharedLink, third string) {
+			s.do(os.Remove(s.path))
+			s.savedOver(third, "at the third\n"+readAt(third))
+		},
+		"one behind a file": func(s *sharedLink, third string) {
+			s.savedOver(s.path, "at the third\n"+readAt(s.path))
+			s.do(os.Remove(third))
+		},
+		"the later one alone": func(s *sharedLink, third string) { s.do(os.Remove(third)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				s := newSharedLink(t, argv, true)
+				third := s.root + "/between/tool.json"
+				s.do(os.Remove(s.path))
+				linkTo(t, "../between/tool.json", s.path)
+				linkTo(t, sharedLeads, third)
+				s.starts(0)
+				does(s, third)
+				said := s.must(s.back[0])
+				one, _ := os.Readlink(s.path)
+				two, _ := os.Readlink(third)
+				want := "own\n"
+				if strings.Contains(name, "a file") {
+					want = "at the third\nown\n"
+				}
+				if one != "../between/tool.json" || two != sharedLeads || linesOf(readAt(s.end)) != linesOf(want) {
+					t.Errorf("the links read %q and %q, the file %q; said %q", one, two, readAt(s.end), said)
+				}
+			})
+		})
+	}
+}
+
+// SO IS ONE ON THE WAY TO A LINK THAT ANOTHER RUN HAD LEFT WORD OF, once the hold is of that link.
+//
+// Mutation, red: forget the links before it as the hold becomes one of the link.
+func TestADeletedLinkBeforeOneLeftToTheRunIsTheLinkAgain(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		s := newSharedLink(t, argv, true)
+		third := s.root + "/between/tool.json"
+		s.do(os.Remove(s.path))
+		linkTo(t, "../between/tool.json", s.path)
+		linkTo(t, sharedLeads, third)
+		s.starts(0)
+		s.savedOver(third, "at the third\n"+readAt(third))
+		s.starts(1)
+		said := s.must(s.back[0])
+		s.do(os.Remove(s.path))
+		said += s.must(s.back[1])
+		one, _ := os.Readlink(s.path)
+		two, _ := os.Readlink(third)
+		if one != "../between/tool.json" || two != sharedLeads || linesOf(readAt(s.end)) != linesOf("at the third\nown\n") {
+			t.Errorf("the links read %q and %q, the file %q; said %q", one, two, readAt(s.end), said)
+		}
+	})
+}
+
+// WHERE A LINK ON THE WAY LEADS TO A COPY MADE OF THE FILE DURING THE RUN, the run's end leaves both as they are and says where the link
+// leads, and the next run's start holds that copy without the ended run's servers, which is what its end gives back. What the
+// person has in it stays.
+//
+// Mutation, red: hold a file as it stands, whatever a run's form shows in it.
+func TestACopyALinkLeadsToByNowIsClearedByTheNextRun(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "own = 1\n"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		program := t.TempDir() + "/helper"
+		h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+		putAt(t, h.target, own)
+		writeHostProgram(t, program, helper, 0o700)
+		s, p := h.settingsOf("one", root+"/holds/one/config.toml"), Paths{Home: root + "/one", Box: "one"}
+		s.harness, s.helper, s.live = "codex", program, root+"/one/.tool/config.toml"
+		between, copied := root+"/between/tool.toml", root+"/between/copy.toml"
+		linkTo(t, "../elsewhere/tool.toml", between)
+		linkTo(t, "../../between/tool.toml", s.live)
+		hold, launch := holdHomeShell(s.live, s.held, s.box, s.settle()), launchedStands(s, p)+"ownhome"
+		const server = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.one123456789abcdef.c2VhdA\"\n"
+		putAt(t, p.LaunchedSettings(), own+server)
+		h.runsWhole(hold)
+		h.runsWhole(launch)
+		putAt(t, copied, "mine = 1\n"+readAt(h.target))
+		h.do(os.Remove(between))
+		linkTo(t, "copy.toml", between)
+		code, said := h.runs(s.putBack())
+		if to, _ := os.Readlink(between); code != 0 || to != "copy.toml" || readAt(h.target) != own ||
+			!strings.Contains(said, between+", a link to ../elsewhere/tool.toml as the run started, leads to "+copied+" by now, and is left so\n") {
+			t.Errorf("the end exited %d saying %q, the link reads %q, the file %q", code, said, to, readAt(h.target))
+		}
+		if !strings.Contains(readAt(copied), "crewlet_rt1.") {
+			t.Fatalf("the copy reads %q, with no server of the run's to clear", readAt(copied))
+		}
+		h.runsWhole(hold)
+		if got := readAt(copied + heldShared); strings.Contains(got, "crewlet") || !strings.Contains(got, "mine = 1\n") {
+			t.Errorf("the next run holds the copy as %q, want the person's own alone", got)
+		}
+		h.runsWhole(launch)
+		h.runsWhole(s.putBack())
+		if got := readAt(copied); strings.Contains(got, "crewlet") || !strings.Contains(got, "mine = 1\n") || !strings.Contains(got, own) {
+			t.Errorf("after the next run the copy reads %q, want the person's own alone", got)
+		}
+	})
+}
+
+// A DELETED LINK ON THE WAY THAT ANOTHER RUN HOLDS AS A FILE, as it was when that one started, is not made while it does, and that is said.
+//
+// Mutation, red: make it though somebody holds it.
+func TestADeletedLinkOnTheWayIsNotMadeWhileAnotherRunHoldsIt(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		s := newSharedLink(t, argv, true)
+		s.use(1, s.path)
+		s.starts(0)
+		s.changes("before the second\n")
+		s.starts(1)
+		s.do(os.Remove(s.path))
+		said := s.must(s.back[0])
+		if _, err := os.Lstat(s.path); !os.IsNotExist(err) || !strings.Contains(said, s.path+" was not made the link to "+sharedLeads+" again that it was: another run holds it as a file\n") {
+			t.Errorf("at the path: %v, want nothing; said %q", err, said)
+		}
+		s.must(s.back[1])
 	})
 }
 
