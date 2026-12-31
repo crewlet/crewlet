@@ -145,6 +145,8 @@ func TestANodeAloneBehindALogNoRowSpeaksForGoesOn(t *testing.T) {
 				return err == nil && found && row.Removed == first && row.RemovedAt.IsZero()
 			})
 			on := again.core.Load().log.Domain(domain)
+			// A MINUTE AND MORE OF REAL TIME: the loop gives up only past [statelog.StallGrace], by a clock no engine hands in,
+			// and that a node alone gets there by its own asks is the case.
 			waitUntil(t, 4*time.Minute, "the node to go on without a snapshot", func() bool { return on.runner.Committed().Seq >= last })
 			if got := usageDays(t, again, s.nodeID); got != tc.days {
 				t.Errorf("the node holds %d days, want the %d there are to have", got, tc.days)

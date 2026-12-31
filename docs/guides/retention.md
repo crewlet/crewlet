@@ -462,7 +462,7 @@ for the slower of the two. The refusal names its reason, as reads do:
   unknown bound refuses rather than guessing, and only for the domain whose
   bound it is. A floor that a peer published after it re-anchored the log past
   this node refuses too, for everything but an eviction: it can't be compared
-  with this node's rows. A readmission is judged there by the generation that is
+  with this node's rows. So does [a damaged row](#an-unreadable-trim-floor). A readmission is judged there by the generation that is
   open on the log, which this node can read.
 - `evicted` for a node the fleet has removed.
 - `wrong_stream` when the node's own checkpoint is past the log's end (judged on

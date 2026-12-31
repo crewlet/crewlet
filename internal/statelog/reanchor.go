@@ -474,46 +474,48 @@ func (in ReanchorInputs) belowFloor() bool {
 
 // unfloored is refusal, which sends the operator to evict a peer, saying that nobody can tell whether a node can:
 // the trim's floor of this log, or of another that the peer re-anchored, couldn't be read, and an eviction is refused
-// there until it can.
+// there until it can ([untold]).
 func (in ReanchorInputs) unfloored(refusal error) error {
 	var told *Telling
-	var logs, damaged []words.Said
+	var logs []words.Said
 	for _, e := range in.Elsewhere {
-		if log := words.Said(e.Stream); e.FloorUnread != nil && !slices.Contains(logs, log) {
-			logs, damaged = append(logs, log), append(damaged, damagedFloor(e.Stream, e.FloorUnread)...)
+		if log := words.Said(e.Stream); untold(e.FloorUnread) && !slices.Contains(logs, log) {
+			logs = append(logs, log)
 		}
 	}
 	// Of those that the log still holds a word on, an eviction asks for no floor ([ReanchorInputs.evicts]).
 	known := in.Out == "" && len(in.ReanchoredPeers) > 0 && !slices.ContainsFunc(in.ReanchoredPeers,
 		func(node string) bool { return !slices.Contains(in.Gated, node) })
-	if in.FloorUnread != nil && !in.evictsNobody() && !known {
+	if untold(in.FloorUnread) && !in.evictsNobody() && !known {
 		logs = append([]words.Said{words.Said(in.Stream)}, logs...)
-		damaged = append(damagedFloor(in.Stream, in.FloorUnread), damaged...)
 	}
 	if len(logs) == 0 || !errors.As(refusal, &told) {
 		return refusal
 	}
 	return &Telling{Say: fmt.Sprintf("%s. The floor that the trim published of %s couldn't be read, so nothing says which "+
-		"node can still write an eviction there. %s, before you evict one",
-		strings.TrimSuffix(told.Say, "."), words.And(logs), askAgain(damaged)), Err: told.Err}
+		"node can still write an eviction there. "+inAMinute+", before you evict one",
+		strings.TrimSuffix(told.Say, "."), words.And(logs)), Err: told.Err}
 }
 
-// damagedFloor is stream where unread is a floor row that doesn't read as one, nil for any other cause and for none.
-func damagedFloor(stream string, unread error) []words.Said {
+// untold is whether unread, why a trim's floor couldn't be read, keeps everybody from telling who can write an eviction there.
+//
+// NOT A DAMAGED ROW, which an eviction goes past ([Publisher.clearForZero]): the log's own start decides there, as where no
+// trim published a floor. Told to wait for the row, an operator could wait for a trim that waits for the eviction.
+func untold(unread error) bool {
+	return unread != nil && !errors.Is(unread, coord.ErrFloorUnreadable)
+}
+
+// inAMinute is what to do where the store didn't answer.
+const inAMinute = "Ask again in a minute"
+
+// askAgain is what to do about stream's floor, which unread kept from being read, before any flag. A DAMAGED ROW STAYS
+// until a trim writes it anew ([floorClears]), which can take an eviction first, so no time is named there.
+func askAgain(stream string, unread error) string {
 	if !errors.Is(unread, coord.ErrFloorUnreadable) {
-		return nil
+		return inAMinute
 	}
-	return []words.Said{words.Said(stream)}
-}
-
-// askAgain is what to do about floors that couldn't be read, before any flag or eviction. A DAMAGED ROW STAYS until
-// somebody removes it ([floorClears]), so waiting never helps there.
-func askAgain(damaged []words.Said) string {
-	if len(damaged) == 0 {
-		return "Ask again in a minute"
-	}
-	return fmt.Sprintf("The trim's row for %s is damaged and stays so until its key is removed: see \"An unreadable trim "+
-		"floor\" in docs/guides/retention.md. Ask again after that", words.And(damaged))
+	return fmt.Sprintf("The trim's row for %s is damaged until a trim has written it anew: see \"An unreadable trim "+
+		"floor\" in docs/guides/retention.md. Ask again after that", stream)
 }
 
 // Next is the generation a reanchor opens: the one after every one this domain has used, an
@@ -546,7 +548,7 @@ func (in ReanchorInputs) Lacking() error {
 		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+
 			"lack are among them isn't known: what the trim removed couldn't be read. %s, or re-run with the "+
 			"force flag if going on without them is accepted",
-			in.Stream, askAgain(damagedFloor(in.Stream, in.LacksUnread)))
+			in.Stream, askAgain(in.Stream, in.LacksUnread))
 	}
 	return refuseReanchor("%s starts at %d now, and records written to it since %s are gone from below "+
 		"that. This node's rows never had them: they're in other nodes' rows alone. This node "+
@@ -1924,7 +1926,7 @@ func (in ReanchorInputs) unnumbered() error {
 	return refuseReanchor("the floor that %s's trim published couldn't be read, so whether the trim removed the "+
 		"record of a later generation isn't known, and this reanchor could open that number a second time, over "+
 		"other rows. %s. If the floor stays unreadable and no other node is left whose rows could "+
-		"stand there, re-run with the force flag", in.Stream, askAgain(damagedFloor(in.Stream, in.FloorUnread)))
+		"stand there, re-run with the force flag", in.Stream, askAgain(in.Stream, in.FloorUnread))
 }
 
 // unasked is what else nobody can say without the positions register, so that the force flag goes past it.

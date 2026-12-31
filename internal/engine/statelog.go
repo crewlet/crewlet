@@ -1669,8 +1669,8 @@ func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
 // removedOf reads it. On a log that claims an identity the row's instant is the last removed
 // record's, not the newest one's ([edgeAt]).
 //
-// A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
-// somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
+// A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: it stays until
+// a trim writes it anew ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
 func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
 	name := domain.Name()
 	return func(ctx context.Context, created time.Time, last uint64) (statelog.Removed, error) {
