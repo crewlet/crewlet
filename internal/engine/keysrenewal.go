@@ -248,10 +248,7 @@ func (d *keysRenewal) renew(ctx context.Context) error {
 func (d *keysRenewal) waitsFor(ctx context.Context, nodes []fleetkeys.Waiting) {
 	said := make([]words.Said, len(nodes))
 	for i, n := range nodes {
-		said[i] = words.Said(n.Node + " hasn't said yet that it has the next key")
-		if len(n.Needs) > 0 {
-			said[i] = words.Said(fmt.Sprintf("%s needs the key called %s in its secrets.keys, as the other nodes have it", n.Node, words.Or(n.Needs)))
-		}
+		said[i] = words.Said(n.String())
 	}
 	says := ""
 	if len(said) > 0 {

@@ -233,67 +233,43 @@ func TestKeygenEmitsAPasteableKey(t *testing.T) {
 	}
 }
 
-// A REKEY MOVES WHAT IS UNDER AN OLDER KEY OF THE FLEET'S AND NAMES IT. A dry run
-// says the same beforehand and writes nothing, and a second pass finds nothing
-// left, which is what makes the command safe to run again.
-func TestARekeyNamesWhatItMoves(t *testing.T) {
+// A REKEY TAKES A RUNNING NODE, since a new key comes into use once every node that runs has it. With this one's engine stopped it is
+// refused, naming -api, and nothing here is opened.
+//
+// Mutation: send it to the store that the other commands reach themselves.
+func TestARekeyTakesARunningNode(t *testing.T) {
 	t.Parallel()
-	fleet := coordmem.NewFleet()
-	sealing := func(active string) fleetBackend {
-		cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: active, Keys: map[string][]byte{
-			"k1": bytes.Repeat([]byte{1}, 32), "k2": bytes.Repeat([]byte{2}, 32)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fleetBackend{fleetsecrets.New(fleet, cipher)}
+	cfg := bootstrapForURL(t, "http://127.0.0.1:1") // Where nobody listens.
+	var out, errs bytes.Buffer
+	err := runIn(invocation{environ: tokenEnviron(cliFixtureToken)}, []string{"secrets", "rekey", "-config", cfg}, &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "check it is running and that -api names its address") {
+		t.Errorf("with its engine stopped a rekey answered %v, printing %q; want it sent to a running node", err, out.String())
 	}
-	for name, active := range map[string]string{"OLD": "k1", "NEW": "k2"} {
-		if _, err := sealing(active).Set(t.Context(), name, "the-value", secrets.Author{Name: "sam", Kind: "operator"},
-			secrets.SourceCLI, time.Now().UTC()); err != nil {
-			t.Fatalf("set %s: %v", name, err)
-		}
-	}
-	sv := &secretTarget{secretBackend: sealing("k2"), where: "the store"}
-	for i, pass := range []struct {
-		dryRun    bool
-		says, not []string
-	}{
-		{true, []string{"OLD (sealed under k1)", "1 secrets", "would be re-sealed under k2"}, []string{"NEW", "the-value"}},
-		{true, []string{"OLD (sealed under k1)"}, nil},
-		{false, []string{"re-sealed 1 secrets under k2", "OLD"}, []string{"NEW", "the-value"}},
-		{false, []string{"already sealed under k2"}, []string{"OLD"}},
-		{true, []string{"already sealed under k2"}, []string{"OLD"}},
-	} {
-		var out strings.Builder
-		if err := rekeySecrets(t.Context(), sv, pass.dryRun, &out); err != nil {
-			t.Fatalf("pass %d: %v", i, err)
-		}
-		for _, want := range pass.says {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("pass %d said %q, want %q in it", i, out.String(), want)
-			}
-		}
-		for _, never := range pass.not {
-			if strings.Contains(out.String(), never) {
-				t.Errorf("pass %d said %q, want no %q in it", i, out.String(), never)
-			}
-		}
-	}
-	if got, err := sv.Get(t.Context(), "OLD"); err != nil || got != "the-value" {
-		t.Errorf("after the rekey OLD reads %q (%v), want its value", got, err)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg), "index.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it opened this node's database (%v)", err)
 	}
 }
 
 // A KEY OF THE FILE'S OPENS THE FLEET'S OWN AND SEALS NOTHING ELSE. So it is
 // changed in three steps: another beside it, that one in use, the first taken
-// out. A rekey has nothing to do in any of them, and what is stored opens
-// throughout.
+// out. The fleet's own key stays the same one through each of them, and what is
+// stored opens throughout.
 func TestAnotherKeyInTheFileMovesNoSecret(t *testing.T) {
 	t.Parallel()
 	first := bootstrapWithKeyring(t, "k1")
 	if _, errs, err := secretsCmd(t, first, "set", "TOKEN", "-value", "v"); err != nil {
 		t.Fatalf("set: %v (%s)", err, errs)
 	}
+	inUse := func(does, cfg string) string {
+		t.Helper()
+		out, errs, err := secretsCmd(t, cfg, "list")
+		_, key, said := strings.Cut(out, "the fleet's key in use is ")
+		if err != nil || !said || strings.Contains(key, "older") {
+			t.Fatalf("%s: the listing says %q, %v (%s), want the key in use and nothing under an older one", does, out, err, errs)
+		}
+		return key
+	}
+	was := inUse("before", first)
 	for _, step := range []struct {
 		does   string
 		active string
@@ -303,8 +279,8 @@ func TestAnotherKeyInTheFileMovesNoSecret(t *testing.T) {
 		if got, errs, err := secretsCmd(t, cfg, "get", "TOKEN", "-reveal"); err != nil || got != "v" {
 			t.Fatalf("%s: get = %q, %v (%s)", step.does, got, err, errs)
 		}
-		if out, errs, err := secretsCmd(t, cfg, "rekey"); err != nil || !strings.Contains(out, "already sealed") {
-			t.Errorf("%s: rekey said %q, %v (%s), want nothing to move", step.does, out, err, errs)
+		if is := inUse(step.does, cfg); is != was {
+			t.Errorf("%s: the fleet's key in use is %q, and was %q", step.does, is, was)
 		}
 	}
 }

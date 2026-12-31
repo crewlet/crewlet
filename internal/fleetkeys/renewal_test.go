@@ -48,6 +48,16 @@ func renews(t *testing.T, k *fleetkeys.Keys, clock fleettime.Clock, others ...*f
 	return waits
 }
 
+// waitsFor is whom the next key waits for by k, while others run beside it.
+func waitsFor(t *testing.T, k *fleetkeys.Keys, others func(context.Context) ([]fleetkeys.Said, error)) []fleetkeys.Waiting {
+	t.Helper()
+	waits, err := k.WaitsFor(t.Context(), others)
+	if err != nil {
+		t.Fatalf("WaitsFor: %v", err)
+	}
+	return waits
+}
+
 // looks has k read the keys.
 func looks(t *testing.T, k *fleetkeys.Keys) {
 	t.Helper()
@@ -75,10 +85,21 @@ func TestARenewedKeyComesIntoUseOnceEveryNodeHasIt(t *testing.T) {
 	first := active(a)
 	before, _ := a.Sealing().Ring()
 	made, used := in(time.Hour), in(2*time.Hour)
+	silent := errors.New("no answer")
+	unasked := func(context.Context) ([]fleetkeys.Said, error) { return nil, silent }
+	if waits := waitsFor(t, a, unasked); waits != nil {
+		t.Errorf("before another key is made the next one waits for %+v", waits)
+	}
 	for range 2 {
 		if waits, want := renews(t, a, made, b), []fleetkeys.Waiting{{Node: "node-b"}}; !reflect.DeepEqual(waits, want) {
 			t.Fatalf("the renewal waits for %+v, want %+v", waits, want)
 		}
+		if waits, want := waitsFor(t, a, saying(b)), []fleetkeys.Waiting{{Node: "node-b"}}; !reflect.DeepEqual(waits, want) {
+			t.Errorf("the next key waits for %+v, want %+v", waits, want)
+		}
+	}
+	if waits, err := a.WaitsFor(t.Context(), unasked); !errors.Is(err, silent) {
+		t.Errorf("where the others can't be asked the next key waits for %+v (%v), want %v", waits, err, silent)
 	}
 	is := next(t, a)
 	if next, want := a.Stands().Next, (fleetkeys.Key{ID: is, MadeAt: made.Started(), By: "node-a"}); !reflect.DeepEqual(*next, want) {
@@ -90,8 +111,7 @@ func TestARenewedKeyComesIntoUseOnceEveryNodeHasIt(t *testing.T) {
 	goesBy(t, a, first, is)
 
 	looks(t, b)
-	silent := errors.New("no answer")
-	_, err := a.Renew(t.Context(), used, fleetkeys.Anew, func(context.Context) ([]fleetkeys.Said, error) { return nil, silent })
+	_, err := a.Renew(t.Context(), used, fleetkeys.Anew, unasked)
 	if held := inUse(stands(t, store)); !errors.Is(err, silent) || !slices.Equal(held, []string{first}) {
 		t.Errorf("where the others can't be asked Renew = %v, and %v came into use, want %v and %s alone", err, held, silent, first)
 	}
@@ -328,8 +348,8 @@ func TestANodeThatCantOpenTheKeyInUseRenewsNone(t *testing.T) {
 		looks(t, k)
 		held := stands(t, theirs)
 		want := []fleetkeys.Waiting{{Node: "node-a", Needs: []string{"k1", "k2"}}}
-		if waits := renews(t, k, in(time.Hour)); !reflect.DeepEqual(waits, want) {
-			t.Errorf("with %q next it waits for %+v, want %+v", next, waits, want)
+		if waits := renews(t, k, in(time.Hour)); !reflect.DeepEqual(waits, want) || !slices.Equal(k.Needs(), want[0].Needs) {
+			t.Errorf("with %q next it waits for %+v and needs %v, want %+v", next, waits, k.Needs(), want)
 		}
 		if after := stands(t, theirs); !reflect.DeepEqual(after, held) {
 			t.Errorf("with %q next the store has\n%+v\nafter it had\n%+v", next, after, held)
@@ -343,15 +363,20 @@ func TestANextKeyThatANodeCantOpenHoldsTheRenewalUp(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	first := active(opens(t, node("node-a", store, &disk{}, "k1", "k9")))
-	a := opens(t, node("node-a", store, &disk{}, "k9"))
 	brings(t, store, second, 2, 0, "k9")
-	b := opens(t, node("node-b", store, &disk{}, "k1"))
+	a, b := opens(t, node("node-a", store, &disk{}, "k9")), opens(t, node("node-b", store, &disk{}, "k1"))
 	goesBy(t, b, first)
 	says := fleetkeys.Said{Node: "node-b", Newest: first, Shut: []string{second}}
 	if is := b.Says(); !reflect.DeepEqual(is, says) {
 		t.Errorf("node-b says %+v, want %+v", is, says)
 	}
+	if needs := b.Needs(); needs != nil {
+		t.Errorf("node-b needs %v to open the key in use, which it does", needs)
+	}
 	want := []fleetkeys.Waiting{{Node: "node-b", Needs: []string{"k9"}}}
+	if waits := waitsFor(t, b, saying(a)); !reflect.DeepEqual(waits, want) {
+		t.Errorf("by node-b itself the next key waits for %+v, want %+v", waits, want)
+	}
 	for _, by := range [][]*fleetkeys.Keys{{a, b}, {b, a}} { // node-b takes it no further than the other does.
 		if waits := renews(t, by[0], in(time.Hour), by[1]); !reflect.DeepEqual(waits, want) || !slices.Equal(inUse(stands(t, store)), []string{first}) {
 			t.Errorf("by %s the renewal waits for %+v with %v in use, want %+v with %s", by[0].Says().Node, waits, inUse(stands(t, store)), want, first)

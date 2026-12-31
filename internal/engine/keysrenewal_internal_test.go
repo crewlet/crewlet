@@ -63,9 +63,8 @@ func (u underway) PutNodeStatusRow(ctx context.Context, row coord.NodeStatusRow)
 	return u.Fleet.PutNodeStatusRow(ctx, row)
 }
 
-// runs is a node called name with that file, which goes by the fleet's keys, and says that it runs and which of them it has, until the case is
-// over or it is stopped. It does what roles say, or all that a node may.
-func (f *renewingFleet) runs(t *testing.T, name string, file *config.Bootstrap, roles ...placement.NodeRole) (e *Engine, stop func()) {
+// engine is a node called name with that file, which has read the fleet's keys. It does what roles say, or all that a node may.
+func (f *renewingFleet) engine(t *testing.T, name string, file *config.Bootstrap, roles ...placement.NodeRole) *Engine {
 	t.Helper()
 	ring, err := keysIn(file)
 	if err != nil {
@@ -84,9 +83,33 @@ func (f *renewingFleet) runs(t *testing.T, name string, file *config.Bootstrap, 
 	if len(roles) > 0 {
 		does = placement.Roles(roles...)
 	}
-	e = &Engine{id: name, backends: &Backends{Fleet: f.records, Coord: f.leases, Keys: keys}, cipher: cipher,
-		profile: placement.NodeProfile{ID: name, Roles: does},
-		clock:   func() time.Time { return time.Now().Add(time.Duration(f.later.Load())) }}
+	return &Engine{id: name, cipher: cipher, profile: placement.NodeProfile{ID: name, Roles: does},
+		backends: &Backends{Fleet: f.records, Coord: f.leases, Keys: keys},
+		clock:    func() time.Time { return time.Now().Add(time.Duration(f.later.Load())) }}
+}
+
+// rests is a node as engine has one that was drained: it goes by the fleet's keys, holds no presence, and says on the record of the nodes away
+// which of them it has, until the case is over.
+func (f *renewingFleet) rests(t *testing.T, name string, file *config.Bootstrap) *Engine {
+	t.Helper()
+	e := f.engine(t, name, file)
+	e.orders = newNodeOrders()
+	e.followKeys(t.Context())
+	t.Cleanup(e.stopFollowingKeys)
+	e.away = newAwayKept(name, testBoot(name), f.records, e.FleetTime, awayTTL, func() int { return 0 }, func() bool { return false })
+	e.away.keys = e.keysStatus
+	e.away.put(coord.NodeAway{Node: name, Boot: testBoot(name), Reason: coord.AwayDrain, State: coord.AwayDrained, Since: time.Now().UTC()})
+	e.away.start(t.Context())
+	t.Cleanup(e.away.halt)
+	e.orders.started.say()
+	return e
+}
+
+// runs is a node as engine has one that works with the fleet: it goes by the fleet's keys, and says that it runs and which of them it has, until
+// the case is over or it is stopped.
+func (f *renewingFleet) runs(t *testing.T, name string, file *config.Bootstrap, roles ...placement.NodeRole) (e *Engine, stop func()) {
+	t.Helper()
+	e = f.engine(t, name, file, roles...)
 	present := func(ctx context.Context) (epoch int64, err error) {
 		return saysOfItself(ctx, f.records, f.leases, e.profile, coord.NodeStatusRecord{})
 	}

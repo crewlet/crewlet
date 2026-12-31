@@ -14,12 +14,16 @@
 //
 // Each is mounted through [authz.Router] with the verb the authority table
 // decides it by: the listing and one row's metadata are `secrets.list`,
-// revealing a value is `secrets.reveal`, and storing, rotating, deleting and
-// re-keying are `secrets.write` — all three admin's (ADR-0033), and the two
-// that hand out or change a credential also ask a recent proof, the reveal a
-// person present besides. A listing says which credentials a company holds and
-// when each last changed, which is reconnaissance even without the values, so
-// it is not part of everybody's overview.
+// revealing a value is `secrets.reveal`, and storing, rotating and deleting are
+// `secrets.write` — all three admin's (ADR-0033), and the two that hand out or
+// change a credential also ask a recent proof, the reveal a person present
+// besides. A listing says which credentials a company holds and when each last
+// changed, which is reconnaissance even without the values, so it is not part
+// of everybody's overview.
+//
+// RENEWING THE FLEET'S KEY IS `fleet.operate`, as the deployment's other
+// controls are. No value goes with it, so Ask Crewlet may propose it, which it
+// never may a secret's write.
 //
 // Every refusal is the engine's envelope, its codes in [httpjson]'s vocabulary,
 // because bare {"error": ...} maps gave no screen words to show. A condition of
@@ -48,20 +52,19 @@
 // any. It was once an ordinary name here, and that made a DELETE a way to
 // orphan every address in the directory.
 //
-// # A rekey moves the identity estate as well
+// # A rekey renews the fleet's key, and moves nothing itself
 //
-// The keyring that seals this bucket also seals every person's name, address
-// and second factor in the identity estate, whose rows are derived from a log
-// and can only be changed by a record. So `POST /secrets/rekey` moves both —
-// the store's rows at the version it read, and the identity estate's through
-// the node's own writer ([Identity]) — and the listing counts both.
+// What this store, the identity estate and the access log seal is under the
+// fleet's own keys (internal/fleetkeys), whatever key opens those in the nodes'
+// files. `POST /secrets/rekey` brings another one into use ([FleetKeys]), as the
+// engine does by itself every [fleetkeys.Every]. What is sealed under an older
+// key moves by itself after either: people's names and second factors are in
+// rows that only a record can change, so one node does that for the fleet.
 //
-// It moves them to the key that the fleet has in use (internal/fleetkeys), whatever
-// key opens the fleet's own in the nodes' files. NO CALLER NAMES ONE, and
-// nothing hangs on what it leaves: an older key stays with the fleet for ever.
-// So the Dashboard Assistant's conversations and the seats' executor sessions,
-// each sealed and leaving by itself, are counted alone ([Assistant],
-// [Executor]).
+// NO CALLER NAMES A KEY, and nothing hangs on what stays under an older one,
+// which the fleet keeps for ever. So the Dashboard Assistant's conversations
+// and the seats' executor sessions, each sealed and leaving by itself, are
+// counted alone ([Assistant], [Executor]).
 //
 // # Two routes return a value, and both are break-glass
 //
@@ -144,6 +147,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -198,21 +202,65 @@ func RevealAnswerBytes(name string) int {
 	return 6*len(name) + 2 + MaxJSONValueBytes + 64
 }
 
-// Identity is the identity estate's half of a rekey: the personal values —
-// names, addresses, passwords, second factors — the same keys seal in rows no
-// store write can reach. The engine's `IdentityKeyring` is what a running node
-// hands in.
+// FleetKeys are the fleet's own keys, which all that this counts is sealed
+// under. The engine's FleetKeyring is what a running node hands in.
+type FleetKeys interface {
+	// Stands is how they stand, as this node read them last.
+	Stands() fleetkeys.Standing
+
+	// WaitsFor is whom the next one waits for, nobody where none is made.
+	WaitsFor(ctx context.Context) ([]fleetkeys.Waiting, error)
+
+	// Renew brings another one into use, and answers whom that still waits
+	// for. It is [fleetkeys.ErrShut] on a node that can't open the one in use.
+	Renew(ctx context.Context) ([]fleetkeys.Waiting, error)
+}
+
+// Renewal is how they stand, for whoever reads it.
+type Renewal struct {
+	// KeyID is the key in use. DueAt is when the next one comes by itself.
+	KeyID      string    `json:"key_id"`
+	InUseSince time.Time `json:"in_use_since"`
+	DueAt      time.Time `json:"due_at"`
+
+	// Next is the one that comes into use once every node has it, nil where
+	// none is made.
+	Next *NextKey `json:"next"`
+}
+
+// NextKey is the key that comes into use next, and the nodes that it waits for.
+type NextKey struct {
+	KeyID    string              `json:"key_id"`
+	MadeAt   time.Time           `json:"made_at"`
+	WaitsFor []fleetkeys.Waiting `json:"waits_for"`
+}
+
+// renewal is how they stand where the next one waits for these.
+func renewal(is fleetkeys.Standing, waits []fleetkeys.Waiting) Renewal {
+	out := Renewal{KeyID: is.InUse.ID, InUseSince: is.InUse.UsedSince.Shown(),
+		DueAt: is.InUse.UsedSince.Deadline(fleetkeys.Every).Shown()}
+	if is.Next == nil {
+		return out
+	}
+	out.Next = &NextKey{KeyID: is.Next.ID, MadeAt: is.Next.MadeAt.Shown(), WaitsFor: []fleetkeys.Waiting{}}
+	for _, w := range waits {
+		w.Needs = nonNil(w.Needs)
+		out.Next.WaitsFor = append(out.Next.WaitsFor, w)
+	}
+	return out
+}
+
+// Identity is what the identity estate has sealed: the personal values —
+// names, addresses, passwords, second factors — in rows that no store write
+// reaches. The engine's `IdentityKeyring` is what a running node hands in.
 type Identity interface {
 	// SealedKeys counts the values those rows hold, by the keyring key
 	// each is sealed under, opening none of them.
 	SealedKeys(ctx context.Context) (iamdomain.SealedCount, error)
-
-	// Reseal moves every person's values onto the active key.
-	Reseal(ctx context.Context) (iamdomain.ResealReport, error)
 }
 
 // Assistant is what the Dashboard Assistant has sealed: its conversations,
-// cards and proposals, which a rekey counts and doesn't move
+// cards and proposals, which never move to another key
 // (assistantdomain.SealedCount says why).
 type Assistant interface {
 	// SealedKeys counts the values those rows hold, by the keyring key each
@@ -221,7 +269,7 @@ type Assistant interface {
 }
 
 // Executor is what the executor log has sealed: the seats' captured sessions,
-// each in an object of its own, which a rekey counts and doesn't move
+// each in an object of its own, which never move to another key
 // (executordomain.SealedCount says why).
 type Executor interface {
 	// SealedKeys counts the sessions the rows name, by the keyring key each
@@ -230,42 +278,23 @@ type Executor interface {
 }
 
 // Waiting is the harness memory that waits, sealed, in the coordination store
-// for a node to apply it: counted and not moved, as the executor sessions are.
+// for a node to apply it: it stays under its key, as the executor sessions do.
 type Waiting interface {
 	ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error)
 }
 
-// Access is the access log's half of a rekey: the SSH commands it recorded,
-// each one's text sealed under the same keys, which a rekey moves onto the
-// active one by a record per command.
+// Access is what the access log has sealed: the text of the SSH commands it
+// recorded, and the words of the verdicts.
 type Access interface {
-	// SealedKeys counts the commands by the keyring key each is sealed
-	// under, opening none of them.
+	// SealedKeys counts them by the keyring key each is sealed under, opening
+	// none of them.
 	SealedKeys(ctx context.Context) (accessdomain.SealedCount, error)
-
-	// Reseal moves every command's text onto the active key.
-	Reseal(ctx context.Context) (accessdomain.ResealReport, error)
-}
-
-// AccessResealed is what a rekey moved in the access log, counted: the SSH
-// commands' texts and the verdicts' words (ADR-0125).
-type AccessResealed struct {
-	Commands int `json:"commands"`
-	Verdicts int `json:"verdicts"`
-}
-
-// IdentityResealed is what a rekey moved in the identity estate, COUNTED: how
-// many people's records it published and how many values those carried. Never
-// the ids — a rekey answers the person who ran it, while who carries a value is
-// the directory's to answer.
-type IdentityResealed struct {
-	People int `json:"people"`
-	Values int `json:"values"`
 }
 
 // Service is the /secrets surface.
 type Service struct {
 	store      *fleetsecrets.Store
+	keys       FleetKeys
 	config     Reactivator
 	fleetReads func(context.Context) ([]config.Reference, error)
 	identity   Identity
@@ -288,18 +317,20 @@ type Options struct {
 	// node opens the fleet store, and [New] refuses to build without it.
 	Fleet coord.Secrets
 
-	// Cipher seals and opens a value, under the fleet's keys, and a rekey
-	// moves everything to the one that it seals with. Required: [New]
+	// Cipher seals and opens a value, under the fleet's keys. Required: [New]
 	// refuses to build without it.
 	Cipher secrets.Cipher
 
-	// Identity is the identity estate's half of a rekey. NIL-ABLE for a
-	// suite about the store alone — `crewlet run` always hands one over,
-	// since every node serving the API holds the estate (ingress requires
-	// the `data` role, ADR-0025) and runs the identity estate from boot —
-	// and every
-	// answer made without one SAYS so (`identity: null`) rather than
-	// reading as an estate with nothing under an old key.
+	// Keys are those keys, which the listing says the standing of and a rekey
+	// renews. Required, as Cipher is.
+	Keys FleetKeys
+
+	// Identity is what the identity estate has sealed. NIL-ABLE for a suite
+	// about the store alone — `crewlet run` always hands one over, since every
+	// node serving the API holds the estate (ingress requires the `data` role,
+	// ADR-0025) and runs the identity estate from boot — and the listing SAYS
+	// so (`identity_values: null`) rather than reading as an estate with
+	// nothing under an old key.
 	Identity Identity
 
 	// Assistant is what the Dashboard Assistant has sealed, NIL-ABLE for
@@ -315,8 +346,8 @@ type Options struct {
 	// and answered `waiting_memory_values: null` without one.
 	Waiting Waiting
 
-	// Access is the access log's half of a rekey, NIL-ABLE for the same
-	// reason, and answered `access_values: null` without one.
+	// Access is what the access log has sealed, NIL-ABLE for the same reason,
+	// and answered `access_values: null` without one.
 	Access Access
 
 	// Config re-activates the revision that reads a name this surface
@@ -380,6 +411,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("secretsapi: Options.Cipher is required: every " +
 			"node has the fleet's keys, which a credential is sealed under")
 	}
+	if opts.Keys == nil {
+		return nil, errors.New("secretsapi: Options.Keys is required: a rekey " +
+			"renews the fleet's keys; pass the engine's FleetKeyring()")
+	}
 	if opts.Config == nil {
 		return nil, errors.New("secretsapi: Options.Config is required: a write " +
 			"re-activates the revision that reads the value, or the running " +
@@ -403,6 +438,7 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{
 		store:      fleetsecrets.New(opts.Fleet, opts.Cipher),
+		keys:       opts.Keys,
 		config:     opts.Config,
 		fleetReads: fleetReads,
 		identity:   opts.Identity,
@@ -435,7 +471,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// way round they are declared — so the method is doing the work: a
 	// GET, PUT or DELETE of that name reaches the {name} routes, and no
 	// spelling of a secret's name can reach the rekey handler.
-	if err := router.Handle("POST /secrets/rekey", authz.Policy{Action: authz.ActionSecretWrite}.
+	if err := router.Handle("POST /secrets/rekey", authz.Policy{Action: authz.ActionFleetOperate}.
 		Rewriting(), http.HandlerFunc(s.rekey)); err != nil {
 		failures = append(failures, err)
 	}
@@ -468,14 +504,14 @@ func (s *Service) Routes(mux authz.Mux) error {
 //
 // THE ENGINE'S OWN KEYS ARE COUNTED AND NEVER NAMED. The blind-index key is not
 // the operator's to read, write or delete, and naming it is the first step to
-// each; an operator does need to see a rekey reach it, so `engine_keys`
-// says how many there are under each keyring key and nothing else.
-// The same count, null where this surface was given none: `identity_values`
-// for the identity estate's sealed values, `assistant_values` for the Dashboard
-// Assistant's, `executor_values` for the seats' executor sessions,
-// `waiting_memory_values` for the harness memory that waits to be applied (a
-// job's once under each key sealing part of it), `access_values` for the
-// recorded SSH commands.
+// each, so `engine_keys` says how many there are under each key of the fleet's.
+// So do `identity_values`, `assistant_values`, `executor_values`,
+// `waiting_memory_values` (a job's once under each key sealing part of it) and
+// `access_values` of what the estates have sealed, each null where this surface
+// was given none.
+//
+// `renewal` is how the keys themselves stand. The other nodes are asked for it
+// only while the next one waits for them.
 func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	// ONE PASS OF THE BUCKET for the names and the engine's count: each
 	// carries every sealed value across the node's link.
@@ -483,6 +519,14 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, "list the secrets", err)
 		return
+	}
+	stands := s.keys.Stands()
+	var waits []fleetkeys.Waiting
+	if stands.Next != nil {
+		if waits, err = s.keys.WaitsFor(r.Context()); err != nil {
+			s.fail(w, r, "ask whom the fleet's next key waits for", err)
+			return
+		}
 	}
 	rows, engine := held.Records, held.Engine
 	var identity *iamdomain.SealedCount
@@ -538,7 +582,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		access = &counted
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"secrets": s.rendered(r.Context(), rows), "active_key_id": held.Active,
+		"secrets": s.rendered(r.Context(), rows), "renewal": renewal(stands, waits),
 		"engine_keys": engine, "identity_values": identity,
 		"assistant_values": assistant, "executor_values": executor,
 		"waiting_memory_values": waiting, "access_values": access,
@@ -561,8 +605,8 @@ func reserved(w http.ResponseWriter, name string) bool {
 	}
 	httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeReservedName, map[string]string{
 		"detail": secrets.ErrReservedName.Error(),
-		"hint": "A rekey moves it with everything else (crewlet secrets " +
-			"rekey).",
+		"hint": "It moves to the fleet's next key with everything else (crewlet " +
+			"secrets rekey).",
 	})
 	return true
 }
@@ -1171,102 +1215,33 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// rekey serves POST /secrets/rekey — re-seal every stale row, and every person's
-// values in the identity estate.
+// rekey serves POST /secrets/rekey: another key comes into use for the fleet, and
+// what is sealed under an older one moves to it by itself.
 //
-// THE NAMES, not a count: a pass that moved 12 of 13 rows raises a question a
-// number cannot answer. The engine's key and the identity estate's values are
-// counted, for the listing's reason.
-//
-// THE STORE FIRST, THEN THE ESTATE, and a failure in either is the one
-// `rekey_incomplete` carrying what did move: both halves are their own retry,
-// so running the gesture again finishes it.
+// WHILE IT WAITS FOR A NODE THE ANSWER IS A 202 that names it, with what its file
+// lacks: nobody has to ask again. A request that comes a second time, within
+// [fleetkeys.Anew] or while the first one waits, is the same renewal.
 func (s *Service) rekey(w http.ResponseWriter, r *http.Request) {
 	caller, ok := auth.Caller(w, r)
 	if !ok {
 		return
 	}
-	// WHO ROTATED is this gesture's own fact, and it is logged here: the
-	// rows keep who stored each value, which a rekey did not choose.
-	by := iam.ActorFor(caller)
-	rekeyed, err := s.store.Rekey(r.Context())
-	if err != nil {
-		// THE NAMES THAT DID MOVE travel with the refusal. A partial
-		// rekey is a fact an operator has to act on, and a bare 500
-		// would leave them re-running a pass with no idea which rows
-		// are already under the new key.
-		log.ErrorContext(r.Context(), "secret_rekey_failed", "error", err,
-			"moved", rekeyed.Moved, "engine_keys_moved", rekeyed.EngineKeys,
-			"by", by.Name, "operator", by.OperatorID)
-		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeRekeyIncomplete, httpjson.Detail{
-			"moved":             nonNil(rekeyed.Moved),
-			"engine_keys_moved": rekeyed.EngineKeys,
-			"hint": "A row can't be opened: the key that it is sealed under is " +
-				"none that this node has. Set that secret again, then run the rekey again.",
-		})
+	waits, err := s.keys.Renew(r.Context())
+	if errors.Is(err, fleetkeys.ErrShut) {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeFleetKeyShut, map[string]string{"detail": err.Error()})
 		return
 	}
-	var identity *IdentityResealed
-	if s.identity != nil {
-		report, err := s.identity.Reseal(r.Context())
-		identity = &IdentityResealed{People: len(report.People), Values: report.Values}
-		if err != nil || len(report.Unknown) > 0 {
-			// UNKNOWN IS INCOMPLETE TOO: a record nobody could confirm may
-			// not have landed.
-			log.ErrorContext(r.Context(), "secret_rekey_identity_incomplete",
-				"error", errText(err), "moved", rekeyed.Moved,
-				"engine_keys_moved", rekeyed.EngineKeys,
-				"identity_people", identity.People, "identity_values", identity.Values,
-				"identity_unknown", len(report.Unknown),
-				"by", by.Name, "operator", by.OperatorID)
-			httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeRekeyIncomplete, httpjson.Detail{
-				"moved":             nonNil(rekeyed.Moved),
-				"engine_keys_moved": rekeyed.EngineKeys,
-				"identity":          identity,
-				"identity_unknown":  len(report.Unknown),
-				"hint": "Some people's details weren't moved to the new key. " +
-					"Run the rekey again.",
-			})
-			return
-		}
+	if err != nil {
+		s.fail(w, r, "renew the fleet's key", err)
+		return
 	}
-	var access *AccessResealed
-	if s.access != nil {
-		report, err := s.access.Reseal(r.Context())
-		access = &AccessResealed{Commands: report.Commands, Verdicts: report.Verdicts}
-		if err != nil || report.Unknown > 0 {
-			log.ErrorContext(r.Context(), "secret_rekey_access_incomplete",
-				"error", errText(err), "moved", rekeyed.Moved, "access_commands", access.Commands, "access_verdicts", access.Verdicts,
-				"access_unknown", report.Unknown, "by", by.Name, "operator", by.OperatorID)
-			httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeRekeyIncomplete, httpjson.Detail{
-				"moved":             nonNil(rekeyed.Moved),
-				"engine_keys_moved": rekeyed.EngineKeys,
-				"identity":          identity,
-				"access":            access,
-				"access_unknown":    report.Unknown,
-				"hint":              "Some SSH commands weren't moved to the new key. Run the rekey again.",
-			})
-			return
-		}
+	is, by := renewal(s.keys.Stands(), waits), iam.ActorFor(caller)
+	status, next := http.StatusOK, ""
+	if is.Next != nil {
+		status, next = http.StatusAccepted, is.Next.KeyID
 	}
-	log.InfoContext(r.Context(), "secrets_rekeyed", "moved", rekeyed.Moved,
-		"engine_keys_moved", rekeyed.EngineKeys, "identity", identity, "access", access,
-		"key_id", rekeyed.Under, "by", by.Name, "operator", by.OperatorID)
-	// THE ENGINE'S KEYS AND THE IDENTITY ESTATE'S VALUES AS COUNTS beside the
-	// operator's names, and null where this node runs no identity estate,
-	// which is a different answer from "nothing to move".
-	httpjson.Write(w, http.StatusOK, map[string]any{
-		"key_id": rekeyed.Under, "moved": nonNil(rekeyed.Moved),
-		"engine_keys_moved": rekeyed.EngineKeys, "identity": identity, "access": access,
-	})
-}
-
-// errText is an error as a log attribute, or empty for none.
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
+	log.InfoContext(r.Context(), "fleet_key_asked_for", "in_use", is.KeyID, "next", next, "by", by.Name, "operator", by.OperatorID)
+	httpjson.Write(w, status, is)
 }
 
 // nonNil is a list as JSON renders it for a reader that ranges over it: an

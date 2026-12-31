@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 const (
@@ -66,11 +67,19 @@ type Said struct {
 
 // Waiting is a node that a renewal waits for.
 type Waiting struct {
-	Node string
+	Node string `json:"node"`
 
 	// Needs names the keys of which its file needs one, as the other nodes have it. It is empty where the node only hasn't said yet
 	// that it has the next key.
-	Needs []string
+	Needs []string `json:"needs"`
+}
+
+// String says what is missing, for whoever can see to it.
+func (w Waiting) String() string {
+	if len(w.Needs) == 0 {
+		return w.Node + " hasn't said yet that it has the next key"
+	}
+	return fmt.Sprintf("%s needs the key called %s in its secrets.keys, as the other nodes have it", w.Node, words.Or(w.Needs))
 }
 
 // Stands is how the keys stand, as this node read them last.
@@ -78,6 +87,35 @@ func (k *Keys) Stands() Standing { return k.last.Load().stands }
 
 // Says is what this node says of them to the others. IT HAS WHAT IT SAYS THAT IT HAS: whatever comes to it under that key opens.
 func (k *Keys) Says() Said { return k.last.Load().says }
+
+// Needs is the keys of which this node's file needs one to open the key in use, nil where it does.
+func (k *Keys) Needs() []string { return k.last.Load().needs }
+
+// WaitsFor is whom the next key waits for now, nobody where none is made. others is [Keys.Renew]'s.
+func (k *Keys) WaitsFor(ctx context.Context, others func(ctx context.Context) ([]Said, error)) ([]Waiting, error) {
+	stored, err := k.read(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	_, next := last(here(stored))
+	if next == nil {
+		return nil, nil
+	}
+	said, err := heard(ctx, k.Says(), others)
+	if err != nil {
+		return nil, err
+	}
+	return behind(*next, said), nil
+}
+
+// heard is what each node that runs has said of them, with mine for this one.
+func heard(ctx context.Context, mine Said, others func(ctx context.Context) ([]Said, error)) ([]Said, error) {
+	said, err := others(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fleetkeys: ask which keys the other nodes have: %w", err)
+	}
+	return append(said, mine), nil
+}
 
 // Renew takes a renewal as far as it goes now, and answers whom it waits for: nobody where it is over, or where none is due. The
 // next key is made where the one in use has been for longer than age ([Every], [Anew]), and comes into use once each node that runs
@@ -109,11 +147,10 @@ func (k *Keys) Renew(ctx context.Context, clock fleettime.Clock, age time.Durati
 			return []Waiting{{Node: mine.Node, Needs: sealers(inUse)}}, nil
 		}
 		if next != nil {
-			said, unsaid := others(ctx)
+			said, unsaid := heard(ctx, mine, others)
 			if unsaid != nil {
-				return nil, fmt.Errorf("fleetkeys: ask which keys the other nodes have: %w", unsaid)
+				return nil, unsaid
 			}
-			said = append(said, mine)
 			waits := behind(*next, said)
 			switch {
 			case next.MadeAt.Older(clock, age) && lost(*next, said):

@@ -156,15 +156,15 @@ func wireAPI(
 	if err != nil {
 		return fail("config surface", err)
 	}
-	// AND THE IDENTITY ESTATE'S HALF of a rotation, as cmd/crewlet passes it:
-	// the engine's core, which every node holds from boot, company or none —
+	// AND THE FLEET'S KEYS AND WHAT THE IDENTITY ESTATE HAS UNDER THEM, as
+	// cmd/crewlet passes them: every node has both from boot, company or none,
 	// so an engine without one is refused, never handed over as a typed nil.
-	keyring := e.IdentityKeyring()
-	if keyring == nil {
-		return fail("secret surface", errors.New("the engine opened no identity estate"))
+	keyring, fleetKeys := e.IdentityKeyring(), e.FleetKeyring()
+	if keyring == nil || fleetKeys == nil {
+		return fail("secret surface", errors.New("the engine opened no identity estate, or none of the fleet's keys"))
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: backends.Fleet, Cipher: cipher,
+		Fleet: backends.Fleet, Cipher: cipher, Keys: fleetKeys,
 		Identity: keyring, Config: configSurface, Clock: e.FleetTime(),
 	})
 	if err != nil {
