@@ -67,7 +67,7 @@ func TestAWordThatIsCutIsLeftOutWhole(t *testing.T) {
 			}
 			for i, want := range []string{end, start} {
 				if strings.Trim(want, " \n\t\r") == "" {
-					want = fmt.Sprintf("(a word of more than %d bytes was left out)\n", n)
+					want = fmt.Sprintf("(cut at %d bytes, with no whole word in them)\n", n)
 				}
 				texts, wants = append(texts, text), append(wants, want)
 				filters = append(filters, []string{saidEnd(n), saidStart(n)}[i])
@@ -87,24 +87,25 @@ func TestAWordThatIsCutIsLeftOutWhole(t *testing.T) {
 }
 
 // A TEXT WITHIN THE BOUND IS PASSED ON AS IT IS, its line ends and a last word that ends
-// at the bound with it, less the NUL bytes no shell's variable holds. One word that is
-// longer is said to have been left out, whatever white space stands beside it.
+// at the bound with it, less the NUL bytes no shell's variable holds. Of a longer one
+// that has no whole word within the bound a line says so, whatever white space there is.
 //
 // Mutations, each red: drop the first word of a text as long as the bound; hold a text to
-// a byte fewer; say nothing of the word.
+// a byte fewer; say nothing of the longer one.
 func TestATextWithinTheBoundIsPassedOnAsItIs(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 40)
-	left := "(a word of more than 20 bytes was left out)\n"
-	cases := [][2]string{{"", ""}, {"\n", "\n"}, {"one", "one"}, {"one\n\n\n", "one\n\n\n"}, {" \t one", " \t one"},
-		{"exactly twenty bytes", "exactly twenty bytes"}, {"nineteen and a line\n", "nineteen and a line\n"},
-		{"x\x00y\x00", "xy"}, {"\xff\xfe\xe2\x82", "\xff\xfe\xe2\x82"},
-		{long, left}, {long + "\n", left}, {"\n" + long, left}, {" " + long + " ", left}}
+	none := "(cut at 20 bytes, with no whole word in them)\n"
+	type kept struct{ text, end, start string }
+	cases := []kept{{long, none, none}, {long + "\n", none, none}, {"\n" + long, none, none}, {" " + long + " ", none, none},
+		{long[:19] + "\n\n", none, long[:19] + "\n"}, {"\n\n" + long[:19], "\n" + long[:19], none},
+		{strings.Repeat("\n", 30), none, none}, {"x\x00y\x00", "xy", "xy"}}
+	for _, same := range []string{"", "\n", "one", "one\n\n\n", " \t one", "exactly twenty bytes", "nineteen and a line\n", "\xff\xfe\xe2\x82"} {
+		cases = append(cases, kept{same, same, same})
+	}
 	var texts, filters, wants []string
 	for _, c := range cases {
-		for _, f := range []string{saidEnd(20), saidStart(20)} {
-			texts, filters, wants = append(texts, c[0]), append(filters, f), append(wants, c[1])
-		}
+		texts, filters, wants = append(texts, c.text, c.text), append(filters, saidEnd(20), saidStart(20)), append(wants, c.end, c.start)
 	}
 	inEveryBoxShell(t, func(t *testing.T, argv []string) {
 		for i, got := range saidCuts(t, argv, texts, filters) {
