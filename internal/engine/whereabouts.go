@@ -227,7 +227,7 @@ func (e *Engine) othersRunning(ctx context.Context, read coord.NodeStatusRead) (
 		}
 		is := runningNode{whereabouts: at, id: id, says: status[id]}
 		if entry := at.entry(); entry != nil {
-			is.says = coord.NodeStatusRecord{Node: id, Files: entry.Files}
+			is.says = coord.NodeStatusRecord{Node: id, Files: entry.Files, Keys: entry.Keys}
 		}
 		out = append(out, is)
 	}

@@ -217,7 +217,7 @@ func (k *keysBeside) wire(ctx context.Context) (*nodeOrderWire, error) {
 	if k.signs, err = newNodeOrderWire(keys.Signing()); err != nil {
 		return nil, err
 	}
-	k.follows = startRunning(ctx, func(ctx context.Context) { keys.Follow(ctx, k.records.WatchFleetKeys) })
+	k.follows = startRunning(ctx, func(ctx context.Context) { keys.Follow(ctx, k.records.WatchFleetKeys, nil) })
 	return k.signs, nil
 }
 
@@ -325,7 +325,7 @@ func (n *DownNode) entry(before coord.NodeAway, state coord.AwayState, failed co
 		entry = before
 	}
 	entry.Boot, entry.State, entry.Failed, entry.Until = n.process, state, &failed, until
-	entry.InFlight, entry.Files, entry.Waits = 0, nil, "" // What the engine did ended with it.
+	entry.InFlight, entry.Files, entry.Keys, entry.Waits = 0, nil, nil, "" // What the engine did ended with it.
 	return &entry
 }
 

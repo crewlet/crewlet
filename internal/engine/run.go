@@ -973,8 +973,9 @@ type Engine struct {
 	// ONE per process keeps a row this node wrote readable.
 	keys   fleetKeys
 	cipher secrets.Cipher
-	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]).
+	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]), and keysMoved is woken once it has read them.
 	keysFollowed *loop
+	keysMoved    *wakeful
 
 	// profile is what this node declared it does: claims seats, serves inbound
 	// traffic, runs the fleet's singleton duties. The duty gate reads it on
