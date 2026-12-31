@@ -180,6 +180,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrDonorConnectionClosed", statelog.ErrDonorConnectionClosed},
 	{"statelog.ErrEstateNotRestored", statelog.ErrEstateNotRestored},
 	{"statelog.ErrExists", statelog.ErrExists},
+	{"statelog.ErrFileReplaced", statelog.ErrFileReplaced},
 	{"statelog.ErrFloorAhead", statelog.ErrFloorAhead},
 	{"statelog.ErrForeignPosition", statelog.ErrForeignPosition},
 	{"statelog.ErrGenerationPassed", statelog.ErrGenerationPassed},
