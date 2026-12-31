@@ -264,14 +264,15 @@ func (d *hermesEvents) Line(line []byte) {
 		if strings.TrimSpace(ev.Text) != "" {
 			d.mainAnswered()
 		}
+		wrote, failure := d.words.String(), strings.TrimSpace(ev.Error)
 		d.sayWords()
 		d.done, d.exitCode = true, ev.ExitCode
-		d.failure = strings.TrimSpace(ev.Error)
+		d.failure = hermesAccount(failure, ev.Text, wrote)
 		if !d.following {
 			d.keepAnswer(strings.TrimSpace(ev.Text))
 		}
-		if d.failure != "" {
-			d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		if failure != "" {
+			d.transcript.add(activityline.Words(activityline.TagError, failure))
 		}
 	case noteTurnEvent, noteTurnFailedEvent, holdLostEvent, hermesOwnTurnEvent, hermesOwnAnswerEvent:
 		d.heldLine(ev)
@@ -569,15 +570,43 @@ func (d *hermesEvents) Result() sandbox.Result {
 const hermesDisconnected = "Gateway disconnected; turn outcome is unknown. Resume the printed session ID " +
 	"to check whether it completed or was interrupted; do not resend the work."
 
-// exitWords is a failed result's own text, said as its failure where Hermes
-// put its reason there (a refused key or a spent plan is its answer's text),
-// and its exit status otherwise.
+// hermesQuotes opens the paragraph Hermes quotes a failed call's error in, after
+// the one that says what it means (agent/turn_failure_copy.py, 0.23.3 and 1.1.1).
+const hermesQuotes = "Provider said: "
+
+// hermesAccount is why a run failed as Hermes says it: failure, its result's
+// error, with the words that lead to it in the result's text, where alone Hermes
+// says that a plan is spent or a key refused. ONLY WHERE THE TEXT QUOTES failure,
+// and never what the stream showed the model writing (wrote): that text opens on
+// what the model had written when the call failed, and of a reply cut short it is
+// nothing else (agent/turn_recovery.py and agent/turn_truncation.py, on both).
+func hermesAccount(failure, text, wrote string) string {
+	at := strings.LastIndex(text, failure)
+	if failure == "" || at < 0 {
+		return failure
+	}
+	before := strings.Split(text[:at], "\n\n")
+	account := before[len(before)-1] + failure
+	if len(before) > 1 && account == hermesQuotes+failure {
+		account = before[len(before)-2] + "\n\n" + account
+	}
+	if strings.Contains(wrote, account) {
+		return failure
+	}
+	return account
+}
+
+// exitWords is why a run failed whose result names no error: Hermes's own sentence
+// for its step limit, or its exit status. NEVER THE REST OF ITS TEXT, which is then
+// its model's, as the summary Hermes asks for at that limit is.
 func (d *hermesEvents) exitWords() string {
 	if d.exitCode == 0 {
 		return ""
 	}
-	if d.answer != "" {
-		return d.answer
+	for _, said := range []string{hermesCapSentence, hermesCapNoSummary} {
+		if strings.Contains(d.answer, said) {
+			return said
+		}
 	}
 	return fmt.Sprintf("hermes exited %d", d.exitCode)
 }
