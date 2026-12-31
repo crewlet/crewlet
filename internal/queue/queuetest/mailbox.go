@@ -258,13 +258,15 @@ func (s *suite) runMailbox(t *testing.T) {
 		hear(slow, func() {
 			select {
 			case <-release:
-			case <-ctx.Done():
+			case <-t.Context().Done(): // This case's own: the suite's outlives it.
 			}
 		})
-		// ANOTHER LISTENER says when this client has heard of the second letter.
+		// ANOTHER LISTENER says when this client has heard of the second letter: it
+		// has read the first one before, so a call for that one can't say it.
 		hear(beside, func() {})
 		publish(ctx, t, q, topic, newEvent("a"))
 		slow.awaitLabels(t, "the first call's read", "a")
+		beside.awaitLabels(t, "the first letter to be heard of", "a")
 		publish(ctx, t, q, topic, person())
 		beside.awaitLabels(t, "the second letter to be heard of", "a", "person")
 		close(release)
