@@ -112,10 +112,10 @@ func carriedWhole(t *testing.T, sign string, takes int) (short, over string) {
 
 // A TURN HOLDS EVERY TEXT ITS WAKE CARRIES, and every text it could hold is carried
 // whole. Its state takes the text three times in the share it has of its run's record, and
-// what the turn was asked once more, cut ([types.MaxTurnAsked]).
-// So a text that no turn could hold is cut, and to a size that leaves half a MiB for the
-// rest of the turn's context; and the longest one carried whole all but fills the share
-// by itself.
+// what the turn was asked once more, cut ([types.MaxTurnAsked]). So a text that no turn
+// could hold is cut, and to a size that leaves half a MiB for the rest of the turn's
+// context; and the longest one carried whole all but fills the share by itself, in
+// whatever box the turn's job runs.
 //
 // Mutations: cut nothing, or cut to the bound, and the turn of the cut text is refused or
 // has no room; raise notify's bound, leave out what was asked, or keep the text once more on
@@ -132,14 +132,20 @@ func TestATurnHoldsEveryTextItsWakeCarries(t *testing.T) {
 			t.Parallel()
 			short, over := carriedWhole(t, sign, takes)
 			// 4 KiB less, for what else there is on the state of a turn that has no more.
-			full, held := wholeTurn(t, wakeSaying(t, short[:len(short)-4<<10/takes]), config.PlacementDirect)
-			if room := sandbox.ExecuteStateBytes - full; !held || room > 16<<10 {
-				t.Errorf("the turn of the longest text carried whole parked %v with %d bytes to spare", held, room)
-			}
-			cut := wakeSaying(t, over)
-			state, held := wholeTurn(t, cut, config.PlacementDirect)
-			if room := sandbox.ExecuteStateBytes - state; !held || room < 1<<19-8<<10 {
-				t.Errorf("the turn of a cut text parked %v with %d bytes to spare, want half a MiB", held, room)
+			longest, cut := wakeSaying(t, short[:len(short)-4<<10/takes]), wakeSaying(t, over)
+			for _, cell := range config.Placements {
+				full, held := wholeTurn(t, longest, cell)
+				if room := sandbox.ExecuteStateBytes - full; !held || room > 16<<10 {
+					t.Errorf("%s: the turn of the longest text carried whole parked %v with %d bytes to spare", cell,
+						held, room)
+				}
+				state, held := wholeTurn(t, cut, cell)
+				if room := sandbox.ExecuteStateBytes - state; !held || room < 1<<19-8<<10 {
+					t.Errorf("%s: the turn of a cut text parked %v with %d bytes to spare, want half a MiB", cell,
+						held, room)
+				}
+				t.Logf("%s: the state takes %d bytes with the longest text carried whole, and %d with a cut one", cell,
+					full, state)
 			}
 			_, whole := wakeSays(t, wakeSaying(t, short))
 			_, less := wakeSays(t, cut)
@@ -147,8 +153,7 @@ func TestATurnHoldsEveryTextItsWakeCarries(t *testing.T) {
 				t.Errorf("the letters take %d bytes whole and %d cut, want both under %d", len(whole), len(less),
 					notify.MaxWakeText)
 			}
-			t.Logf("whole up to %d characters, its letter %d bytes and its turn's state %d; cut, %d and %d", len(short),
-				len(whole), full, len(less), state)
+			t.Logf("whole up to %d characters, its letter %d bytes; cut, %d", len(short), len(whole), len(less))
 		})
 	}
 }
