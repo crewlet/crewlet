@@ -132,7 +132,7 @@ func (f *FleetStore) DeleteSeatPause(ctx context.Context, seat uuid.UUID, versio
 		// is there — somebody else's included.
 		return false, nil
 	}
-	err := f.positions.Purge(ctx, coord.SeatPauseKey(seat), jetstream.LastRevision(version))
+	err := f.positions.Purge(ctx, coord.SeatPauseKey(seat), lastRevision(version))
 	switch {
 	case err == nil:
 		return true, nil

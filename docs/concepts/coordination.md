@@ -64,8 +64,9 @@ expectation of zero, a subject's first write among them, and it reads it
 fresh, after the write's own read of its subject: a floor read before that, or
 remembered from an earlier read, can miss the floor that licensed deleting the
 subject's last record. So the fence reads its own domain's floor **by its
-key** — one `$JS.API.STREAM.MSG.GET` answered by the `positions` stream's
-leader, and no consumer at all — beside its read of the log's ends, and
+key**, as the `positions` stream's leader holds it — two or three small requests, and a
+consumer only where [no member says that its copy is current](#the-three-valued-answer) —
+beside its read of the log's ends, and
 compares this node's checkpoint against the higher of that floor and the log's
 first surviving sequence. Every other reader of the floors names the domains
 it asks about too, each domain's key on its own, so the floor class is never
@@ -96,8 +97,8 @@ from no majority within three seconds is asked for again, as if there were no le
 one: for a moment once it is back from such a cut, and while its disk hangs for as long as
 that lasts, also when its copy was taken out of the stream meanwhile and no answer names it
 any more. So a pass counts only once its copy reaches the revision the index ended at, which
-an older leader's doesn't, and a key read by itself only where its answer is newer than that,
-or where an index that reaches as far no longer names it. Asked for a pass, both servers may
+an older leader's doesn't, and a key read by itself only from a copy that shows the same
+([below](#every-read-is-the-leaders)). Asked for a pass, both servers may
 deliver to its one listener. Each numbers its deliveries from one, so a number that goes back
 is a second server's, and that pass doesn't count either.
 A listing of the whole bucket meets the bucket's newest message anyway. One of some keys asks
@@ -108,19 +109,15 @@ the consumer's heartbeat shows the end, a tenth of a second later.
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member
 that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
-first moment. A listing then can lack what was written since the election. So can one whose keys
-were read one by one (below) while an older leader answered that no pass had met: the answer for
-one key doesn't say whose copy it is.
+first moment. A listing then can lack what was written since the election.
 
 **Nothing is mended in a pass.** One that did not come to its end, because its consumer was
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
 another is made. After three of those every key the index names is read from the leader by
 itself, sixteen at a time, and the log says so once a bucket
-(`coordination_listing_read_key_by_key`). Where a pass met an older leader or a member is away,
-the answer for one key may be that leader's, so more passes are made instead,
-for as long as a read nobody answers is asked (below), and a listing still without one is
-**unavailable**. A broker whose server makes no such pass has every key read by
-itself then too, each as current as a read by key is.
+(`coordination_listing_read_key_by_key`): slower, and as sure as any read of a key
+([below](#what-a-leader-read-does-not-promise)). A broker whose server makes no such pass has every
+key read by itself at once.
 
 A pass on its own **cannot tell that it is complete**. It ends at the count
 its consumer began with, and every bucket here keeps one
@@ -134,10 +131,10 @@ looks gone to placement, or a positions row the trim's minimum never saw. So
 every listing also reads the stream's per-subject index, narrowed by the same
 filter and answered by the stream leader from the index its store keeps under
 its own lock, and reads by itself any key the index names that the pass never
-delivered. That read is the **stream leader's** too — `$JS.API.STREAM.MSG.GET`
-for the last message on the key's subject, which only the leader answers —
-never the bucket's own `Get`: on these buckets that is a direct get, served by
-any replica in the direct-get group, and a replica that has fallen behind stays
+delivered. That read is the **stream leader's** too, or of a copy that shows it is as
+current ([below](#every-read-is-the-leaders)), never the bucket's own `Get`: on these
+buckets that is a direct get, served by any replica in the direct-get group, which
+doesn't say how far its copy reaches, and a replica that has fallen behind stays
 in that group and answers "not found" for a key the leader's index just named,
 which silently undid the certification it was there to perform. An index
 answered while the stream **has no leader** is never trusted: during an
@@ -173,26 +170,42 @@ members hold it. Until then a key of that file is **unavailable**, even with the
 file put back: restart that member. A reanchor of a restored state log refuses over
 either, since such a log has no gaps of its own.
 
-One copy that is behind still answers a read by key as the leader, and the bound on it is
-stated rather than removed. A member cut off from its peers while it leads a
-stream goes on answering that stream's leader reads from its own copy until it
-notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
-interval and its check — while the majority elects a leader of its own and moves on. So
-through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind: a record the majority changed reads as it was, and one that had
-been removed before reads as absent though they wrote it again. A key this copy holds nothing
-of is **unavailable** there, since that absence is held to the key index, and a member cut
-off from the rest is not believed about that.
-Nothing written through that node lands, since a write needs its quorum, and a
-lease is fenced by its epoch, so what the window can mislead is a decision that
-writes nothing. Closing it would take a read that proves a quorum — a barrier
-append per read, as the state log's linearizable read is — which would turn
-every lease heartbeat's read into a write.
+**A leader that was replaced goes on answering as one, and is not believed.** One cut off from
+its peers does so for ten to twenty seconds, until the broker's lost-quorum check tells it, and
+one whose disk hangs for as long as it hangs, through any node, also once its copy was taken out of
+the stream and no answer names it any more. Nothing it says tells it from the leader. So **a message
+is taken for a key's newest only where a copy shows that it reaches the stream's end**:
 
-That bound is a leader's that was cut off. **One whose disk hangs**, so that a write neither
-succeeds nor fails, notices nothing until the disk answers again. Replaced by the others, it
-goes on answering reads by key from its old copy until then, and through nodes whose own
-broker works, too. A listing is held to more, as above, and is not affected.
+1. The node asks whoever takes itself for the leader for the key and, beside it, for the key index,
+   which says where the stream ends. An index is taken only from a leader that heard from a majority
+   within three seconds. A key it doesn't name is absent.
+2. A message at that end, or past it, shows by itself how far its copy reaches.
+3. For any other, a member is asked whether it holds a newer one. The answer is that message, or that
+   there is none and where that member's copy ends. It counts from a copy that reaches the end, and it
+   is small whatever the key holds. A copy that ends sooner, or holds nothing for the key, says nothing,
+   and another is asked.
+
+**The end is kept for half a second** for all reads of the bucket, so reads that follow one another ask
+for it once: a read is mostly two requests, one after the other. **An answer can be up to half a second
+old where a leader was replaced within it and doesn't know.** A key that isn't found is never absent by
+an end that was kept: the index is asked anew. What the node itself wrote is an end too, so nothing is
+read back from before its write. A leader that states a lower end than was heard is taken only once it
+does so again after three seconds, which is longer than one that was replaced goes on: so a bucket that
+lost its last messages is read again after that. An end is held against no other stream: a bucket that
+was made anew counts from one again. What the node wrote to it before it first asked is held too, told
+from a write to the bucket before by when the broker made this one. So where the broker's clock is ahead
+of the node's, a write to a bucket made that short a time before can be missed until the node has read
+the bucket once. A compare-and-set that lost ends what is kept, as does a write whose answer was lost,
+so the next read asks anew.
+
+**A member that says nothing**, because its disk hangs or it was just cut off, is waited for a round
+trip and 30 ms. Then others are asked beside it, one every 30 ms and four in all, and a pass over the
+leader's copy begins, as a listing makes one, for an account in which no member answers. Where an
+external cluster refuses the first and its servers make no such pass (they make an ordinary consumer in
+its place), a key is read from whoever answers as the leader, so a node may miss its own last write there
+too, and the log says so once a bucket (`coordination_key_read_unproven`).
+
+The moment that is left for a listing (above) is left here too.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
@@ -403,7 +416,11 @@ acknowledged once a quorum holds it, so replicas outside that quorum briefly
 hold the bucket as it was. **Every coordination read is answered from the
 bucket's stream leader**, which has applied every write it acknowledged. The
 guarantee is *read-your-writes across the fleet*: a read reflects every write
-acknowledged anywhere before the read began.
+acknowledged anywhere before the read began, but for
+[a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
+may miss what other nodes wrote. A read of a key never misses what its own node wrote, unless
+[the broker's clock is ahead and it made the bucket a moment before](#the-three-valued-answer), or an
+external cluster [has no way to show it](#the-three-valued-answer).
 
 The client's own reads do not give that. Measured on a three-member cluster
 under load:
@@ -420,14 +437,15 @@ rows) would rise over a row it could not see and delete records a node still
 needed. So:
 
 - **A key is read with `STREAM.MSG.GET`**, which only the stream leader
-  answers. A member that cannot see a leader answers so (`503`, error code
-  10008), never a stale value; one that has not noticed its leader is gone
+  answers, and the answer is [held to the stream's end](#the-three-valued-answer), so
+  that one of a leader that was replaced isn't taken. A member that cannot see a leader
+  answers so (`503`, error code 10008), never a stale value; one that has not noticed its leader is gone
   answers nothing. Either way the read is asked again until its bound, and is
   the third value only once the election outlasts it
   ([above](#the-three-valued-answer)).
 - **A listing is read from the leader's copy and certified against its key index.** The
   stream's per-subject index is read from the leader before the pass, and every key it
-  names that the pass did not deliver is read with that leader get, before any row is
+  names that the pass did not deliver is read as a key is, before any row is
   handed to the caller (see [the listing](#the-three-valued-answer) above). One that holds
   nothing by then has gone (aged, removed) since. An index
   a leaderless member answers from its own store names no leader, and is asked
@@ -466,8 +484,9 @@ needed. So:
   that is on its way as they set it can. Where the stream has no leader the
   start ends, and its error names the bucket.
 
-No other answer a caller gets is a replica's alone, even where a stale one
-looked harmless.
+No other answer a caller gets is taken on a replica's word alone, even where a
+stale one looked harmless: where one answers a read, the leader's index says how
+far its copy has to reach.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was
@@ -507,35 +526,32 @@ record and the store's clock first.
 
 ### What a leader read does not promise
 
-A leader cut off from its quorum does not know it at once. Until nats-server's
-lost-quorum check notices (ten seconds without a quorum, checked every ten
-seconds) it goes on answering reads by key from its own copy, while the other members
-have elected a successor. One whose disk hangs does so for as long as it hangs. A listing is
-held to more ([The three-valued answer](#the-three-valued-answer)), which leaves the
-moment named there.
-Every **write** through a leader cut off fails for that whole time, since it has
-nothing to commit against. This is the isolated former
-leader the state logs' `linearizable` level is built around
+A leader cut off from its quorum does not know it at once, and one whose disk hangs doesn't for as
+long as it hangs. Its answers are not taken ([The three-valued answer](#the-three-valued-answer)),
+but for one moment: **an answer can be up to half a second old where a leader was replaced within
+it and doesn't know**, and about two seconds old where only its link to its successor is cut. That
+goes for what other nodes wrote; a node's own writes are held against every read of a key that shows
+how far its copy reaches. A listing is not held to them, so in that moment it may lack one.
+Every **write** through such a leader fails, since it has nothing to commit against. This is the
+isolated former leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
-The coordination store pays no barrier append per read to rule it out, because
+The coordination store pays no barrier append per read to close that moment, because
 the decisions that cannot be taken back already carry one: each is a write to
 the **same bucket** the read came from (a compare-and-set at the revision it
 read, a mailbox retired at the version the sweep judged, the trim's floor,
 published before the purge it licenses and licensing nothing when it cannot
 be), and a former leader cannot commit that write. The reads that decide
 nothing on their own (a follow check, the completion ledger, which fails open
-by design) are wrong for at most that window, on a side of
-the partition that can write nothing to that bucket. That is the bound of a leader that was
-cut off: what one answers whose disk hangs is as old as the hang, through any node.
+by design) are wrong for at most that moment.
 
 On a fleet whose buckets share their members (three nodes at three replicas,
 the usual shape) a member without a quorum for one bucket has none for any,
-so it cannot claim a duty either, and nothing it reads in that window leads
+so it cannot claim a duty either, and nothing it reads in that moment leads
 anywhere. On a larger fleet the buckets are placed independently, and the
 integration reconcile acts outside the store before it writes: its vendor call
 comes before the status it records. A reconcile that read a former leader's
 status may repeat a provisioning step the fleet already took, once, inside
-that window.
+that moment.
 
 ### What one key holds
 
