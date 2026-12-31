@@ -263,6 +263,24 @@ describe("a room marked unread", () => {
     ]);
   });
 
+  // MARKED READ AGAIN BY A PRESS, it is a place like any other. Mutation: have
+  // `mark` leave the room held back.
+  test("is written by Mark as read, and again where that write failed", async () => {
+    const flush = vi
+      .fn<(c: Record<string, number>, t: Record<string, number>) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("unreachable"))
+      .mockResolvedValue(undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.rewind("room-1");
+    cursors.mark("room-1", twelve);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([
+      [{ "room-1": twelve }, {}],
+      [{ "room-1": twelve }, {}],
+    ]);
+  });
+
   // A PRESS THAT DID NOT LAND moved nothing, so what had been read there is
   // still to be written: held back while the press was out, never dropped.
   test("by a press that did not land is written as far as it had been read", () => {
@@ -334,6 +352,14 @@ describe("a record read again", () => {
   /** The chat log's place at each answer, past everything read here. */
   const end = read(100);
 
+  /** The seat's record at `revision`: room-1 read as far as `seq`, all else as [reading] left it. */
+  const record = (revision: number, seq: number) => ({
+    handle: "ada",
+    revision,
+    cursors: { "room-1": read(seq), "room-2": read(20) },
+    thread_cursors: { "root-1": read(9) },
+  });
+
   /** A writer that has read two rooms and a thread, all of it written at revision 40. */
   function reading() {
     const flush = vi.fn(
@@ -345,15 +371,7 @@ describe("a record read again", () => {
     cursors.seeThread("root-1", read(9));
     cursors.flushNow();
     flush.mockClear();
-    cursors.follow(
-      {
-        handle: "ada",
-        revision: 40,
-        cursors: { "room-1": read(12), "room-2": read(20) },
-        thread_cursors: { "root-1": read(9) },
-      },
-      end,
-    );
+    cursors.follow(record(40, 12), end);
     return { flush, cursors };
   }
 
@@ -420,11 +438,32 @@ describe("a record read again", () => {
   test("older than it was offers a room held back by a press once that press did not land", () => {
     const { flush, cursors } = reading();
     const takeBack = cursors.rewind("room-1");
-    const kept = { cursors: { "room-2": read(20) }, thread_cursors: { "root-1": read(9) } };
-    cursors.follow({ handle: "ada", revision: 7, ...kept }, end);
+    cursors.follow(record(7, 3), end);
     vi.advanceTimersByTime(READ_FLUSH_MS);
     expect(flush).not.toHaveBeenCalled();
     takeBack();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
+  });
+
+  // THE STORE GOES ON FROM WHERE IT WENT BACK TO: a mark that moves back from
+  // there is "Mark unread" again. Mutation: measure against the first record.
+  test("is measured against the last one, so a room marked unread since the store went back stays so", () => {
+    const { flush, cursors } = reading();
+    cursors.follow(record(7, 12), end);
+    cursors.follow(record(8, 3), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  // READ AGAIN IN ANOTHER TAB, a room marked unread is a place like any other.
+  // Mutation: have a record that holds all of it leave the room held back.
+  test("that holds a room marked unread as read again has it offered once it is lost", () => {
+    const { flush, cursors } = reading();
+    cursors.rewind("room-1");
+    cursors.follow(record(41, 4), end);
+    cursors.follow(record(42, 12), end);
+    cursors.follow(record(7, 5), end);
     vi.advanceTimersByTime(READ_FLUSH_MS);
     expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
   });
