@@ -1077,7 +1077,7 @@ The broker removes an idle one by itself, a live feed's after a minute. But only
 
 #### The consumer limit every server must lift
 
-Every agent has two consumers on the one stream `CREWLET_AGENT`, and two more while it works; every node has some on the others. From 2.15 on, nats-server allows a stream **1,000** where nothing sets a limit, and it reads an unlimited stream or account as nothing set. That is 250 agents all at work. The next consumer is refused: a new agent's mailbox, or a live feed, without which a node doesn't start. The refusal names the stream and the setting:
+Every agent has three consumers on the one stream `CREWLET_AGENT`, at work or not: its inbox's, that inbox's priority lane's, and one for what is addressed to its runs. Every node has some on the others. From 2.15 on, nats-server allows a stream **1,000** where nothing sets a limit, and it reads an unlimited stream or account as nothing set. That is some 330 agents. The next consumer is refused: a new agent's mailbox, or a live feed, without which a node doesn't start. The refusal names the stream and the setting:
 
 ```text
 create a stream consumer on crewlet.events.>: nats: API error: code=400 err_code=10026 description=maximum consumers limit reached — CREWLET_EVENTS holds as many consumers as its server or the account allows, fewer than this company needs: set jetstream { limits { default_max_consumers: -1 } } in the configuration of every server stream.url reaches (unset, nats-server allows 1000), and leave the account's max_consumers unlimited. An embedded broker never answers this

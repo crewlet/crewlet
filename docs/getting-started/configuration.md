@@ -692,7 +692,7 @@ stream:
                                     #   the boot naming it too — and set
                                     #   `default_max_consumers: -1` there, or a
                                     #   stream holds 1,000 consumers, too few
-                                    #   past some 250 agents at work — see
+                                    #   past some 330 agents — see
                                     #   Deployment. A file's bytes cross in
                                     #   messages of 128 KiB, which a server's
                                     #   default already carries
