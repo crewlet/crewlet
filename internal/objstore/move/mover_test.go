@@ -381,6 +381,54 @@ func TestAFileThatWentIntoANewerStoreIsNotLost(t *testing.T) {
 	}
 }
 
+// WHAT A PASS FOUND SAYS NOTHING ONCE THE BROKER WAS PUT BACK FROM AN OLDER COPY OF ITS STORE: the record is at a version again at which a pass came to its
+// end, and what that copied into the broker's own bucket is gone. So the old store is let go only after a pass that began since.
+//
+// Mutations: go by the last pass of that version; look only for a version lower than the one that was read, and not than the one that was written.
+func TestWhatAPassFoundIsForgottenWhereTheStoreWentBack(t *testing.T) {
+	t.Parallel()
+	for name, looks := range map[string]int{"right after the record was written": 0, "once that was read": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := newMoving(t, "b, a (closed)", 1)
+				close(m.to.open)
+				records, cfg := &asked{Fleet: m.fleet}, m.config()
+				cfg.Records = records
+				mover, err := move.NewMover(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				look := func() move.Progress {
+					t.Helper()
+					at, lookErr := mover.Look(t.Context(), toB)
+					if lookErr != nil {
+						t.Fatal(lookErr)
+					}
+					synctest.Wait()
+					return at
+				}
+				if first, second := look(), look(); !first.Pass || second.Write == nil || m.is() != "b" {
+					t.Fatalf("the premise: %+v and %+v, and the record says %s", first, second, m.is())
+				}
+				for range looks {
+					look()
+				}
+				m.fleet, m.to.Backend = coordmemory.NewFleet(), memobj.New()
+				records.Fleet = m.fleet
+				m.writes("b, a (closed)")
+				if at := look(); !at.Pass || at.Write != nil || at.Report != nil || m.is() != "b, a (closed)" {
+					t.Errorf("once the store went back: %+v, and the record says %s", at, m.is())
+				}
+				at := look()
+				if at.Write == nil || at.Report == nil || at.Report.Copied.Objects != 1 || m.is() != "b" {
+					t.Errorf("after the pass that began since: %+v, and the record says %s", at, m.is())
+				}
+			})
+		})
+	}
+}
+
 // asked is the fleet's record, of which stands is why nobody can say whether it does, nil where somebody can.
 type asked struct {
 	*coordmemory.Fleet

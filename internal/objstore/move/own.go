@@ -246,8 +246,7 @@ func (m *Mover) empties(ctx context.Context, look Look, is OwnState, at *Progres
 func (m *Mover) does(ctx context.Context, step OwnStep, record coord.ObjectBackends) error {
 	switch {
 	case step.Write != nil:
-		_, _, err := m.cfg.Records.SetObjectBackends(ctx, *step.Write) // Another's write that came first is no failure.
-		return err
+		return m.writes(ctx, *step.Write)
 	case step.Look:
 		m.looksAgain(ctx, record)
 	case step.Through > 0:

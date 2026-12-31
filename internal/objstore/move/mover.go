@@ -62,7 +62,11 @@ type Config struct {
 type Mover struct {
 	cfg   Config
 	under sync.WaitGroup // of what is under way
-	holds int64          // how much [Config.Own] did when that was last known, of the goroutine that looks
+
+	// Of the goroutine that looks: how much [Config.Own] held when that was last known, and the version of the record as it was last
+	// read or written.
+	holds int64
+	last  uint64
 
 	mu     sync.Mutex
 	passes *passes
@@ -163,8 +167,7 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 		m.empties(ctx, look, own, &at)
 	}
 	if step.Write != nil {
-		// ANOTHER'S WRITE THAT CAME FIRST is no failure: the next look goes by it.
-		if _, _, err = m.cfg.Records.SetObjectBackends(ctx, *step.Write); err != nil {
+		if err = m.writes(ctx, *step.Write); err != nil {
 			return at, fmt.Errorf("objstore/move: write where the company's files are: %w", err)
 		}
 		return at, nil
@@ -309,13 +312,31 @@ func (m *Mover) lookedAt(version uint64) *Looked {
 	return m.looked
 }
 
-// leave ends what is under way since another version than the record's.
+// writes writes the record. ANOTHER'S WRITE THAT CAME FIRST is no failure: the next look goes by it.
+func (m *Mover) writes(ctx context.Context, record coord.ObjectBackends) error {
+	is, ok, err := m.cfg.Records.SetObjectBackends(ctx, record)
+	if err == nil && ok {
+		m.last = is.Version
+	}
+	return err
+}
+
+// leave ends what is under way since another version than the record's, and FORGETS WHAT WAS FOUND WHERE THAT IS LOWER THAN IT WAS: the
+// broker was put back from an older copy of its store. What was copied into its own bucket since is gone, and the record comes to be at
+// versions that it was at before.
 func (m *Mover) leave(version uint64) {
+	back := version < m.last
+	m.last = version
 	m.mu.Lock()
 	other := m.passes != nil && m.passes.version != version
 	m.mu.Unlock()
-	if other {
+	if other || back {
 		m.End()
+	}
+	if back {
+		m.mu.Lock()
+		m.passed, m.looked = nil, nil
+		m.mu.Unlock()
 	}
 }
 
