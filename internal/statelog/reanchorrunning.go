@@ -428,7 +428,7 @@ func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	if at >= 0 && t.Holders[at].Proven {
 		return nil, false
 	}
-	return t, at < 0 && t.Held.Seq >= in.FirstSeq
+	return t, at < 0 && stands != nil && t.Held.Seq >= in.FirstSeq
 }
 
 // apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction

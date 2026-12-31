@@ -194,7 +194,7 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
 			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
 		said := in.evictedBefore(refuseReanchor("node-b holds more")).Error()
-		for _, want := range []string{`"node-b" is evicted, but it read on since`, "stop it and evict it again", `"node-c" is evicted, but it read on since`,
+		for _, want := range []string{`"node-b" is evicted, but that eviction doesn't cover all it has read`, "stop it and evict it again", `"node-c" is evicted, but that eviction doesn't cover all it has read`,
 			"follows the log, which this one doesn't. If there's none, " + none, "stop it and re-run with the force flag"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("where the log begins at %d: %s, want it to say %q", first, said, want)
