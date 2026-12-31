@@ -344,12 +344,12 @@ that does not verify:
   took it: restore it with that build. Any other backup restores, an older
   build's too, and the engine migrates its copies forward when it starts.
 - **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
-  backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
-  every key the backed-up node held, with the same material: the manifest's
-  `keys` lists each id with a fingerprint (an HMAC of a fixed label under the
-  key, which opens nothing), and the node's key under that id must give the
-  same fingerprint, or its sealed values and signed records would not open.
-  Both are checked from the manifest before a byte of the backup is hashed.
+  backed-up node's (the manifest's `node_id`), and its `secrets.keys` must have
+  one of the keys that the backed-up node had in its own: each of them opens
+  [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
+  which are in the backup. The manifest's `keys` lists each id with a
+  fingerprint (an HMAC of a fixed label under the key, which opens nothing), and
+  the node's key under that id must give the same one. Both are checked from the manifest before a byte of the backup is hashed.
   The files that the backup has in `objects/` go wherever the node's own
   `store.objects` says, into its S3 bucket or the one on its broker; those that
   ride the `OBJ_crewlet_files` snapshot go back onto `nats` alone. The broker must

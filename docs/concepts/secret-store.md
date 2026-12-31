@@ -92,7 +92,7 @@ flowchart LR
 
 Because substitution has a single choke point, this covers LLM API keys, per-role `mcp_env`, sandbox env, webhook secrets, contact identities and knowledge-search tokens.
 
-The boot takes the snapshot **before it builds its company, and waits for it**. A store that does not answer (a group still electing, a leaf link not yet up) is asked again (`secret_store_unreadable`, every few seconds rising to every 15) while `/health` answers `200 preparing` and `/ready` `503 starting`, since a company built without the store would resolve from the environment alone. A record the node's keyring cannot open ends the boot, naming the secret; only putting the key back in `secrets.keys` or setting the value again changes that. Once a node holds a snapshot, a later failed read keeps it serving.
+The boot takes the snapshot **before it builds its company, and waits for it**. A store that does not answer (a group still electing, a leaf link not yet up) is asked again (`secret_store_unreadable`, every few seconds rising to every 15) while `/health` answers `200 preparing` and `/ready` `503 starting`, since a company built without the store would resolve from the environment alone. A record under a key that the fleet has lost ends the boot, naming the secret: only setting the value again changes that. Once a node holds a snapshot, a later failed read keeps it serving.
 
 ### Store wins; the environment is the fallback
 
