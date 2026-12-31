@@ -1007,7 +1007,8 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if noHelper != nil {
 		return "", noHelper
 	}
-	served, err := runServers(ctx, box, paths, paths.GrokNoteHelper(), noHelper, false, req.MCPServers)
+	served, err := runServers(ctx, box, paths,
+		serversTaken{helper: paths.GrokNoteHelper(), noHelper: noHelper, drops: true}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}

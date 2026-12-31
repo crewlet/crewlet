@@ -370,40 +370,34 @@ func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, le
 }
 
 // setStream changes the configuration of the running stream called name as set does, which is told how
-// the stream stands too.
-//
-// WHAT THE STREAM HAS NOW, WITH ONE THING CHANGED: an update replaces the whole configuration, and one
-// made from this node's own settings would take back what others have set.
+// the stream stands too, from WHAT THE STREAM HAS RIGHT BEFORE EACH REQUEST ([jsapi.TryChangeSettings]): an
+// update replaces the whole, and one made of this node's own settings would take back what others have set.
 //
 // NONE WHILE A COPY IS TAKEN ANEW ([ErrCopyTakenAnew]), unless the mark is left: all is written, so one that is
 // gone by the write would come back, and the stream keep one copy fewer until its leader notices.
 //
-// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins in between, which is then
-// tried again, or a node that has just lost the duty. What it takes back is written again at the next look, but for the mark of an emptying
-// that is through. So whoever calls this goes by what the streams have, never by what it wrote.
+// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins
+// while a request is on its way, which is then tried again, or a node that has just lost the duty. What it takes
+// back is written again at the next look, but for the mark of an emptying that is through. So whoever calls this
+// goes by what the streams have, never by what it wrote.
 func setStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
-	info, err := jsapi.LookupStream(ctx, js, name)
-	if err != nil {
-		return fmt.Errorf("read what it has: %w", err)
-	}
-	cfg := info.Config
-	if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
-		return ErrCopyTakenAnew
-	}
-	if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
-		cfg.Metadata = map[string]string{}
-	}
-	if err = set(&cfg, info); err != nil {
+	err := jsapi.TryChangeSettings(ctx, timing, js, name, func(ctx context.Context, is *jetstream.StreamInfo) error {
+		cfg := is.Config
+		if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
+			return ErrCopyTakenAnew
+		}
+		if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
+			cfg.Metadata = map[string]string{}
+		}
+		if err := set(&cfg, is); err != nil {
+			return err
+		}
+		//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
+		_, err := js.UpdateStream(ctx, cfg)
 		return err
-	}
-	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same configuration applied twice is
-	// applied once.
-	err = timing.Write(ctx, func(ctx context.Context) error {
-		_, refused := js.UpdateStream(ctx, cfg)
-		return refused
-	}, nil)
+	})
 	if jsprovision.OutOfCapacity(err) {
 		return fmt.Errorf("%w: %w", ErrInsufficientStorage, err)
 	}

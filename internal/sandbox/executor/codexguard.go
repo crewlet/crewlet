@@ -297,19 +297,30 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths, start bool) string {
 // (measured, 0.180.0). So "$gt/box" stands for what that directory lies in, and there and in its
 // `.codex` is each of the real one's whose name the settings hold. BUT NOTHING CODEX WRITES THERE
 // ITSELF: its databases and its own skills it writes as it starts, and a sign-in it renewed there
-// would be gone with the directory. also is another file whose names count, in the shell's words.
+// would be gone with the directory. So a directory it shares with the seat, the skills' or the
+// plugins', is one of its own there. also is another file whose names count, in the shell's words.
 func codexAside(paths Paths, also string) string {
-	own := []string{`"$gh"/skills/.system`}
+	own, shared := []string{`"$gh"/skills/.system`}, []string{"skills"}
 	for _, name := range slices.Concat(codexFolderScope.Folder.Own, codexDotNames) {
-		if name != ".*" && !strings.Contains(name, "/") {
-			own = append(own, `"$gh"/`+name)
+		dir, _, below := strings.Cut(name, "/")
+		if name == ".*" || dir == "**" {
+			continue
+		}
+		own = append(own, `"$gh"/`+name)
+		if below && !slices.Contains(shared, dir) {
+			shared = append(shared, dir)
 		}
 	}
 	home := shellword.Quote(paths.CodexHome())
-	return `gh=$gt/box/.codex; mkdir -p "$gh/skills" && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml"` + also + `) || exit 1
+	made, filled := "", ""
+	for _, dir := range shared {
+		made += ` "$gh/` + dir + `"`
+		filled += `; beside ` + home + `/` + dir + ` "$gh/` + dir + `"`
+	}
+	return `gh=$gt/box/.codex; mkdir -p` + made + ` && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml"` + also + `) || exit 1
 beside() { for be in "$1"/* "$1"/.[!.]*; do bn=${be##*/}; case $2/$bn in ` + strings.Join(own, "|") + `) continue ;; esac
   case $bt in *"$bn"*) [ ! -e "$be" ] || [ -e "$2/$bn" ] || ln -s "$be" "$2/$bn" ;; esac; done; }
-beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"; beside ` + home + `/skills "$gh/skills"
+beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"` + filled + `
 `
 }
 

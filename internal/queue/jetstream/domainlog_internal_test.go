@@ -1000,6 +1000,8 @@ func TestAResetsDeleteIsReAskedOnADeadlineOfItsOwn(t *testing.T) {
 type firstReadJS struct {
 	ledFake
 	held *jetstream.ConsumerInfo
+	// unled is whether a member answers for its own copy, the stream having no leader.
+	unled bool
 
 	reads   int
 	had     []bool
@@ -1020,6 +1022,9 @@ func (f *firstReadJS) RequestWithContext(ctx context.Context, _ string, _ []byte
 		return nil, nats.ErrTimeout
 	}
 	// Everything below 5 was trimmed.
+	if f.unled {
+		return reply(&jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{}, State: jetstream.StreamState{FirstSeq: 5}})
+	}
 	return holdsFrom(5)
 }
 
@@ -1041,8 +1046,9 @@ func (f *firstReadJS) CreateConsumer(_ context.Context, _ string,
 // one no first record changes, so they skip the read.
 //
 // Staged twice: a consumer the broker placed at a trimmed stream's first
-// survivor, kept once its dropped first read is re-asked; and one holding
-// deliveries in flight at its checkpoint, rebuilt without the read.
+// survivor, kept once its dropped first read is re-asked, by a member's word
+// where the stream has no leader, which a rebuild would have to wait for; and
+// one holding deliveries in flight at its checkpoint, rebuilt without the read.
 func TestTheFirstRecordHeldIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 	t.Parallel()
 	// A LOOKUP CEILING FAR BELOW THE PROVISIONING BUDGET, so the deadline
@@ -1053,48 +1059,50 @@ func TestTheFirstRecordHeldIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 	timing.Lookup = ceiling
 	name := domainConsumerName("CREWLET_PAGES_LOG", "node-0")
 
-	t.Run("placed at the first survivor", func(t *testing.T) {
-		t.Parallel()
-		// IN A SYNCTEST BUBBLE ([inBubble]), so the re-ask is held to its
-		// cadence exactly.
-		inBubble(t, func(t *testing.T) {
-			js := &firstReadJS{held: &jetstream.ConsumerInfo{
-				Config:    domainConsumerConfig(name, 2),
-				Delivered: jetstream.SequenceInfo{Stream: 4},
-				AckFloor:  jetstream.SequenceInfo{Stream: 4}}}
-			q := &Queue{js: js, cfg: cfg, log: slog.Default(), timing: timing}
-			if _, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 2); err != nil {
-				t.Fatalf("open: %v", err)
-			}
-			if js.reads != 2 {
-				t.Fatalf("the stream was asked for %d time(s), want 2 — a "+
-					"dropped request asked again rather than being the whole answer",
-					js.reads)
-			}
-			for i, had := range js.had {
-				if !had {
-					t.Fatalf("ask %d carried no deadline of its own", i+1)
+	for who, unled := range map[string]bool{"a leader": false, "a member": true} {
+		t.Run("placed at the first survivor, by the word of "+who, func(t *testing.T) {
+			t.Parallel()
+			// IN A SYNCTEST BUBBLE ([inBubble]), so the re-ask is held to its
+			// cadence exactly.
+			inBubble(t, func(t *testing.T) {
+				js := &firstReadJS{unled: unled, held: &jetstream.ConsumerInfo{
+					Config:    domainConsumerConfig(name, 2),
+					Delivered: jetstream.SequenceInfo{Stream: 4},
+					AckFloor:  jetstream.SequenceInfo{Stream: 4}}}
+				q := &Queue{js: js, cfg: cfg, log: slog.Default(), timing: timing}
+				if _, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 2); err != nil {
+					t.Fatalf("open: %v", err)
 				}
-				if left := time.Until(js.until[i]); left > ceiling {
-					t.Errorf("ask %d was given %v, past the %v lookup ceiling — it "+
-						"is bounded as a write", i+1, left, ceiling)
+				if js.reads != 2 {
+					t.Fatalf("the stream was asked for %d time(s), want 2 — a "+
+						"dropped request asked again rather than being the whole answer",
+						js.reads)
 				}
-			}
-			// ASKED AGAIN AT A READ'S CADENCE: the dropped request fails at
-			// once, so the next follows a re-ask later — never after a
-			// write's term spent waiting for a reply nobody will send.
-			if gap := js.at[1].Sub(js.at[0]); gap != timing.ReAsk {
-				t.Errorf("the dropped ask was asked again %v later, want the %v "+
-					"re-ask after a request told nothing at once — it is held for "+
-					"the %v read term or a write's %v term", gap, timing.ReAsk,
-					timing.ReadTerm, timing.AskTerm)
-			}
-			if js.deletes != 0 {
-				t.Fatal("a consumer the broker placed at the first survivor was " +
-					"rebuilt once the first record held had been read")
-			}
+				for i, had := range js.had {
+					if !had {
+						t.Fatalf("ask %d carried no deadline of its own", i+1)
+					}
+					if left := time.Until(js.until[i]); left > ceiling {
+						t.Errorf("ask %d was given %v, past the %v lookup ceiling — it "+
+							"is bounded as a write", i+1, left, ceiling)
+					}
+				}
+				// ASKED AGAIN AT A READ'S CADENCE: the dropped request fails at
+				// once, so the next follows a re-ask later — never after a
+				// write's term spent waiting for a reply nobody will send.
+				if gap := js.at[1].Sub(js.at[0]); gap != timing.ReAsk {
+					t.Errorf("the dropped ask was asked again %v later, want the %v "+
+						"re-ask after a request told nothing at once — it is held for "+
+						"the %v read term or a write's %v term", gap, timing.ReAsk,
+						timing.ReadTerm, timing.AskTerm)
+				}
+				if js.deletes != 0 {
+					t.Fatal("a consumer the broker placed at the first survivor was " +
+						"rebuilt once the first record held had been read")
+				}
+			})
 		})
-	})
+	}
 
 	t.Run("in flight at the checkpoint", func(t *testing.T) {
 		t.Parallel()
@@ -1178,8 +1186,8 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 			}
 			return err
 		}},
-		{"last_on_a_subject", func(ctx context.Context, l *DomainLog) error {
-			seq, ok, err := l.LastSeq(ctx, "crewlet.code.repo.r")
+		{"last_on_a_subject_by_word", func(ctx context.Context, l *DomainLog) error {
+			seq, ok, err := l.lastByWord(ctx, "crewlet.code.repo.r")
 			if err == nil && (!ok || seq != 7) {
 				err = errors.New("the last sequence is not the answer the leader gave")
 			}
@@ -1306,8 +1314,8 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 			_, err := l.Stats(ctx)
 			return err
 		}},
-		{"last_on_a_subject", func(ctx context.Context, l *DomainLog) error {
-			_, _, err := l.LastSeq(ctx, "crewlet.code.repo.r")
+		{"last_on_a_subject_by_word", func(ctx context.Context, l *DomainLog) error {
+			_, _, err := l.lastByWord(ctx, "crewlet.code.repo.r")
 			return err
 		}},
 		{"record_at_a_sequence", func(ctx context.Context, l *DomainLog) error {
@@ -1384,6 +1392,7 @@ func TestALogsMemberCountIsTheStreamsOwnAndEveryStateReadKeepsIt(t *testing.T) {
 	if got := l.Members(); got != 1 {
 		t.Fatalf("a log whose state nobody read is stored by %d members, want 1", got)
 	}
+	was := 1
 	for _, step := range []struct {
 		name     string
 		replicas int
@@ -1396,11 +1405,15 @@ func TestALogsMemberCountIsTheStreamsOwnAndEveryStateReadKeepsIt(t *testing.T) {
 		{"back to one", 1, "", 1},
 	} {
 		js.info.Config.Replicas, js.info.Config.Metadata = step.replicas, map[string]string{jsprovision.RefillCopies: step.mark}
-		if _, err := l.stateInfo(t.Context()); err != nil {
-			t.Fatalf("%s: read the log's state: %v", step.name, err)
+		for read, state := range map[string]func(context.Context) (LogStats, error){"Stats": l.Stats, "AnyStats": l.AnyStats} {
+			l.members.Store(int32(was))
+			if _, err := state(t.Context()); err != nil {
+				t.Fatalf("%s: read the log's state by %s: %v", step.name, read, err)
+			}
+			if got := l.Members(); got != step.want {
+				t.Errorf("%s: by %s the log is stored by %d members, want %d", step.name, read, got, step.want)
+			}
 		}
-		if got := l.Members(); got != step.want {
-			t.Errorf("%s: the log is stored by %d members, want %d", step.name, got, step.want)
-		}
+		was = step.want
 	}
 }

@@ -144,6 +144,16 @@ type runningLog struct {
 	verifier *recordseal.Verifier
 	signer   *recordseal.Signer
 
+	// unverified is that this node started with nobody who leads the log, or with rows of no known place, and no
+	// beat has held them, and what it had read, against it since ([stateLog.beatOn]). MEANWHILE NOTHING IS SERVED OF
+	// THEM ([readEnds]), and no write decided from them ([heldIdentity]): the broker may have come back
+	// from an older copy, and rows it never held would pass for the log's. NOR DOES ANYTHING CHANGE THEM,
+	// neither its applier, which waits for heldAgainst, nor a snapshot or a reanchor ([runningLog.unheld]):
+	// what this node had read is judged by the rows it started with. ROWS OF NO KNOWN PLACE are kept from neither
+	// ([runningLog.waitsForBeat]): no beat can hold them, and only the applier, or a snapshot, gives them a place.
+	unverified  atomic.Bool
+	heldAgainst chan struct{} // closed as that ends, nil where the applier waits for nothing
+
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
 	// compacted, derived by one node each, so "as of a position" has no answer about
@@ -985,8 +995,42 @@ func (s *stateLog) startApplierLocked(set context.Context, running *runningLog) 
 		// A stopped applier is not a crashed node: its rows freeze, the
 		// coverage says so, and readiness reads [statelog.Runner.Stopped],
 		// not this error. The runner logs `statelog_applier_stopped`.
+		running.awaitsHeld(ctx)
 		_ = running.runner.Run(ctx)
 	}()
+}
+
+// awaitsHeld waits until this log's rows were held against it ([runningLog.unverified]), or ctx ends.
+func (d *runningLog) awaitsHeld(ctx context.Context) {
+	if d.heldAgainst == nil {
+		return
+	}
+	select {
+	case <-d.heldAgainst:
+	case <-ctx.Done():
+	}
+}
+
+// verified ends [runningLog.unverified], and the applier's wait for it.
+func (d *runningLog) verified() {
+	if d.unverified.CompareAndSwap(true, false) && d.heldAgainst != nil {
+		close(d.heldAgainst)
+	}
+}
+
+// waitsForBeat is whether a beat still has to hold this log's rows against it ([runningLog.unverified]), and can.
+func (d *runningLog) waitsForBeat() bool {
+	return d.unverified.Load() && d.runner.Stance().Unread == nil
+}
+
+// unheld refuses to replace or re-anchor this log's rows while they are held against nothing
+// ([runningLog.unverified]).
+func (d *runningLog) unheld() error {
+	if !d.waitsForBeat() {
+		return nil
+	}
+	return refused("this node hasn't held its rows of %s against the log since it started, so it can't say yet "+
+		"what it had read that the log lost. It does so within seconds of a leader: run this again then", d.spec.Name)
 }
 
 // haltApplier ends one domain's loop and waits for it, reporting whether it was
@@ -1154,7 +1198,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// The creation instant ([statelog.StreamCreatedAt]) detects a recreated
 	// stream against the instant the checkpoint committed under, so it must
 	// be the live one, never the cursor row's own value.
-	stats, err := appendTo.Stats(ctx)
+	//
+	// BY ANY MEMBER'S WORD while the log has no leader: a copy tells it as the leader does, and
+	// the end beside it is read again at the first heartbeat.
+	stats, err := appendTo.AnyStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read %s's identity: %w — a node cannot "+
 			"resume a domain on a stream it cannot identify, because a recreated "+
@@ -1263,10 +1310,21 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		}
 		unread = cmp.Or(unread, err)
 	}
-	if unread != nil {
-		// NOTHING IS JUDGED ON NO PLACE: the beat does it once the loop has read the row.
+	switch {
+	case unread != nil:
+		// NOTHING IS JUDGED ON NO PLACE: the beat does it once the loop has read the row. Nor is anything asked of what
+		// this node had read ([stateLog.asksUnheard]): a row that can't be read is still one that it wrote.
 		runner.Unplaced(ctx, unread)
-	} else {
+	case !stats.Led:
+		// BY A LEADER'S WORD ALONE, all three below: a member's own copy may end before
+		// these rows and prove nothing by it, and asking on for a leader would hold the start
+		// up for a lookup's time at each log. Without one all three are left to the first
+		// heartbeat that hears one, and until then these rows stay as they are and serve nothing
+		// ([runningLog.unverified]). What no later start could find is written down now.
+		if err = s.asksUnheard(provisionCtx, domain, at); err != nil {
+			return nil, err
+		}
+	default:
 		// Where the log ends, against the checkpoint the loop will load, at boot
 		// before any write reaches the publisher: a broker restored from an older
 		// copy is met at boot and keeps its stream's creation instant, so the
@@ -1306,6 +1364,12 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		runner: runner, publisher: publisher,
 		log: appendTo, consumer: consumer, evicted: evicted, reserve: reserve,
 		verifier: verifier, signer: signer,
+	}
+	unheld := !stats.Led || unread != nil
+	running.unverified.Store(unheld)
+	running.unjudged.Store(unheld) // Nor what it had read ([stateLog.judgesReadAgain]).
+	if unheld && unread == nil {
+		running.heldAgainst = make(chan struct{})
 	}
 	// After the struct exists: the reader's health closure reads through it,
 	// and one built first would report progress as never observed.
@@ -1757,7 +1821,8 @@ func (p publishedFloors) unsaid() (said publishedFloors, damaged map[string]erro
 	said, damaged = publishedFloors{domains: maps.Clone(p.domains), at: p.at}, map[string]error{}
 	for domain, got := range p.domains {
 		if errors.Is(got.err, coord.ErrFloorUnreadable) {
-			said.domains[domain], damaged[domain] = domainFloor{row: coord.TrimFloor{Domain: domain}, found: true}, got.err
+			row := coord.TrimFloor{Domain: domain, Version: got.row.Version}
+			said.domains[domain], damaged[domain] = domainFloor{row: row, found: true}, got.err
 		}
 	}
 	return said, damaged
@@ -2106,8 +2171,8 @@ type checkpointVerifier interface {
 // it established one, and apart from it a failure to read the log or to record
 // the verdict. A divergence whose record failed is held all the same, and no
 // later verification establishes it again, so a line skipped here is never
-// written. Boot and the heartbeat share it.
-func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) {
+// written. Boot and the heartbeat share it. verified is whether it found either way.
+func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) (verified bool) {
 	established, err := v.VerifyCheckpoint(ctx)
 	if established != nil {
 		s.logDiverged(ctx, domain, established)
@@ -2121,6 +2186,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")
 	}
+	return err == nil
 }
 
 // logDiverged names the one transition a divergence has: established. Never
@@ -2302,10 +2368,15 @@ func (s *stateLog) healthBy(ctx context.Context, running *runningLog, look logLo
 	floors publishedFloors) (statelog.Health, error) {
 
 	health, err := s.observeWith(ctx, running, func(_ context.Context, at statelog.Position) (streamEnds, error) {
-		if look.err == nil && !look.ends.of(at) {
+		switch {
+		case running.unverified.Load(): // first, as it says what the node waits for where nobody leads the log yet
+			return streamEnds{}, errUnverified
+		case look.err != nil:
+			return streamEnds{}, look.err
+		case !look.ends.of(at):
 			return streamEnds{}, errUnusableRead
 		}
-		return look.ends, look.err
+		return look.ends, nil
 	})
 	if err != nil {
 		return health, err
@@ -2924,6 +2995,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	// and would wait for that of a log without a leader with all of them stopped.
 	held := s.running()
 	for i, look := range looksAt(ctx, held, nil) {
+		if look.err == nil && held[i].waitsForBeat() {
+			look.err = errUnverified // A donor's rows would answer for what this node had read.
+		}
 		if look.err != nil {
 			s.snapshotUnasked()
 			return &fleetUnasked{domain: held[i].domain.Name(), err: look.err}
@@ -3332,7 +3406,14 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// One round trip for every stream term, so they describe one moment:
 		// the first sequence and the creation instant read separately can
 		// straddle a rebuild.
-		stats, err := appendTo.Stats(ctx)
+		//
+		// A START TAKES A MEMBER'S WORD while the log has no leader, and goes on. A copy that is
+		// behind may hold what a trim has removed: the heartbeat finds what this node lacks then.
+		read := appendTo.Stats
+		if s.Domain(name) == nil {
+			read = appendTo.AnyStats
+		}
+		stats, err := read(ctx)
 		if err != nil {
 			return joinNeed{}, err
 		}
@@ -4547,9 +4628,17 @@ func (s *stateLog) startPositionHeartbeat() {
 	}()
 }
 
+// verifyAgain is how soon a beat follows one that could not hold a log's rows
+// against it ([runningLog.unverified]): nothing of that log is read or written
+// until one does. A SECOND, about what an election takes: a look asks for
+// [lookTerm] by itself while nobody leads, so the row is written every six
+// seconds then, where it is otherwise every ten.
+const verifyAgain = time.Second
+
 // beat is the heartbeat's loop: publish at once (a node restarted more often
 // than the interval would never appear otherwise), then on every tick of
-// interval and every nudge ([stateLog.heartbeatNudge]), until ctx ends. The
+// interval and every nudge ([stateLog.heartbeatNudge]), and [verifyAgain] after
+// one that left a log's rows held against nothing, until ctx ends. The
 // publish is a parameter so a test can run the schedule under an interval it
 // can wait out. An ended loop holds no clock measure, or an alarm would report
 // its last one (clockskew.go).
@@ -4560,11 +4649,16 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 	defer tick.Stop()
 	for {
 		publish(ctx)
+		var soon <-chan time.Time
+		if slices.ContainsFunc(s.running(), func(log *runningLog) bool { return log.waitsForBeat() }) {
+			soon = time.After(verifyAgain)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		case <-s.heartbeatNudge:
+		case <-soon:
 		}
 	}
 }
@@ -4663,7 +4757,9 @@ func looksAt(ctx context.Context, held []*runningLog, clockOf func(*runningLog) 
 			look.stats, look.err = running.log.Stats(ctx)
 			if look.err == nil {
 				look.ends = streamEnds{first: look.stats.FirstSeq, last: look.stats.LastSeq, before: before}
-				running.ends.store(look.ends, time.Now())
+				if !running.unverified.Load() { // Its ends would have the rows served.
+					running.ends.store(look.ends, time.Now())
+				}
 			}
 			if clockOf != nil {
 				look.clock, _ = readLog(ctx, clockOf(running))
@@ -4699,9 +4795,10 @@ func (s *stateLog) statsNow() statsOf {
 	}
 }
 
-// statsAsked asks each of logs, for as long as ctx and a lookup last.
+// statsAsked asks each of logs, for as long as ctx and a lookup last. FOR WHEN IT WAS MADE, which every
+// copy tells alike, so one that has no leader answers too.
 func statsAsked(logs map[string]*jetstream.DomainLog) statsOf {
-	return func(ctx context.Context, name string) (jetstream.LogStats, error) { return logs[name].Stats(ctx) }
+	return func(ctx context.Context, name string) (jetstream.LogStats, error) { return logs[name].AnyStats(ctx) }
 }
 
 // publishPositions writes one row describing every domain this node runs (the

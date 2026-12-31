@@ -204,6 +204,7 @@
   - `internal/sandbox/executor.TestAPluginIsOnWhereTheHighestSettingOfItSaysSo`
   - `internal/sandbox/executor.TestACodexRunHasItsPluginsBeforeItsCodexStarts`
   - `internal/notehelper.TestAToolServerAPluginRequiresIsTriedBeforeTheRun`
+  - `internal/notehelper.TestACodexPluginOfAFolderIsThereAsItStandsNow`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -818,6 +819,9 @@ Codex brings a plugin it has up to date beside the session, taking the old one's
 from under it, so there each launch has that done first as well. And no plugin ends a
 seat's every later run: Codex starts no session where a tool server that a plugin requires
 does not start, so the launch tries such a server and has the run go without one that fails.
+One a run wrote itself no marketplace elsewhere has. Its files are the seat's where they lie in
+a folder that is, and the run has the plugin as that folder holds it: Codex would go on by the
+copy it once made, in a kept box past a person's deleting the files.
 
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are

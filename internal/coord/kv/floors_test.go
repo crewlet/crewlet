@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 )
 
 // A FLOOR READ IS TWO OR THREE SMALL REQUESTS (the leader's message, its index, a member's word
@@ -25,7 +26,7 @@ func TestAFloorReadCreatesNoConsumer(t *testing.T) {
 	ns, nc := embeddedServer(t)
 	fleet := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	ctx := t.Context()
-	if err := fleet.PutFloor(ctx, coord.TrimFloor{
+	if err := coordtest.SetFloor(ctx, fleet, coord.TrimFloor{
 		Domain: "tracker", Generation: 1, TrimTo: 40, Floor: 40,
 		At: time.Now().UTC(), By: "node-a",
 	}); err != nil {
@@ -127,6 +128,50 @@ func TestAFloorRowTheKeyCannotVouchForIsRaised(t *testing.T) {
 		t.Fatalf("a floor read over a closed connection = %v, want coord.ErrUnavailable "+
 			"and not coord.ErrFloorUnreadable — a store that did not answer is no "+
 			"damaged row", err)
+	}
+}
+
+// A DAMAGED ROW IS WRITTEN ANEW BY WHOEVER READ IT, and by nobody else: refused with no
+// version it would stay for good, and written blind it would hide a row that came since.
+func TestADamagedFloorIsWrittenOnlyOverTheRowThatWasRead(t *testing.T) {
+	t.Parallel()
+	fleet := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	ctx, key := t.Context(), coord.FloorKey("tracker")
+	put := func(version, floor uint64) bool {
+		t.Helper()
+		written, err := fleet.PutFloor(ctx, coord.TrimFloor{Domain: "tracker", Floor: floor, TrimTo: floor,
+			At: time.Now().UTC(), By: "node-a", Version: version})
+		if err != nil {
+			t.Fatalf("PutFloor at version %d: %v", version, err)
+		}
+		return written
+	}
+	for what, body := range map[string]string{"undecodable": "{", "another domain's": `{"domain":"pages","floor":7}`} {
+		if _, err := fleet.positions.Put(ctx, key, []byte(body)); err != nil {
+			t.Fatalf("plant a row: %v", err)
+		}
+		read, found, err := fleet.Floor(ctx, "tracker")
+		rowFault(t, what, err)
+		if found || read.Version == 0 || read.Domain != "" || read.Floor != 0 {
+			t.Fatalf("%s: it is read as %+v (%v), want its version alone", what, read, found)
+		}
+		if put(0, 40) || put(read.Version-1, 40) {
+			t.Errorf("%s: it was written over by somebody who had not read it", what)
+		}
+		if !put(read.Version, 90) || put(read.Version, 40) {
+			t.Errorf("%s: want whoever read it to write it anew, once", what)
+		}
+		row, _, err := fleet.Floor(ctx, "tracker")
+		if err != nil || row.Floor != 90 {
+			t.Fatalf("%s: written anew it reads %+v (%v)", what, row, err)
+		}
+		// AND A ROW REMOVED SINCE IS NONE: its version is spent, and a new one can be written.
+		if err := fleet.positions.Purge(ctx, key); err != nil {
+			t.Fatalf("remove the row: %v", err)
+		}
+		if put(row.Version, 40) || !put(0, 95) {
+			t.Errorf("%s: want a removed row written as one that was never there, and not over its version", what)
+		}
 	}
 }
 

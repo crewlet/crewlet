@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -109,7 +110,7 @@ func TestAServerLeftBehindIsKnownByTheRunsOwnFile(t *testing.T) {
 	box := shortPathBox(t)
 	p, servers := PathsFor(box), valuedServers()
 	delete(servers, "crewlet")
-	served, err := runServers(t.Context(), box, p, p.CodexNoteHelper(), nil, false, servers)
+	served, err := runServers(t.Context(), box, p, serversTaken{helper: p.CodexNoteHelper()}, servers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,13 +190,134 @@ func TestAnAddressWithAValueNeedsTheHelper(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	servers := valuedServers()
 	delete(servers, "path")
-	_, err := runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers)
+	by := serversTaken{helper: "/h", noHelper: errNoHelperBuild}
+	_, err := runServers(t.Context(), box, PathsFor(box), by, servers)
 	if !errors.Is(err, errNoHelperBuild) || !strings.Contains(err.Error(), `"docs"`) || strings.Contains(err.Error(), madeUp) {
 		t.Errorf("the refusal is %v", err)
 	}
 	delete(servers, "docs")
-	if _, err = runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers); err != nil {
+	if _, err = runServers(t.Context(), box, PathsFor(box), by, servers); err != nil {
 		t.Errorf("servers that need no helper: %v", err)
+	}
+}
+
+// A SERVER WHOSE ANSWER ITS HARNESS'S OWN CLIENT WOULD DROP IS REACHED THROUGH
+// THE HELPER: one of the box's own at an address that may stay silent past
+// [silentAnswer], under Grok Build, Kimi Code and Pi, in the run's session and the
+// fresh one, held to its own limit. Any other stays as its harness has it: at its
+// address where it has no value, or, with one, by a file of the run's or in Pi's own.
+//
+// Mutations, each red: reach the one at five minutes by the helper too; the
+// bridge's; start Pi's command by a script; leave the long one an address for any
+// of the three; reach it by the helper for Codex or Muse Code; write Pi's fresh
+// session the address; hand Pi's every address with a header to the helper; drop
+// the limit of the one reached so.
+func TestAServerThatMayStaySilentIsReachedThroughTheHelper(t *testing.T) {
+	t.Parallel()
+	own := func(host string, limit time.Duration, headers map[string]string) sandbox.MCPServer {
+		return sandbox.MCPServer{Name: host, Transport: sandbox.TransportHTTP, URL: "https://" + host + ".example.com/mcp",
+			Headers: headers, CallTimeout: limit, StartTimeout: 2 * time.Minute}
+	}
+	bridged := own("bridged", 997*time.Second, nil)
+	bridged.StartTimeout = 0
+	signedIn := map[string]string{"Authorization": "Bearer " + madeUp}
+	servers := map[string]sandbox.MCPServer{"long": own("long", 10*time.Minute, nil), "edge": own("edge", silentAnswer, nil),
+		"bridged": bridged, "longsigned": own("longsigned", 11*time.Minute, signedIn), "signed": own("signed", silentAnswer, signedIn),
+		"command": {Name: "command", Transport: sandbox.TransportStdio, Command: "docs-server", CallTimeout: time.Hour, StartTimeout: time.Minute},
+		"crewlet": {Name: "crewlet", Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:7/mcp/tok", AlwaysLoaded: true}}
+	for name, c := range map[string]struct {
+		h     Harness
+		files []string // the servers with a file of the run's own
+		limit string   // as its harness is told of eleven minutes
+	}{
+		"codex": {Codex{}, []string{"command", "longsigned", "signed"}, "tool_timeout_sec = 660"},
+		"muse":  {Muse{}, []string{"command", "longsigned", "signed"}, `"tool_timeout_sec":670`},
+		"grok":  {Grok{}, []string{"command", "long", "longsigned", "signed"}, "tool_timeout_sec = 660"},
+		"kimi":  {Kimi{}, []string{"command", "long", "longsigned", "signed"}, `"toolTimeoutMs":660000`},
+		"pi":    {Pi{}, []string{"long", "longsigned"}, `"timeout":660`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := shortPathBox(t)
+			p := PathsFor(box)
+			req := sandbox.RunRequest{Brief: "go", MCPServers: servers, FreshWiring: &sandbox.Wiring{MCPServers: servers}}
+			session := Session{ID: "01a2c581-1ac0-7b93-b557-2e4bfe381d46", Fresh: "01a2c581-1ac0-7b93-b557-2e4bfe381d47", Continues: true}
+			if _, err := c.h.WriteConfig(t.Context(), box, req, session, p); err != nil {
+				t.Fatal(err)
+			}
+			settings := writtenBeside(t, box, p.MCPServers())
+			var files []string
+			for server, s := range servers {
+				_, err := os.Stat(p.mcpServerFile(server))
+				if err == nil {
+					files = append(files, server)
+				}
+				if s.Transport != sandbox.TransportHTTP {
+					continue
+				}
+				var file struct {
+					URL string `json:"url"`
+				}
+				if err == nil {
+					readJSON(t, box, p.mcpServerFile(server), &file)
+				}
+				if addressed := strings.Contains(settings, s.URL); addressed == (file.URL == s.URL) {
+					t.Errorf("%s is named by its address: %v, and to the helper as %q", server, addressed, file.URL)
+				}
+			}
+			slices.Sort(files)
+			if !slices.Equal(files, c.files) {
+				t.Errorf("the run has a file of its own for %q, want %q", files, c.files)
+			}
+			_, entry, _ := strings.Cut(settings, p.mcpServerFile("longsigned"))
+			if !strings.Contains(entry, c.limit) {
+				t.Errorf("the harness is not told %q for a server the helper reaches:\n%s", c.limit, settings)
+			}
+		})
+	}
+}
+
+// writtenBeside is every file of box's home but those of the directory apart and
+// the helper's, one after the other, a JSON file's without its writer's spaces.
+func writtenBeside(t *testing.T, box sandbox.Sandbox, apart string) string {
+	t.Helper()
+	var all strings.Builder
+	err := filepath.WalkDir(box.Home(), func(at string, d fs.DirEntry, err error) error {
+		if err != nil || at == apart {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		body, err := os.ReadFile(at)
+		if len(body) > 1<<20 {
+			return err // the helper
+		}
+		var tight bytes.Buffer
+		if json.Compact(&tight, body) == nil {
+			body = tight.Bytes()
+		}
+		all.Write(append(body, '\n'))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all.String()
+}
+
+// A BOX WITHOUT THE HELPER STARTS ALL THE SAME with a server its harness may drop
+// an answer of, which stays an address there.
+//
+// Mutation: hand the harness the helper wherever a server may outlast its client.
+func TestAServerThatMayStaySilentStaysAnAddressWithoutTheHelper(t *testing.T) {
+	t.Parallel()
+	servers := map[string]sandbox.MCPServer{"long": {Name: "long", Transport: sandbox.TransportHTTP,
+		URL: "https://long.example.com/mcp", CallTimeout: time.Hour, StartTimeout: time.Minute}}
+	by := serversTaken{helper: "/h", noHelper: errNoHelperBuild, drops: true}
+	served, err := runServers(t.Context(), sandbox.NewFakeSandbox("b"), Paths{Home: "/home/user"}, by, servers)
+	if err != nil || served["long"].URL != servers["long"].URL || served["long"].Transport != sandbox.TransportHTTP {
+		t.Errorf("the server is handed over as %+v (%v)", served["long"], err)
 	}
 }
 

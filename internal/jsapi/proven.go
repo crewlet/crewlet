@@ -280,22 +280,22 @@ func (l *Leader) once(ctx context.Context, subject string, r Reading, anew bool)
 	case none && !asked:
 		return Delivery{}, false, errNotHeld
 	case none: // Newer than nothing, then.
-	case held.err != nil:
+	case held.err != nil && !errors.Is(held.err, ErrHeaders):
 		return Delivery{}, asked, held.err
 	case held.d.Sequence >= to.upTo:
-		return held.d, asked, nil // It shows by itself how far that copy reaches.
+		return held.d, asked, held.err // It shows by itself how far that copy reaches.
 	}
 	newer, err := l.newer(ctx, subject, held.d.Sequence, to, r)
 	switch {
 	case err == nil && newer.Sequence > held.d.Sequence:
 		return newer, asked, nil
 	case err == nil:
-		return held.d, asked, nil
+		return held.d, asked, held.err
 	case held.d.Sequence == 0 && (errors.Is(err, errNotHeld) || errors.Is(err, ErrOtherCopy)):
 		return Delivery{}, asked, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, ErrUnread)
 	case errors.Is(err, ErrOtherCopy) && !isShort(err) && r.Unproven != nil:
 		r.Unproven(err)
-		return held.d, asked, nil
+		return held.d, asked, held.err
 	}
 	return Delivery{}, asked, err
 }
@@ -342,7 +342,7 @@ func (l *Leader) last(ctx context.Context, subject string) (Delivery, error) {
 	return msg.Delivery()
 }
 
-// Delivery is m with its headers decoded, none for none, or [ErrHeaders].
+// Delivery is m with its headers decoded, none for none, or [ErrHeaders] beside the rest of it.
 func (m Message) Delivery() (Delivery, error) {
 	d := Delivery{Subject: m.Subject, Sequence: m.Sequence, Data: m.Data, Time: m.Time}
 	if len(m.Header) == 0 {
@@ -350,7 +350,8 @@ func (m Message) Delivery() (Delivery, error) {
 	}
 	header, err := nats.DecodeHeadersMsg(m.Header)
 	if err != nil {
-		return Delivery{}, fmt.Errorf("%w: %w", ErrHeaders, err)
+		d.Garbled = true
+		return d, fmt.Errorf("%w: %w", ErrHeaders, err)
 	}
 	d.Header = header
 	return d, nil

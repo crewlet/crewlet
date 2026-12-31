@@ -204,25 +204,33 @@ func (f *FleetStore) ReleaseHold(ctx context.Context, owner string) error {
 	return nil
 }
 
-// PutFloor writes one domain's published trim floor.
+// PutFloor writes one domain's published trim floor over the row read at its version.
 //
 // IN THE POSITIONS BUCKET, beside the trim's inputs and likewise with no age:
 // a floor that expired would read as a fleet that has never trimmed.
-func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) error {
+func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) (bool, error) {
 	if err := floor.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	if floor.At.IsZero() {
 		floor.At = time.Now().UTC()
 	}
 	body, err := json.Marshal(floor)
 	if err != nil {
-		return fmt.Errorf("coord: encode the trim floor for %s: %w", floor.Domain, err)
+		return false, fmt.Errorf("coord: encode the trim floor for %s: %w", floor.Domain, err)
 	}
-	if _, err := f.positions.Put(ctx, coord.FloorKey(floor.Domain), body); err != nil {
-		return unavailable("write a domain's trim floor", err)
+	if key := coord.FloorKey(floor.Domain); floor.Version == 0 {
+		_, err = f.create(ctx, f.positions, key, body)
+	} else {
+		_, err = f.positions.Update(ctx, key, body, floor.Version)
 	}
-	return nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, jetstream.ErrKeyExists), lostUpdateRace(err):
+		return false, nil
+	}
+	return false, unavailable("write a domain's trim floor", err)
 }
 
 // Floor reads one domain's published floor: one leader read of its key
@@ -245,15 +253,16 @@ func (f *FleetStore) Floor(ctx context.Context, domain string) (coord.TrimFloor,
 	}
 	var floor coord.TrimFloor
 	if err := json.Unmarshal(entry.Value(), &floor); err != nil {
-		return coord.TrimFloor{}, false, f.unreadableFloor(key, domain,
+		return coord.TrimFloor{Version: entry.Revision()}, false, f.unreadableFloor(key, domain,
 			fmt.Sprintf("does not decode (%v)", err))
 	}
 	if floor.Domain != domain {
-		return coord.TrimFloor{}, false, f.unreadableFloor(key, domain,
+		return coord.TrimFloor{Version: entry.Revision()}, false, f.unreadableFloor(key, domain,
 			fmt.Sprintf("names domain %q, not %q: it is filed under one log and "+
 				"speaks for another, so a cursor compared against it would be "+
 				"compared against the other log's sequences", floor.Domain, domain))
 	}
+	floor.Version = entry.Revision()
 	return floor, true, nil
 }
 

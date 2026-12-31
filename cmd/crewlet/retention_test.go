@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -1291,7 +1292,7 @@ func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 	// THE FLEET MOVED ON WITHOUT IT: the trim published a floor at the log's
 	// end while node-away's last heartbeat said it had applied nothing.
 	fleet := e.Backends().Fleet
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{
 		Domain: "tracker", Generation: tracker.Generation,
 		TrimTo: tracker.LastSeq, Floor: tracker.LastSeq,
 		At: time.Now().UTC(), By: "peer",

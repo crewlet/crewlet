@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -63,6 +64,7 @@ type page struct {
 	left   int    // how many bytes of its text were not read
 	broken string // why it is read more simply than a browser reads it, if it is
 	begun  bool   // whether something was read that no <!doctype> stands behind
+	named  bool   // whether its header says its character set, or it was counted as in one that nobody knows
 
 	starts []*start                    // the start tags in it, equal ones once
 	places map[string]int              // where each stands in them
@@ -297,7 +299,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		if v := lowered(string(value)); k == "encoding" && (v == "text/html" || v == "application/xhtml+xml") {
 			paged = name == "annotation-xml"
 		}
-		if isRead(k) && !slices.ContainsFunc(attributes, func(a html.Attribute) bool { return a.Key == k }) {
+		if isRead(name, k) && !slices.ContainsFunc(attributes, func(a html.Attribute) bool { return a.Key == k }) {
 			attributes = append(attributes, html.Attribute{Key: k, Val: string(value)})
 		}
 	}
@@ -325,8 +327,10 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 			}
 		}
 		return nil
-	case "basefont", "bgsound", "col", "frame", "frameset", "head", "keygen", "link", "meta", "param", "source", "track",
-		"wbr":
+	case "meta":
+		p.passOver(attributes)
+		return nil
+	case "basefont", "bgsound", "col", "frame", "frameset", "head", "keygen", "link", "param", "source", "track", "wbr":
 		return nil
 	case "noscript":
 		z.NextIsNotRawText()
@@ -440,14 +444,63 @@ func isClosed(name string) bool {
 	return false
 }
 
-// isRead is whether an attribute can matter to what a person sees.
-func isRead(name string) bool {
+// isRead is whether an attribute of an element can matter to what a person sees.
+func isRead(tag, name string) bool {
 	switch name {
 	case "action", "alt", "bgcolor", "class", "color", "data", "dir", "formaction", "height", "hidden", "href", "id", "label", "media",
 		"open", "placeholder", "popover", "size", "start", "style", "text", "title", "type", "value", "width":
 		return true
+	case "charset", "content", "http-equiv":
+		return tag == "meta"
 	}
 	return false
+}
+
+// passOver counts a page with a <meta> that names a character set which no browser knows. They
+// read the page as if that <meta> said nothing, and so does this package ([statedSet]), but
+// another program may know the set and show other words.
+func (p *page) passOver(attributes []html.Attribute) {
+	if p.named {
+		return
+	}
+	meta := start{attributes: attributes}
+	set, stated := meta.get("charset")
+	if says, _ := meta.get("http-equiv"); !stated && lowered(says) == "content-type" {
+		content, _ := meta.get("content")
+		set = typeSet(lowered(content))
+	}
+	set = textcut.Bytes(strings.TrimSpace(set), maxName)
+	if known, _ := charset.Lookup(set); known == nil && set != "" {
+		p.r.sign(SignUnknownSet, 1, p.r.name(set, maxName))
+		p.named = true
+	}
+}
+
+// typeSet is the character set in the type that a <meta> gives its page, in lower case, or
+// nothing. It is found as browsers find it (HTML, "extracting a character encoding from a meta
+// element"), wherever it stands in there.
+func typeSet(content string) string {
+	const blanks = " \t\r\n\f"
+	for {
+		_, rest, ok := strings.Cut(content, "charset")
+		if !ok {
+			return ""
+		}
+		content = strings.TrimLeft(rest, blanks)
+		set, ok := strings.CutPrefix(content, "=")
+		if !ok {
+			continue
+		}
+		set = strings.TrimLeft(set, blanks)
+		quote := set[:min(1, len(set))]
+		if quote != `"` && quote != "'" {
+			return set[:strings.IndexAny(set+";", ";"+blanks)]
+		}
+		if set, _, ok = strings.Cut(set[1:], quote); !ok {
+			return ""
+		}
+		return set
+	}
 }
 
 // holdsPage is whether an element of a drawing holds what is read like a page again (HTML,
