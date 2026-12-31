@@ -102,13 +102,13 @@ func TestATextNoTurnCouldHoldStillWakesItsAgent(t *testing.T) {
 	}
 }
 
-// turnHolds is what a turn's state takes for a wake of prompt and text: the first once,
-// the second twice, and what the turn keeps of it as what it was asked, counted here by
-// the encoder that writes it.
+// turnHolds is what a turn's state takes for a wake of prompt and text: each once, and
+// what the turn keeps of the text as what it was asked, counted here by the encoder that
+// writes it.
 func turnHolds(t *testing.T, prompt, text string) int {
 	t.Helper()
 	held := 0
-	for _, s := range []string{prompt, text, text, textcut.Middle(text, types.MaxTurnAsked, "")} {
+	for _, s := range []string{prompt, text, textcut.Middle(text, types.MaxTurnAsked, "")} {
 		wire, err := json.Marshal(s)
 		if err != nil {
 			t.Fatal(err)
@@ -216,7 +216,7 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 // than the last was allowed to be, and not than it came to, and some wakes take more tries.
 func TestATextOfLongWordsIsCutInAFewTries(t *testing.T) {
 	b := provenance.NewBoundary()
-	n := notify.Inbound{Source: "tracker", Body: strings.Repeat(strings.Repeat("x", 240)+" ", 8<<10)}
+	n := notify.Inbound{Source: "tracker", Body: strings.Repeat(strings.Repeat("x", 240)+" ", 12<<10)}
 	for around := 0; around < 3*241; around += 40 {
 		renders := 0
 		text, prompt := notify.BoundText(n, func(n notify.Inbound) string {
@@ -252,7 +252,7 @@ func TestALineAsLongAsTheTextIsCutInside(t *testing.T) {
 	n := notify.Inbound{Source: "tracker",
 		Body: "What is wrong here?\n" + strings.Repeat(`{"id":1},`, 1<<17) + "\nThanks!"}
 	text, _ := notify.BoundText(n, func(n notify.Inbound) string { return n.Body })
-	if got, least := kept.Len(text), notify.MaxWakeText/3/10*9; got < least {
+	if got, least := kept.Len(text), notify.MaxWakeText/2/10*9; got < least {
 		t.Errorf("%d bytes of the text are kept, want at least %d", got, least)
 	}
 	if !strings.HasPrefix(text, "What is wrong here?\n{") || !strings.HasSuffix(text, "},\nThanks!") {

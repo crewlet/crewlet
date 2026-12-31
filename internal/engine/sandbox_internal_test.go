@@ -1096,8 +1096,8 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 // (execstate.EncodeWithin), down to one count of calls per tool for the lot,
 // and what is left past [sandbox.ExecuteStateBytes] is the turn's own context —
 // here an ask of three MiB — which no resume can do without and no row can carry.
-// So the run is ended as a suspension nothing recorded, and the park answers that
-// nothing can resume it, with no error: nothing was sent that may have landed.
+// So the run is ended as a suspension nothing recorded, and the turn is too long, for
+// good, unless it was launched again since: then that launch is what becomes of it.
 //
 // Mutation: encode the state whole (execstate.Encode), and the store's own
 // refusal reads as a write that may have landed; skip both refusals, and three
@@ -1145,8 +1145,9 @@ func refusesAParkPastItsShare(t *testing.T, relaunched bool) {
 	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
 	}, segmentCharge{})
-	if err != nil || resumable {
-		t.Fatalf("persistSuspension = %v, %v; want the park refused by name, nothing sent", resumable, err)
+	if tooLong := errors.Is(err, errTurnTooLong) && errors.Is(err, turn.ErrPermanent); resumable || tooLong == relaunched || err != nil && !tooLong {
+		t.Fatalf("persistSuspension = %v, %v; want the park refused, as too long for good only where the turn's own launch ends",
+			resumable, err)
 	}
 	row, found, err := pending.Get(t.Context(), "run-code")
 	if err != nil {

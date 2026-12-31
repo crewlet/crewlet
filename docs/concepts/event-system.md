@@ -405,11 +405,11 @@ When the resolved target is a **[human seat](humans-in-the-org.md)**, the event 
 
 ### A long text is cut, and the agent still wakes
 
-A wake carries the text it is about whole as long as its turn has room for it. A turn's state keeps that text three times, and up to 32 KiB of it once more as what the turn was asked, in the 2 MiB it may take on [its run's record](code-sandbox.md#what-a-runs-record-and-its-log-keep). A quarter of that is left for the rest of the turn's context. So the room is for about 500 KiB as the event stores it, where `<`, `>`, `&` and a control character take six bytes each, and a quote or a line's end two.
+A wake carries the text it is about whole as long as its turn has room for it. A turn's state keeps that text twice, and up to 32 KiB of it once more as what the turn was asked, in the 2 MiB it may take on [its run's record](code-sandbox.md#what-a-runs-record-and-its-log-keep). A quarter of that is left for the rest of the turn's context. So the room is for about 750 KiB as the event stores it, where `<`, `>`, `&` and a control character take six bytes each, and a quote or a line's end two.
 
 Of a longer text, such as an issue with a whole log in it, the agent reads the start and the end, in whole lines, or inside a line that is too long to keep, and no more is left out than that takes. Between them stands how much was left out, how long the text is and where it is whole: its link where the app gave one, else the message as the app names it. The agent can read the rest there with its tools. The log has `notification_text_cut` for each agent woken so.
 
-No comment, message or task in the engine's own apps is that long. Nor is an email as an agent gets it, unless more than about 70 percent of its text are `<`, `>` or `&`.
+No comment, message or task in the engine's own apps is that long. Nor is an email as an agent gets it.
 
 ---
 
@@ -436,6 +436,12 @@ flowchart TD
 **`SubscribeBatch`** (the `EventQueue` contract; both implementations) does steps 1 to 4: after the first message it drains everything available plus anything arriving within the `queue.BatchOptions` linger window, up to the batch cap or 8 MiB; partitions by a caller-supplied key; invokes the handler **once per partition**, sequentially (per-agent serialization unchanged); and acks a partition's messages only after its handler returns. A failing partition NAKs exactly its own messages (normal redelivery / DLQ policy) without affecting other conversations in the drain.
 
 **A drain ends at its bytes as at its count.** It takes messages in order until the next one would pass the batch cap or 8 MiB (`queue.MaxDrainBytes`, the largest single message), always takes the first, and takes nothing behind one that did not fit, so no later message overtakes it. A new message that does not fit stays at the broker and spends no delivery. One already handed to the node, as a redelivery may be, waits there unspent and is first in the next drain. So one inbox's backlog of large messages arrives as several turns, and is never read over a slow link in one piece. The limit is each drain's own: several seats of a node still share its connection to the broker. A failed partition keeps its room, so it comes back as one turn beside newer mail. A person's message that arrives while a drain runs joins its conversation's waiting turn only if both fit, and otherwise follows it. Messages handed to a [running run](code-sandbox.md#notes-to-a-running-run) are not counted against this: each is shown there by its first 1,000 characters, and its conversation holds the rest.
+
+**A turn takes what its state can hold.** While a turn's run works, what woke the turn is kept on [the run's record](code-sandbox.md#what-a-runs-record-and-its-log-keep), which has 1.5 MiB for it. So before a conversation's messages become a turn, the node weighs them as the turn would keep them: the prompt they make, what each one says, and who asked for what. The oldest that fit are the turn, always at least one, and the rest wait on the node for the next turn. They spend no delivery, and nothing of their conversation overtakes them. If a run of the seat's is working on that conversation meanwhile, they join it as any later message does.
+
+- **A text sent again is weighed once.** An app that sends a ticket's whole text with each of its changes doesn't fill a turn with copies: the last message has the text, and the earlier ones keep who sent them and when.
+- **A failed turn comes back first and whole**, also ahead of an older message that arrives late. It was one turn, so it fits as one, and what is newer joins it if there is room.
+- **Where even one message is too much**, which a message that came through the notification service never is, the turn ends as failed with nothing done. The conversation is told so once, on the engine's own chat, and elsewhere the turn's page says it. The message is not delivered again.
 
 A stop that lands while a drain has mail in hand starts no turn, whether it lands *during* collection or *between* partitions. What becomes of the mail depends on which it is:
 

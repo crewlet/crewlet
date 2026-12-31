@@ -299,7 +299,7 @@ func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 			if c.noJob {
 				job = ""
 			}
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job,
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}
@@ -344,7 +344,7 @@ func TestAFailedParkEndsNoLaunchButItsOwn(t *testing.T) {
 			} else {
 				rig.launchedAgain()
 			}
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}

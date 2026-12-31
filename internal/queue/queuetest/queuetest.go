@@ -520,6 +520,8 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	group("FailedBatch", s.runFailedBatches)
 	// The other end of a drain than its count. See runDrainBytes.
 	group("DrainBytes", s.runDrainBytes)
+	// And the end its consumer states. See runTurnHolds.
+	group("TurnHolds", s.runTurnHolds)
 	group("Lane", s.runLane)
 	// A delivery kept unacknowledged under a key until a Readmit. See
 	// runAside.

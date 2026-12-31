@@ -5076,30 +5076,31 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 // whichever job the row launches, since nothing else says that it is over. A RECORD
 // THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
 // store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
-// Where the seat is no longer this node's, [ErrSeatNotHeld].
-func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) error {
+// ours is whether that job was still the turn's to end, false where somebody else ended
+// it or launched the turn again. Where the seat is no longer this node's, [ErrSeatNotHeld].
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) (ours bool, err error) {
 	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
 		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
 		fence, held := c.leaseOf(handle)
 		if !held {
-			return notHeld(ctx, handle, turnID, "ending a run that never parked")
+			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
 		}
 		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
-		return nil
+		return true, nil
 	}
 	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
-		return nil
+		return false, nil
 	}
 	e.fence, e.launch = fenceOf(run), run.LaunchID
-	if _, ours := c.finishLicensed(ctx, run, e); !ours {
+	if _, ours = c.finishLicensed(ctx, run, e); !ours {
 		c.syncSeat(ctx, run.AgentHandle)
 	}
-	return nil
+	return ours, nil
 }
 
 // announceEnding publishes a decided ending's announcement (the lost run, to the

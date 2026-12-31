@@ -2381,6 +2381,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// The company's coalescing knobs, live: an apply writes through this and
 		// every seat attachment reads it.
 		BatchOptions: e.batch,
+		TurnHolds:    e.wakesHeldBy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: node: %w", err)
@@ -3973,20 +3974,26 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// this does not.
 	tel.goesBack = goesBack(ctx, req, res, err)
 	e.endSegment(ctx, tel, spend, res, err, charge)
-	stoppedAtPark := false
+	endedAtPark := false
 	if res.Suspended {
 		// Its answer is what the indicator follows, not `res.Suspended`: intent
 		// to park and a run that can be resumed differ, and this call establishes
 		// the second ([stillWorking]).
 		parked, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge)
-		if turn.Stopped(parkErr) {
+		switch {
+		case turn.Stopped(parkErr):
 			// A person stopped the run between its launch and its park: the run is
 			// ended and announced, the refused park closed the turn as stopped
 			// ([Engine.closeStoppedAtPark]), and this frame ends as a turn stopped
 			// at its next round does, the dispatcher's own record of who stopped it
 			// and that the trigger is worked ([Dispatcher.stopped]).
-			res.Suspended, err, stoppedAtPark = false, parkErr, true
-		} else {
+			res.Suspended, err, endedAtPark = false, parkErr, true
+		case errors.Is(parkErr, errTurnTooLong):
+			// Its run was settled as lost, which records the turn's end; here it is a
+			// turn refused for good, so its messages are given up and not worked.
+			working = false
+			res.Suspended, err, endedAtPark = false, parkErr, true
+		default:
 			working = stillWorking(parked, parkErr)
 			if working {
 				e.keepRunStart(ctx, req)
@@ -3994,10 +4001,10 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		}
 	}
 	// The turn's end, where it ended here (a parked turn's is the frame that ends
-	// it). Not for a turn whose run a stop ended, between launch and park or
-	// while launching ([stoppedByRun]): that stop's ending records the end on the
-	// executor log ([sandbox.CoordinatorOptions.CloseStopped]).
-	if stoppedAtPark || stoppedByRun(err) {
+	// it). Not for a turn whose run was ended, between launch and park or while
+	// launching ([stoppedByRun]): that run's ending records the end on the executor
+	// log ([sandbox.CoordinatorOptions.CloseStopped], TurnLost).
+	if endedAtPark || stoppedByRun(err) {
 		e.abandonedLaunches.Delete(req.RunID)
 		return res, err
 	}

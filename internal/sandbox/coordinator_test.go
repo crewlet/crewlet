@@ -1751,7 +1751,7 @@ func TestEveryWayARunStopsReportsIt(t *testing.T) {
 		}, []string{"swe/t1"}},
 		{"a suspension the engine could not record", func(t *testing.T, rig *coordRig) {
 			rig.launching("t1")
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
@@ -4469,7 +4469,7 @@ func TestFailingARunThatCouldNotSuspendReclaimsItsBox(t *testing.T) {
 	run := rig.launching("t1")
 	rig.coordinator.countRun("swe", StatusRunning)
 
-	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 		types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4496,7 +4496,7 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 
-	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 		types.ExecutorFailureSuspensionUnrecorded, "the write timed out"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4516,9 +4516,9 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 func TestFailingARunThatIsAlreadyGoneDoesNothing(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	if err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before",
-		types.ExecutorFailureSuspensionUnrecorded, "gone"); err != nil {
-		t.Fatalf("FailRun of a missing run: %v", err)
+	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before",
+		types.ExecutorFailureSuspensionUnrecorded, "gone"); err != nil || ours {
+		t.Fatalf("FailRun of a missing run = %v, %v; want it somebody else's", ours, err)
 	}
 	if killed := rig.provider.KilledIDs(); len(killed) != 0 {
 		t.Fatalf("killed %v for a run that does not exist", killed)
