@@ -16,8 +16,9 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
-| `send_email` | Answer the [email](../concepts/email.md#how-an-agent-answers) this turn is about: `text`, the `sources` that the agent read outside Crewlet's tools, and `another` for one more answer. It takes no receiver, since an answer goes to whoever wrote. The call waits up to four minutes for the check and says whether the answer is on its way, needs other words, was stopped, or is saved and leaves by itself. Registered while the company has email |
-| `read_email` | Read the email conversation this turn is about, the newest email first, each one's words fenced as its writer's; `from` reads on where an answer ended. Nothing is shown of an email that the checks stopped. Registered beside `send_email` |
+| `send_email` | Answer the [email](../concepts/email.md#how-an-agent-answers) this turn is about: `text`, the `sources` that the agent read outside Crewlet's tools, and `another` for one more answer. In the company's own work it also [writes first](../concepts/email.md#writing-first), to a colleague or to somebody outside, with `to` and `subject`; an answer goes to whoever wrote and takes neither. The call waits up to four minutes for the check and says whether the email is on its way, needs other words, was stopped, or is saved and leaves by itself. Registered while the company has email |
+| `read_email` | Read the email conversation this turn is about, the newest email first, each one's words fenced as its writer's; `from` reads on where an answer ended. In a turn that no email started, `conversation` names the one to read. Nothing is shown of an email that the checks stopped. Registered beside `send_email` |
+| `list_emails` | List the agent's own conversations by email in a turn that no email started, the newest first: with whom, about what, and how each stands; `from` goes on where an answer ended. Where a person asked, it shows them only if that person [leads the agent](../concepts/email.md#in-chat). Registered beside `send_email` |
 | `close_email` | Say that the email this turn is about gets no answer: `reason` is `needs_no_answer`, or `wants_no_email` where its writer asks the company to write no more. Registered beside `send_email` |
 | `sign_up_email` | Get the agent's own address to [sign up at a site](../concepts/email.md#systems-and-sign-ups) with, and then what the site sends there: `site` is one that the company's settings list. The first call answers with the address, and a later one waits up to four minutes for the site's email. Its answer is kept in no record of the run's calls. Registered beside `send_email` where `email.signups` lists a site |
 | `search_knowledge` | Search the company knowledge base by the words of a query the agent writes; no turn starts with pages searched for it (see [Search](search.md#how-words-match)). Registered wherever the company has a knowledge backend |
@@ -542,14 +543,20 @@ Sandbox](../concepts/code-sandbox.md#repositories-on-gitlet)).
 **Nor are the two tools for the runs around a run:** `list_runs` and
 `wait_for_run`, offered on an executor's run's surface beside
 `ask_and_wait` when its launch found other runs in flight around it, its seat's or other seats' on its work,
-including work one of the two filed or wrote
+including work one of the two filed or wrote, or on another part of its goal, and
+`list_runs` also where the run may call colleagues into a meet
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
-`list_runs` takes nothing and answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
-`same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
-`work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
+`list_runs` answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
+`same_conversation`, `linked_item`, `on_what_you_wrote`, `wrote_what_you_are_on` or
+`same_top_level_item`), `stage`, `work_item`, with its `work_item_title` where it is under
+the same top-level item, `same_requester`, `this_conversation` and `takes_messages`
+(whether a [meet](../concepts/meets.md)'s message reaches it now), and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
 (`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
-`branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
+`branch`, `started` and `title`, the title fenced. With a colleague's `handle` it
+answers that colleague's sessions instead, for `call_meet` to name one: each also
+with its `work_item_title`, and one that ended with the `stage` `ended` and when
+it `ended`. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
@@ -570,7 +577,8 @@ once the run is ending are refused, each named; a note states no id.
 `read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
 every launch whose node holds the meet desk, `call_meet` only where the run may
 call one or another run of its seat is in flight. `call_meet` takes colleagues
-by handle in `colleagues` and the seat's own runs by turn id in `runs`. Their
+by handle in `colleagues`, each with a `turn_id` where the meet is about that session
+of theirs, and the seat's own runs by turn id in `runs`. Their
 arguments and answers are in [Meets](../concepts/meets.md#the-tools).
 
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's

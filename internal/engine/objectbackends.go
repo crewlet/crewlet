@@ -112,18 +112,18 @@ type bucketKeys struct {
 	kept       *fleetsecrets.Store
 }
 
-// bucketKeysOf is the credentials that is, a store that every node is told of, names ([config.StoreObjects.KeyNames]), of which rows are the
-// company's own.
-func bucketKeysOf(b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (bucketKeys, error) {
+// bucketKeysOf is the credentials that is, a store that every node is told of, names ([config.StoreObjects.KeyNames]), of which the
+// company's own are kept in of.
+func bucketKeysOf(is config.StoreObjects, of *Backends) (bucketKeys, error) {
 	id, secret, err := is.KeyNames()
 	if err != nil || id == "" {
 		return bucketKeys{}, err
 	}
-	cipher, err := openCipher(b)
+	cipher, err := secrets.NewCipher(of.Keys.Sealing())
 	if err != nil {
-		return bucketKeys{}, err
+		return bucketKeys{}, fmt.Errorf("the fleet's keys: %w", err)
 	}
-	return bucketKeys{id: id, secret: secret, kept: fleetsecrets.New(rows, cipher)}, nil
+	return bucketKeys{id: id, secret: secret, kept: fleetsecrets.New(of.Fleet, cipher)}, nil
 }
 
 // read is what they are now.
@@ -210,12 +210,12 @@ func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to
 			return err
 		}
 		switch is := in.Identity(); {
-		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed:
+		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed && held.Emptying == nil:
 			return nil
 		case is != from && is != to.Identity():
 			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s", is, from)
 		}
-		held.In, held.Also, held.Next, held.Closed = next, nil, nil, false
+		held.In, held.Also, held.Next, held.Closed, held.Emptying = next, nil, nil, false, nil
 		if _, ok, err := fleet.SetObjectBackends(ctx, held); err != nil || ok {
 			return err
 		}

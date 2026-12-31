@@ -75,9 +75,9 @@ the DNS and anybody can have an agent write to a domain of theirs.
 it through `httpx.DialOffHost`, over IPv4 alone.
 
 **An address the operator configured is not a remote party's.** An MCP
-server's url, a webhook sink, a self-hosted vendor and a proxy are dialled as
-they are, because a private or loopback address there is the deployment the
-operator chose.
+server's url, a webhook sink, a self-hosted vendor, a proxy and the relay of
+agents' email are dialled as they are, because a private or loopback address
+there is the deployment the operator chose.
 
 ## Why the obvious alternatives are wrong
 

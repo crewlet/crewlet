@@ -52,6 +52,9 @@ type CreatePayload struct {
 	Watchers []string `json:"watchers,omitempty"`
 
 	Author string `json:"author,omitempty"`
+
+	// TitleFromOutside is [Page.TitleFromOutside] of the title.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // RenamePayload moves a page to a new address. Its subject is the NEW title.
@@ -80,6 +83,9 @@ type RenamePayload struct {
 	// the title beside it.
 	FormerContainer string `json:"former_container"`
 	FormerTitle     string `json:"former_title"`
+
+	// TitleFromOutside is [Page.TitleFromOutside] of the title it sets.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // RetitlePayload changes a page's DISPLAYED title. Its subject is the PAGE.
@@ -107,6 +113,9 @@ type RetitlePayload struct {
 	// Stating the address here makes the skip a deterministic function of
 	// the record and the row, so every node reaches the same answer.
 	FormerTitle string `json:"former_title"`
+
+	// TitleFromOutside is [Page.TitleFromOutside] of the title it sets.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // PagePatch is a change to a page head. Every field is a pointer or a

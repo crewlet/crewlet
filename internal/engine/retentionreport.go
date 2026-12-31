@@ -41,7 +41,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		ReplayWindow: r.cfg.MinAge(),
 	}
 	if r.brokerCopies != nil {
-		in.SetAside, in.Uncompared = r.brokerCopies()
+		in.Copies = r.brokerCopies()
 	}
 
 	// FLEET-WIDE, and every failure is reported as UNREADABLE rather than
@@ -180,7 +180,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				Detail: healthErr.Error(),
 			}
 		} else {
-			d.NotReady = health.NotReady(now, d.Stream)
+			d.NotReady = health.NotReady(now, d.Stream, !running.domain.ClaimsIdentity())
 		}
 		d.WritesRefused = r.state.writesRefused(running)
 		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied
@@ -533,7 +533,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 		r.emailDoor(ctx, &out)
 	}
 	if r.email != nil {
-		r.email(&out)
+		r.email(ctx, &out)
 	}
 	nodes.reading(now, &out)
 	r.observed(&out, window)

@@ -342,6 +342,9 @@ func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, sav
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
 	}
+	for i, at := range saved.Standing {
+		saved.Standing[i].Content = executorkeep.WithHome(at.Content, BoxHome(box))
+	}
 	return saved, nil
 }
 

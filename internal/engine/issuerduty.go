@@ -27,7 +27,7 @@ const (
 // errNoIssuerChecks is an engine that can't ask an issuer again: hand-built, with no
 // identity estate, coordination store or keyring.
 var errNoIssuerChecks = errors.New("engine: asking the issuer again needs the identity estate, " +
-	"the coordination store and a keyring. Set `secrets.keys` in this node's config file")
+	"the coordination store and the fleet's keys")
 
 // IssuerCheckFiles keeps what the issuer is asked about a sign-in with
 // ([issuercheck.File]): sealed under the fleet keyring, in the coordination store.
@@ -117,12 +117,12 @@ func (d judgedDirectory) Resolve(ctx context.Context, lineage, person string) (s
 }
 
 // issuerCheckClaim claims or renews the lease, and gives it back while the duty doesn't
-// want it, this node writes nothing or its identity copy is out of service: the duty
-// reads who is signed in off that copy.
+// want it or this node's identity copy is out of service: the duty reads who is signed in
+// off that copy.
 func (e *Engine) issuerCheckClaim() func(context.Context, bool) (bool, error) {
 	lease := e.liveDuty(issuerCheckDutyName, issuerCheckDutyTTL)
 	return func(ctx context.Context, wanted bool) (bool, error) {
-		return lease.holds(ctx, wanted && e.mode.Publishes() && !e.identityOut(ctx))
+		return lease.holds(ctx, wanted && !e.identityOut(ctx))
 	}
 }
 

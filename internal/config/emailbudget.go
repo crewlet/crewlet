@@ -165,6 +165,27 @@ func (c *Company) SeatEmailCeilings(handle string) EmailCeilings {
 	}
 }
 
+// EmailBudgetKey is the setting that somebody's emails of one direction, `received` or `sent`, are
+// held to: the company's where handle is empty, and of an agent that of its role where it has a
+// figure, which own says, or else that of every agent, where the default is changed too.
+func (c *Company) EmailBudgetKey(handle, direction string) (key string, own bool) {
+	if handle == "" {
+		return "email.budget." + direction, true
+	}
+	for role := range c.EachRole() {
+		if role.Seat().Handle() != handle {
+			continue
+		}
+		for _, way := range role.EmailBudget.directions(EmailCeilings{}) {
+			if way.Key == direction && way.written.ceilings() != nil {
+				return "email_budget." + direction, true
+			}
+		}
+		break
+	}
+	return "email.seat_budget." + direction, false
+}
+
 func (b EmailBudget) received() windowCeilings { return windowCeilings(b.Received) }
 func (b EmailBudget) sent() windowCeilings     { return windowCeilings(b.Sent) }
 

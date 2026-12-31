@@ -75,6 +75,8 @@ type filesMoveDuty struct {
 	records filesMoveRecords
 	rows    filesRows
 	mover   *move.Mover
+	brought time.Time // when the last look at what they left behind ended that this node spoke of
+	failing string    // what it last said to fail of the broker's own bucket ([move.Progress.OwnFails]), "" for nothing
 	node    string
 	now     func() time.Time // the fleet's time
 
@@ -90,7 +92,15 @@ func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*files
 		records:  e.backends.Fleet, rows: filesRows{refs, e.unseen}, node: e.id,
 		now: func() time.Time { return coord.CutAt(e.FleetTime()) }, raises: &e.fleetSettingsRaised, loop: newWakeful()}
 	var err error
-	if f.mover, err = move.NewMover(move.Config{Records: askedStores{e.backends.Fleet}, Rows: f.rows,
+	if f.mover, err = move.NewMover(e.filesMovedBy(f)); err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
+	return f, nil
+}
+
+// filesMovedBy is how f moves them: what it reads and writes, and whom it asks.
+func (e *Engine) filesMovedBy(f *filesMoveDuty) move.Config {
+	cfg := move.Config{Records: askedStores{e.backends.Fleet}, Rows: f.rows,
 		Name: objectStoreNamed, Kept: e.backends.Objects.Kept, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
 		Hinders: func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error) {
 			return e.filesHindered(ctx, f.rows, wish, anew)
@@ -99,10 +109,12 @@ func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*files
 		Spares: func(in coord.ObjectBackend) bool {
 			name, unread := objectStoreNamed(in)
 			return unread == nil && name == objectsOnBroker
-		}}); err != nil {
-		return nil, fmt.Errorf("engine: %w", err)
+		}}
+	if own := e.brokersOwn(); own != nil {
+		// AN UPLOAD THERE HAS ENDED BY WHEN THE COLLECTOR TAKES IT FOR NOBODY'S: no row names an object for the first time any more by then.
+		cfg.Own, cfg.Stays, cfg.Ends, cfg.Clock = own, filesStayBehind, collect.PendingGrace, e.FleetTime
 	}
-	return f, nil
+	return cfg
 }
 
 // declinesFiles is why this node leaves the company's files to another now, the zero value where it doesn't: its copy of the rows that say which
@@ -201,7 +213,7 @@ func (f *filesMoveDuty) look(ctx context.Context) (time.Duration, error) {
 		if there || ctx.Err() != nil {
 			return filesMoveLook, unread
 		}
-		at.Step = move.Step{Waits: "what comes next can't be told: " + unread.Error()}
+		at.Step, at.Emptying = move.Step{Waits: "what comes next can't be told: " + unread.Error()}, was.Emptying
 		at.Record.Version = cmp.Or(at.Record.Version, was.Record)
 	}
 	is := f.stands(set.Version, was, at)
@@ -211,7 +223,7 @@ func (f *filesMoveDuty) look(ctx context.Context) (time.Duration, error) {
 	if err = f.keep(ctx, was, is); err != nil {
 		return filesMoveLook, errors.Join(unread, err)
 	}
-	f.raises.files(&filesRaised{is: is, wish: *cmp.Or(wish, &at.Record.In)})
+	f.raises.files(&filesRaised{is: is, wish: *cmp.Or(wish, &at.Record.In), looks: at.Own.GoesBy})
 	if unread != nil {
 		return filesMoveLook, unread
 	}
@@ -260,9 +272,18 @@ func filesToldBy(given config.FleetSettings) (*coord.ObjectBackend, error) {
 }
 
 // stands is how far the files are by at, of a fleet whose settings are at version of, was being what the record says of it.
+//
+// THEY STAY WHERE THEY WERE TO BE while a node has yet to hear what else the record of where they are says by now, as it does with each step of
+// what they left behind: nobody is told that they wait for that, and then that they are there once more.
 func (f *filesMoveDuty) stands(of uint64, was coord.FilesMove, at move.Progress) coord.FilesMove {
+	if at.Unheard && was.Done && was.Of == of {
+		at.Step = move.Step{}
+	}
 	is := coord.FilesMove{Of: of, Record: at.Record.Version, Done: at.Step == move.Step{}, GoesBy: at.GoesBy,
-		Waits: filesWait(at), Pass: was.Pass, Node: f.node, At: f.now(), Extra: was.Extra, Version: was.Version}
+		Waits: filesWait(at), Pass: was.Pass, Emptying: at.Emptying, Node: f.node, At: f.now(), Extra: was.Extra, Version: was.Version}
+	if is.Emptying != nil {
+		is.Emptying.Waits = coord.FitText(is.Emptying.Waits, coord.MaxFilesMoveWaitsBytes)
+	}
 	if at.Report != nil {
 		is.Pass = &coord.FilesPass{Record: at.Record.Version, Held: filesAmount(at.Report.Held), Copied: filesAmount(at.Report.Copied),
 			Damaged: filesFound(at.Report.Damaged), Failed: filesFound(at.Report.Failed), Lost: filesFound(at.Report.Lost), Ended: at.Ended}
@@ -323,6 +344,36 @@ func (f *filesMoveDuty) say(ctx context.Context, was, is coord.FilesMove, at mov
 	if is.Done && !was.Done && was.Version > 0 {
 		log.InfoContext(ctx, "files_move_done", "in", storesNamed(at.Record.In))
 	}
+	f.sayEmptying(ctx, was.Emptying, is.Emptying, at)
+}
+
+// sayEmptying logs that of what they left behind on the broker: until when it stays, what keeps it there for longer, what was missing where the
+// files are and brought along from there after all, and that it is gone.
+func (f *filesMoveDuty) sayEmptying(ctx context.Context, was, is *coord.FilesEmptying, at move.Progress) {
+	if is != nil && was == nil {
+		log.InfoContext(ctx, "files_left_behind", "bytes", is.Bytes, "until", is.From.Shown(),
+			"detail", "the company's files are elsewhere by now: what they left in the broker's own bucket is deleted then")
+	}
+	if is != nil && is.Waits != "" && (was == nil || is.Waits != was.Waits) {
+		log.InfoContext(ctx, "files_left_behind_stay", "bytes", is.Bytes, "waits", is.Waits)
+	}
+	if l := at.Looked; l != nil && !l.Ended.Equal(f.brought) {
+		if f.brought = l.Ended; l.Report.Copied.Objects > 0 {
+			log.WarnContext(ctx, "files_brought_along_late", "files", l.Report.Copied.Objects, "bytes", l.Report.Copied.Bytes, "in", storesNamed(at.Record.In),
+				"detail", "the company's records name them, and that store hadn't them any more, or not yet: they were copied from the broker's own bucket")
+		}
+	}
+	switch did := at.Own; {
+	case did.Through > 0:
+		log.InfoContext(ctx, "files_left_behind_deleted", "through", did.Through)
+	case did.Rest:
+		log.InfoContext(ctx, "files_bucket_at_rest", "detail", "the broker's own bucket holds nothing any more, and is told to keep no room for files until they are to go there again")
+	case did.Wake:
+		log.InfoContext(ctx, "files_bucket_has_room", "detail", "the company's files go into the broker's own bucket again")
+	}
+	// WHETHER ANYTHING WAITS FOR IT OR NOT: one that can't be made to rest once it is empty is in nobody's way, and said nowhere else.
+	f.failing = sayFailing(ctx, f.failing, at.OwnFails, "files_bucket_failing", "files_bucket_passing",
+		"the broker's own bucket stays as it is until a look can change it")
 }
 
 func nextStore(b coord.ObjectBackends) []coord.ObjectBackend {
@@ -376,7 +427,9 @@ func samefar(a, b coord.FilesMove) (bool, error) {
 
 // next is when the next look is due.
 func (f *filesMoveDuty) next(is coord.FilesMove, at move.Progress) time.Duration {
-	switch {
+	switch did := at.Own; {
+	case did.Write != nil, did.Through > 0, did.Rest, did.Wake:
+		return filesMoveStep // And no longer, so that what follows it does soon.
 	case is.Done:
 		return filesMoveLook
 	case at.Report != nil && at.Ended.IsZero():

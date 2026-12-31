@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
@@ -31,6 +33,30 @@ func filesTold(t *testing.T, fleet *coordmemory.Fleet, in config.StoreObjects, a
 	}
 	recordFiles(t, fleet, record)
 	return filesIn(t, fleet, first, others...)
+}
+
+// sizedOn makes e a node of roles on the from store, sized as it booted on a
+// node of memory bytes (Gitlet's two cores where it serves it).
+func sizedOn(t *testing.T, e *Engine, roles []string, from config.StoreObjects, memory int64) {
+	t.Helper()
+	boot := testBootstrap(t)
+	boot.Node.Roles, boot.Store.Objects = roles, from
+	e.boot, e.profile, e.gitCores = &boot, boot.Profile("node-a"), 2
+	e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max",
+		gitlet: slices.Contains(roles, "gitlet")})
+}
+
+// nodeFloor is the least memory a seats node whose work is n keeps its floors
+// on, from nodebudget's lines at their floors.
+func nodeFloor(t *testing.T, n nodebudget.Node) int64 {
+	t.Helper()
+	at := n.Of(0, 0)
+	floor, _ := n.BoxFloor()
+	memory := at.Kept() - at.Boxes + floor
+	if l := n.Of(memory, 0); l.Kept() != memory {
+		t.Fatalf("the premise: the lines at the floors keep %d at %d bytes", l.Kept(), memory)
+	}
+	return memory
 }
 
 // WHAT A NODE HOLDS, AND WHAT IT SAYS THAT IT RUNS ON, GOES BY WHERE THE FILES ARE, whatever its own file names: its memory has the buffers of

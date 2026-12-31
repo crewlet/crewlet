@@ -79,6 +79,10 @@ export interface SetupRequirement {
   resolved_value?: string;
   /** What a person does before they can sign in at a `consent`, absent once they can. */
   before?: string;
+  /** The fields whose address this credential is sent to: another address takes it again. */
+  sent_to?: string[];
+  /** On an address: the agents, by name, whose own stored keys go there and follow it. */
+  keys_of?: string[];
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
   /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
@@ -246,10 +250,15 @@ interface SetupSeatModule {
 
 /** What an agent that is off is turned on with by a save of its own form. */
 interface SetupTurnsOn {
-  /** One sentence: "Saving turns Ada on at Read." */
+  /** One sentence: "Saving turns Ada on at Read.", or why it can't where `held`. */
   says: string;
-  /** What of it the Agents tab has to choose, after "To choose": "another level". */
+  /**
+   * What of it the Agents tab has to choose, after "To choose": "another level". Where
+   * `held`, what it has to choose first, after "Choose": "Ada's projects".
+   */
   choose: string;
+  /** The agent can't be on without what nobody has chosen yet, so nothing is saved until then. */
+  held?: boolean;
 }
 
 export interface SetupToolState {
@@ -333,6 +342,22 @@ export interface SetupConsentSignIn {
   /** Where the browser goes to consent: on the start's answer alone. */
   authorize_url?: string;
 }
+
+/**
+ * A check's answer, sent before the app is asked: the first look at the integration that
+ * began no earlier than `since` is the check, which has ended once its row's
+ * `last_attempt_at` is one.
+ */
+export interface SetupCheckAsked {
+  since: string;
+}
+
+/**
+ * The longest a check is at work after its answer: `setupapi.CheckBound`, held to it
+ * by `internal/api/setupapi.TestTheDashboardFollowsACheckToItsEnd`. The wait for
+ * whoever holds the integration, then the look itself, each five minutes at most.
+ */
+export const CHECK_BOUND_MS = 600_000;
 
 /** A consent grant given up with its integration's block, on a forced disconnect's answer (`oauth`). */
 export interface SetupConsentRevocation {

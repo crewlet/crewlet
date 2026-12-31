@@ -622,7 +622,8 @@ func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 // WHOEVER APPROVES THAT A STORE IS GIVEN UP READS WHICH ONE, and what becomes of the company's files without it, as the engine answered when it was
 // asked: that is a destruction. One that the engine doesn't give up is no card at all.
 //
-// Mutations: call it by its route; leave out what is lost, or what it does; call it harmless; make a card of a refusal.
+// Mutations: call it by its route; leave out what is lost, or what it does; call it harmless; say of the fleet's own store that nothing is deleted there;
+// make a card of a refusal.
 func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -642,6 +643,12 @@ func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
 	if err != nil || p.Title != "Give up the object store "+store || p.ApproveLabel != "Approve and give up" || p.Risk != wire.RiskDestructive ||
 		p.Summary.Text() != "This has the company's files go on without that store. "+files || !strings.Contains(p.Note.Text(), "Nothing is deleted in that store") {
 		t.Errorf("it reads %q / %q at risk %q, says %q, and notes %q (%v)", p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), p.Note.Text(), err)
+	}
+	p, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"store":"nats","again":false,"files":"Every file is there."}`)}, nil
+	}, wednesday, map[string]any{"route": "POST /objects/give-up", "query": map[string]any{"store": "nats", "confirm": "nats"}})
+	if err != nil || !strings.Contains(p.Note.Text(), "what is left there is deleted then") || strings.Contains(p.Note.Text(), "Nothing is deleted") {
+		t.Errorf("of the fleet's own store it notes %q (%v)", p.Note.Text(), err)
 	}
 	var refused *catalog.PreviewRefusal
 	if _, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
@@ -885,8 +892,9 @@ func TestAChatDestructionSaysWhatGoesAndFromWhichRoom(t *testing.T) {
 	}
 }
 
-// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, by a date, what waits
-// to go out or everything, with the number that its route answered when it was asked to check.
+// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, a conversation, one
+// email, a date, what waits to go out or everything, with the number that its route answered when it
+// was asked to check.
 // The address itself is in the rows alone. What the route refuses is no card at all, such as an
 // erase that doesn't repeat how many emails go.
 //
@@ -917,6 +925,8 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		what string
 	}{
 		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
+		{map[string]any{"thread": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "every email of one conversation"},
+		{map[string]any{"id": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "one email"},
 		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031 that nobody waits for any more"},
 		{map[string]any{"waiting": true}, "the emails that wait to go out"},
 		{map[string]any{"all": true}, "every email of the company's agents"},

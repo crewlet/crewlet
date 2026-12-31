@@ -219,6 +219,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(museHeldOpen(paths))
 	b.WriteString(recordsDue())
 	b.WriteString(musePluginStands(paths))
+	b.WriteString(serversReady(paths, paths.MuseNoteHelper(), req.MCPServers))
 	line(`ownhome`)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	// ENDED HELD OPEN, its answer given and every result in it: the run's
@@ -232,10 +233,23 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// traps stay on until the script is over, so a stop meanwhile ends as one.
 	line(`museput`)
 	b.WriteString(after)
+	b.WriteString(museMissing(paths))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	b.WriteString(museCapture(paths))
 	line(`museput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
+}
+
+// museMissing is the part of a run's script that keeps the servers Muse Code
+// started without ([Paths.mcpMissing]), by the names the company has them: its
+// session's record says each past the lines it held before (mb,
+// [museChildUsage], which leaves the record as x), under the run's name for it,
+// the session's nonce behind (measured on 1.5.5).
+func museMissing(paths Paths) string {
+	return `[ -z "$x" ] || [ -z "$mb" ] || [ ! -d ` + shellword.Quote(paths.MCPServers()) + ` ] || ` + linesPast("mb", `"$x/session.jsonl"`) +
+		" 2> /dev/null | sed -n 's/.*\"message\":\"Optional MCP server `\\([A-Za-z0-9_-]*\\)-......` was skipped during startup.*/\\1/p' > " +
+		shellword.Quote(paths.mcpMissing()) + "\n"
 }
 
 // museOwnServers is the run's servers of Crewlet's own ([crewletServers]),
@@ -884,10 +898,10 @@ func musePutBack(paths Paths) string {
 }
 
 // museMCPServer is one server as Muse's settings read it (1.4.25): an HTTP
-// server by its url and headers, a command `type: stdio`; every one REQUIRED,
-// so one that cannot be reached fails the run before its model ("Required MCP
-// server `crewlet` failed during startup", rc 1, measured), where a server not
-// required is silently left out; and the engine's call wait as
+// server by its url and headers, a command `type: stdio`; the engine's own
+// REQUIRED, so a run that cannot reach it fails before its model ("Required MCP
+// server `crewlet` failed during startup", rc 1, measured), where one of the
+// company's is left out and said ([museMissing]); and the engine's call wait as
 // `tool_timeout_sec`, past which a call answers "tool timed out" (measured),
 // where Muse's own is 300 seconds. Both are settings-file fields alone: `-c`
 // refuses tool_timeout_sec.
@@ -904,7 +918,7 @@ type museMCPServer struct {
 
 // museMCP is s in Muse's own vocabulary ([museMCPServer]).
 func museMCP(s sandbox.MCPServer) museMCPServer {
-	out := museMCPServer{Required: true}
+	out := museMCPServer{Required: s.AlwaysLoaded}
 	if s.Transport == sandbox.TransportHTTP {
 		out.URL, out.Headers = s.URL, s.Headers
 	} else {
@@ -998,10 +1012,14 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	// with none starts without it, unless notes or loads need the helper. BEFORE
 	// THE HOLD, which may give a dead run's back by it ([homeSettings.settle]).
 	nested := true
-	if err = writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
-		!req.Steer.Set() && !req.SkillLoads.Set() && req.Hold == "" {
+	noHelper := writeNoteHelper(ctx, box, paths.MuseNoteHelper())
+	if errors.Is(noHelper, errNoHelperBuild) && !req.Steer.Set() && !req.SkillLoads.Set() && req.Hold == "" {
 		nested = false
-	} else if err != nil {
+	} else if noHelper != nil {
+		return "", noHelper
+	}
+	served, err := runServers(ctx, box, paths, paths.MuseNoteHelper(), noHelper, true, req.MCPServers)
+	if err != nil {
 		return "", err
 	}
 	// THE HOME'S OWN SETTINGS HELD FIRST, before any other write to the home, and every
@@ -1056,7 +1074,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := museServersHeld(ctx, box, names); err != nil {
 		return "", err
 	}
-	if err := writeMuseServers(ctx, box, paths.MuseServers(), req.MCPServers, sessionNonce(session.ID)); err != nil {
+	if err := writeMuseServers(ctx, box, paths.MuseServers(), served, sessionNonce(session.ID)); err != nil {
 		return "", err
 	}
 	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log;
@@ -1072,7 +1090,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", err
 	}
 	if f := freshSessionWiring(req, session); f != nil {
-		if err := writeMuseServers(ctx, box, paths.MuseServersFresh(), f.MCPServers, sessionNonce(session.Fresh)); err != nil {
+		if err := writeMuseServers(ctx, box, paths.MuseServersFresh(), freshServers(f.MCPServers, served),
+			sessionNonce(session.Fresh)); err != nil {
 			return "", err
 		}
 		if notes || loads || req.Hold != "" {

@@ -33,7 +33,7 @@ type restoreRoom struct {
 	source jetstream.BudgetSource
 
 	// bucket is how much the bucket for the company's files may hold where there is one
-	// that the restore leaves, else 0.
+	// that the restore leaves, else 0. One that rests is given as much as a new one gets.
 	bucket int64
 }
 
@@ -49,7 +49,8 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 	}
 	room := restoreRoom{limit: budget.Limit, left: budget.Limit, source: budget.Source}
 	if budget.Limit < 0 {
-		room.limit = unstatedLimit(freeForStreams(ctx, b))
+		free, _ := freeForStreams(ctx, b)
+		room.limit = unstatedLimit(free)
 	}
 	if !broker.External() {
 		return room, nil // EVERY STREAM ON IT GOES ([streamsToReplace]).
@@ -66,7 +67,9 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 		room.left = max(room.left-stays, 0)
 	}
 	if !slices.Contains(replace, natsobj.Stream) {
-		room.bucket, err = mayHold(ctx, broker, natsobj.Stream)
+		if room.bucket, err = mayHold(ctx, broker, natsobj.Stream); room.bucket == natsobj.AtRest {
+			room.bucket = 0
+		}
 	}
 	return room, err
 }
@@ -74,7 +77,7 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 // roomOnceStarted is what this node's own broker has room for once it has started, with
 // every stream on it replaced and coming more bytes on its disk by then.
 func roomOnceStarted(ctx context.Context, b *config.Bootstrap, coming int64) restoreRoom {
-	free := freeForStreams(ctx, b)
+	free, kept := freeForStreams(ctx, b)
 	if b.Stream.URL != "" {
 		return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
 	}
@@ -86,19 +89,20 @@ func roomOnceStarted(ctx context.Context, b *config.Bootstrap, coming int64) res
 		if err != nil || free <= 0 {
 			return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
 		}
-		limit = unstatedLimit(max(free+stored-coming, 0))
+		limit = unstatedLimit(max(free+stored-kept-coming, 0)) // Both have what is kept of whole copies.
 	}
 	return restoreRoom{limit: limit, left: limit, source: jetstream.BudgetServerStore}
 }
 
 // freeForStreams is what is free on the volume of this node's streams, 0 where it doesn't
-// say.
-func freeForStreams(ctx context.Context, b *config.Bootstrap) int64 {
-	free, err := freeBesideBackups(ctx, b, streamVolume(b))
+// say, with what gives way there, of which kept is what the broker keeps of whole copies.
+func freeForStreams(ctx context.Context, b *config.Bootstrap) (free, kept int64) {
+	free, err := machine.FreeBytes(streamVolume(b))
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return free
+	backups, kept := givesWayOn(ctx, b, streamVolume(b))
+	return free + backups + kept, kept
 }
 
 // mayHold is how much the stream named name may hold on broker, 0 where there is none.
@@ -174,12 +178,21 @@ func bucketFor(b *config.Bootstrap, m backup.Manifest, room restoreRoom) (int64,
 	return max(min(wants, left-objectsCoordinationFloor), least), nil
 }
 
-// filesIntoBroker puts the backup's files into broker's own bucket, made holding at most
-// ceiling where there is none yet.
+// filesIntoBroker puts the backup's files into broker's own bucket. One that it makes may
+// hold ceiling, and so may one from now on that rests since they are elsewhere.
 func filesIntoBroker(ctx context.Context, b *config.Bootstrap, v backup.Verified, broker *jetstream.Coordination, ceiling int64,
 	progress backup.Progress) (backup.ObjectsRestored, error) {
 	opening, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
+	has, err := mayHold(opening, broker, natsobj.Stream)
+	if err != nil {
+		return backup.ObjectsRestored{}, err
+	}
+	if has == natsobj.AtRest {
+		if err = broker.SetStreamSize(opening, natsobj.Stream, uint64(ceiling)); err != nil {
+			return backup.ObjectsRestored{}, fmt.Errorf("engine: give the bucket for the files on %s room: %w", broker.Where(), err)
+		}
+	}
 	bucket, err := openBucketOn(opening, b, broker.JetStream(), ceiling, b.Store.Objects.NatsMaxBytes > 0, jsapi.NewLinkWindow(), nil)
 	if err != nil {
 		return backup.ObjectsRestored{}, fmt.Errorf("engine: open the bucket for the files on %s: %w", broker.Where(), err)

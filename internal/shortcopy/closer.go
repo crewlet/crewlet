@@ -48,7 +48,8 @@ const (
 	newAtMost = 2 * time.Minute
 )
 
-// closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
+// closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more. One of none only
+// waits for two copies to be level ([record.itself]).
 type closeLook struct {
 	began, latest time.Time
 	asked, level  int
@@ -75,7 +76,7 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 // [record.rests] none begins. l is what it was over.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, l closeLook, over bool) {
 	l, goesOn := r.closer[of]
-	if !goesOn || now.Sub(l.latest) > closeGap {
+	if !goesOn || l.asked == 0 || now.Sub(l.latest) > closeGap {
 		if r.rests(of, now) {
 			return verdict{}, l, false
 		}
@@ -224,27 +225,32 @@ func (r *record) proving(member peerID, now time.Time) bool {
 
 // itself takes a look at this member's own copy of stream, mine, beside another member's, where its server
 // started after a crash: what a clean stop leaves goes by those ([record.proven]). And of a mailbox where it was short, and
-// may not be any more. A LOOK ENDS WHERE NOTHING IS IN DOUBT ANY MORE, which what was seen of the other copy may have settled: left as
-// it is, it would have the other member asked on for [closeGap].
+// may not be any more. ELSE IT ONLY GOES ON UNTIL THE TWO ARE LEVEL, where a look found them to differ ([record.parts]). So it does WHERE
+// THE COPY IS IN DOUBT AND NONE GOES ON FOR THAT, as while the next one rests: else that look would never be over, and what it was begun
+// for stay open. While one does, its askings serve both.
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
 	of := versus{pair{stream, r.self}, other.member}
-	if !r.inDoubt(of, mine) {
-		delete(r.closer, of)
-	}
-	if !r.runs[r.self].crashed && !r.mendsBeside(of) && !r.meetsAll(stream) {
-		return
-	}
-	v := compare(mine, before, other)
-	if v.compared && r.inDoubt(of, mine) {
-		all, l, over := r.looksCloser(of, v, now)
-		if !over {
+	if r.runs[r.self].crashed || r.mendsBeside(of) || r.meetsAll(stream) {
+		v, doubt, over := compare(mine, before, other), r.inDoubt(of, mine), true
+		if v.compared && doubt {
+			var l closeLook
+			if v, l, over = r.looksCloser(of, v, now); over {
+				r.nears(pair{stream, other.member}, l, v, mine, other, now)
+			}
+		}
+		if over {
+			r.proves(of.pair, of.against, v, now)
+			r.vouched(stream)
+		}
+		if doubt && r.closer[of].asked > 0 {
 			return
 		}
-		v = all
-		r.nears(pair{stream, other.member}, l, v, mine, other, now)
 	}
-	r.proves(of.pair, of.against, v, now)
-	r.vouched(stream)
+	if p := (pair{stream, other.member}); r.levelling(p, now) {
+		r.closer[of] = closeLook{began: r.parted[p].at, latest: now}
+	} else {
+		delete(r.closer, of)
+	}
 }
 
 // proven is whether the looks of this run proved this member's copy of stream whole beside that of each other
@@ -363,7 +369,7 @@ func (r *record) asksReaders(member peerID, streams []string, now time.Time) boo
 	}
 	return now.Sub(at) >= closeFor || slices.ContainsFunc(streams, func(stream string) bool {
 		is := here.of[stream]
-		return (is == "" || is != there.of[stream]) && !r.lookedSince(stream, member, at)
+		return r.own[stream].dropsOnAcks && (is == "" || is != there.of[stream]) && !r.lookedSince(stream, member, at)
 	})
 }
 
@@ -472,6 +478,10 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			r.counted[member][stream] = c
 		}
 		p := pair{stream, member}
+		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
+			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
+			r.levels(p, was.alike(c) || is.alike(c), !lacks(was) && !lacks(is), now)
+		}
 		other, mine := r.opens(stream, member, underWay, now)
 		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {
 			r.meetsCloser(p, c, own[stream], before[stream], now)

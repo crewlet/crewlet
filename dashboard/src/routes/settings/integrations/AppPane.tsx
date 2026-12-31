@@ -30,9 +30,16 @@ import { QueryState } from "~/components/common.tsx";
 import { SetupForm } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { andList } from "~/lib/words.ts";
-import { useNavigator, useRoute } from "~/app/router.tsx";
+import { useNavigator, useRoute, type Route } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
+import {
+  agentArrivalOf,
+  formFor,
+  formOf,
+  isAgentForm,
+  tabOf,
+  type IntegrationForm,
+} from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
 import {
   SetupPasses,
@@ -171,15 +178,26 @@ export function AppPane({
     },
     [nav, routePath, routeQuery],
   );
+  // A MOVE THAT STAYS ON AGENTS, such as a link to another row of it, loses nothing chosen there.
+  const staysOnAgents = useCallback(
+    (to: Route) =>
+      to.path.join("/") === routePath.join("/") &&
+      (tabOf(to.query.get("tab"), products.length > 0) ?? "agents") === "agents" &&
+      !to.query.has("edit"),
+    [routePath, products.length],
+  );
   const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
-  // document but for Replace key) lands on the page, which says why.
+  // document) lands on the page, which says why. A new key and a sign-in change
+  // nothing in the document.
   const holds = (form: IntegrationForm) =>
-    tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
+    tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
-  const open: IntegrationForm | null =
-    askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
+  // NOWHERE TO SIGN IN, nothing to open for it: an address typed or kept from before.
+  const signsIn = tool.sections.some((s) => s.tool.requirements.some((r) => r.kind === "consent"));
+  const opens = askedForm && !holds(askedForm) && (askedForm !== "signin" || signsIn);
+  const open: IntegrationForm | null = opens ? askedForm : defaultForm ? "settings" : null;
   const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
@@ -187,10 +205,12 @@ export function AppPane({
     if (defaultForm) nav.replace(route.path, { edit: "settings" });
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
+  // A FORM OPENED FROM ANOTHER TAB IS A MOVE TO SETTINGS, which Back undoes and a tab with
+  // something unsaved may hold: a replace is put to no guard.
   const setOpen = (intent: Intent) =>
     intent === "agents"
       ? setTab("agents")
-      : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
+      : (tab === "settings" ? nav.replace : nav.to)(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -222,10 +242,12 @@ export function AppPane({
   // A PERSON'S CHOICE OF OPEN OR PUT AWAY for the form's Setup steps, held
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  // WHY CHECK NOW WAS REFUSED, and the check it was refused beside: one refused
-  // for a pass at work is over once a later check stands.
+  // CHECK NOW IS AT WORK until the app was looked at, on whichever page the person
+  // is meanwhile, so the page's model holds it.
+  const checking = model.checking.has(tool.entry.key);
+  // WHY CHECK NOW CAME TO NOTHING, and the look it was pressed beside: where the app
+  // may still have been looked at, that is over once a later look stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
   const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
@@ -374,6 +396,8 @@ export function AppPane({
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
       rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
+      atSignIn={open === "signin"}
+      signInOnly={open === "signin" && model.managed !== null}
       onClose={closeForm}
       onDone={afterWrite}
     />
@@ -408,7 +432,13 @@ export function AppPane({
           key={`${issue.key}:${at}`}
           tool={tool}
           issue={issue}
-          {...(open ? {} : { onFix: setOpen })}
+          {...(open
+            ? {}
+            : {
+                onFix: setOpen,
+                held: (intent: Intent) =>
+                  intent === "agents" ? undefined : holds(formFor(intent)),
+              })}
         />
       ))}
     </div>
@@ -463,19 +493,15 @@ export function AppPane({
                 disabledReason={model.managed ?? (data?.syncing ? "A sync is running." : undefined)}
                 onClick={async () => {
                   if (model.managed) return;
-                  setChecking(true);
-                  try {
-                    // A REFUSAL IS SAID in the loop's own words; the button's
-                    // own busy state is the rest of the answer.
-                    const no = await model.check(tool);
-                    setRefused(no && { ...no, beside: lastCheck });
-                  } finally {
-                    void access.reload({ quiet: true });
-                    setChecking(false);
-                  }
+                  setRefused(null);
+                  // A REFUSAL IS SAID in the engine's own words; what the check
+                  // found is the app's own state, here and in the list.
+                  const no = await model.check(tool);
+                  setRefused(no && { ...no, beside: lastCheck });
+                  void access.reload({ quiet: true });
                 }}
               >
-                Check now
+                {checking ? "Checking" : "Check now"}
               </Button>
             )
           }
@@ -548,6 +574,7 @@ export function AppPane({
                       setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}
+                      stays={staysOnAgents}
                     />
                   )}
                 </QueryState>

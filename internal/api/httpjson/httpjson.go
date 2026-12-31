@@ -521,10 +521,6 @@ const (
 	// CodeInvalidName is a name a credential cannot be stored under.
 	CodeInvalidName Code = "invalid_name"
 
-	// CodeKeyIDMismatch is a rekey whose caller expects a different active
-	// key from the one this node seals under.
-	CodeKeyIDMismatch Code = "key_id_mismatch"
-
 	// CodeRekeyIncomplete is a rekey that moved some rows and stopped. The
 	// detail names the ones that moved.
 	CodeRekeyIncomplete Code = "rekey_incomplete"
@@ -816,13 +812,6 @@ const (
 	// holds every record the store copy needs. 503 with a Retry-After: the next take
 	// stands past them.
 	CodeLogGap Code = "log_gap"
-	// CodeMigrationRefused is an object store migration this node will not run as
-	// asked (the target file, the node's mode, a node still publishing, an estate
-	// not applied whole). 409; the detail says which.
-	CodeMigrationRefused Code = "objects_migration_refused"
-	// CodeMigrationFailed is a migration pass stopped because a store did not
-	// answer. 503: it resumes where it stopped; the body counts the copies made.
-	CodeMigrationFailed Code = "objects_migration_failed"
 	// CodePositionRequired is a backup acknowledgement naming no stream or
 	// sequence: it moves the floor the trim deletes against, so no default.
 	CodePositionRequired Code = "position_required"
@@ -864,10 +853,6 @@ const (
 	// read it is decided on failed. 503: this node's condition; the body names the
 	// log being read.
 	CodeReadmissionUnjudged Code = "readmission_unjudged"
-	// CodeNotPublishing is an eviction or readmission sent to a node in maintenance
-	// mode, which appends nothing to any log. 409, nothing judged or written: the
-	// remedy is the fleet's return to normal mode.
-	CodeNotPublishing Code = "not_publishing"
 	// CodeReadmissionRefused is a readmission of a node below a trim floor it would
 	// be counted against. 409, carrying the numbers.
 	CodeReadmissionRefused Code = "readmission_refused"
@@ -1055,8 +1040,9 @@ const (
 	// segment, too long). 400.
 	CodeBadPath Code = "bad_path"
 	// CodeBadIfMatch is an If-Match header that is not a version as its ETag carries
-	// it (a project file's, or an artifact's head `"<n>"`). 400; 428 where the write
-	// requires one and none was sent (an artifact's publish, the company's charter).
+	// it (a project file's, or an artifact's head `"<n>"`), or as a work item or a page
+	// says it. 400; 428 where the write requires one and none was sent (an artifact's
+	// publish, the company's charter).
 	CodeBadIfMatch Code = "bad_if_match"
 	// CodeVersionMoved is a write whose If-Match names a version the thing has moved
 	// past: a project file, a work item or page whose tool version the header
@@ -1600,9 +1586,9 @@ var codes = map[Code]string{
 		"read. Take the backup from a node running that build, or from this " +
 		"one once it is upgraded.",
 	CodeRecordUnverified: "The backup was refused because a log it replays " +
-		"holds a record signed under a key this node does not hold. Add the " +
-		"key to this node's secrets.keys and restart it, or take the backup " +
-		"from a node that holds it.",
+		"holds a record signed under a key this node does not hold. Take the " +
+		"backup from another node. This one's warning `fleet_key_shut` names the " +
+		"key that its `secrets.keys` needs.",
 	CodeLogRecreated: "The backup was refused because this node's copy is " +
 		"keyed to an earlier instance of a log that has since been recreated. " +
 		"Take it once this node has re-keyed to the live log, or from a node " +
@@ -1610,10 +1596,6 @@ var codes = map[Code]string{
 	CodeLogGap: "The backup did not finish because a log no longer holds " +
 		"every record its copy needs, so nothing in that directory counts as " +
 		"a backup. Take it again: the next copy stands past them.",
-	CodeMigrationRefused: "The object store migration was refused. The detail " +
-		"says why and what to change before running it again.",
-	CodeMigrationFailed: "The object store migration stopped because a store did " +
-		"not answer. Run it again: it copies only what the target does not hold.",
 	CodePositionRequired: "Name the stream and the sequence your copy reaches. " +
 		"An acknowledgement moves what the trim may delete, so neither has a " +
 		"default.",
@@ -1639,9 +1621,6 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeNotPublishing: "This node is in maintenance mode and writes nothing " +
-		"to the logs, so nothing was judged or written. Run it again once it " +
-		"is back in normal mode.",
 	CodeReadmissionRefused: "That node is too far behind to be counted again " +
 		"yet, so nothing was written. The detail gives the positions.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
@@ -1809,9 +1788,8 @@ var codes = map[Code]string{
 		"make the change on top of it.",
 	CodeAlreadyConfigured: "This write was only to land where no configuration " +
 		"exists, and one does. Read it and edit that instead.",
-	CodeUnreadableRevision: "That revision is sealed under a key this " +
-		"deployment no longer holds, so it cannot be read. Put the key back in " +
-		"the node's keyring first.",
+	CodeUnreadableRevision: "That revision is sealed under a key this node " +
+		"doesn't hold, so it cannot be read. The hint says what fixes it.",
 	CodeUnsealedRevision: "That revision is stored without a seal, which a " +
 		"build older than the mandatory keyring wrote, and a node reads only " +
 		"sealed revisions because the seal is what authenticates one. The hint " +
@@ -1860,11 +1838,8 @@ var codes = map[Code]string{
 
 	CodeInvalidName: "That is not a name a credential can be stored under. The " +
 		"detail says what a name may be.",
-	CodeKeyIDMismatch: "This node seals under a different key from the one " +
-		"you expected. Make the two configurations agree before rekeying.",
 	CodeRekeyIncomplete: "The rekey stopped part of the way through. The detail " +
-		"names what moved, and running it again is safe once the missing key " +
-		"is back.",
+		"names what moved and says why it stopped. Running it again is safe.",
 	CodeReservedName: "That name is reserved for the engine. The detail " +
 		"names the command that can change it.",
 	CodeWriteOnly: "That value is write-only: the engine uses it, and it is " +

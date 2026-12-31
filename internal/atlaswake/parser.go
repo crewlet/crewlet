@@ -106,9 +106,6 @@ func (Prompt) ConversationIdentity(metadata map[string]string, _ string) string 
 	return metadata[EntryField]
 }
 
-// DigestBody implements [notify.Prompt]: nothing; a wake has no body.
-func (Prompt) DigestBody(string, string) string { return "" }
-
 // DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
 func (Prompt) DigestNote(map[string]string) string { return "" }
 

@@ -89,6 +89,7 @@ type TrackerReader interface {
 		loc *time.Location) (worklet.AnsweredAnswer, error)
 	TurnPlaces(ctx context.Context, runs []string,
 		fresh statelog.Freshness) (map[string]worklet.TurnPlace, error)
+	SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
 }
 
 // TrackerWriter is the tracker's write side, as ONE actor — see [Actor].
@@ -409,7 +410,7 @@ type Backend struct {
 	People PeopleHalf
 
 	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
-	// the core runtime is up and where the node publishes nothing.
+	// the core runtime is up.
 	Ends IdentityEnder
 
 	// Opens is the identity log's two writes a sign-in makes ([IdentityOpener]),
@@ -420,8 +421,7 @@ type Backend struct {
 	Changes PeopleChanger
 
 	// Artifacts is the artifacts estate, run from boot by every data node
-	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
-	// writer nil where the node publishes nothing.
+	// ([ArtifactsHalf]): each side nil until the core runtime is up.
 	Artifacts ArtifactsHalf
 
 	// ArtifactData is the artifact datastore, which every data node runs
@@ -429,8 +429,7 @@ type Backend struct {
 	ArtifactData ArtifactDataHalf
 
 	// Executor is the executor log, run from boot by every data node
-	// ([ExecutorHalf]): its writer only while the node publishes, each side
-	// nil until the core runtime is up.
+	// ([ExecutorHalf]): each side nil until the core runtime is up.
 	Executor ExecutorHalf
 
 	// Access is the access log, which every data node runs from boot, on the

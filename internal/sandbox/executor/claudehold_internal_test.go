@@ -54,10 +54,7 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	}
 	var plugin struct {
 		Hooks map[string][]struct {
-			Hooks []struct {
-				Type, Command string
-				Timeout       int
-			}
+			Hooks []claudeCommandHook
 		}
 	}
 	if err = json.Unmarshal(raw, &plugin); err != nil {
@@ -71,16 +68,16 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	if hook.Type != "command" || hook.Timeout != hookHoldSeconds {
 		t.Errorf("the hook is a %s under %d s, want a command under %d s", hook.Type, hook.Timeout, hookHoldSeconds)
 	}
-	words := strings.ReplaceAll(hook.Command, "'", "")
+	words := strings.Join(append([]string{hook.Command}, hook.Args...), " ")
 	for _, part := range []string{p.ClaudeNoteHelper() + " -adapter claude-hook", "-config " + p.ClaudeTakeConfig(),
 		"-stream " + p.Stream(), "-report " + p.Stream(), "-out " + p.ClaudeSaid(), "-hold-file " + p.HoldURL(),
 		"-ended " + p.HoldEnded(), "-asking " + p.HoldAsking(), "-limit 30"} {
 		if !strings.Contains(words, part) {
-			t.Errorf("the hook %q lacks %q", hook.Command, part)
+			t.Errorf("the hook %q lacks %q", words, part)
 		}
 	}
-	if strings.Contains(hook.Command, "engine.example.com") {
-		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", hook.Command)
+	if strings.Contains(words, "engine.example.com") {
+		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", words)
 	}
 }
 
@@ -386,15 +383,16 @@ func TestAClaudeTurnAHookEndedForGoodKeepsItsLastWords(t *testing.T) {
 }
 
 // A TURN THAT ASKED ITS MODEL NOTHING TAKES NO ANSWER WITH IT: Claude Code goes on to one
-// on the end of a sub-agent whose report it has handed over already, a success of no words
-// (recorded on 2.1.358), and the run's result is the one before it: on the line the script
-// ends the stream with, whatever awk its box runs, and where the stream stands in for a
-// result file nobody wrote. A turn that failed, that asked, or that has words of Claude
-// Code's own is how the run ended.
+// on the end of a sub-agent whose report it has handed over already, a success of no words,
+// or on a background command's end that a UserPromptSubmit hook refuses, a success of the
+// hook's (both recorded on 2.1.358), and the run's result is the one before it: on the line
+// the script ends the stream with, whatever awk its box runs, and where the stream stands
+// in for a result file nobody wrote. A turn that failed or that asked is how the run ended,
+// and so is the run's only one, such as a refused brief's, which failed for what it says.
 //
 // Mutations, each red: the stream's last result taken by either; a turn passed over that
-// failed, asked or said something, or that is the run's only one; the words a hook kept
-// left out for one; the script's own line not taken past one.
+// failed or asked, or that is the run's only one; the words a hook kept left out for one;
+// one with words of Claude Code's own taken; the script's own line not taken past one.
 func TestAClaudeTurnThatAskedNothingTakesNoAnswerWithIt(t *testing.T) {
 	t.Parallel()
 	told := subagentLines(t, ClaudeCode{}, "2.1.358", "handback")
@@ -405,29 +403,44 @@ func TestAClaudeTurnThatAskedNothingTakesNoAnswerWithIt(t *testing.T) {
 		}
 		return append(slices.Clone(told[:len(told)-1]), strings.Replace(idle, old, now, 1))
 	}
+	recorded := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.358", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	// A turn a hook refused, on a background command's end, after the run's own.
+	then := func(name string) []string { return append(slices.Clone(told[:len(told)-1]), recorded(name)) }
 	prevented := `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"","terminal_reason":"` +
 		claudePreventedReason + `"}`
+	const unasked = "without asking its model anything"
 	for name, tc := range map[string]struct {
 		lines          []string
 		said           string
 		text, standsIn string
-		success        bool
+		fails          string // what its failure says; "" for a run that succeeded
 	}{
-		"on a report handed over":        {told, "", "check-answer-woken", "check-answer-woken", true},
-		"on two":                         {append(slices.Clone(told), begun, idle), "", "check-answer-woken", "check-answer-woken", true},
-		"past one a hook ended for good": {[]string{claudeAsked, prevented, begun, idle}, `"kept"`, "kept", "", true},
-		"the run's only one":             {[]string{begun, idle}, "", "", "", true},
-		"one that failed":                {but(`"is_error":false`, `"is_error":true`), "", "", "", false},
-		"one that asked":                 {but(`"num_turns":0`, `"num_turns":10`), "", "", "", true},
-		"one with words of its own":      {but(`"result":""`, `"result":"Unknown command"`), "", "Unknown command", "Unknown command", true},
+		"on a report handed over":        {told, "", "check-answer-woken", "check-answer-woken", ""},
+		"on two":                         {append(slices.Clone(told), begun, idle), "", "check-answer-woken", "check-answer-woken", ""},
+		"past one a hook ended for good": {[]string{claudeAsked, prevented, begun, idle}, `"kept"`, "kept", "", ""},
+		"the run's only one":             {[]string{begun, idle}, "", "", "", unasked},
+		"a refused brief":                {[]string{recorded("result-prompt-refused.json")}, "", "", "", "operation blocked by hook"},
+		"one that failed":                {but(`"is_error":false`, `"is_error":true`), "", "", "", "it reported an error"},
+		"one that asked":                 {but(`"num_turns":0`, `"num_turns":10`), "", "", "", ""},
+		"one with words of its own":      {but(`"result":""`, `"result":"Unknown command"`), "", "check-answer-woken", "check-answer-woken", ""},
+		"one a hook refused":             {then("result-turn-refused.json"), "", "check-answer-woken", "check-answer-woken", ""},
+		"one a hook stopped":             {then("result-turn-stopped.json"), "", "check-answer-woken", "check-answer-woken", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stream := strings.Join(tc.lines, "\n") + "\n"
 			ends := func(t *testing.T, how, line, want string) {
 				t.Helper()
-				if res := (ClaudeCode{}).Parse([]byte(line)); res.Text != want || res.Success != tc.success {
-					t.Errorf("%s, the run reads as text %q, success %v (%s); want %q, %v", how, res.Text, res.Success, res.Error, want, tc.success)
+				if res := (ClaudeCode{}).Parse([]byte(line)); res.Text != want || res.Success != (tc.fails == "") ||
+					!strings.Contains(res.Error, tc.fails) {
+					t.Errorf("%s, the run reads as text %q, success %v (%s); want %q, failing by %q", how, res.Text, res.Success,
+						res.Error, want, tc.fails)
 				}
 			}
 			reading := (&Runner{harness: ClaudeCode{}, lineBound: maxLineBytes}).newEventReading(true)

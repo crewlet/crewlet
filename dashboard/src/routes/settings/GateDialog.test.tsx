@@ -335,7 +335,13 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
   expect(screen.queryByText(/-force/)).toBeNull();
   expect(screen.getByText("Wait until it shows as not live, then evict again.")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("checkbox", { name: "Force the eviction" }));
+  // UNDER THE REFUSAL IT IS THE WAY PAST, on the foot. Mutation: leave it in the body, and it lies
+  // out of sight behind the refusal.
+  const tick = screen.getByRole("checkbox", { name: "Force the eviction" });
+  const refused = screen.getByRole("alert");
+  expect(refused.closest(".modal-outcome")!.contains(tick)).toBe(true);
+  expect(refused.compareDocumentPosition(tick)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(tick);
   const force = screen.getByRole("button", { name: "Force eviction" });
   expect((force as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Type node-4 again to force it"), {
@@ -409,26 +415,6 @@ test("an unjudged readmission offers to ask again, not to wait for the node", as
   expect(screen.getByText(/Open this dashboard on a node the fleet still counts/)).toBeTruthy();
   expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
   expect(screen.queryByText(/is readmitted/)).toBeNull();
-});
-
-// A GESTURE REFUSED BY A NODE THAT PUBLISHES NOTHING WAITS FOR NORMAL MODE. Keyed
-// on the gesture, the dialog told an eviction refused `not_publishing` to wait for a
-// lease to lapse and a readmission to wait for a position to catch up — neither
-// of which ends a node's maintenance mode.
-test("a gesture refused in maintenance mode says it waits for normal mode", async () => {
-  for (const evict of [true, false]) {
-    const refusal = golden.refusals["not_publishing"]!;
-    engine(refusal);
-    render(<GateDialog node="node-4" evict={evict} onHeld={() => {}} onClose={() => {}} />);
-    confirmAndPress("node-4", evict ? "Evict" : "Readmit");
-    await waitFor(() => expect(screen.getByText(String(refusal.body.hint))).toBeTruthy());
-    expect(
-      screen.getByText(`Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`),
-    ).toBeTruthy();
-    expect(screen.queryByText(/shows as not live/)).toBeNull();
-    expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
-    cleanup();
-  }
 });
 
 // A REQUEST NOBODY ANSWERED KEEPS ITS ID. The engine allows a gesture its own

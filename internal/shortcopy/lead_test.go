@@ -12,8 +12,8 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 )
 
-// ledBy is c with what its own server's log says: its term, and who leads it.
-func ledBy(c streamCopy, term uint64, leader string) streamCopy {
+// underLead is c with what its own server's log says: its term, and who leads it.
+func underLead(c streamCopy, term uint64, leader string) streamCopy {
 	c.term, c.ledBy = term, idOf(leader)
 	return c
 }
@@ -21,7 +21,7 @@ func ledBy(c streamCopy, term uint64, leader string) streamCopy {
 // ledFleet is member a's record of a mailbox that a, b and c hold whole and a met them all of, as it was at noon. c leads its log.
 func ledFleet() *record {
 	r := recordOf("a")
-	r.groups["S"], r.own = ids("a", "b", "c"), copies(ledBy(mail("a", 990), 1, "c"), false)
+	r.groups["S"], r.own = ids("a", "b", "c"), copies(underLead(mail("a", 990), 1, "c"), false)
 	for _, m := range ids("b", "c") {
 		p := pair{"S", m}
 		r.runs[m], r.judged[p] = run{began: noon.Add(-time.Hour)}, true
@@ -90,7 +90,7 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 			r.doubts(idOf(tc.cut), false)
 			delete(r.cut, pair{"S", idOf("c")})
 		}
-		mine := ledBy(mail("a", 990), tc.term, tc.leader)
+		mine := underLead(mail("a", 990), tc.term, tc.leader)
 		r.newLeads(copies(mine, false), at)
 		r.heard = map[pair]bool{{"S", idOf("b")}: true, {"S", idOf("c")}: true}
 		waits := tc.term > 1 && (tc.leader != "a" || tc.term > 2)
@@ -122,7 +122,7 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 	r, c, at := ledFleet(), pair{"S", idOf("c")}, noon.Add(relookEvery)
 	r.cut[c], r.runs[idOf("b")] = cut{once: true}, run{crashed: true, began: at}
 	seemed := r.seemsWhole(c)
-	hearsFrom(r, ledBy(mail("a", 990), 2, "b"), "b", "2", at)
+	hearsFrom(r, underLead(mail("a", 990), 2, "b"), "b", "2", at)
 	if seems := r.seemsWhole(c); !seemed || seems {
 		t.Errorf("a stop goes by the one look at c's copy: %t, and still once a leader in doubt may have cut that down: %t", seemed, seems)
 	}
@@ -135,7 +135,7 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 // a term whose leader was never named by the next one's.
 func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
 	t.Parallel()
-	for name, first := range map[string]streamCopy{"a vote": ledBy(mail("a", 990), 2, "c"), "a start": ledBy(mail("a", 990), 2, "c")} {
+	for name, first := range map[string]streamCopy{"a vote": underLead(mail("a", 990), 2, "c"), "a start": underLead(mail("a", 990), 2, "c")} {
 		r, at := ledFleet(), noon.Add(relookEvery)
 		if first.ledBy = ""; name == "a start" {
 			delete(r.led, "S")
@@ -146,17 +146,17 @@ func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
 		if whole := calledWhole(r); whole != "" || !r.met["S"] {
 			t.Errorf("%s: with no leader named %q are called whole, and what was met stands: %t; want none, and it stands", name, whole, r.met["S"])
 		}
-		hearsFrom(r, ledBy(first, 2, "b"), "b", "2", at.Add(time.Second))
+		hearsFrom(r, underLead(first, 2, "b"), "b", "2", at.Add(time.Second))
 		if r.met["S"] {
 			t.Errorf("%s: what was met before stands though the leader came back from a crash", name)
 		}
 	}
-	r, at, mine := ledFleet(), noon.Add(relookEvery), ledBy(mail("a", 990), 2, "a")
+	r, at, mine := ledFleet(), noon.Add(relookEvery), underLead(mail("a", 990), 2, "a")
 	mine.ledBy = ""
 	r.runs[idOf("b")] = run{crashed: true, began: noon}
 	hearsFrom(r, mine, "b", "2", at)
 	for _, m := range []string{"b", "c"} {
-		hearsFrom(r, ledBy(mine, 3, "a"), m, map[string]string{"b": "2", "c": "1"}[m], at.Add(time.Second))
+		hearsFrom(r, underLead(mine, 3, "a"), m, map[string]string{"b": "2", "c": "1"}[m], at.Add(time.Second))
 	}
 	if r.met["S"] {
 		t.Error("what was met before stands, though one that came back from a crash may have led while no leader was named")
@@ -189,7 +189,7 @@ func TestEachLeaderIsJudgedThoughTheNextOneIsThere(t *testing.T) {
 			r.runs[idOf(tc.crashed)] = run{crashed: true, began: at}
 		}
 		for i, leader := range tc.leaders {
-			mine, at = ledBy(mail("a", 990), uint64(2+i), leader), at.Add(time.Second)
+			mine, at = underLead(mail("a", 990), uint64(2+i), leader), at.Add(time.Second)
 			r.newLeads(copies(mine, false), at)
 			if whole := calledWhole(r); whole != "" {
 				t.Errorf("%s: %q are called whole while %s leads and nobody has answered", name, whole, leader)
@@ -238,7 +238,7 @@ func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
 	} {
 		for _, answers := range [][]string{{"b", "c"}, {"c", "b"}} { // Whose word comes first tells nothing.
 			r := ledFleet()
-			mine := stopped(ledBy(mail("a", 990), 1, "c"))
+			mine := stopped(underLead(mail("a", 990), 1, "c"))
 			r.own = copies(mine, false)
 			r.standsStill(r.own, false, noon)
 			if got := r.lastOnes(r.own, false, noon.Add(time.Second)); got != nil {
@@ -247,7 +247,7 @@ func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
 			back := noon.Add(relookEvery)
 			r.runs[idOf("b")] = run{crashed: true, began: back}
 			if tc.bLeads {
-				mine = ledBy(mine, 2, "b")
+				mine = underLead(mine, 2, "b")
 			}
 			own := copies(mine, false)
 			for at := back; !at.After(back.Add(time.Hour)); at = at.Add(lookEvery / 2) { //fixedwait:stated the instants the test looks at
@@ -302,7 +302,7 @@ func TestACopyThatMayBeCutIsWholeAfterTwoMeetings(t *testing.T) {
 			after time.Duration
 			whole bool
 		}{{relookEvery, false}, {2 * relookEvery, false}, {relookEvery + staysFor, true}} {
-			hearsFrom(r, ledBy(mail("a", 990), 1, "c"), "c", "1", noon.Add(look.after))
+			hearsFrom(r, underLead(mail("a", 990), 1, "c"), "c", "1", noon.Add(look.after))
 			if r.countsWhole(c) != look.whole {
 				t.Errorf("%s: %s on, found alike at each look, c's copy counts as whole: %t, want %t", name, look.after, !look.whole, look.whole)
 			}
@@ -325,7 +325,7 @@ func TestACopyThatMayBeCutIsOnlyMetByTheCloserLooks(t *testing.T) {
 	}
 	asks := func(mine, theirs streamCopy, at time.Duration) {
 		r.closerAsked[c.member] = question{at: noon.Add(at), own: copies(mine, false)}
-		w.answeredCloser(c.member, copies(ledBy(mine, 1, "c"), false), copies(theirs, false), noon.Add(at))
+		w.answeredCloser(c.member, copies(underLead(mine, 1, "c"), false), copies(theirs, false), noon.Add(at))
 	}
 	at := time.Duration(0)
 	for ; at < 2*closeFor; at += closeEvery {
@@ -380,7 +380,7 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 		"it was out of the group":               {mine: func(c *streamCopy) { c.members = ids("a", "c") }},
 		"nobody was heard for a while":          {deaf: true},
 		"it holds what this copy lacks":         {then: func(r *record) { r.differs[pair{"S", idOf("b")}] = difference{known: noon} }},
-		"it led twice before it answered":       {before: func(r *record) { r.newLeads(copies(ledBy(mail("a", 990), 5, "b"), false), noon.Add(time.Second)) }, term: 9, leader: "b", whole: true},
+		"it led twice before it answered":       {before: func(r *record) { r.newLeads(copies(underLead(mail("a", 990), 5, "b"), false), noon.Add(time.Second)) }, term: 9, leader: "b", whole: true},
 		"it crashed and led once more":          {then: func(r *record) { r.startedAnew(idOf("b")) }, term: 3, leader: "b", whole: true},
 		"c led after it":                        {term: 3, leader: "c", whole: true},
 		"c crashed too, and led after it": {then: func(r *record) {
@@ -394,7 +394,7 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 			tc.before(r)
 		}
 		r.runs[idOf("b")] = run{crashed: true, began: at}
-		mine := ledBy(mail("a", 990), 2, "b")
+		mine := underLead(mail("a", 990), 2, "b")
 		hearsFrom(r, mine, "b", "2", at)
 		hearsFrom(r, mine, "c", "1", at)
 		for after := relookEvery; after <= 3*lookEvery; after += relookEvery {
@@ -405,7 +405,7 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 					tc.then(r)
 				}
 				if tc.term > 0 {
-					mine = ledBy(mine, tc.term, tc.leader)
+					mine = underLead(mine, tc.term, tc.leader)
 				}
 				hearsFrom(r, mine, "b", "2", now)
 				if tc.term > 0 && tc.leader == "c" {
@@ -429,7 +429,7 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 		}
 	}
 	for answers, want := range map[time.Duration]bool{relookEvery: true, 2*lookEvery + relookEvery: false} {
-		r, at, mine := ledFleet(), noon.Add(led), copies(ledBy(mail("a", 990), 2, "b"), false)
+		r, at, mine := ledFleet(), noon.Add(led), copies(underLead(mail("a", 990), 2, "b"), false)
 		r.newLeads(mine, at)
 		r.runs[idOf("b")] = run{crashed: true, began: at}
 		for m, server := range map[string]string{"b": "2", "c": "1"} {
@@ -445,16 +445,20 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 // A MEMBER SAYS WHICH COPIES IT HAD MADE ANEW, AND WHEN, at each start, however long before that: a start that nobody heard of is told
 // of by the next. By this member's clock, as its start is. Past a hundred it names the newest and speaks for the rest at once.
 //
-// Mutations: name none; take its clock for this one's; name them all, or say nothing of those that it leaves out; take a word that
+// NOT WHAT IT SET ASIDE OF WHOLE COPIES, for none was made anew there.
+//
+// Mutations: name none, or those too; take its clock for this one's; name them all, or say nothing of those that it leaves out; take a word that
 // can't be read for none.
 func TestAMemberSaysWhichCopiesWereMadeAnew(t *testing.T) {
 	t.Parallel()
 	began := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
 	told, now := began.Add(time.Minute), began.Add(-3*time.Hour)
+	became := outcomeOpen
 	says := func(aside map[string]time.Duration) (run, string) {
 		storeDir, metadata := t.TempDir(), RunBy("b:1")
 		for stream, before := range aside {
 			a := known{Stream: stream, Group: "S-1"}.aside(storeDir, began.Add(-before))
+			a.Outcome = became
 			if err := os.MkdirAll(a.dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -462,8 +466,8 @@ func TestAMemberSaysWhichCopiesWereMadeAnew(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		Begun(metadata, storeDir, true, began)
-		return runOf(metadata, told, now), metadata[refillsKey]
+		Begun(metadata, storeDir, Ended{Clean: true}, began)
+		return runOf("b1", metadata, told, now), metadata[refillsKey]
 	}
 	if is, body := says(nil); body != "" || !is.refilledAt("S").IsZero() {
 		t.Errorf("with none made anew it says %q, and S's was at %s", body, is.refilledAt("S"))
@@ -471,6 +475,11 @@ func TestAMemberSaysWhichCopiesWereMadeAnew(t *testing.T) {
 	if is, _ := says(map[string]time.Duration{"S": time.Hour}); !is.refilledAt("S").Equal(now.Add(-time.Hour-time.Minute)) || !is.refilledAt("T").IsZero() {
 		t.Errorf("S's was made anew at %s by this member's clock and T's at %s; want 61 minutes before the answer, and never", is.refilledAt("S"), is.refilledAt("T"))
 	}
+	became = outcomeUntold
+	if _, body := says(map[string]time.Duration{"S": time.Hour}); body != "" {
+		t.Errorf("of blocks of a whole copy it says %q", body)
+	}
+	became = outcomeWhole
 	many := map[string]time.Duration{}
 	for i := range refillsTold + 2 {
 		many[fmt.Sprintf("S%03d", i)] = time.Duration(i+1) * time.Minute
@@ -481,7 +490,7 @@ func TestAMemberSaysWhichCopiesWereMadeAnew(t *testing.T) {
 	}
 	metadata := RunBy("b:1")
 	metadata[refillsKey] = "S, a while ago"
-	if at := runOf(metadata, told, now).refilledAt("S"); !at.Equal(now) {
+	if at := runOf("b1", metadata, told, now).refilledAt("S"); !at.Equal(now) {
 		t.Errorf("where its word can't be read S's copy was made anew by %s, want until now", at)
 	}
 }
@@ -509,7 +518,7 @@ func (s asksInOrder) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
 func TestAReadingOfTheOwnCopiesTellsOfANewLeader(t *testing.T) {
 	t.Parallel()
 	for _, mailbox := range []bool{true, false} {
-		mine, asked := ledBy(mail("a", 990), 2, "b"), []string{}
+		mine, asked := underLead(mail("a", 990), 2, "b"), []string{}
 		mine.dropsOnAcks = mailbox
 		w := &Watch{ns: asksInOrder{ownCopy{&mine}, &asked}, stopped: writesAll, storeDir: t.TempDir(), record: ledFleet()}
 		own, err := w.ownCopies()

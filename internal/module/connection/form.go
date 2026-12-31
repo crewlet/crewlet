@@ -112,6 +112,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		answer := answers[s.Name]
 		if s.Kind == module.SettingSecret {
 			r.SecretName = c.SecretName(s.Name, agent)
+			if agent == "" {
+				r.SentTo = c.addresses()
+			}
 			if agent != "" {
 				// NOTHING IN THE DOCUMENT SAYS IT IS THERE, so the store does.
 				r.SealedOnly, answer = true, nil
@@ -136,7 +139,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			if id {
 				out = append(out, setup.Requirement{
 					Field: RedirectField, Label: "Redirect URI", Kind: setup.KindRedirect, Connect: r.Connect,
-					Hint: vendortext.Plain("Add it to the app that you register at " + c.Module.Title + "."),
+					Hint: vendortext.Plain("Add it to the OAuth client that you make at " + c.Module.Title + "."),
 				})
 			}
 			if secret && !r.Checkable {
@@ -159,6 +162,58 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		out = append(out, r)
 	}
+	return out
+}
+
+// addresses are the company's settings that name a host the module's requests go to. A program
+// may send any of the company's credentials to each of them, so none is told apart here.
+func (c *Connection) addresses() []string {
+	var out []string
+	for _, s := range c.Module.Company.Settings {
+		if s.Kind == module.SettingURL && c.goesTo("company."+s.Name) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// goesTo reports whether the module's requests go to a host that place names.
+func (c *Connection) goesTo(place string) bool {
+	return slices.ContainsFunc(c.Module.Hosts, func(h module.Host) bool { return slices.Contains(h.Places(), place) })
+}
+
+// KeysAt is the handle of each agent with a secret of its own stored here that goes to the
+// address in a setting of at's, sorted. at is c itself or the connection that c rests on. One
+// that is turned off is among them, since what it had is ended at that address.
+func (c *Connection) KeysAt(at *Connection, setting string, read Lookup) []string {
+	place := "company." + setting
+	if at.Name != c.Name {
+		place = "base." + setting
+	}
+	if !c.goesTo(place) {
+		return nil
+	}
+	var secrets []string
+	for _, s := range (vendor{c}).forAgents().Settings {
+		if s.Kind == module.SettingSecret {
+			secrets = append(secrets, s.Name)
+		}
+	}
+	for _, k := range (vendor{c}).forAgents().Keeps {
+		if k.Secret && k.Stored() {
+			secrets = append(secrets, k.Name)
+		}
+	}
+	var out []string
+	for handle := range c.agents() {
+		if slices.ContainsFunc(secrets, func(name string) bool {
+			held, _ := read(c.SecretName(name, handle))
+			return held != ""
+		}) {
+			out = append(out, handle)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -605,21 +660,6 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
-// Receives reports whether anybody's events could arrive yet: at the company's address, or
-// at that of an agent with an account there. Before that nobody lacks a secret to prove one.
-func (c *Connection) Receives() bool {
-	hook := c.Module.Webhook
-	if hook == nil || hook.Has(module.AddressCompany) {
-		return hook != nil
-	}
-	for handle := range c.agents() {
-		if c.HasOwn(handle) {
-			return true
-		}
-	}
-	return false
-}
-
 // Ingress is who keeps those addresses current at the vendor: the module's program, where
 // it sees to each of them at every pass, or a person. Nobody else moves one that a person
 // pasted, or that came with an agent's account and is registered by nobody since.
@@ -714,6 +754,27 @@ func (c *Connection) Sealed(agent string) []string {
 		}
 	}
 	return names
+}
+
+// Left is what of those values stays, by name, when the connection goes and nothing is
+// taken back at the vendor: works is what the vendor still takes, a secret that nobody
+// is shown ([Connection.Kept]) among it, and found is what was only read or answered there.
+func (c *Connection) Left(agent string, read Lookup) (works, found []string) {
+	party, _ := c.party(agent)
+	for _, keep := range party.Keeps {
+		if !keep.Stored() {
+			continue
+		}
+		name := c.SecretName(keep.Name, agent)
+		switch value, _ := read(name); {
+		case value == "":
+		case keep.Secret || keep.Make != "":
+			works = append(works, name)
+		default:
+			found = append(found, name)
+		}
+	}
+	return works, found
 }
 
 // Kept is what of those values a person may want to see. A secret that the module's

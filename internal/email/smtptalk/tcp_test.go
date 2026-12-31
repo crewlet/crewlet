@@ -99,9 +99,9 @@ func withData(t *testing.T, door Door) (d *dialog, client *net.TCPConn, done <-c
 }
 
 // TestAClientThatLeftIsKnownToHaveLeft: over TCP an answer to a closed connection seems to
-// go out, so the door would think that the client has it. One that has only closed its own
-// side may still listen. Nobody can tell the two apart, so it hears what the door says by
-// then, and the door is told that nobody may have.
+// go out, so nothing else would show it. The door is not to think on for nobody, and
+// [Server.Serve] says how the talk ended. One that has only closed its own side may still
+// listen. Nobody can tell the two apart, so it hears what the door says by then.
 func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
 	for name, test := range map[string]struct {
 		leaves func(*net.TCPConn)
@@ -116,6 +116,7 @@ func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
 			door := &record{}
 			door.message = func(ctx context.Context, envelope Envelope, message io.Reader) Answer {
 				answer := door.read(envelope, message)
+				answer.End = true // or the wait for the next command would show that it left
 				close(whole)
 				<-ctx.Done()
 				return answer
@@ -124,8 +125,8 @@ func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
 			d.says(".")
 			<-whole
 			test.leaves(client)
-			if err := <-done; !errors.Is(err, errGone) || door.unheard != 1 {
-				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the client left, and once", err, door.unheard)
+			if err := <-done; !errors.Is(err, errGone) {
+				t.Errorf("Serve says %v, want that the client left", err)
 			}
 			if heard, _ := io.ReadAll(d.in); string(heard) != test.hears {
 				t.Errorf("behind its message the client hears %q, want %q", heard, test.hears)
@@ -137,12 +138,11 @@ func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
 // TestAClientThatHasSaidAllStillListens: one that sends its QUIT along, and then says that
 // nothing more comes, is not gone. It has its answers.
 func TestAClientThatHasSaidAllStillListens(t *testing.T) {
-	door := &record{}
-	d, client, done := withData(t, door)
+	d, client, done := withData(t, &record{})
 	d.says(".", "QUIT")
 	_ = client.CloseWrite()
 	d.hears("250 2.0.0 Taken", "221 ")
-	if err := <-done; err != nil || door.unheard != 0 {
-		t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want nothing of both", err, door.unheard)
+	if err := <-done; err != nil {
+		t.Errorf("Serve says %v, want nothing", err)
 	}
 }

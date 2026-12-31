@@ -68,15 +68,29 @@ test("each refusal the access routes answer reads in the reader's words", async 
   }
 });
 
-test("a refusal says the vendor's reason, then its remedy", async () => {
+// THE REASON FOR THIS ONE REFUSAL, not the sentence its code always has, which says that
+// something is wrong and never what. Mutation: read `err.sentence` first.
+test("a refusal says its own reason, then its remedy", async () => {
+  const save = () => accessApi.save("pager", {}, "rev-7").catch((e: unknown) => e);
+  stub(400, {
+    error: "validation_error",
+    message: "This change is not valid. The detail names what to fix.",
+    detail: '"shop" is no project at Pager: it has to be a whole path.',
+  });
+  expect(refusalWords(await save())).toBe(
+    '"shop" is no project at Pager: it has to be a whole path.',
+  );
   stub(409, {
     error: "vendor_refused",
-    message: "Pager refused the page",
+    message: "The app refused this.",
     detail: "Pager refused the page",
     hint: "allow Crewlet in Pager's admin settings",
   });
-  const err = await accessApi.trip("pager", "pm", "pager", "create").catch((e: unknown) => e);
-  expect(refusalWords(err)).toMatch(/\. Allow Crewlet in Pager's admin settings\.$/);
+  expect(refusalWords(await save())).toBe(
+    "Pager refused the page. Allow Crewlet in Pager's admin settings.",
+  );
+  stub(503, { error: "unavailable", message: "This could not be answered right now" });
+  expect(refusalWords(await save())).toBe("This could not be answered right now.");
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {
@@ -104,6 +118,13 @@ test("a refusal about one seat's control says which, in the reader's words", () 
     field: "scope",
     words: "Choose a project.",
   });
+  // THE DOCUMENT'S OWN REFUSAL of what somebody typed is said there too.
+  expect(
+    placedRefusal(
+      refusal({ error: "validation_error", seat: "qa", lane: "robots", field: "scope" }),
+    ),
+  ).toMatchObject({ seat: "qa", lane: "robots", field: "scope" });
+  expect(placedRefusal(refusal({ error: "validation_error" }))).toBeNull();
   expect(placedRefusal(refusal({ seat: "qa", lane: "robots" }))).toBeNull();
   expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "colour" }))).toBeNull();
   expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();
@@ -143,6 +164,75 @@ test("an engine refusal naming no words says the dashboard's words for its code"
 test("only the engine's revision_advanced is a save somebody else made in between", () => {
   expect(isStale(new RestError(409, { error: "revision_advanced" }, null, true))).toBe(true);
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
+});
+
+// WHAT A SAVE ANSWERED STANDS OVER EVERY READ BEGUN BEFORE IT, landed or on its way, though the
+// dialog took hold of `adopt` before either: such a read says what the save has changed.
+// Mutation: adopt over the answer that `adopt` was made with, or read nothing again.
+test("a save's answer stands until a read made after it lands", async () => {
+  const waiting: ((revision: string) => Promise<void>)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          waiting.push((revision) =>
+            act(async () => {
+              resolve(
+                new Response(JSON.stringify({ ...pagerAnswer(), revision }), {
+                  status: 200,
+                  headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+                }),
+              );
+            }),
+          );
+        }),
+    ),
+  );
+  const { result } = renderHook(() => useAccess("pager", undefined));
+  const shown = () => result.current.data?.revision;
+  await waiting[0]!("rev-7");
+  await waitFor(() => expect(shown()).toBe("rev-7"));
+
+  const { adopt } = result.current;
+  await act(async () => void result.current.reload({ quiet: true }));
+  await waiting[1]!("rev-7, read again");
+  await waitFor(() => expect(shown()).toBe("rev-7, read again"));
+  await act(async () => void result.current.reload({ quiet: true }));
+  act(() => adopt({ ...pagerAnswer(), revision: "rev-8" }));
+  expect(shown()).toBe("rev-8");
+  await waiting[2]!("rev-7, late");
+  expect(shown()).toBe("rev-8");
+  expect(waiting).toHaveLength(4);
+  await waiting[3]!("rev-9");
+  await waitFor(() => expect(shown()).toBe("rev-9"));
+});
+
+// A PASS THAT ENDED HAS THE ACCESS READ AGAIN, whoever ran it: a tab left open would say "Next
+// sync" for as long as nobody comes back to it, though the sync has been. The row's own first
+// arrival is no pass, and the first pass of a new connection is one.
+// Mutations: read it again only while a sync runs, or only where a pass had been before.
+test("a pass that ended has the access read again", async () => {
+  const calls = stub(200, pagerAnswer());
+  const row = (at?: string): IntegrationRow => ({
+    key: "pager",
+    configured: true,
+    reconcile: { phase: "ready", last_attempt_at: at },
+  });
+  const { result, rerender } = renderHook(({ at }) => useAccess("pager", at), {
+    initialProps: { at: undefined as IntegrationRow | undefined },
+  });
+  await waitFor(() => expect(result.current.data).not.toBeNull());
+  const read = calls.length;
+  rerender({ at: row() });
+  rerender({ at: row() });
+  expect(calls).toHaveLength(read);
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
+  expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
+  expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:01:30Z") }));
+  expect(calls).toHaveLength(read + 2);
 });
 
 // THE ROW'S WORD HOLDS UNTIL THE ANSWER IS READ AGAIN, both ways: a disconnect locks at once

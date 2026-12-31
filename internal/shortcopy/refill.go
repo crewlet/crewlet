@@ -94,22 +94,29 @@ type try struct {
 // mender is what only the mending goroutine holds.
 type mender struct {
 	w *Watch
+	// refills is whether it takes short copies anew, too ([Watch.mends]).
+	refills bool
 	// tried is the last try to refill a stream that failed.
 	tried map[string]try
 	// lowered is when a stream led here was first seen lowered, short when a set
 	// aside stream's group was first seen short.
 	lowered, short map[string]time.Time
 	ends           ends
-	// heard is when everyone was last asked for a judgement here, keeping whether
-	// old blocks were kept at the last look.
-	heard   time.Time
-	keeping bool
+	// heard is when everyone was last asked for a judgement here.
+	heard time.Time
 	// warned is when the room the old blocks take was last warned about.
 	warned time.Time
+	// aside is what the look before found set aside, by directory, looks what the looks found of each until then, by its name,
+	// and looksNoted when the disk was last told ([looksFile]).
+	aside      map[string]*aside
+	looks      map[string]looked
+	looksNoted time.Time
+	// untold is the old blocks that are no copy's taken anew ([outcomeUntold]), by stream.
+	untold map[string][]*aside
 }
 
 func newMender(w *Watch) *mender {
-	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{},
+	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{}, untold: map[string][]*aside{},
 		short: map[string]time.Time{}, ends: ends{map[string]uint64{}, map[string]uint64{}}}
 }
 
@@ -142,11 +149,9 @@ func (e ends) ahead(c streamCopy, stream string) bool {
 }
 
 // Refill lets this member take a copy that stays short anew, and lets it finish
-// what another member began, until [Watch.Close]. It changes streams' replica
-// counts, so it is for a node that runs publishers: none does while a capacity
-// operation is open, which changes streams too. settled is how long the others have to have
-// been up, zero for [settledFor]. A nil watch has nothing to refill, and streams kept in
-// memory have no blocks to lose.
+// what another member began, until [Watch.Close]. settled is how long the others have
+// to have been up, zero for [settledFor]. A nil watch has nothing to refill, and
+// streams kept in memory have no blocks to lose.
 func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 	if w == nil || w.storeDir == "" {
 		return
@@ -157,29 +162,41 @@ func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 			w.record.settled = settled
 			w.mu.Unlock()
 		}
-		running, stop := context.WithCancel(context.WithoutCancel(ctx))
-		w.stopMending = stop
-		w.mending.Go(func() {
-			m := newMender(w)
-			w.judging.Lock()
-			w.mends = true // What a member that refills nothing judges, [Watch.tidy] does.
-			w.judging.Unlock()
-			tick := time.NewTicker(relookEvery)
-			defer tick.Stop()
-			for {
-				select {
-				case <-running.Done():
-					return
-				case <-tick.C:
-					m.mend(running, time.Now())
-				}
-			}
-		})
+		w.mends(ctx, true)
 	})
 }
 
-// mend does what one tick finds to do: put a lowered stream's count back, judge
-// what is set aside, and take one short copy anew.
+// mends begins the one loop that judges what is set aside and sees to what whole copies hold ([mender.renews]), in the place of
+// the one before it. FROM THE WATCH'S START ON: the engine has it refill only once it has started, which can take as long as its
+// state logs take to be read, and until then the volume can fill up too. refills is whether it takes copies anew.
+func (w *Watch) mends(ctx context.Context, refills bool) {
+	if w.storeDir == "" {
+		return
+	}
+	if w.stopMending != nil {
+		w.stopMending()
+		w.mending.Wait()
+	}
+	running, stop := context.WithCancel(context.WithoutCancel(ctx))
+	w.stopMending = stop
+	w.mending.Go(func() {
+		m := newMender(w)
+		m.refills = refills
+		tick := time.NewTicker(relookEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-running.Done():
+				return
+			case <-tick.C:
+				m.mend(running, time.Now())
+			}
+		}
+	})
+}
+
+// mend does what one tick finds to do: judge what is set aside, renew the sets, and
+// where it refills put a lowered stream's count back and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
 	now = m.hears(ctx, len(m.w.Short()) > 0, now)
 	own, err := m.w.ownCopies()
@@ -188,13 +205,19 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	}
 	if err != nil {
 		m.halts(nil, now) // What the others say of a stream still holds.
+		m.looksAtNone(ctx, now)
 		return
 	}
 	m.ends.next()
-	m.raiseLeft(ctx, own, now)
+	if m.refills {
+		m.raiseLeft(ctx, own, now)
+	}
 	kept, err := m.keep(ctx, own, now)
+	m.renews(ctx, own, now)
 	m.halts(own, now)
-	m.takeNext(ctx, own, kept, err, now)
+	if m.refills {
+		m.takeNext(ctx, own, kept, err, now)
+	}
 }
 
 // hears asks everyone where it is time to ([mender.asks]), and answers what time it is then.
@@ -208,24 +231,6 @@ func (m *mender) hears(ctx context.Context, short bool, now time.Time) time.Time
 	m.w.mu.Unlock()
 	m.heard = time.Now()
 	return m.heard
-}
-
-// tidies judges what is set aside on a member that refills nothing, as one does for as long as a
-// maintenance mode lasts: a copy that was on its way when it started gets whole all the same,
-// and nothing else ends its alarm.
-func (m *mender) tidies(ctx context.Context, now time.Time) {
-	m.w.judging.Lock()
-	defer m.w.judging.Unlock()
-	if m.w.mends || m.w.storeDir == "" {
-		return
-	}
-	now = m.hears(ctx, m.filling() != "", now)
-	own, err := m.w.ownCopies()
-	if err != nil || ctx.Err() != nil {
-		return
-	}
-	m.ends.next()
-	_, _ = m.keep(ctx, own, now) // It logs what it can't read, and tries again.
 }
 
 // halts notes which of the short streams take no writes now, and without whom.
@@ -327,10 +332,11 @@ func (m *mender) filling() string {
 }
 
 // asks is whether to judge by new answers: always while a copy is short or filling, and
-// once a minute for what is set aside. The answers to the watch's own question can be as
-// old as the ends they are held against, and a stream in use would seldom look whole.
+// once a minute for what is set aside and what whole copies hold ([mender.renews]). The answers
+// to the watch's own question can be as old as the ends they are held against, and seconds older
+// than what this member reads of its own copy, so a stream in use would seldom look whole.
 func (m *mender) asks(short bool, now time.Time) bool {
-	return short || m.keeping && now.Sub(m.heard) >= lookEvery
+	return short || now.Sub(m.heard) >= lookEvery
 }
 
 // hear asks every member for its counts and waits for the answers ([record.awaits]), those
@@ -763,6 +769,7 @@ func (w *Watch) lacksRoom(leader streamCopy) string {
 		return "the volume's free space can't be read: " + err.Error()
 	}
 	if needs := int64(leader.bytes) + roomLeft; free < needs {
+		w.wholes.wanted = max(w.wholes.wanted, needs)
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	return ""
@@ -1029,12 +1036,16 @@ func (m *mender) raiseLeft(ctx context.Context, own map[string]streamCopy, now t
 // this member included.
 func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.Time) (map[string][]*aside, error) {
 	log := logging.Get("shortcopy")
-	all, err := setAsideIn(m.w.storeDir, func(stream string) bool { return own[stream].lowered }, now)
+	all, err := m.setAside(own, now)
 	if err != nil {
 		log.Warn("stream_blocks_unread", "error", err, "detail", "what is set aside on this member can't be read or cleaned up; tried again in a few seconds")
 	}
-	out, filling := map[string][]*aside{}, map[string]Short{}
+	out, untold, filling := map[string][]*aside{}, map[string][]*aside{}, map[string]Short{}
 	for _, a := range all {
+		into := out
+		if a.Outcome == outcomeUntold {
+			into = untold
+		}
 		state := m.groupOf(ctx, a.Stream, own, now)
 		switch since, seen := m.short[a.Stream]; {
 		case state != groupShort:
@@ -1046,27 +1057,36 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		case now.Sub(since) < lookEvery:
 			state = groupUnknown // Whole copies differ for a moment too.
 		}
-		was, open := a.Whole, a.Outcome == outcomeOpen && !a.used
+		open := a.Outcome == outcomeOpen && !a.used
 		if open {
 			a.Outcome = m.outcome(a, state, own, now)
 		}
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
 		}
-		if a.look(state, now) {
+		goes := ""
+		switch is, held := own[a.Stream]; {
+		case a.look(state, now):
+			goes = "every copy of the stream has been whole for three days, so the blocks this member set aside are gone"
+		case held && a.letGo(is):
+			goes = "somebody had the stream let go of all that it held then, so the blocks this member set aside are gone"
+		}
+		if goes != "" {
 			if removeErr := a.remove(); removeErr != nil {
 				log.Warn("stream_blocks_unread", "error", removeErr)
-				out[a.Stream] = append(out[a.Stream], a)
+				into[a.Stream] = append(into[a.Stream], a)
 				continue
 			}
-			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
-				"detail", "every copy of the stream has been whole for three days, so the blocks this member set aside are gone")
+			delete(m.aside, a.dir)
+			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes, "detail", goes)
 			continue
 		}
-		out[a.Stream] = append(out[a.Stream], a)
-		if !a.Whole.Equal(was) || a.Seen.Sub(a.noted) >= noteEvery || open && a.Outcome != outcomeOpen {
+		into[a.Stream] = append(into[a.Stream], a)
+		if open && a.Outcome != outcomeOpen {
 			if noteErr := a.note(); noteErr != nil {
 				log.Warn("stream_blocks_unread", "stream", a.Stream, "error", noteErr)
+				again := *a
+				again.Outcome, m.aside[a.dir] = outcomeOpen, &again // Judged at the next look too, until its note says so.
 			}
 		}
 	}
@@ -1081,8 +1101,11 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()
-	m.keeping = len(out) > 0
-	if m.keeping && now.Sub(m.warned) >= awayFor {
+	m.untold = untold
+	if noteErr := m.notesLooks(err == nil, now); noteErr != nil {
+		log.Warn("stream_blocks_unread", "error", noteErr)
+	}
+	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now
 			log.Warn("stream_blocks_hold_space", "dir", filepath.Join(m.w.storeDir, AsideDir), "streams", len(out), "free_bytes", free,
@@ -1090,6 +1113,49 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	return out, err
+}
+
+// setAside is [setAsideIn] with what the looks found of each until now. What a last run found and can't be read counts anew.
+func (m *mender) setAside(own map[string]streamCopy, now time.Time) ([]*aside, error) {
+	all, err := setAsideIn(m.w.storeDir, m.aside, func(stream string) bool { return own[stream].lowered }, now)
+	if m.looks == nil {
+		m.looks = map[string]looked{}
+		err = errors.Join(err, readState(m.w.storeDir, looksFile, &m.looks))
+	}
+	m.aside = map[string]*aside{}
+	for _, a := range all {
+		a.looked = m.looks[a.name()]
+		m.aside[a.dir] = a
+	}
+	return all, err
+}
+
+// notesLooks keeps what this look found of all that is set aside, on the disk too where that is news: since when a group is
+// whole, or that it still is [noteEvery] after the last time. all is whether the look could read all of it.
+func (m *mender) notesLooks(all bool, now time.Time) error {
+	looks := map[string]looked{}
+	if !all {
+		looks = maps.Clone(m.looks)
+	}
+	for _, a := range m.aside {
+		looks[a.name()] = a.looked
+	}
+	news := !maps.EqualFunc(looks, m.looks, func(a, b looked) bool { return a.Whole.Equal(b.Whole) })
+	m.looks = looks
+	if !news && (len(looks) == 0 || now.Sub(m.looksNoted) < noteEvery) {
+		return nil
+	}
+	m.looksNoted = time.Time{} // Tried again at the next look, unless this one can.
+	var err error
+	if len(looks) == 0 {
+		err = removeState(m.w.storeDir, looksFile)
+	} else {
+		err = writeState(m.w.storeDir, looksFile, looks)
+	}
+	if err == nil {
+		m.looksNoted = now
+	}
+	return err
 }
 
 // settle drops what was known of copies that are being filled, and of ones that the

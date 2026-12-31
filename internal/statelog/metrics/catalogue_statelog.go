@@ -283,9 +283,9 @@ func statelogInstruments() []Instrument {
 			Name: StatelogRecordsUnverifiable, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"domain"},
 			Shows: "Records signed under a key this node does not hold, " +
-				"retained until it does. Expected and transient during a " +
-				"keyring rotation; sustained, it means a key reached one " +
-				"node's secrets.keys and not this one's.",
+				"retained until it does. Expected and transient as a new key " +
+				"comes into use; sustained, it means that this node's " +
+				"secrets.keys lacks what opens one of the fleet's.",
 		},
 		{
 			Name: StatelogDrainRowsPerSecond, Kind: KindGauge, Unit: UnitCount,

@@ -253,7 +253,8 @@ export function Home() {
     if (!draft || !changed) return close();
     const outcome = await home.save(draft, { ifMatch });
     if (outcome === "saved") close();
-    else if (outcome === "conflict") setConflict({ at: ifMatch });
+    // ONLY A CONFLICT ASKS: any other refusal is said over the page, where Done can be pressed again.
+    else setConflict(outcome === "conflict" ? { at: ifMatch } : null);
   };
   const discard = () => {
     close();

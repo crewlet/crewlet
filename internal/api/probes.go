@@ -40,10 +40,9 @@ type WorkState struct {
 	// fleet can see it at all.
 	Presence bool
 
-	// Admission is whether seat admission applies here — a node running
-	// seats in a mode that publishes — and Admitted whether its latest
-	// placement pass was admitted to claim. Admitted means nothing where
-	// Admission is false.
+	// Admission is whether seat admission applies here, as it does on a node
+	// running seats, and Admitted whether its latest placement pass was admitted
+	// to claim. Admitted means nothing where Admission is false.
 	Admission bool
 	Admitted  bool
 }

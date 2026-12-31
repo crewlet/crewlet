@@ -381,7 +381,7 @@ func (row memoryStore) wroteWherePlaced(ctx context.Context, box sandbox.Sandbox
 			continue
 		}
 		content, whole := read.files[p]
-		if !whole || base.Digest != executorkeep.FileDigest(content) || base.Executable != read.executable[p] {
+		if !whole || base.Digest != executorkeep.FileDigest(paths.kept(content)) || base.Executable != read.executable[p] {
 			return true, nil
 		}
 		delete(held, p)

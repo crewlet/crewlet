@@ -1563,7 +1563,11 @@ func maxTurnsFor(settings *org.RoleSandbox) *int {
 }
 
 // runTurnRef is what the run's durable row records about the turn that
-// launched it. See [sandboxTurnRef].
+// launched it ([sandboxTurnRef]), with what the turn holds of its agent's emails
+// from its first launch on, and which of them it sees, for the sessions its
+// harness searches (emailpast.go).
 func (l *agentLauncher) runTurnRef(ctx context.Context) sandbox.TurnRef {
-	return sandboxTurnRef(ctx, l.turn, l.seat.Name)
+	ref := sandboxTurnRef(ctx, l.turn, l.seat.Name)
+	ref.Emails, ref.EmailSight = l.conversation.holds(), l.engine.emailSight(ctx, l.turn)
+	return ref
 }

@@ -460,7 +460,7 @@ type RevisionOrigin struct {
 	// history an operator audits has to say which.
 	OperatorID string
 
-	// Source is how the revision was made: `api`, `file`, `rekey`.
+	// Source is how the revision was made: `api`, `file`.
 	Source string
 
 	// CreatedAt is when it was written, which a re-activation of an old
@@ -1257,6 +1257,9 @@ type SandboxRuns interface {
 	// lifetime.
 	SessionClaims
 
+	// OutsidersRuns is what stays of a run that came with an outsider's words.
+	OutsidersRuns
+
 	// ValueCrossing is how long a change of a run's value at what one key
 	// holds ([MaxValueBytes]) takes to cross this store's connection, for the
 	// read its decision is taken on and every send of the write:
@@ -1324,9 +1327,9 @@ func (p RunPart) Valid() bool { return slices.Contains(RunParts(), p) }
 
 // SecretRecord is one stored credential, as coordination holds it.
 //
-// Sealed before it arrives: Value is the Tier A keyring's envelope, so
-// coordination never holds a key. KeyID rides beside it so a rotation sweep
-// finds rows sealed under a retired key without opening any.
+// Sealed before it arrives: Value is an envelope under one of the fleet's keys,
+// each of which coordination has sealed alone ([FleetKey]). KeyID rides beside
+// it so a rekey finds rows sealed under an older key without opening any.
 //
 // Provenance is four fields (author, author kind, the credential acted
 // through, the write path; internal/secrets' Author and Source), because a
@@ -1777,6 +1780,7 @@ type Fleet interface {
 	EmailStops
 	NodesAwayRecords
 	FleetSettingsRecords
+	FleetKeyRecords
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
@@ -1786,7 +1790,6 @@ type Fleet interface {
 	FloorRegister
 	FeedMarkRegister
 	BackupRegister
-	AdmissionRecords
 	NodeRemovals
 	CaptureStampRecords
 	RecordReadsRegister

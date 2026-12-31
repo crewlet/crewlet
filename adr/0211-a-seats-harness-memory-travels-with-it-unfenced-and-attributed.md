@@ -152,6 +152,47 @@
   - `internal/engine.TestALaunchIsGivenWhatStillWaits`
   - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
   - `internal/estate.TestASetsInstantsAtTheirCapsCrossTheEstateRouter`
+  - `internal/sandbox/executor.TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheFoldersOwnNamesAreTheCloudRunners`
+  - `internal/sandbox/executor.TestAMemoryInsideTheFolderIsTheMemorysAlone`
+  - `internal/sandbox/executor.TestWhatTheFolderCannotKeepHoldsNoNoteBack`
+  - `internal/sandbox/executor.TestAConfigurationFileWithASecretIsLeftOutWhole`
+  - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
+  - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
+  - `internal/executorkeep.TestASeatsNotesKeepRoomInItsSet`
+  - `internal/executordomain.TestASkillIsKeptWholeOrNotAtAll`
+  - `internal/sandbox/executor.TestASkillARunLinkedInIsTakenAsItsFiles`
+  - `internal/sandbox/executor.TestALinkedSkillIsReadOnlyWhereItCanBeTheSeats`
+  - `internal/executorkeep.TestTwoRunsSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatARunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsRunNoSettingDecides`
+  - `internal/sandbox/executor.TestASettingItsLaunchMakesIsWithheldAndStands`
+  - `internal/sandbox/executor.TestWhatClaudeCodeCannotReadIsNotKept`
+  - `internal/executorkeep.TestAKeptTextNamesTheHomeOfItsBoxByNoPath`
+  - `internal/sandbox/executor.TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn`
+  - `internal/sandbox/executor.TestAHookARunSetByItsPathRunsInTheSeatsNextBox`
+  - `internal/sandbox/executor.TestASetupsFilesThatNameTheHomeStayTheSetups`
+  - `internal/sandbox.TestASavesAnswerNamesTheHomeOfItsBox`
+  - `internal/sandbox/executor.TestWhatARunWritesWhereItStartsIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheWorkspacesOwnNamesAreTheProgramsList`
+  - `internal/sandbox/executor.TestAFileWhereARunStartsIsTheSeatsInEveryTurn`
+  - `internal/sandbox/executor.TestARepositorysOwnConfigurationIsTheRepositorys`
+  - `internal/executorkeep.TestTwoRunsServersEachLand`
+  - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
+  - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
+  - `internal/executorkeep.TestAMarketplaceIsOneSettingByEitherName`
+  - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
+  - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
+  - `internal/sandbox/executor.TestASkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestWhatACodexRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesCodexKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatCodexReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestASkillLinkedBetweenCodexsFoldersIsTakenOnce`
+  - `internal/sandbox/executor.TestACodexSkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
+  - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
+  - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -430,7 +471,8 @@ those are judged together:
   keeps the line it was stored with, never the turn's.
 - **A skill is one entry.** Where another change met any file of it, one the
   turn left alone included, all of it stands as stored: one run's `SKILL.md`
-  beside another's script is a skill neither wrote.
+  beside another's script is a skill neither wrote. So it does where the set has
+  room for some of its files alone.
 
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the
@@ -701,3 +743,138 @@ naming the line, so the take of a run that ended by itself removes it.
   merge but their reader's.
 - **Saving on a clock.** A hook after a batch of tool calls sees each write once
   and costs a run that writes nothing no request.
+
+## Amendment: a harness's own folder is the seat's
+
+What a harness writes for itself is its configuration as well as its memory: a
+subagent, a command, a hook's script, its CLAUDE.md. On a person's machine that
+lasts, and with a box that goes it did not. So a harness's folder is the seat's,
+Claude Code's `~/.claude` first: a scope around the others, of kind `config`.
+Each file is kept, listed and deleted as a note is, by the turn that wrote it,
+since **what one run writes there, every later one runs with**, and a person has
+to be able to find it and take it out.
+
+**The folder is told by what is not the seat's in it.** A harness finds most
+files by where they lie, and a run names a hook's script as it likes, so a list
+of what to keep would lose the script the kept hook calls. What is left out is
+what the vendor's own runner leaves out of the folder it seeds a session with,
+measured and committed as a fixture: sign-ins, sessions, caches, logs, the state
+of the machine.
+
+**So is the folder it reads where a run starts**, with the instructions and the
+servers beside it: Claude Code puts what it makes for a project there by default, and
+a box's workspace goes with the box. The rest of the workspace is a run's work. What
+the harness keeps there for itself is told by its own list, what it has git ignore in a
+project. Where the workspace is itself a repository's checkout all of it is the
+repository's, kept by its commits, as in the vendor's own cloud: carried, a seat's
+configuration would go into a commit by `git add -A`, and a colleague's change to the
+repository's would be undone by the seat's older copy.
+
+**It costs nothing but itself.** The harness works in the folder whether or not
+the seat's files are there. So one that is a link, or holds more than a launch
+lists, is left alone and named, where any other shared directory fails the launch
+or costs the box; no file of it that was not kept holds back what the turn
+removed; and its files take half of the set at most, or three quarters with the
+seat's skills, so what one command installs leaves the notes their room.
+
+**A skill a run linked in is taken as the files behind the link.** An installer
+keeps a skill once and links it into each harness's folder, so to pass a link over
+is to lose what the run installed. Only a take reads through one, and only where it
+leads to files that may be the seat's: not into a repository's checkout, out of the
+home, or to a harness's own files. A stored file has no link, so every later box has
+the skill as a directory.
+
+**A file with a secret in it is kept nowhere**, where a note is kept redacted. A
+script or a definition with a word missing fails in every later run.
+
+**The settings are kept one at a time.** One file holds what several runs set and,
+in a box, what its image brought. So a launch lays the seat's settings over the
+setup's and a take parts them again: two runs each land their own, a person deletes
+one hook alone, and what an image changes in its own reaches a seat that has some.
+
+**No setting decides what a launch gives its run**, as in a session of Claude
+Code's own cloud, where the launch's environment takes precedence over a settings
+file's. Kept, one would start every later run by another model or sign-in than its
+entry's, or without its tools. Each launch judges the stored ones again, since what
+a launch gives is its own to change: one it decides itself is withheld and stays.
+
+**Of a plugin the settings are kept, and its files are fetched again.** On a person's
+machine both last, and a new box has neither. The settings say which plugins there are
+and where each comes from, so each launch has the harness fetch what is missing before
+its first request, as its vendor's cloud has a person's plugins in every session. Of one
+that then did not load the run's transcript says so, since the harness goes on without it.
+
+**A setting the harness can't read is not kept.** Claude Code drops the whole file
+for one, the image's settings with it, and tells the run nothing. Which those are
+only the release in the box knows, so the take asks it, about the seat's settings
+alone and in a home of their own. So it is with a file the harness drops others for:
+one rules file Codex can't read costs a run every command rule, its company's too.
+
+**Codex's `~/.codex` is the second such folder**, with the skills it reads in
+`~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
+what is the program's own there was read in its source, held to a real run and committed
+as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
+
+**A skill's name is one across the folders its harness reads.** A harness that reads
+several starts the first skill it lists by a name, so a seat's in one could stand in for
+the launch's in another. It is not the seat's under such a name, wherever it lies.
+
+**Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
+the MCP servers somebody added in its state, with an account, the machine's ids and
+what it has asked and shown. So those servers are taken out of it, one at a time as
+the settings are, and put into it as the box has it, and nothing else of it is stored.
+Its vendor's runner seeds a session with that member of the file and no other.
+
+**Refused:**
+
+- **The folder as one archive**, as the vendor's runner copies a host's: two runs
+  of a seat overlap, and the second would put back what the first removed.
+- **Carrying what a program fetched there.** One `node_modules` holds more files
+  than a set does, and the program fetches it again.
+- **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
+  33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
+  release it was taken at.
+- **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
+  packages and caches it can make again, and one that finds its own mark there and
+  not its packages does not fetch them.
+- **Keeping an installer's directory and its links as they are.** A link is a path
+  of one box, and the installer's directory is shared by every harness in it.
+- **The settings file whole.** The image's settings would become the seat's and
+  outlive the image, and a run would put back the hook another one took out.
+- **A list of the settings to keep.** Each release adds some, and a person's
+  machine keeps them all. What is named is what decides a launch.
+- **Handing the kept servers over with the run's own** (`--mcp-config`). A run could
+  neither list one nor take it out, and one it changed would stand twice.
+- **Moving what a run wrote for the project into the home.** A subagent of the
+  project's holds over the home's of its name, and the home's settings reach a run
+  that starts in a checkout, where the project's do not. Moved, each would mean
+  something else in the next run.
+- **Asking a person before a file is kept.** On their own machine nobody asks,
+  and what it could do is held by the box it runs in.
+
+## Amendment: a kept text names no box's home by its path
+
+A `direct` box's home is a directory made with the box, so a path below it is good
+for that box alone. Harnesses, installers and models write such paths everywhere:
+in a hook's command, a script, a file a CLAUDE.md imports, a note. Kept as they
+were, each named a home that was gone in the seat's next box, and nothing said so: a
+harness goes on without a hook whose program is missing.
+
+**So a kept text names its box's home `${BOX_HOME}`**, and each launch writes its own
+box's in that place: for every harness and in every cell, since the seat's next run
+may be in another. The harness reads a path of its own box, a person reads the name,
+and a text the run left alone is no change. One that says `${BOX_HOME}` itself is
+kept with a mark, so a box is given back exactly what was written.
+
+**Only the seat's texts are converted, as they leave a box and as they enter one.**
+What a launch records of the setup's files is of those files as they lie: a box made
+again at another home (ADR-0204) holds the same files and that record.
+
+**Refused:**
+
+- **One path for every home.** A `direct` box shares its host's file system with
+  others at work beside it, and a mount of its own needs rights the engine may lack.
+- **Telling the model to write `~` or `$HOME`.** Programs write these paths too, and a
+  harness starts some of what they name with no shell to expand either.
+- **Keeping each text's own home beside it, for the next launch to replace.** Two runs'
+  copies of one note would differ by it alone, and every merge would read a change.

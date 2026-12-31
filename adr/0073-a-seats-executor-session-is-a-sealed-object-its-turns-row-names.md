@@ -1188,6 +1188,19 @@
   - `internal/sandbox/executor.TestAChatAKilledQwenRunPlacedGoesBeforeTheNextRun`
   - `internal/sandbox/executor.TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch`
   - `internal/sandbox.TestWhatADirectBoxPlacedInAPersonsHomeGoesWithIt`
+  - `internal/executorkeep.TestAPastTurnIsShownByTheEmailsItHolds`
+  - `internal/executorkeep.TestATurnHoldsEveryEmailItEverGot`
+  - `internal/executorkeep.TestWhatATurnWritesForAnEmailIsPartOfItsConversation`
+  - `internal/executordomain.TestWhatATurnHoldsOfEmailsStaysOnItsRow`
+  - `internal/executordomain.TestTheStatementShowsWhatTheCodeShows`
+  - `internal/executordomain.TestAPastTurnThatHoldsEmailIsShownToWhoeverMaySeeThatEmail`
+  - `internal/executordomain.TestATurnsReadOfItsPastNamesWhichEmailsItSees`
+  - `internal/executordomain.TestAConversationGoesOnWithTheTurnsItsNextOneMaySee`
+  - `internal/agent/builtin.TestARunSaysThatItHoldsEmailsBeforeItGetsOne`
+  - `internal/agent/builtin.TestADetourThroughAChatsSessionShowsNoEmail`
+  - `internal/sandbox.TestASessionThatCannotSayWhatItHoldsIsNotKept`
+  - `internal/sandbox.TestASearchingHarnessIsHandedNoEmailItsTurnMayNotSee`
+  - `internal/engine.TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first; a Hermes Agent 0.23.3 box handed sixteen searched sessions at `SearchedPlainMaxBytes` (256 MiB of dumps) takes them into its store in 116 to 164 s at its first launch, where the restore of one continued session at the same bound takes 105 to 157 s on the same two cores; a later launch keeps them, each delete then merging the full-text indexes and copying the store into a new file: continuing the same conversation in 0.1 s where none changed and 23 to 43 s where one did, its collection waiting on no delete; a fresh run in a box that ran before, deleting the earlier run's own session in place, in 18 to 26 s beside a small one and 74 to 99 s beside one of 256 MiB; continuing another conversation, deleting the previous one and restoring the carried one in place, in 28 to 55 s where both are small and 189 to 309 s where both are of 256 MiB, where building the store again took 116 to 164 s, and 221 to 321 s with the carried session's restore; on real 0.23.3, four launches in one box, one of each kind, left each store holding, table by table, what one built again holds, but for the route the harness keeps for the run's own conversation; a delete by FTS5's `secure-delete` instead of the merge costs more than linearly in the rows deleted, hours for a session of 256 MiB (`internal/sandbox/executor/testdata/hermes/0.23.3/searched/measured.txt`); the launch's own reads of them are held to `searchedReadWait`'s 15 s, not measured against a real object store
 - **Tag-status:** unreleased
 
@@ -7265,3 +7278,47 @@ directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).
 ## Amendment: an end names no answer to a colleague
 
 A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0216](0216-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.
+
+## Amendment: a session that holds an email goes by the right to that email
+
+The amendments above hold no requester's ceiling over a session, since a
+transcript keeps no record of whose permission each part needed. Of an agent's
+emails ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md))
+the engine does know: it hands a turn each of them itself, in a wake, by a tool of
+its own or out of the agent's past. What an agent wrote down of one in a task, a page
+or its memory is read as that is.
+
+**A turn's row says what it held** (`executorkeep.EmailHeld`): none, one that it
+only wrote, the emails of one conversation, of several, or what a site sent. The
+run's record says it before the words are handed out, or they aren't, and hands it
+on to the row with its begin, its captures and its end. It only grows, and a word
+of a newer build stays as it is and is shown to no other turn. A turn that is shown
+such a session, or a follow-up of such a turn, holds its emails from then on.
+
+**One decision says which of them a turn sees** (`builtin.EmailSightOf`), the one
+that `list_emails` and `read_email` ask: all to a turn of the agent's own, to a
+schedule and to somebody who leads it, one conversation to a turn of that email,
+none to anybody else. What a site sent is shown to no other turn. Every read of the
+rows for a turn names the answer (`executorkeep.EmailSight`) and is refused without
+one, and the rows are left out where they are read. So no count, no search and no
+cursor tells of one, and its turn id is answered as one nobody has. Where the
+decision can't be made, a tool answers unavailable, and a launch is handed none. A
+person's read names none: their own right to the emails decides what they are shown
+of it ([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).
+
+**A conversation goes on from what its next turn may see.** Any other ended turn
+that held an email is neither told, continued nor absorbed, and is there for a turn
+that may. One that only wrote an email also goes on for the same requester, who
+asked for that email in it, unless an outsider's words came with the next turn's
+work. One that wrote it for a colleague's email holds that conversation and nothing
+beside it, since nobody but them writes there.
+
+**Qwen Code's dream is handed none that holds an email**, whoever its run works
+for: its notes are read by every later turn, which no decision about one turn
+covers.
+
+**The alternatives.** Taking the emails' words out of a kept session: a harness
+resumes it whole, and the model's own words repeat them anywhere. Keeping no session
+of such a turn: the email's own conversation could not go on. Leaving rows out in
+the tools: a page's count and a search's reach would still tell of them, and a
+launch asks no tool.

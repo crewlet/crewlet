@@ -20,11 +20,12 @@ import (
 
 // Open is meet id as call c makes it at at, with its row. The caller is its
 // first participant, joined in its own run; every seat c names is called,
-// each with the claim of the holder that took its slot where one did, and so
-// is every run of the caller's own seat it names ([Participant.Run]), which
-// no holder claims. A participant that joins or declines at the call then
-// takes [Meet.Join] or [Meet.Decline] on the value before [Store.Create].
-// The item, its basis and whom the caller works for are the caller's to set.
+// each with the claim of the holder that took its slot where one did and the
+// session it is met in, and so is every run of the caller's own seat it names
+// ([Participant.Run]), which no holder claims and which is met in itself. A
+// participant that joins or declines at the call then takes [Meet.Join] or
+// [Meet.Decline] on the value before [Store.Create]. The item, its basis and
+// whom the caller works for are the caller's to set.
 func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet, types.MeetCalled, error) {
 	switch {
 	case id == uuid.Nil:
@@ -63,7 +64,7 @@ func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet,
 			claim = &Claim{Node: p.ClaimedBy.Node, Epoch: p.ClaimedBy.Epoch}
 		}
 		m.Participants = append(m.Participants, Participant{Seat: p.Seat, Run: p.Run, Needed: p.Needed,
-			State: StateCalled, ClaimedBy: claim, At: at})
+			State: StateCalled, Session: p.Session, ClaimedBy: claim, At: at})
 		if p.Run != "" {
 			runs = append(runs, p.Run)
 		} else {
@@ -76,7 +77,7 @@ func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet,
 
 // callable refuses p as a participant [Open] adds to m: one with no seat,
 // named twice or naming the caller, not called, or a run that is not another
-// run of the caller's own seat ([Participant.Run]).
+// run of the caller's own seat ([Participant.Run]) or names a session.
 func (m Meet) callable(p Participant) error {
 	switch {
 	case p.Seat == "":
@@ -92,6 +93,8 @@ func (m Meet) callable(p Participant) error {
 			p.Run, p.Seat, p.Seat)
 	case p.Run == m.Caller.TurnID:
 		return fmt.Errorf("meet: run %s is the caller's own, already in the meet it calls", p.Run)
+	case p.Session != "":
+		return fmt.Errorf("meet: run %s is met in itself, never in the session of turn %s", p.Run, p.Session)
 	}
 	return nil
 }

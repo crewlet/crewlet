@@ -21,12 +21,12 @@ import (
 
 // Message is one thing somebody said in a thread.
 //
-// Every field but three is read by the renderer — the text, the speaker and
+// Every field but four is read by the renderer — the text, the speaker and
 // whose it is: a value type here exists to be rendered, and a field nothing
 // reads is a field that drifts out of step with the vendor that fills it. The
-// three that are not rendered say which message a turn was shown, which
+// four that are not rendered say which message a turn was shown, which
 // version of it, and whom it was written for: [Message.ID],
-// [Message.Version] and [Message.WorkingFor].
+// [Message.Version], [Message.WorkingFor] and [Message.WorkingForUntold].
 type Message struct {
 	// SenderID is the sender's id ON THAT BACKEND, which is what the party
 	// registry resolves a colleague from. Never a display name.
@@ -78,7 +78,7 @@ type Message struct {
 
 	// WorkingFor is whom an agent's message was written for (ADR-0109), as
 	// its post's record carried it; nil for a message written for nobody
-	// else and on every vendor surface, whose writes carry nobody.
+	// else and on every vendor surface, whose messages don't say.
 	//
 	// NOT RENDERED, and never a reader's: the engine's own turn-start read
 	// alone hands it over, so a turn works through only the waiting
@@ -86,6 +86,15 @@ type Message struct {
 	// comparable. It holds identifiers, never words, so it is no fenced
 	// field.
 	WorkingFor *types.WorkingFor
+
+	// WorkingForUntold says that nobody can tell whom it was written for: another agent of
+	// the company's wrote it at a vendor's, in a company with email, so it may hold an
+	// outsider's words. It is then written for nobody that a turn works for.
+	//
+	// NO CARRIER, which would say it was written at work that can't be told
+	// ([types.WordsUntold]): a post of the engine's own chat may have been, and that one
+	// belongs to a turn at the same work.
+	WorkingForUntold bool
 }
 
 // Transcript is what a backend read back from a thread.
@@ -129,8 +138,8 @@ type Transcript struct {
 	// the plain thread, which happens while no data node serves its own
 	// read, during a rolling upgrade. A turn then marks no waiting message
 	// as worked through, the safe direction. A vendor's reader leaves it
-	// false: every message there is written for nobody, which is the
-	// truth.
+	// false: what a person wrote there they wrote for themselves, and what an
+	// agent did is marked one by one ([Message.WorkingForUntold]).
 	WorkingForUnread bool
 }
 
@@ -218,9 +227,9 @@ func NewThreadReaders(readers ...ThreadReader) *ThreadReaders {
 //
 // NEVER NIL-CHECKED BY THE CALLER: a nil set, an empty one, and a thread on a
 // backend this node has no reader for all report false, which the caller
-// already has to handle — a maintenance-mode node runs no chat transport at
-// all, and a node whose chat instance was unreachable at boot runs none
-// either, so "no reader" is an ordinary state rather than a wiring bug.
+// already has to handle: a node whose chat instance was unreachable at boot
+// runs no chat transport, so "no reader" is an ordinary state rather than a
+// wiring bug.
 func (r *ThreadReaders) ReadThread(ctx context.Context, handle string, t Thread) (Transcript, bool) {
 	if r == nil || handle == "" || t.Backend == "" || t.Channel == "" || t.Root == "" {
 		return Transcript{}, false

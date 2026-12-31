@@ -391,6 +391,9 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	if _, refused := existing.Refused(); refused || existing.JobHold().AnswerTaken {
 		r.prior.Answer = nil // None no job was told: that job's agent took it while held.
 	}
+	// CARRIED ON IN A MEET BESIDE ITS QUESTION, the run has it still: the new job
+	// holds it, put, and parks on it again as it ends (meetbeside.go).
+	beside := existing.holdBeside(run)
 
 	// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still
 	// depend on what an earlier job named, and once parked this row is
@@ -401,6 +404,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		return false
 	}
 	existing.CodeHolds = holds
+	existing.Emails = existing.Emails.With(run.Emails) // as the holds are
 	// THE ROUND AND THE ANSWER ITS LOG IS TO BE CUT FOR are decided in
 	// the reset's own write, so the opening, or the next relaunch's if
 	// it never lands, keeps what the round made ([PendingRun.Round]).
@@ -454,6 +458,9 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	existing.Repos = run.Repos
 	existing.CodeFloor, existing.CodeLaunch = run.CodeFloor, run.CodeLaunch
 	existing.CodeCeiling, existing.CodeWorkingFor = run.CodeCeiling, run.CodeWorkingFor
+	if len(existing.Repos) > 0 {
+		existing.CodeWorkingFor = existing.withItsWords(existing.CodeWorkingFor)
+	}
 	// THE BOX'S HOST STAYS WITH THE BOX: the row still names the previous
 	// job's box, on the node that launched it; the attach naming this job's
 	// box names this node. A row with no box names this job's node.
@@ -489,18 +496,23 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	// before the new one lands would resume the conversation the LAST call
 	// suspended, splicing this run's findings into a loop that moved on.
 	existing.ExecuteState = nil
-	// Its question is answered or never asked; a reply now is the new job's.
-	existing.Question, existing.Audience = "", ""
-	existing.QuestionContext, existing.Decision, existing.Questions = "", nil, nil
+	if beside != nil {
+		existing.Hold = beside
+	} else {
+		// Its question is answered or never asked; a reply now is the new job's.
+		existing.Question, existing.Audience = "", ""
+		existing.QuestionContext, existing.Decision, existing.Questions = "", nil, nil
+		existing.AudienceHandles, existing.AudienceFallback = nil, false
+		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
+		// anchored on its own asking, and a reply one question declined may be
+		// what the next waits for.
+		existing.AskedAt, existing.DeclinedAnswers = time.Time{}, nil
+	}
+	existing.Answer, existing.AnswerRefusal = nil, nil
 	// The held call and its audience are the old job's.
 	existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
-	existing.HarnessPrompt, existing.MeetWait = nil, nil // the steps a person allowed are the turn's, and stay
-	existing.AudienceHandles, existing.AudienceFallback = nil, false
-	// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
-	// anchored on its own asking, and a reply one question declined may be
-	// what the next waits for.
-	existing.AskedAt, existing.Answer, existing.DeclinedAnswers = time.Time{}, nil, nil
-	existing.AnswerRefusal = nil
+	existing.HarnessPrompt = nil // the steps a person allowed are the turn's, and stay
+	existing.MeetWait, existing.MeetBeside = nil, nil
 	// ITS COST: a parked job's tokens are paid by the resume its answer
 	// drives, done by the time a new job opens.
 	existing.ParkedInputTokens, existing.ParkedOutputTokens = 0, 0
@@ -804,6 +816,38 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 		return false, fmt.Errorf("sandbox: record %d authors the turn of run %s read: %w", len(authors), turnID, err)
 	}
 	return wrote, nil
+}
+
+// HoldEmails says what the turn holds of its agent's emails. See the contract on
+// [PendingStore].
+func (s *CoordStore) HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	var all executorkeep.EmailHeld
+	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
+		all = run.Emails.With(held)
+		grew := all != run.Emails
+		run.Emails = all
+		return grew
+	})
+	if err == nil && !found {
+		err = ErrRunGone
+	}
+	if err != nil {
+		return "", fmt.Errorf("sandbox: record what run %s holds of emails: %w", turnID, err)
+	}
+	return all, nil
+}
+
+// HoldWords says whose words came with the turn's work. See the contract on
+// [PendingStore].
+func (s *CoordStore) HoldWords(ctx context.Context, turnID, of string) error {
+	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool { return run.AddWords(of) })
+	if err == nil && !found {
+		err = ErrRunGone
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: record whose words came with the work of run %s: %w", turnID, err)
+	}
+	return nil
 }
 
 // RecordMemoryTake puts what came of a take of launch's harness memory on the
@@ -1330,6 +1374,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.ResumeBackedOff {
 			run.Launch.ResumeBackoffs++
 		}
+		if release.MeetLetGo {
+			run.letMeetGo() // after the count, which ends with the meet
+		}
 		// THE RUN OF FAILURES ENDS AT A COLLECTION THAT READ THE BOX; the job is
 		// its turn's from then on ([LaunchRecord.Collected]).
 		if release.Collected {
@@ -1414,6 +1461,9 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
 		run.ParkedSpendGap = q.SpendGap
 		run.RoundSteps = cmp.Or(q.Steps, run.RoundSteps)
+		for _, id := range q.LeftMeets {
+			run.LeaveMeet(id)
+		}
 		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
 		// is owed no more ([LaunchRecord.RefusalOwed]).
 		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
@@ -1434,9 +1484,16 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 			MaxAudienceHandles)])
 		run.AudienceFallback = q.Answerers.Fallback
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
-		// reply: both belong to the question they were matched to.
+		// reply: both belong to the question they were matched to, which one its job
+		// was carried on beside still is ([RunHold.AskedIn]).
 		run.AskedAt = q.AskedAt
-		run.Answer, run.DeclinedAnswers, run.AnswerRefusal, run.WaitOver = nil, nil, nil, nil
+		run.Answer, run.AnswerRefusal, run.WaitOver = nil, nil, nil
+		if hold := run.JobHold(); hold.AskedIn != "" {
+			hold.WaitsFrom = s.clock().UTC()
+			run.Hold = &hold
+		} else {
+			run.DeclinedAnswers = nil
+		}
 		return true
 	})
 	return err

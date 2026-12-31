@@ -37,9 +37,9 @@ const (
 // ([readReuse]), 720 more, about 0.8 MB in all, and once each gesture's change.
 const ClockAllowance = 2 * objstore.AssumedClockSkew
 
-// Wires are a node's halves of the browser's channels, built once from the
-// fleet keyring ([NewWires]) and shared by everything on the node that sends
-// or hears a seat's browser. Immutable and safe for concurrent use.
+// Wires are a node's halves of the browser's channels, built once over the
+// fleet's keyring ([NewWires]) and shared by everything on the node that sends
+// or hears a seat's browser. Safe for concurrent use.
 type Wires struct {
 	views  *signedask.Channel[viewRequest, viewReply]
 	frames *signedask.OneWay[liveMessage]
@@ -47,7 +47,7 @@ type Wires struct {
 
 // NewWires builds a node's halves of the browser's channels from the fleet
 // keyring, refusing one signedask refuses: no active key, or none at all.
-func NewWires(ring recordseal.Keyring) (*Wires, error) {
+func NewWires(ring recordseal.Source) (*Wires, error) {
 	views, err := signedask.New[viewRequest, viewReply](ViewChannel, ring, ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("screen: the signature of a watch of a seat's browser: %w", err)

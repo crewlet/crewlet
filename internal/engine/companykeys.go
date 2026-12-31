@@ -24,7 +24,7 @@ import (
 //
 // The mint is a CREATE, refused over an existing key, so the first to land is
 // THE key and every minter reads it back. That alone is the correctness: a
-// lease cannot fence a write. The fleet hold, and the in-process gate (a hold
+// lease cannot fence a write. The fleet hold, and the in-process lock (a hold
 // answers yes to its own holder again), only spare keys nobody keeps.
 
 // companyKeyHoldTTL bounds how long a node that died while minting keeps every
@@ -41,26 +41,6 @@ const companyKeyHoldTTL = seat.SeatLeaseTTL / seat.HeartbeatRatio
 // A QUARTER OF A SECOND: the holder's work is three round trips and a waiter
 // is a request somebody waits on; faster buys only reads of a mid-write store.
 const companyKeyPoll = 250 * time.Millisecond
-
-// ctxGate is held by one at a time, and waited for no longer than its caller's
-// context: the in-process half of a mint's exclusion, and of a filing's
-// ([harnessPending.file]). Its zero value is ready, so an engine a test built by
-// hand holds one too.
-type ctxGate struct {
-	once sync.Once
-	ch   chan struct{}
-}
-
-// enter waits for the gate, or for the caller to give up.
-func (g *ctxGate) enter(ctx context.Context) (func(), error) {
-	g.once.Do(func() { g.ch = make(chan struct{}, 1) })
-	select {
-	case g.ch <- struct{}{}:
-		return func() { <-g.ch }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
 
 // companyKey reads a company key, having mint make it first if no node ever has.
 //
@@ -82,7 +62,7 @@ func (e *Engine) companyKey(ctx context.Context, name string, mint func() (strin
 	if value, err := presentKey(ctx, store, name); value != "" || err != nil {
 		return value, err
 	}
-	leave, err := e.keyMint.enter(ctx)
+	leave, err := e.keyMint.Take(ctx, name)
 	if err != nil {
 		return "", err
 	}

@@ -35,7 +35,7 @@ func revealBody(t *testing.T, names ...string) string {
 // credential, so it is never cacheable.
 func TestSeveralValuesAreRevealedInOneAnswer(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	for name, value := range map[string]string{"A": "first", "B": "", "UNASKED": "third"} {
 		if code, body := call(t, h, http.MethodPut, "/secrets/"+name, value); code != http.StatusOK {
 			t.Fatalf("seed %s = %d %s", name, code, body)
@@ -79,7 +79,7 @@ func TestSeveralValuesAreRevealedInOneAnswer(t *testing.T) {
 // can hold, and the engine's own key.
 func TestARevealOfSeveralNamesRefusesWhatNoDocumentAsks(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	if code, body := call(t, h, http.MethodPut, "/secrets/A", "first"); code != http.StatusOK {
 		t.Fatalf("seed = %d %s", code, body)
 	}
@@ -137,7 +137,7 @@ func TestARevealOfSeveralNamesRefusesWhatNoDocumentAsks(t *testing.T) {
 // and every row goes red.
 func TestARevealBodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	for _, tc := range []struct{ body, says string }{
 		{`{"names":"A"}`, `In the body, "names" holds text where a list belongs.`},
 		{`{"names":["A"],"all":true}`, `In the body, "all" isn't a field this takes.`},
@@ -168,7 +168,7 @@ func TestARevealBodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 // write allowed.
 func TestTheLongestRevealFitsTheBoundAReaderIsGiven(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	value := strings.Repeat("<", secrets.MaxValueBytes)
 	// EVERY NAME AT ITS BOUND, which the route holds a name to.
 	names := make([]string, secretsapi.MaxRevealNames)
@@ -204,7 +204,7 @@ func TestTheLongestRevealFitsTheBoundAReaderIsGiven(t *testing.T) {
 // and this answer overruns it.
 func TestTheLongestSingleRevealFitsTheBoundAReaderIsGiven(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	const name = "PEM_KEY"
 	value := strings.Repeat("<", secrets.MaxValueBytes)
 	if code, body := call(t, h, http.MethodPut, "/secrets/"+name, value); code != http.StatusOK {

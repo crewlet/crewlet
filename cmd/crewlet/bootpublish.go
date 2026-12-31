@@ -15,7 +15,7 @@ import (
 )
 
 // WHAT A BOOT PUBLISHES, and over what. The fleet's activation pointer lives in the coordination store, which an
-// offline command (`crewlet config import`, `activate`, `rekey`) does not open.
+// offline command (`crewlet config import`, `activate`) does not open.
 // So what it chooses is an OFFER: this node's store boots on it and the next
 // start publishes it. A rebuilt store has lost its pointer, which booting nodes
 // restore from what they know. Each publish is a compare-and-set against what

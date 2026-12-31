@@ -66,6 +66,8 @@
 import { Button, Callout, Card, CodeBlock, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
 import { FileTextGlyph, SquareTerminalGlyph } from "@crewlethq/icons/glyphs";
 import { useLayoutEffect, useRef, useState } from "react";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useParam, useRoute } from "~/app/router.tsx";
 import { PageFailed, QueryState, TryAgain } from "~/components/common.tsx";
 import { conversationLabel } from "~/lib/conversationKey.ts";
@@ -274,6 +276,7 @@ export function Sessions({ seat, now }: { seat: Seat; now: number }) {
             refusal={sessions.refusal}
             loading={sessions.loading && !first}
           >
+            <EmailsWithheld said={[first?.emails_withheld]} />
             {rows.length ? (
               <div className="list thread-list" ref={list}>
                 {rows.map((row) => (
@@ -287,7 +290,7 @@ export function Sessions({ seat, now }: { seat: Seat; now: number }) {
                       setTurn(row.turn_id === turn ? "" : row.turn_id);
                     }}
                   >
-                    <SessionSummary row={row} now={now} />
+                    <SessionSummary row={row} withheld={!!first?.emails_withheld} now={now} />
                   </button>
                 ))}
               </div>
@@ -372,14 +375,29 @@ function sessionSubtitle(row: ExecutorSessionRow | undefined): string | undefine
  * A TURN WITH NO ENDING IS STILL RUNNING, or its end was lost and the engine
  * has yet to record that — either way it has not ended, and is not drawn as
  * having an outcome.
+ *
+ * `withheld` is that the answer leaves out what a turn that held emails was told
+ * (`emails_withheld`), so that a missing ask of one was not shown to this reader,
+ * where it otherwise was never recorded.
  */
-export function SessionSummary({ row, now }: { row: ExecutorSessionRow; now: number }) {
+export function SessionSummary({
+  row,
+  withheld,
+  now,
+}: {
+  row: ExecutorSessionRow;
+  withheld?: boolean | undefined;
+  now: number;
+}) {
   const asked = row.ask_excerpt ? plainText(row.ask_excerpt) : "";
   const at = row.ended_at ?? row.captured_at;
   return (
     <>
-      <span className="t-body clamp" title={asked || undefined}>
-        {asked || "Nothing it was asked was recorded."}
+      <span className="t-body clamp" title={asked || undefined} {...emailWords(row.emails)}>
+        {asked ||
+          (row.emails && withheld
+            ? "What it was asked is not shown."
+            : "Nothing it was asked was recorded.")}
       </span>
       <span className="row gap-1 wrap t-caption">
         {row.ending ? (
@@ -483,6 +501,7 @@ function Transcript({
       >
         {first && latest && (
           <>
+            <EmailsWithheld said={[first.emails_withheld]} />
             <SessionAccount row={latest} />
             {newer && (
               <div className="row gap-2 wrap">
@@ -504,7 +523,7 @@ function Transcript({
                 <strong>{STATE_TITLES[first.state]}.</strong> {first.why}
               </Callout>
             ) : pages.items.length ? (
-              <div className="list">
+              <div className="list" {...emailWords(latest.emails)}>
                 {pages.items.map((entry) => (
                   <TranscriptEntryView key={entryId(entry)} entry={entry} />
                 ))}

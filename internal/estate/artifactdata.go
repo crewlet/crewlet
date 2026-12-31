@@ -52,8 +52,7 @@ type ArtifactDataWriter interface {
 }
 
 // ArtifactDataHalf is the datastore a data node serves. A nil half is one this
-// node's core runtime has not built; a nil writer beside a reader is a node
-// that publishes nothing, as with [ArtifactsHalf].
+// node's core runtime has not built.
 type ArtifactDataHalf struct {
 	Reader ArtifactDataReader
 	Writer ArtifactDataWriter

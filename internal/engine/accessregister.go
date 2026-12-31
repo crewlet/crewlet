@@ -288,10 +288,10 @@ func (a accessTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.Ti
 }
 
 // accessSource is the access log's source for the trash reaper on this node,
-// false where this node writes nothing.
+// false where it holds none.
 func (e *Engine) accessSource() (accessTrash, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.accessReader == nil || c.accessWriter == nil {
+	if c == nil || c.accessReader == nil || c.accessWriter == nil {
 		return accessTrash{}, false
 	}
 	return accessTrash{reader: c.accessReader, writer: c.accessWriter,

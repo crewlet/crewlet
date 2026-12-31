@@ -106,14 +106,14 @@ type Watch struct {
 	// stopped is what this member's broker no longer writes ([stoppedwrites.Watch.Look]).
 	stopped func() ([]stoppedwrites.Stop, error)
 
-	// refill starts the mending once ([Watch.Refill]), and stopMending ends it.
+	// refill has the mending refill too, once ([Watch.Refill]), and stopMending ends it ([Watch.mends]).
 	refill      sync.Once
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
-	// judging is held for a judgement of what is set aside on a member that refills nothing,
-	// and mends whether this one does ([mender.tidies]).
-	judging sync.Mutex
-	mends   bool
+	// wholes is that loop's alone, kept what [Watch.Kept] says, and needed what [Watch.LeaveFree] was told.
+	wholes wholes
+	kept   Kept
+	needed func() (int64, error)
 }
 
 // Start begins comparing the copies ns keeps under storeDir, stopped telling which of them it
@@ -123,7 +123,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
 		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), record: newRecord(ns.Name())}
 	if self, err := ns.Varz(nil); err == nil {
-		w.record.runs[w.record.self] = runOf(self.Metadata, self.Now, time.Now())
+		w.record.runs[w.record.self] = runOf(self.ID, self.Metadata, self.Now, time.Now())
 	}
 	if err := w.recall(); err != nil {
 		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
@@ -151,6 +151,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	w.looking.Go(func() { w.run(running) })
 	w.looking.Go(func() { w.keepsLooking(running) })
 	w.looking.Go(func() { w.tidy(running) })
+	w.mends(ctx, false)
 	return w, nil
 }
 
@@ -161,11 +162,12 @@ func (w *Watch) Close() {
 	}
 	w.stop()
 	w.looking.Wait()
-	w.refill.Do(func() {}) // No mending begins from here on.
+	w.refill.Do(func() {}) // None takes its place from here on.
 	if w.stopMending != nil {
 		w.stopMending()
 	}
 	w.mending.Wait()
+	w.marksLast()
 	w.closeConns()
 }
 
@@ -192,7 +194,7 @@ func (w *Watch) recall() error {
 		return nil
 	}
 	short, err := readKnown(w.storeDir)
-	kept, keptErr := setAsideIn(w.storeDir, func(string) bool { return true }, time.Now())
+	kept, keptErr := setAsideIn(w.storeDir, nil, func(string) bool { return true }, time.Now())
 	w.noted = maps.Clone(short)
 	w.record.recall(short, kept)
 	return errors.Join(err, keptErr)
@@ -224,18 +226,16 @@ func (w *Watch) remember() {
 	w.unnoted = err != nil
 }
 
-// tidy judges what is set aside where nothing else does ([mender.tidies]). And it drops what was
-// known of a copy that there is no more of, on every member, whether it refills its copies or
-// not: one that the group let go, or whose stream was deleted.
+// tidy drops what was known of a copy that there is no more of: one that the group let go, or
+// whose stream was deleted.
 func (w *Watch) tidy(ctx context.Context) {
-	tick, m := time.NewTicker(relookEvery), newMender(w)
+	tick := time.NewTicker(relookEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			m.tidies(ctx, time.Now())
 			w.forgetGone(ctx, time.Now())
 		}
 	}
@@ -445,6 +445,7 @@ func (w *Watch) elected(m *nats.Msg) {
 	}
 	w.mu.Lock()
 	w.record.elected(adv.Stream, idOf(adv.Leader), time.Now())
+	w.record.leads(adv.Stream, idOf(adv.Leader))
 	w.mu.Unlock()
 	if adv.Leader == w.ns.Name() {
 		w.askEveryone()
@@ -456,14 +457,16 @@ func (w *Watch) elected(m *nats.Msg) {
 // and what all consumers stepped over leaves the whole copies too.
 func (w *Watch) consumerElected(m *nats.Msg) {
 	var adv server.JSConsumerLeaderElectedAdvisory
-	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.ns.Name() {
+	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT {
 		return
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.record.leads(adv.Stream, idOf(adv.Leader)); idOf(adv.Leader) != w.record.self {
+		return
+	}
 	delete(w.record.moved, consumer{adv.Stream, adv.Consumer})
-	suspect := w.record.suspect(adv.Stream, time.Now())
-	w.mu.Unlock()
-	if suspect {
+	if w.record.suspect(adv.Stream, time.Now()) {
 		w.askEveryone()
 	}
 }
@@ -493,12 +496,15 @@ func (w *Watch) announced(m *nats.Msg) {
 }
 
 // What a member's server says of the run it began with: the process it runs in ([RunBy]), when that
-// began it, and whether the store's last run had ended with a clean stop, and which of its copies were made anew, when ([Begun]).
+// began it, whether the store's last run had ended with a clean stop, which one that was, and which of its copies were made anew, when
+// ([Begun]).
 const (
 	processKey = "process"
 	beganKey   = "began"
 	cleanKey   = "after_clean_stop"
 	refillsKey = "refilled"
+	afterKey   = "after_run"
+	differKey  = "differed"
 )
 
 // RunBy is the metadata of a member's server that process runs, which nats-server sends
@@ -509,18 +515,32 @@ func RunBy(process string) map[string]string { return map[string]string{processK
 // RunnerOf is the process that metadata names ([RunBy]), empty where it names none.
 func RunnerOf(metadata map[string]string) string { return metadata[processKey] }
 
-// Begun adds to metadata that its server begins at now on storeDir, whether after a clean stop ([BeforeStart]), and which
-// copies there were made anew ([refillsIn]).
-func Begun(metadata map[string]string, storeDir string, clean bool, now time.Time) {
+// Ended is how the last run on a store ended ([BeforeStart]).
+type Ended struct {
+	// Clean is whether with a clean stop, and nothing was lost since. So is a store that holds no stream.
+	Clean bool
+	// Run is the id of the server that stopped so, by the list it left. A new store has none, and lacks what others knew of any run.
+	Run string
+	// Differed is the streams, with a space between, whose copy here and another's differed as that one stopped ([record.parts]).
+	Differed string
+}
+
+// Begun adds to metadata that its server begins at now on storeDir, whose last run ended like that, and which copies there were made anew
+// ([refillsIn]).
+func Begun(metadata map[string]string, storeDir string, last Ended, now time.Time) {
 	if refills := refillsIn(storeDir, now); refills != "" {
 		metadata[refillsKey] = refills
 	}
-	metadata[beganKey], metadata[cleanKey] = now.UTC().Format(time.RFC3339Nano), strconv.FormatBool(clean)
+	metadata[beganKey], metadata[cleanKey] = now.UTC().Format(time.RFC3339Nano), strconv.FormatBool(last.Clean)
+	metadata[afterKey], metadata[differKey] = last.Run, last.Differed
 }
 
 // run is one start of a member's server, by its own word.
 type run struct {
 	process string
+	// server is its id, after that of the run before it, where it began after the clean stop of that one, and differs what that one said
+	// of its copies ([Ended]).
+	server, after, differs string
 	// crashed is whether the store's last run ended in any way but a clean stop. One that doesn't say
 	// counts as one that did.
 	crashed bool
@@ -530,10 +550,15 @@ type run struct {
 	refilled map[string]time.Time
 }
 
+// differed is whether the run before it said of its copy of stream that it differed from another's.
+func (r run) differed(stream string) bool {
+	return slices.Contains(strings.Fields(r.differs), stream)
+}
+
 // runOf reads what a server told with an answer that came in at now. Its clock and this one's differ,
 // so it is by its own that it has been up for as long as it has.
-func runOf(metadata map[string]string, told, now time.Time) run {
-	is := run{process: RunnerOf(metadata), crashed: metadata[cleanKey] != strconv.FormatBool(true)}
+func runOf(server string, metadata map[string]string, told, now time.Time) run {
+	is := run{process: RunnerOf(metadata), server: server, after: metadata[afterKey], differs: metadata[differKey], crashed: metadata[cleanKey] != strconv.FormatBool(true)}
 	if began, err := time.Parse(time.RFC3339Nano, metadata[beganKey]); err == nil && !told.Before(began) {
 		is.began = now.Add(-told.Sub(began))
 	}
@@ -571,7 +596,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
-	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
+	w.record.runs[member] = runOf(resp.Server.ID, resp.Server.Metadata, resp.Server.Time, now)
 	w.record.stores[member] = storeOf(resp.Data)
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
 		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {

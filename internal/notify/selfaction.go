@@ -1,5 +1,7 @@
 package notify
 
+import "strings"
+
 // The self-action rule: a seat is never woken by its own action.
 //
 // Without it a seat woken by its own comments loops. One rule, ONE actor field
@@ -48,6 +50,18 @@ func SelfAction(r *Registry, transport, actorID string, recipient Party) bool {
 
 // ActorOf reads the actor's external id off a notification's metadata.
 func ActorOf(metadata map[string]string) string { return metadata[ActorField] }
+
+// CausedBy is the one external id that whoever caused a notice is looked up by: the actor its parser stamped
+// ([ActorField]), else its sender, which is all that a notice without an actor has.
+//
+// NEVER THE SENDER BESIDE AN ACTOR, one nobody in the company holds least of all: an app's sender may be the
+// name somebody gave themselves there, and whoever took an agent's account id for a name would be that agent.
+func CausedBy(sender string, metadata map[string]string) string {
+	if actor := strings.TrimSpace(ActorOf(metadata)); actor != "" {
+		return actor
+	}
+	return strings.TrimSpace(sender)
+}
 
 // WakesActor reports whether an event should reach the party who caused it
 // anyway, overriding the self-action rule.

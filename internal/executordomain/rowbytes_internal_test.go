@@ -47,7 +47,7 @@ func TestASeatsSessionsPageAtTheirBytes(t *testing.T) {
 			return turns, rows, page.Next
 		}},
 		{"search", func(ctx context.Context, cursor string) ([]string, []any, string) {
-			page, err := e.reader().Search(ctx, "ana", SessionSearch{Query: "zebras", Cursor: cursor,
+			page, err := e.reader().Search(ctx, "ana", SessionSearch{Sight: everyEmail, Query: "zebras", Cursor: cursor,
 				Limit: MaxPageSize}, stale)
 			if err != nil {
 				t.Fatal(err)

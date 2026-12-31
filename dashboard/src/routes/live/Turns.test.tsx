@@ -354,6 +354,31 @@ test("a node missing from the answer is named above the list", async () => {
   expect(note.closest(".coverage-note")?.textContent).not.toContain("node-a");
 });
 
+// WITHHELD IS NOT MISSING: a turn that held an email comes without its summary to
+// who may not read that email, and its row says so and the list, once, why. To
+// who may, such a turn without one says that nobody recorded it.
+//
+// Mutation: go by the turn's emails alone, or don't tell the row what was withheld.
+test("a missing summary reads as not shown only where the engine withheld it", async () => {
+  const why = "You may not read those emails.";
+  for (const [withheld, said] of [
+    [true, "summary not shown"],
+    [false, "no summary recorded"],
+  ] as const) {
+    mountWith({
+      turns: {
+        turns: [row("t-1", "", { complete: true, emails: true })],
+        next: null,
+        ...(withheld ? { emails_withheld: why } : {}),
+      },
+      event_series: series(1),
+    });
+    expect(await screen.findByText(said)).toBeTruthy();
+    expect(screen.queryAllByText(why)).toHaveLength(withheld ? 1 : 0);
+    cleanup();
+  }
+});
+
 // OLDER IS THE ENGINE'S CURSOR, and the older page is appended.
 test("Load older asks for the page past the cursor and lists it", async () => {
   const { asked } = mountWith({

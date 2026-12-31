@@ -155,8 +155,9 @@ func (s Sources) turns(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"turns": turnsFor(page.Turns, principal), "next": nil,
-		"coverage": coverage}
+	words := s.emailWords()
+	out := words.noted(map[string]any{"turns": words.turns(ctx, turnsFor(page.Turns, principal)), "next": nil,
+		"coverage": coverage})
 	if page.Next != nil {
 		// THE CURSOR THE CALLER RESUMES FROM, echoed rather than left for
 		// a client to assemble — the same rule the event list follows,

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -259,10 +260,9 @@ type Dispatcher struct {
 	// Prompts resolves the third-party app registry a coalesced partition is merged
 	// with — see [Dispatcher.promptRegistry].
 	//
-	// nil is an empty registry, which merges with the generic fallback's
-	// pass-through supersede rule. That is the honest answer for a node with
-	// no integrations, and it is what keeps a bare &Dispatcher{} in a test
-	// coalescing rather than degrading.
+	// nil is an empty registry, which merges with the generic fallback. That is
+	// the honest answer for a node with no integrations, and it is what keeps a
+	// bare &Dispatcher{} in a test coalescing rather than degrading.
 	Prompts func() notify.Prompts
 
 	// Parties resolves who the company's parties are, which a reply offered
@@ -1046,6 +1046,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		d.SealedOver(handle, req.ConversationKey)
 	}
 	if err != nil {
+		emails := emailsWoken(req.Events).With(result.Emails)
 		// A PERSON ENDED IT, which is neither a broken phase nor a retry:
 		// see [Dispatcher.stopped]. First, because the stop is the account
 		// of the turn's end that is TRUE — a turn stopped after it wrote
@@ -1053,7 +1054,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		// stopped on a moved seat would be handed to a successor that would
 		// run exactly what the person stopped.
 		if turn.Stopped(err) {
-			return d.stopped(ctx, handle, req, err)
+			return d.stopped(ctx, handle, req, emails, err)
 		}
 		// A broken phase, not a failed turn. WHICH broken phase decides
 		// what to do with the delivery, and `err != nil` does not say:
@@ -1168,7 +1169,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// answer failed for nothing the mail did.
 			return nakFailure(ctx, fmt.Errorf("engine: turn for %s: %w", handle, err))
 		}
-		return d.abandon(ctx, handle, req, err, reason)
+		return d.abandon(ctx, handle, req, emails, err, reason)
 	}
 	d.recordWorked(ctx, handle, req, result)
 	if d.FailureCleared != nil {
@@ -1233,7 +1234,9 @@ func (d *Dispatcher) parkOn(ctx context.Context, what string,
 // ([turn.ErrPermanent]). All else keeps its retry: a moved seat by DEFERRAL
 // ([seat.Host.Fence]), a recurring failure parked or paused. Not silent: the
 // failed completion says it won't return ([goesBack]), and this frame why.
-func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, cause error, reason string) queue.Result {
+func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, held executorkeep.EmailHeld,
+	cause error, reason string) queue.Result {
+
 	// BOTH IDENTITIES. This record is paired with the turn's own completion
 	// event (see [Engine.publishTurnCompleted]) and the two are joined by a
 	// reader: the completion names the RUN, so a line carrying only the work
@@ -1248,7 +1251,7 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 	// as this turn's answer. What its conversation's next turn is told of it
 	// is whatever end the turn left on the executor log.
 	d.recordUnrun(ctx, handle, req.Events)
-	d.noteAbandoned(ctx, handle, req.Events, cause, reason, "")
+	d.noteAbandoned(ctx, handle, req.Events, held, cause, reason, "")
 	return queue.Ack()
 }
 
@@ -1312,7 +1315,7 @@ func (d *Dispatcher) settleHeld(ctx context.Context, handle string, evs []*event
 	log.InfoContext(ctx, "turn_conversation_held", "seat", handle, "events", len(evs),
 		"detail", "the conversation is held until a person writes on it or the seat's models change")
 	d.recordUnrun(ctx, handle, evs)
-	d.noteAbandoned(ctx, handle, evs, errConversationHeld, "its conversation is held",
+	d.noteAbandoned(ctx, handle, evs, emailsWoken(evs), errConversationHeld, "its conversation is held",
 		types.DispositionBreakerHeld)
 	return queue.Ack()
 }
@@ -1329,7 +1332,9 @@ func (d *Dispatcher) settleHeld(ctx context.Context, handle string, evs []*event
 // [types.AgentTurnStopped] naming who stopped it; the log line joins the run
 // to the work key. No [types.TurnTriggerSkipped]: the trigger WAS worked, as
 // far as anybody asked.
-func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, cause error) queue.Result {
+func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, held executorkeep.EmailHeld,
+	cause error) queue.Result {
+
 	pause, _ := stopOf(cause)
 	log.InfoContext(ctx, "turn_stopped", "seat", handle, "run_id", req.RunID,
 		"work_key", req.WorkKey, "by", pause.By, "by_kind", string(pause.ByKind),
@@ -1357,14 +1362,15 @@ func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, ca
 			role, agentID = d.Identify(handle)
 		}
 		d.Observe(ctx, turnStoppedEvent(handle, role, agentID, req.RunID, req.WorkKey,
-			pause, triggerTrace(req.Events)))
+			held, pause, triggerTrace(req.Events)))
 	}
 	return queue.Ack()
 }
 
 // turnStoppedEvent is the record of a turn a person stopped, built once for
-// both paths a turn runs on — a dispatched turn and a resumed one.
-func turnStoppedEvent(handle, role, agentID, turnID, workKey string,
+// both paths a turn runs on — a dispatched turn and a resumed one. held is what
+// the turn held of its seat's emails: why it was stopped can say what they say.
+func turnStoppedEvent(handle, role, agentID, turnID, workKey string, held executorkeep.EmailHeld,
 	pause coord.SeatPause, trace events.TraceContext,
 ) *events.Event {
 	rec := events.New(types.AgentTurnStopped{
@@ -1375,7 +1381,7 @@ func turnStoppedEvent(handle, role, agentID, turnID, workKey string,
 	}, trace)
 	// The seat's role, as every turn-scoped event's source is, so the feed
 	// attributes the row to the seat rather than to "system".
-	rec.Source = role
+	rec.Source, rec.Emails = role, held
 	if rec.Source == "" {
 		rec.Source = "engine.dispatch"
 	}
@@ -1402,18 +1408,21 @@ func (d *Dispatcher) recoverPanic(ctx context.Context, handle string, held holdi
 		RunID: held.runID, Handle: handle, Events: held.events,
 		WorkKey: inbox.WorkKeyFor(held.events, d.ledgered),
 	}
-	d.noteBreach(ctx, handle, req, panicked)
-	return d.abandon(ctx, handle, req, panicked, turn.AbandonedPanicked)
+	emails := emailsWoken(req.Events)
+	d.noteBreach(ctx, handle, req, emails, panicked)
+	return d.abandon(ctx, handle, req, emails, panicked, turn.AbandonedPanicked)
 }
 
 // noteBreach publishes the unhandled-exception guard for a panic that no
 // turn's own telemetry reported.
-func (d *Dispatcher) noteBreach(ctx context.Context, handle string, req Request, panicked *turn.PanicError) {
+func (d *Dispatcher) noteBreach(ctx context.Context, handle string, req Request, held executorkeep.EmailHeld,
+	panicked *turn.PanicError) {
+
 	if d.Observe == nil || d.Identify == nil {
 		return
 	}
 	role, agentID := d.Identify(handle)
-	if rec := panicBreach(role, agentID, req.RunID, req.WorkKey, triggerTrace(req.Events), panicked); rec != nil {
+	if rec := panicBreach(role, agentID, req.RunID, req.WorkKey, held, triggerTrace(req.Events), panicked); rec != nil {
 		d.Observe(ctx, rec)
 	}
 }
@@ -1430,7 +1439,7 @@ func (d *Dispatcher) noteBreach(ctx context.Context, handle string, req Request,
 // the turn id's slot — the shape from before ADR-0017 split the two — so the
 // breach of a turn that died joined no turn at all, least of all the one whose
 // start said it had begun.
-func panicBreach(role, agentID, runID, workKey string, trace events.TraceContext,
+func panicBreach(role, agentID, runID, workKey string, held executorkeep.EmailHeld, trace events.TraceContext,
 	panicked *turn.PanicError,
 ) *events.Event {
 	if role == "" {
@@ -1448,8 +1457,9 @@ func panicBreach(role, agentID, runID, workKey string, trace events.TraceContext
 	}, trace)
 	// SOURCED AS THE SEAT, as every turn-level event is (see
 	// [Engine.publishEvent]): a consumer with no other attribution renders
-	// an unsourced event as "system", and this one is about the seat.
-	rec.Source = role
+	// an unsourced event as "system", and this one is about the seat. And it
+	// says what its turn held of the seat's emails, as those do.
+	rec.Source, rec.Emails = role, held
 	return rec
 }
 
@@ -1460,8 +1470,10 @@ func panicBreach(role, agentID, runID, workKey string, trace events.TraceContext
 // field that says which why. The FAILURE is already red in the feed, carried by
 // the turn's own completion or by the guard breach, and a second failure event
 // for one turn would double-count it in every projection that reads them.
+//
+// held is what the turn held of its seat's emails: what broke it can repeat them.
 func (d *Dispatcher) noteAbandoned(ctx context.Context, handle string, evs []*events.Event,
-	cause error, reason string, disposition types.WakeDisposition,
+	held executorkeep.EmailHeld, cause error, reason string, disposition types.WakeDisposition,
 ) {
 	if d.Observe == nil {
 		return
@@ -1475,7 +1487,7 @@ func (d *Dispatcher) noteAbandoned(ctx context.Context, handle string, evs []*ev
 		// its outer operations before it reaches what failed.
 		rec := d.skippedRecord(handle, ev, disposition,
 			events.Diagnostic(reason+", so it was not redelivered: "+cause.Error()))
-		rec.Source = "engine.dispatch"
+		rec.Source, rec.Emails = "engine.dispatch", held
 		d.Observe(ctx, rec)
 	}
 }
@@ -1696,13 +1708,14 @@ func nakFailure(ctx context.Context, err error) queue.Result {
 // toward its give-up by ([sandbox.CoordinatorOptions.NodesFailure]). The
 // node's: its drain ([node.ErrDraining]), what the queue tells as the node's
 // ([queue.NodeFault]), a condition of the infrastructure by the one
-// classification ([builtin.InfrastructureKind]), and the sandbox coordinator's
-// marks ([storeUnheard]); never [sandbox.ErrResumeElsewhere], which the give-up
+// classification ([builtin.InfrastructureKind]), the sandbox coordinator's
+// marks ([storeUnheard]), and that nobody can tell now whose words the work has
+// ([errWordsUnread]); never [sandbox.ErrResumeElsewhere], which the give-up
 // counts once no node can make it. The package doc's "A failure of this node's
 // is never the mail's own" says why.
 func nodesFailure(ctx context.Context, err error) bool {
 	return errors.Is(err, node.ErrDraining) || storeUnheard(err) || queue.NodeFault(ctx, err) ||
-		infrastructureFailure(err)
+		infrastructureFailure(err) || errors.Is(err, errWordsUnread)
 }
 
 // storeUnheard reports whether err carries one of the sandbox coordinator's

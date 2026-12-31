@@ -81,6 +81,8 @@ export interface Uses {
   assistant: boolean;
   /** Whether the Advisor explains its findings with this model (`advisor.model`). */
   advisor: boolean;
+  /** Whether a check of agents' email runs on it, which is chosen on Email's own page. */
+  email: boolean;
 }
 
 /** No use at all. */
@@ -92,13 +94,14 @@ export function noUses(): Uses {
     >,
     assistant: false,
     advisor: false,
+    email: false,
   };
 }
 
 /**
  * A model's uses as the engine reports them: each seat job a seat RUNS on it
- * (position 0), Ask Crewlet's chat and the Advisor's findings. A fallback position is not a use the
- * page edits; deep work stays in Configuration.
+ * (position 0), Ask Crewlet's chat, the Advisor's findings and the checks of email. A fallback
+ * position is not a use the page edits; deep work stays in Configuration.
  */
 export function usesOf(usedBy: readonly ModelUse[]): Uses {
   const out = noUses();
@@ -107,6 +110,7 @@ export function usesOf(usedBy: readonly ModelUse[]): Uses {
     if (use.position !== 0 || use.fleet) continue;
     if (use.assistant === "chat") out.assistant = true;
     if (use.advisor === "findings") out.advisor = true;
+    if (use.email) out.email = true;
     if (use.seat && use.job && use.job in SEAT_JOB_FIELDS) {
       const job = use.job as SeatJob;
       if (!out.jobs[job].includes(use.seat)) out.jobs[job].push(use.seat);

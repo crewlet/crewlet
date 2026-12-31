@@ -86,26 +86,23 @@ func (o *harnessOrphans) stood(id string, now time.Time) time.Duration {
 }
 
 // harnessReads is what this node's status record says it can open, nil where it
-// has no bootstrap to tell from.
+// has no keys to tell from.
 func (e *Engine) harnessReads() *coord.HarnessReads {
-	if e.boot == nil {
+	if e.keys == nil {
 		return nil
 	}
-	reads := &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: []string{}}
-	for _, key := range e.boot.Secrets.Keys {
-		reads.Keys = append(reads.Keys, key.ID)
-	}
-	return reads
+	ring, _ := e.keys.Sealing().Ring()
+	return &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: slices.Sorted(maps.Keys(ring.Keys))}
 }
 
 // liveHarnessReads is what every other live node says it can open, by node id,
 // nil for one that does not say.
 func (e *Engine) liveHarnessReads(ctx context.Context) (map[string]*coord.HarnessReads, error) {
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{})
+	leases, counted, err := e.liveStatuses(ctx, coord.NodeStatusRead{})
 	if err != nil {
 		return nil, fmt.Errorf("engine: read which keys the live nodes hold: %w", err)
 	}
-	counted, out := coord.LiveNodeStatuses(records, leases), map[string]*coord.HarnessReads{}
+	out := map[string]*coord.HarnessReads{}
 	for _, lease := range leases {
 		if node, ok := coord.NodeID(lease.Resource); ok && node != e.selfNode() {
 			out[node] = counted[node].HarnessReads

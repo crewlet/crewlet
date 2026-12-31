@@ -139,7 +139,7 @@ type retention struct {
 
 	// email reads which emails wait for this mail server, and why
 	// ([Engine.emailReading]); nil (a test's retention) reads none.
-	email func(out *statelog.Reading)
+	email func(ctx context.Context, out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
@@ -176,7 +176,7 @@ type retention struct {
 
 	// brokerCopies is what the report says of that broker's copies beside the alarm
 	// ([Engine.brokerCopiesReport]). Nil has nothing to say.
-	brokerCopies func() ([]statelog.SetAsideReport, []statelog.UncomparedReport)
+	brokerCopies func() statelog.BrokerCopies
 
 	// stoppedWrites fills what this node's embedded broker no longer writes
 	// ([Engine.stoppedWritesReading]). Nil reads as nothing to report.
@@ -468,10 +468,9 @@ func (r *retention) logClockOf(running *runningLog) logClock {
 
 // RetentionReport answers "is the log being trimmed, and what is stopping it"
 // from outside the package — the question `crewlet retention status` exists
-// for. The bool is false on a node that armed no trim — a maintenance-mode
-// node, which publishes nothing, its trim included — and that is a real
-// deployment and NOT a report of zeros: a document full of zeros would claim a
-// fleet whose log is perfectly trimmed.
+// for. The bool is false on a node that armed no trim, as one without `data`
+// arms none, and that is NOT a report of zeros: a document full of zeros would
+// claim a fleet whose log is perfectly trimmed.
 func (e *Engine) RetentionReport(ctx context.Context) (statelog.Report, bool) {
 	r := e.retention.Load()
 	if r == nil {
@@ -1144,7 +1143,8 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 		return statelog.SweepDeps{}, false
 	}
 	deps := statelog.SweepDeps{
-		Domain: running.domain, Spec: running.spec, Log: running.log,
+		Domain: running.domain, Spec: running.spec,
+		Log: r.state.watchesEnd(running.log, running.domain.Name(), running.runner),
 		Ends: func(ctx context.Context) (statelog.LogEnds, error) {
 			first, last, err := running.log.Bounds(ctx)
 			return statelog.LogEnds{First: first, Last: last}, err

@@ -251,10 +251,11 @@ func TestClearingASeatsHermesSkillFollowsNoLink(t *testing.T) {
 // found, an earlier run's in a kept box, says nothing of the seat's restored
 // since, nor does one Hermes's start wrote for a skill it found there. A run that writes the file itself decides over its own text alone: an
 // entry it takes out has its edit taken, one it changes has it named, and what
-// the set does not hold is no more the seat's for either.
+// the set does not hold is no more the seat's for either. A file of the seat's the
+// new copy has as the launch gave it is neither taken nor named.
 //
 // Mutations, each red: judge by any entry; by none; by the skill's name; or take
-// what a fetched copy lacks for deleted.
+// what a fetched copy lacks for deleted; judge that file by the text as it is kept.
 func TestASkillFetchedOverTheSeatsIsNotTheSeats(t *testing.T) {
 	t.Parallel()
 	const page, script, other, lock = "skills/beta/SKILL.md", "skills/beta/run.sh", "skills/fetched-dir/SKILL.md", "skills/.hub/lock.json"
@@ -262,6 +263,7 @@ func TestASkillFetchedOverTheSeatsIsNotTheSeats(t *testing.T) {
 		return `{"installed": {"beta": {"install_path": "beta", "content_hash": "` + fetchedHub + `", "installed_at": "` + at + `"},` +
 			` "fetched": {"install_path": "fetched-dir", "content_hash": "` + otherHub + `", "installed_at": "1"}}}`
 	}
+	const alike = "skills/beta/alike.md"
 	edit := hermesSkill("beta") + "new text\n"
 	for name, c := range map[string]struct {
 		earlier string // the lock file as the launch found it
@@ -286,7 +288,7 @@ func TestASkillFetchedOverTheSeatsIsNotTheSeats(t *testing.T) {
 				put(t, home, page, hermesSkill("beta")+"as fetched\n")
 				put(t, home, other, hermesSkill("fetched"))
 			}
-			stored := map[string]string{page: hermesSkill("beta"), script: "echo 1\n"}
+			stored := map[string]string{page: hermesSkill("beta"), script: "echo 1\n", alike: "read ${BOX_HOME}/a.md\n"}
 			launchMemory(t, r, box, harnessSet(stored), sandbox.MemorySetup{From: last})
 			if got := readBoxFile(home, page); got != stored[page] {
 				t.Fatalf("the run starts with %q, want the set's", got)
@@ -305,6 +307,9 @@ func TestASkillFetchedOverTheSeatsIsNotTheSeats(t *testing.T) {
 				if named := leftByPath(take)[p] == executorkeep.LeftDelivered; taken != c.taken || named == c.taken {
 					t.Errorf("the skill's %s is taken %t, named %t, want taken %t", what, taken, named, c.taken)
 				}
+			}
+			if _, taken := changesByPath(take)[alike]; taken || leftByPath(take)[alike] != "" {
+				t.Errorf("the skill's file as the launch gave it is taken %t, named %q", taken, leftByPath(take)[alike])
 			}
 		})
 	}

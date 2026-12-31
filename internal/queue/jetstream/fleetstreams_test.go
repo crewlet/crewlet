@@ -1,14 +1,17 @@
 package jetstream
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -154,7 +157,7 @@ func TestAStreamsSizeChangesAlone(t *testing.T) {
 			t.Errorf("with %d bytes one record more ends with %v, want it taken: %t", to.bytes, err, to.takes)
 		}
 		s, err := q.FleetStream(t.Context(), name)
-		if err != nil || s.MaxBytes != to.bytes || s.Last != to.holds || s.Bytes < to.holds*uint64(len(body)) || s.Sealed {
+		if err != nil || s.MaxBytes != to.bytes || s.Last != to.holds || s.Bytes < to.holds*uint64(len(body)) {
 			t.Errorf("the stream is told as %+v (%v), want all %d records in at most %d bytes", s, err, to.holds, to.bytes)
 		}
 	}
@@ -167,6 +170,99 @@ func TestAStreamsSizeChangesAlone(t *testing.T) {
 	if _, err := q.FleetStream(t.Context(), "CREWLET_NOT_THERE"); !errors.Is(err, jetstream.ErrStreamNotFound) {
 		t.Errorf("a stream that isn't there: %v, want %v", err, jetstream.ErrStreamNotFound)
 	}
+}
+
+// A STREAM IS EMPTIED AS FAR AS SOMEBODY SAYS, however late the request arrives: what it got after that stays. How far that is shows in the oldest message
+// that it still holds, which is the next one to come where it holds none. One that was made anew and never got as many goes on behind them, so that nobody
+// empties it for ever.
+//
+// Mutations: take away all there is; leave the last of what was meant; say that a stream which holds nothing begins where it began; ask for the message after
+// the last that there can be, which reads as all of them; empty it where its settings can't say so; leave a broker full that takes none.
+func TestAStreamIsEmptiedAsFarAsSomebodySays(t *testing.T) {
+	t.Parallel()
+	q := sizedFileQueue(t)
+	const name = "CREWLET_PROBE_LOG"
+	spec := budgetLog(name, 1<<20)
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	log, err := q.DomainLog(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gets := func(messages int) {
+		t.Helper()
+		for range messages {
+			if _, _, err := log.Append(t.Context(), strings.TrimSuffix(spec.Subjects[0], ">")+"a", "", nil, []byte("one more")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	holds := func(first, last uint64) {
+		t.Helper()
+		if s, err := q.FleetStream(t.Context(), name); err != nil || s.First != first || s.Last != last || (s.Bytes == 0) != (first > last) {
+			t.Errorf("the stream is told as %+v (%v), want it to hold %d to %d", s, err, first, last)
+		}
+	}
+	empties := func(through uint64) {
+		t.Helper()
+		if err := q.EmptyStream(t.Context(), name, through, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds(1, 0)
+	gets(5)
+	holds(1, 5)
+	empties(0)
+	holds(1, 5)
+	empties(3)
+	holds(4, 5)
+	gets(1)
+	empties(5)
+	holds(6, 6)
+	empties(6)
+	holds(7, 6)
+	gets(2)
+	empties(6) // One that nobody answered, and that arrives once more.
+	holds(7, 8)
+	if err := q.EmptyStream(t.Context(), name, math.MaxUint64, false); err == nil {
+		t.Error("it is emptied through a message that no stream ever gets")
+	}
+	holds(7, 8)
+	empties(20)
+	holds(21, 20)
+	gets(1)
+	holds(21, 21)
+
+	// ITS SETTINGS SAY HOW FAR, and go on saying so whatever else is set.
+	if err := errors.Join(q.EmptyStream(t.Context(), name, 3, false), q.SetStreamSize(t.Context(), name, 1<<19, false)); err != nil {
+		t.Fatal(err)
+	}
+	if got := configOf(t, q, name); jsprovision.Emptied(got.Metadata) != 20 || got.MaxBytes != 1<<19 {
+		t.Errorf("emptied through 20 and once more through 3, it is %+v, want it to say 20", got)
+	}
+	// A BROKER THAT TAKES NO SETTINGS FOR WANT OF ROOM is emptied all the same, which is how it gets some. Any other refusal keeps the messages.
+	whole := q.js
+	q.js = &unsettable{JetStream: whole, refuses: &jetstream.APIError{Code: 400, ErrorCode: jetstream.ErrorCode(server.JSStreamInvalidConfigF), Description: "refused"}}
+	if err := q.EmptyStream(t.Context(), name, 21, false); err == nil {
+		t.Error("it is emptied though nothing says so")
+	}
+	holds(21, 21)
+	q.js = &unsettable{JetStream: whole, refuses: &jetstream.APIError{Code: 500, ErrorCode: jetstream.ErrorCode(server.JSStorageResourcesExceededErr)}}
+	empties(21)
+	holds(22, 21)
+}
+
+// unsettable is a broker that refuses every change of a stream's settings.
+type unsettable struct {
+	jetstream.JetStream
+	refuses error
+}
+
+func (u *unsettable) API() (jsapi.API, error) { return jsapi.Of(u.JetStream) }
+
+func (u *unsettable) UpdateStream(context.Context, jetstream.StreamConfig) (jetstream.Stream, error) {
+	return nil, u.refuses
 }
 
 // WHAT THE BROKER HAS LEFT ONCE A STREAM HAS ANOTHER SIZE is less by what that adds, and no more than what the stream holds
@@ -238,6 +334,7 @@ func TestACopyThatIsTakenAnewIsLeftToItsMember(t *testing.T) {
 			"copies that count": func() error { return q.SetStreamSure(t.Context(), name, 1, false) },
 			"age":               func() error { return q.SetStreamAge(t.Context(), name, 2*time.Hour, false) },
 			"size":              func() error { return q.SetStreamSize(t.Context(), name, 1<<20, false) },
+			"messages":          func() error { return q.EmptyStream(t.Context(), name, 1, false) },
 		} {
 			if err := change(); !errors.Is(err, ErrCopyTakenAnew) {
 				t.Errorf("marked with %s, its %s is changed meanwhile: %v", mark, what, err)

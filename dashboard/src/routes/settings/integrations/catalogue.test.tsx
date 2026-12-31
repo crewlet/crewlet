@@ -106,7 +106,7 @@ function rolled(
   label: string,
   reason = "",
 ): IntegrationTool[] {
-  return [{ key, surfaces: [key], state, label, reason }];
+  return [{ key, surfaces: [key], state, label, reason, unused: false }];
 }
 
 // THE CARD'S WORD IS THE ENGINE'S. The label arrives decided, and the screen
@@ -164,6 +164,8 @@ test("only a connected tool is drawn green", () => {
     const drawn = entryState(app, rows, rolled("ssh", state, "x"));
     expect([state, drawn.tone === "success"]).toEqual([state, state === "connected"]);
   }
+  const [unused] = rolled("ssh", "connected", "No agent on it");
+  expect(entryState(app, rows, [{ ...unused!, unused: true }]).tone).toBe("neutral");
 });
 
 // AN ANSWER WITH NO ROLL-UP INVENTS NOTHING. A configured tool the answer did

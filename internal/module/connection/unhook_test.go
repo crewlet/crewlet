@@ -183,8 +183,7 @@ func TestAWebhookGoesBeforeItsAgentsTokenIsEnded(t *testing.T) {
 	w.did("ada", "failed: clear "+strings.Join([]string{robotToken, adasSecret, adasNumber}, ", ")+": the store is away", "no webhook of ada")
 	w.sealed.FailForget, w.busy = nil, true
 	w.run(w.at(public, handAdaOff))
-	w.did("ada", "failed: ending what it signed in with at Acme Robots: POST https://api.robots.example.com/v1/tokens/end: "+
-		"503, the vendor failed: later (it may have been done)", "no webhook of ada")
+	w.did("ada", "failed: Acme Robots answered with an error of its own (503)", "no webhook of ada")
 	w.nothingLeft()
 	// WHAT WENT IS NOT ASKED FOR AGAIN, nor told of, though nothing signs in for it any more.
 	w.busy, w.seenTo = false, nil

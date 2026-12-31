@@ -128,10 +128,17 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is of kind %q: a scope is a clean relative directory of a known kind",
 					name, s.Dir, s.Kind)
 			}
-			if s.File && (s.Dir == "" || s.placed() || s.Refuses != nil || s.Shared || s.Dir == row.StatedScope ||
-				s.Dir == row.Announces) {
-				t.Errorf("%s's file scope %q is keyed, placed, shared, stated, announced or the root: each names a "+
+			if s.File && (s.Dir == "" || s.placed() || s.Refuses != nil || s.Dir == row.StatedScope || s.Dir == row.Announces) {
+				t.Errorf("%s's file scope %q is keyed, placed, stated, announced or the root: each names a "+
 					"directory, and a file scope is one file", name, s.Dir)
+			}
+			if s.Part != nil && (!s.File || !s.Shared || row.Formats[s.stored()] == "") {
+				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
+					"seat's, by its entries", name, s.Dir)
+			}
+			if s.File && s.Shared && s.Part == nil && !s.WorkspaceRepo {
+				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
+					"the seat's is told apart by a part alone", name, s.Dir)
 			}
 		}
 	}
@@ -142,17 +149,18 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	}
 }
 
-// NO MEMORY SCOPE IS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A HOOK OR A
-// LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A
-// memory is the seat's, restored into every box its next turn runs in, so a
-// scope may not hold what travels with one session (its record, its plans)
-// or what the engine writes for a run or keeps apart (a run's settings,
-// hooks and configs, the harness's own settings and held instructions, a
-// profile's login). What a launch delivers into a scope at run time is kept
-// out by its manifest (harnesscarry.go).
+// NO MEMORY SCOPE HOLDS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A RUN'S HOOK
+// OR A LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A memory is
+// the seat's, restored into every box its next turn runs in, so a scope may not hold what
+// travels with one session (its record, its plans) or what the engine writes for a run or
+// keeps apart (its hooks and configs, the instructions it holds, a profile's login). A
+// launch's own is kept out by its manifest; a harness's instructions and hook scripts are in a
+// folder around the others or beside the workspace's, its settings are the seat's one at a
+// time ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
 //
-// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/,
-// its settings.json or its CLAUDE.md.
+// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
+// CLAUDE.md; drop sessions, tasks or settings.local.json from the folder's own; keep its
+// settings.json as a file, no row taking it apart; keep its state whole.
 func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	t.Parallel()
 	const session = "11111111-2222-4333-8444-0000000000b1"
@@ -192,11 +200,16 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	claude := paths.ClaudeConfigDir()
 	apart = append(apart, claude+"/projects/"+claudeProjectDir+"/"+session+".jsonl",
 		claude+"/projects/"+claudeProjectDir+"/"+session, claude+"/tasks/"+session, claude+"/settings.json",
-		claude+"/settings.local.json", claude+"/hooks", claude+"/plugins", claude+"/CLAUDE.md",
-		claude+"/.credentials.json", paths.Home+"/.claude.json")
+		claude+"/settings.local.json", claude+"/plugins", claude+"/.credentials.json", paths.Home+"/.claude.json")
 	if len(apart) < 20 {
 		t.Fatalf("found %d paths to keep apart; the sweep reads nothing", len(apart))
 	}
+	for _, k := range apart {
+		if folder := folderHolding(paths, k); folder != "" {
+			t.Errorf("%s would be kept as one of %s's files, and travels with a session or is the engine's", k, folder)
+		}
+	}
+	apart = append(apart, claude+"/hooks", claude+"/CLAUDE.md")
 	scopes := memoryScopePaths(paths)
 	if len(scopes) == 0 {
 		t.Fatal("no runner carries a memory scope; the sweep reads nothing")
@@ -212,7 +225,8 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 }
 
 // memoryScopePaths is every carried scope of every memoryOn row, as a path in
-// a box at paths.
+// a box at paths, but for a folder around others ([folderHolding]) and a part of
+// a file, which is none of the rest of it.
 func memoryScopePaths(paths Paths) []string {
 	var out []string
 	for _, row := range harnessMemory {
@@ -220,10 +234,30 @@ func memoryScopePaths(paths Paths) []string {
 			continue
 		}
 		for _, s := range row.Scopes {
-			out = append(out, path.Join(row.Root(paths), s.Dir))
+			if !s.Around && s.Part == nil {
+				out = append(out, path.Join(row.Root(paths), s.Dir))
+			}
 		}
 	}
 	return out
+}
+
+// folderHolding is the folder around others that would keep p, a path or a glob in a box at
+// paths, as a file of the seat's; "" for none.
+func folderHolding(paths Paths, p string) string {
+	for _, row := range harnessMemory {
+		if row.State != memoryOn {
+			continue
+		}
+		rel, below := strings.CutPrefix(p, row.Root(paths)+"/")
+		if _, apart := row.Layered[rel]; apart {
+			continue
+		}
+		if s, in := row.scopeOf(paths, rel); below && in && s.Around {
+			return s.stored()
+		}
+	}
+	return ""
 }
 
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
@@ -1180,6 +1214,7 @@ func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 		"notes.tmp":                      false,
 		"deploys.md.tmp.4711.17660":      true,
 		"team/deploys.md.tmp.4711.17660": true,
+		"team/deploy.sh.tmp.4711.0a1b2c": true,
 		".MEMORY.md.backfill-4711.tmp":   true,
 	} {
 		if got := claude.neverCarried(claudeAutoMemoryStored + "/" + name); got != never {

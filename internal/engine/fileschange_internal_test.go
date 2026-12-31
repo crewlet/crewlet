@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
@@ -138,7 +139,7 @@ func TestNoStoreOfTheFilesLiesInsideAnother(t *testing.T) {
 // and nothing is written into the bucket to find it out.
 //
 // Mutations: try the bucket by writing into it, or by its settings alone; look for somebody else's files in a store that the company's were in, or name
-// none; leave out what they count, where they go or where they stay; ask how much a store takes that they are in already.
+// none; leave out what they count, where they go or where they stay, or what is deleted; ask how much a store takes that they are in already.
 func TestAChangeOfWhereTheFilesAreSaysWhatBecomesOfThem(t *testing.T) {
 	for name, value := range map[string]string{"FILES_ID": "AKIAEXAMPLE", "FILES_KEY": "example-secret", "OTHER_KEY": "another-secret"} {
 		t.Setenv(name, value)
@@ -155,7 +156,7 @@ func TestAChangeOfWhereTheFilesAreSaysWhatBecomesOfThem(t *testing.T) {
 	f := newFilesFleet(&boot, onBroker, in(ours, "FILES_KEY"), in("", "FILES_KEY"))
 	e := f.runs(t, "node-a")
 	e.objects.mover = f.moves(t, e)
-	e.backends.Queue = aBroker{most: 1000}
+	e.backends.Queue, e.backends.Keys = aBroker{most: 1000}, fleetKeysOn(t, f.records, &boot)
 	f.keeps(t, e, "a file")
 	check := func(name, patch, files string, warns ...string) {
 		t.Helper()
@@ -171,11 +172,15 @@ func TestAChangeOfWhereTheFilesAreSaysWhatBecomesOfThem(t *testing.T) {
 		}
 	}
 	bucket, others := "the bucket files, under ours/, at "+srv.URL, "the bucket files, at "+srv.URL
-	goes := func(files, into, from string) string {
-		return fmt.Sprintf("The company's files%s are copied into %s while the company works, and new ones go there once every node that runs can use "+
-			"it. Nothing is deleted from %s, where they are now.", files, into, from)
-	}
 	const broker, counted = "the broker's own bucket", " (1 file, 6 bytes)"
+	goes := func(files, into, from string) string {
+		leaves := "Nothing is deleted from " + from + ", where they are now."
+		if from == broker {
+			leaves = "What they leave in " + from + ", where they are now, is deleted a day after all of them are there."
+		}
+		return fmt.Sprintf("The company's files%s are copied into %s while the company works, and new ones go there once every node that runs can use "+
+			"it. %s", files, into, leaves)
+	}
 	own := func(store string) string { // which nobody told the fleet of
 		return " Each node reaches " + store + " by store.objects in its own file: leave that as it is until the files are all there."
 	}
@@ -271,7 +276,7 @@ func TestABucketByTwoAddressesIsSaidToBeOne(t *testing.T) {
 		case tc.also:
 			record = coord.ObjectBackends{In: toldEntry(t, onBroker), Also: []coord.ObjectBackend{toldEntry(t, is)}}
 		}
-		e := &Engine{boot: &boot, backends: &Backends{Fleet: fleet}}
+		e := &Engine{boot: &boot, backends: &Backends{Fleet: fleet, Keys: fleetKeysOn(t, fleet, &boot)}}
 		if tc.unread {
 			e.backends.Fleet = noMarks{fleet}
 		}
@@ -400,8 +405,9 @@ func TestNobodyMovesFilesWithoutKnowingWhereTheyAre(t *testing.T) {
 // settings by what the store has that new files go into. What it wrote for settings that somebody has changed since says nothing of these; and files that
 // nobody says anything of are where they are to be, as soon as they are in one store.
 //
-// Mutations: leave out where some still are, where they go next, which of those was given up, or what they count; take a word on earlier settings for one on these; call them there while
-// one is on its way, or not there although nobody says where; have a setting that nobody gave wait; say null for an empty list.
+// Mutations: leave out where some still are, where they go next, which of those was given up, what they count, or what they left behind; take a word on
+// earlier settings for one on these; call them there while one is on its way, or not there although nobody says where, or while what they left is still
+// where it was; have a setting that nobody gave wait; say null for an empty list.
 func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 	t.Parallel()
 	boot, bucket := testBootstrap(t), bucketNamed("acme")
@@ -437,7 +443,7 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 			t.Fatalf("SetFilesMove = (%v, %v)", ok, err)
 		}
 	}
-	says("before there is a record", `{"in":"","also":[],"next":"","given_up":[],"count":null,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("before there is a record", `{"in":"","also":[],"next":"","given_up":[],"count":null,"met":true,"since":null,"waits":"","goes_by":false,"pass":null,"emptying":null}`,
 		map[string]string{"backend": "null  true "})
 
 	recordFiles(t, f.records, inStores(t, onBroker))
@@ -445,18 +451,18 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 		t.Fatal(err)
 	}
 	const count = `"count":{"files":3,"bytes":10,"at":"2030-01-07T12:00:00Z"}`
-	says("with nobody saying where", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("with nobody saying where", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null,"emptying":null}`,
 		map[string]string{"backend": `null "nats" true `, "s3.bucket": "null  true "})
 
 	of := f.wants(t, &bucket)
-	says("told, and nobody has looked", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":false,"since":null,"waits":"`+nobody+`","goes_by":false,"pass":null}`,
+	says("told, and nobody has looked", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":false,"since":null,"waits":"`+nobody+`","goes_by":false,"pass":null,"emptying":null}`,
 		map[string]string{"backend": `"s3" "nats" false ` + nobody, "s3.bucket": `"acme"  false ` + nobody, "s3.prefix": "null  true "})
 
 	next := toldEntry(t, bucket)
 	version := recordFiles(t, f.records, coord.ObjectBackends{In: toldEntry(t, onBroker), Next: &next})
 	moved(coord.FilesMove{Of: of, Record: version, Since: noon.Add(-time.Hour), Waits: away})
 	says("with a node away", `{"in":"nats","also":[],"next":"s3:http://127.0.0.1:1/acme/","given_up":[],`+count+`,"met":false,"since":"2030-01-07T11:00:00Z","waits":"`+away+
-		`","goes_by":false,"pass":null}`, map[string]string{"backend": `"s3" "nats" false ` + away})
+		`","goes_by":false,"pass":null,"emptying":null}`, map[string]string{"backend": `"s3" "nats" false ` + away})
 
 	version = recordFiles(t, f.records, coord.ObjectBackends{In: next, Also: []coord.ObjectBackend{toldEntry(t, onBroker)}})
 	moved(coord.FilesMove{Of: of, Record: version, Since: noon, Waits: "2 uploads are still going where the files were", GoesBy: true,
@@ -465,7 +471,7 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 	const none = `{"count":0,"first":[]}`
 	onTheWay := `{"in":"s3:http://127.0.0.1:1/acme/","also":["nats"],"next":"","given_up":%s,` + count + `,"met":%v,"since":%s,"waits":"%s","goes_by":%v,` +
 		`"pass":{"held":{"files":1,"bytes":4},"copied":{"files":1,"bytes":3},"damaged":` + none + `,"failed":` + none +
-		`,"lost":{"count":1,"first":["ENG/plan.md"]},"ended":"2030-01-07T12:00:00Z"}}`
+		`,"lost":{"count":1,"first":["ENG/plan.md"]},"ended":"2030-01-07T12:00:00Z"},"emptying":null}`
 	says("on their way", fmt.Sprintf(onTheWay, "[]", false, `"2030-01-07T12:00:00Z"`, "2 uploads are still going where the files were", true),
 		map[string]string{"backend": `"s3" "s3" false 2 uploads are still going where the files were`, "s3.bucket": `"acme" "acme" false 2 uploads are still ` +
 			`going where the files were`, "s3.path_style": `true true false 2 uploads are still going where the files were`})
@@ -483,8 +489,13 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 	version = recordFiles(t, f.records, coord.ObjectBackends{In: next})
 	says("where they are, and nobody says any more", strings.Replace(fmt.Sprintf(onTheWay, "[]", true, "null", "", false), `["nats"]`, "[]", 1), nil)
 	moved(coord.FilesMove{Of: f.wants(t, &bucket), Record: version, Done: true})
-	says("there", `{"in":"s3:http://127.0.0.1:1/acme/","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("there", `{"in":"s3:http://127.0.0.1:1/acme/","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null,"emptying":null}`,
 		map[string]string{"backend": `"s3" "s3" true `, "s3.bucket": `"acme" "acme" true `})
+	day := fleettime.New(func() time.Time { return noon }, nil).DeadlineIn(filesStayBehind)
+	moved(coord.FilesMove{Of: f.wants(t, &bucket), Record: version, Done: true, Emptying: &coord.FilesEmptying{Bytes: 7, From: day, Waits: "an upload is still going"}})
+	says("there, and what they left", `{"in":"s3:http://127.0.0.1:1/acme/","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"",`+
+		`"goes_by":false,"pass":null,"emptying":{"bytes":7,"from":"2030-01-08T12:00:00Z","waits":"an upload is still going"}}`,
+		map[string]string{"backend": `"s3" "s3" true `})
 }
 
 // recorded is whether the fleet has a record of where the files are.

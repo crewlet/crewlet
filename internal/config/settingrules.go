@@ -90,7 +90,7 @@ var openSettings = []string{
 // personSettings are a person's, for what [SettingPerson] says.
 var personSettings = []string{
 	// Who gets in, and at what address.
-	"api.auth", "operate", "api.trusted_proxies",
+	"api.auth", "operate", "api.trusted_proxies", "mail.trusted_proxies",
 	"api.host", "api.public.host", "api.artifacts.host", "mail.host",
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.
@@ -124,16 +124,16 @@ const dataRole = "node.roles[data]"
 
 // procedureSettings are the settings each procedure is for, by where its steps are.
 var procedureSettings = map[string][]string{
-	"docs/concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only":     {"coordination.lease_ttl_seconds"},
-	"docs/concepts/secret-store.md#keeping-the-keyring-in-vault":                     {"secrets.vault"},
-	"docs/concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost": {"secrets"},
-	"docs/guides/deployment.md#an-external-nats-server":                              {"stream.type", "stream.url"},
-	"docs/guides/deployment.md#every-node-embeds-a-member-of-one-cluster":            {"stream.cluster"},
-	"docs/guides/fleet.md#nodes-that-hold-no-data":                                   {"store.scratch", dataRole},
-	"docs/guides/fleet.md#the-broker-members-and-leaves":                             {"stream.leaf"},
-	"docs/guides/fleet.md#what-a-fleet-needs":                                        {"coordination.type"},
-	"docs/guides/node-settings.md#moving-a-nodes-files":                              {"store.path", "store.replicated_path", "stream.store_dir"},
-	"docs/guides/node-settings.md#giving-a-node-another-id":                          {"node.id"},
+	"docs/concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only": {"coordination.lease_ttl_seconds"},
+	"docs/concepts/secret-store.md#keeping-the-keyring-in-vault":                 {"secrets.vault"},
+	"docs/concepts/secret-store.md#changing-the-key-in-the-file":                 {"secrets"},
+	"docs/guides/deployment.md#an-external-nats-server":                          {"stream.type", "stream.url"},
+	"docs/guides/deployment.md#every-node-embeds-a-member-of-one-cluster":        {"stream.cluster"},
+	"docs/guides/fleet.md#nodes-that-hold-no-data":                               {"store.scratch", dataRole},
+	"docs/guides/fleet.md#the-broker-members-and-leaves":                         {"stream.leaf"},
+	"docs/guides/fleet.md#what-a-fleet-needs":                                    {"coordination.type"},
+	"docs/guides/node-settings.md#moving-a-nodes-files":                          {"store.path", "store.replicated_path", "stream.store_dir"},
+	"docs/guides/node-settings.md#giving-a-node-another-id":                      {"node.id"},
 }
 
 // settingRules is every rule, by the setting or the block it is for.

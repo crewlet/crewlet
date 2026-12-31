@@ -98,6 +98,7 @@ var handsOverWords = map[string]string{
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
+	builtin.ListEmailsTool:           "TestTheListOfConversationsSaysWhoseWordsItHolds",
 	builtin.SignUpEmailTool:          "TestWhatASiteSentIsNobodysOrder",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
@@ -243,8 +244,8 @@ func (c sweepCall) name() string {
 // sweepVariants are the answers a tool gives besides its ordinary one that
 // hand words over: a thread rather than a room, a stale publish's live
 // version, each part of a change past its summary, a page of a check's kept
-// log, and a revert's and a pick's conflict, whose marked text is the
-// repository's.
+// log, a revert's and a pick's conflict, whose marked text is the
+// repository's, and a colleague's sessions rather than the runs around.
 func sweepVariants(r *sweepRig) []sweepCall {
 	changePart := func(part string) sweepCall {
 		args, _ := holdingCall(builtin.CodeGetChangeTool)
@@ -272,6 +273,7 @@ func sweepVariants(r *sweepRig) []sweepCall {
 		changePart("findings"), changePart("reviews"), changePart("comments"), changePart("diff"),
 		changePart("checks"), checkLog(),
 		conflict(builtin.CodeRevertTool), conflict(builtin.CodeCherryPickTool),
+		{tool: builtin.ListRunsTool, variant: "sessions", args: map[string]any{"handle": "agent-ceo"}},
 	}
 }
 
@@ -480,11 +482,13 @@ func newSweepRig(t *testing.T) *sweepRig {
 	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+	mailed.WorkingFor = types.OutsiderOf(came.Thread)
 
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		Email:      emailDepsOver(emails),
+		Emails:     emailPastOver(&heldRows{}),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),

@@ -48,6 +48,7 @@ import {
   createFleet,
   saveFleet,
 } from "./data.ts";
+import "~/styles/models.css";
 
 type Step = "members" | "utilization" | "review";
 

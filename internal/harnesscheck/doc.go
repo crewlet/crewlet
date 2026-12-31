@@ -45,9 +45,15 @@
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own, and one of each way its auto mode goes on, holds no name the model
 // does not know.
-// What one harness alone does is its runner's suite's, but for ten things: what a run
+// What one harness alone does is its runner's suite's, but for twelve things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
+// run's directory; that Claude Code's own folder, which is the seat's, holds nothing after a run
+// but what the run wrote there, that the next run loads that in another box, with an MCP server
+// `claude mcp add` gave the first, of whose file nothing else is taken, and that Claude Code
+// says itself which setting of it it can't read; that a plugin a run installed is there from
+// the first request of the seat's next run, in another box, by its settings alone, that one
+// takes none of the run's tools, and that one that can't be had is named; what Claude Code
+// loads of a checkout it starts in, a plugin of the
 // checkout's own among it, before and after that changed; how it works in its auto mode, as
 // every run of its here does, where no server reviews a step, itself asking a model or nothing
 // reviewing it, and with that mode off; and, of Hermes, which values it

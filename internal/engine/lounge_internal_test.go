@@ -44,9 +44,14 @@ var loungeConnection = sync.OnceValue(func() *connection.Connection {
 // loungeInbound is what it contributes to the inbound edge of o's company, as
 // [Engine.moduleParsers] builds it.
 func loungeInbound(o *org.Organization) (notify.Parser, notify.Prompt) {
+	return moduleInbound(o, lounge, loungeConnection().Module)
+}
+
+// moduleInbound is the same for the module d, connected under name.
+func moduleInbound(o *org.Organization, name string, d *module.Definition) (notify.Parser, notify.Prompt) {
 	fleet := coordmem.NewFleet()
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: lounge, Definition: loungeConnection().Module,
+		Connection: name, Definition: d,
 		Follows: fleet, Counter: fleet, Claims: fleet, Org: o,
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil },
 	})
@@ -67,7 +72,7 @@ func loungeRouted(delivery map[string]any) notify.Routed {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
 	o.Normalize()
 	parties := partyRegistry(o)
-	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}}}})
+	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}, On: true}}})
 	parser, _ := loungeInbound(o)
 	raw, err := json.Marshal(delivery)
 	if err != nil {
@@ -87,20 +92,22 @@ func loungeMessage(id, from, said string) map[string]any {
 		"channel": "C0ENG", "message": id}
 }
 
-// loungeEvent is the event of a delivery that wakes swe, stamped as the parser stamps it.
+// loungeEvent is the event of a delivery that wakes swe, stamped as the parser and the service stamp it.
 func loungeEvent(delivery map[string]any) *events.Event {
 	in := loungeRouted(delivery).Inbound
 	ev := events.New(types.ExternalNotification{
 		NotificationSource: in.Source, SourceEventType: in.EventType,
 		Sender: in.Sender, Subject: in.Subject, Body: in.Body, Metadata: in.Metadata,
+		SubjectIsLabel: loungePrompt().SubjectIsLabel(in),
 	}, events.TraceContext{})
 	ev.Source = "notify." + in.Source
 	return ev
 }
 
 // loungeChat is the chat as a turn of swe's meets it: it shows there that swe works, by
-// requests that client takes, and reads there what p hands over.
-func loungeChat(t *testing.T, client *http.Client, p asktest.Program) *connection.Chat {
+// requests that client takes, and reads there what p hands over. emails says that the
+// company has email, and beside swe the agents named are on it.
+func loungeChat(t *testing.T, client *http.Client, p asktest.Program, emails bool, beside ...string) *connection.Chat {
 	t.Helper()
 	c := loungeConnection()
 	stored := func(_ context.Context, agent, place string) (any, bool, error) {
@@ -115,10 +122,12 @@ func loungeChat(t *testing.T, client *http.Client, p asktest.Program) *connectio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker,
-		Agents: func() ([]deliver.Agent, bool) {
-			return []deliver.Agent{{Handle: "swe", IDs: []string{"u-swe"}}}, true
-		}})
+	var agents []deliver.Agent
+	for _, handle := range append([]string{"swe"}, beside...) {
+		agents = append(agents, deliver.Agent{Handle: handle, IDs: []string{"u-" + handle}, On: true})
+	}
+	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Email: emails,
+		Agents: func() ([]deliver.Agent, bool) { return agents, true }})
 }
 
 // saidInThread is a program that hands over messages as what was said in every thread.

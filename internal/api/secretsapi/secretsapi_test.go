@@ -51,11 +51,11 @@ func cipherFor(t *testing.T, ids ...string) secrets.Cipher {
 // surface builds the routes over a memory fleet, with an operator attached
 // the way the guard attaches one — carrying every grant, so a case about what
 // the store does is not a case about authority.
-func surface(t *testing.T, cipher secrets.Cipher, keyID string) (http.Handler, coord.Fleet) {
+func surface(t *testing.T, cipher secrets.Cipher) (http.Handler, coord.Fleet) {
 	t.Helper()
 	fleet := coordmem.NewFleet()
 	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipher, ActiveKeyID: keyID,
+		Fleet: fleet, Cipher: cipher,
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...), fleet
 }
@@ -120,7 +120,7 @@ func call(t *testing.T, h http.Handler, method, path, body string) (int, string)
 // and the bytes the vendor compares is a 401 nobody can explain.
 func TestAValueRoundTripsVerbatim(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	const value = "-----BEGIN KEY-----\nline two\n\ttabbed \n"
 
 	if code, body := call(t, h, http.MethodPut, "/secrets/PEM", value); code != http.StatusOK {
@@ -146,7 +146,7 @@ func TestAValueRoundTripsVerbatim(t *testing.T) {
 // into a browser history and a proxy log for a request nobody meant to make.
 func TestAPlainReadCarriesNoValue(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	call(t, h, http.MethodPut, "/secrets/TOKEN", "glpat-not-real")
 
 	code, body := call(t, h, http.MethodGet, "/secrets/TOKEN", "")
@@ -173,7 +173,7 @@ func TestAPlainReadCarriesNoValue(t *testing.T) {
 // way to find it afterwards.
 func TestARevealedValueRefusesToBeCached(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	call(t, h, http.MethodPut, "/secrets/TOKEN", "v")
 
 	rec := httptest.NewRecorder()
@@ -187,7 +187,7 @@ func TestARevealedValueRefusesToBeCached(t *testing.T) {
 // thing that must never reach a terminal is the ciphertext.
 func TestAListingCarriesNoEnvelope(t *testing.T) {
 	t.Parallel()
-	h, fleet := surface(t, cipherFor(t, "k1"), "k1")
+	h, fleet := surface(t, cipherFor(t, "k1"))
 	call(t, h, http.MethodPut, "/secrets/A", "first")
 	call(t, h, http.MethodPut, "/secrets/B", "second")
 
@@ -218,7 +218,7 @@ func TestAListingCarriesNoEnvelope(t *testing.T) {
 // the outcome the caller wanted, not an error.
 func TestUnsetIsIdempotentAndReportsWhatItDid(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	call(t, h, http.MethodPut, "/secrets/A", "v")
 
 	if code, body := call(t, h, http.MethodDelete, "/secrets/A", ""); code != http.StatusOK ||
@@ -236,7 +236,7 @@ func TestUnsetIsIdempotentAndReportsWhatItDid(t *testing.T) {
 // provisioning sink acts oppositely on the two.
 func TestAnAbsentNameIsAnswerableAsNotFound(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	for _, path := range []string{"/secrets/GONE", "/secrets/GONE?reveal=true"} {
 		code, body := call(t, h, http.MethodGet, path, "")
 		if code != http.StatusNotFound || !strings.Contains(body, `"not_found"`) {
@@ -260,12 +260,9 @@ func TestWithoutAKeyringTheSurfaceIsRefused(t *testing.T) {
 		opts  secretsapi.Options
 		field string
 	}{
-		{"no keyring", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-			ActiveKeyID: "k1"}, "Options.Cipher"},
-		{"no active key", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-			Cipher: cipherFor(t, "k1")}, "Options.ActiveKeyID"},
+		{"no keyring", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet()}, "Options.Cipher"},
 		{"no config surface", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-			Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1"}, "Options.Config"},
+			Cipher: cipherFor(t, "k1")}, "Options.Config"},
 	} {
 		svc, err := secretsapi.New(c.opts)
 		if err == nil {
@@ -282,11 +279,11 @@ func TestWithoutAKeyringTheSurfaceIsRefused(t *testing.T) {
 //
 // This surface built its own `{"error": code}` bodies, so the credential
 // screen rendered a code and no line a person could act on. And none of these
-// clears by waiting — a name is refused for its shape and a rekey for naming
-// another key — so a Retry-After on one would teach a client to repeat it.
+// clears by waiting — a name is refused for its shape and another for being the
+// engine's — so a Retry-After on one would teach a client to repeat it.
 func TestARefusalCarriesItsSentenceAndNoRetryAfter(t *testing.T) {
 	t.Parallel()
-	keyed, _ := surface(t, cipherFor(t, "k1"), "k1")
+	keyed, _ := surface(t, cipherFor(t, "k1"))
 	for _, c := range []struct {
 		name         string
 		h            http.Handler
@@ -296,8 +293,8 @@ func TestARefusalCarriesItsSentenceAndNoRetryAfter(t *testing.T) {
 	}{
 		{"a name no reference can name", keyed, http.MethodPut, "/secrets/not-a-name",
 			http.StatusBadRequest, httpjson.CodeInvalidName},
-		{"a rekey onto a key this node does not seal with", keyed, http.MethodPost,
-			"/secrets/rekey?key_id=k9", http.StatusConflict, httpjson.CodeKeyIDMismatch},
+		{"a name of the engine's own", keyed, http.MethodPut, "/secrets/" + url.PathEscape("iam/blind-index-key"),
+			http.StatusForbidden, httpjson.CodeReservedName},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -327,7 +324,7 @@ func TestARefusalCarriesItsSentenceAndNoRetryAfter(t *testing.T) {
 // credential fails at the vendor with a 401 that names neither.
 func TestAnOversizedValueIsRefused(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	code, _ := call(t, h, http.MethodPut, "/secrets/BIG",
 		strings.Repeat("x", secrets.MaxValueBytes+1))
 	if code != http.StatusRequestEntityTooLarge {
@@ -335,24 +332,29 @@ func TestAnOversizedValueIsRefused(t *testing.T) {
 	}
 }
 
-// A REKEY RE-SEALS THE STALE ROWS AND NAMES THEM.
+// A REKEY RE-SEALS THE STALE ROWS AND NAMES THEM, and the key that it moved them to, which is the one that seals now: the listing
+// says it beforehand, and no caller names one.
 func TestRekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
 	old := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"), ActiveKeyID: "k1",
+		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 	call(t, old, http.MethodPut, "/secrets/A", "one")
 
 	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"), ActiveKeyID: "k2",
+		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 
-	code, body := call(t, h, http.MethodPost, "/secrets/rekey", "")
-	if code != http.StatusOK || !strings.Contains(body, `"moved":["A"]`) {
-		t.Fatalf("rekey = %d %s", code, body)
+	code, body := call(t, h, http.MethodGet, "/secrets", "")
+	if code != http.StatusOK || !strings.Contains(body, `"active_key_id":"k2"`) || !strings.Contains(body, `"key_id":"k1"`) {
+		t.Fatalf("the listing = %d %s, want A under k1 and k2 as the key that seals now", code, body)
+	}
+	code, body = call(t, h, http.MethodPost, "/secrets/rekey", "")
+	if code != http.StatusOK || !strings.Contains(body, `"moved":["A"]`) || !strings.Contains(body, `"key_id":"k2"`) {
+		t.Fatalf("rekey = %d %s, want A moved, to k2", code, body)
 	}
 	if code, body = call(t, h, http.MethodGet, "/secrets/A", ""); !strings.Contains(body, `"key_id":"k2"`) {
 		t.Fatalf("after the rekey A reads %d %s, want key-2", code, body)
@@ -376,7 +378,7 @@ func TestTheEnginesOwnKeysAreUnreachableHere(t *testing.T) {
 		t.Fatalf("seed the engine key: (%v, %v)", created, err)
 	}
 	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"), ActiveKeyID: "k1",
+		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 	call(t, h, http.MethodPut, "/secrets/GITLAB_TOKEN", "glpat")
@@ -410,7 +412,7 @@ func TestTheEnginesOwnKeysAreUnreachableHere(t *testing.T) {
 	}
 
 	rotated := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"), ActiveKeyID: "k2",
+		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 	code, body = call(t, rotated, http.MethodPost, "/secrets/rekey", "")
@@ -420,7 +422,7 @@ func TestTheEnginesOwnKeysAreUnreachableHere(t *testing.T) {
 	}
 }
 
-// fakeIdentity is the identity estate's half of a rotation, as the rekey and
+// fakeIdentity is the identity estate's half of a rekey, as the pass and
 // the listing ask it.
 type fakeIdentity struct {
 	count    iamdomain.SealedCount
@@ -438,16 +440,15 @@ func (f *fakeIdentity) Reseal(context.Context) (iamdomain.ResealReport, error) {
 	return f.report, f.err
 }
 
-// THE LISTING COUNTS THE ASSISTANT'S SEALED VALUES BY KEY, which a rotation
-// waits out rather than moves: an operator retires the old key on "nothing is
-// under it", and a listing that left the conversations out read nothing under
-// it while live conversations still were. A node given no assistant estate
+// THE LISTING COUNTS THE ASSISTANT'S SEALED VALUES BY KEY, which a rekey
+// doesn't move: a listing that left the conversations out would read as nothing
+// under an old key while live conversations were. A node given no assistant estate
 // says so with a null. Mutation: drop the count from the listing and the
 // first case fails.
 func TestAListingCountsTheAssistantsSealedValues(t *testing.T) {
 	t.Parallel()
 	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
-		ActiveKeyID: "k1", Now: func() time.Time { return clock },
+		Now: func() time.Time { return clock },
 		Assistant: fakeAssistant{assistantdomain.SealedCount{
 			Values: secrets.KeyCounts{"k0": 4, "k1": 2}}}}
 	code, body := call(t, mounted(t, opts, iam.AllGrants...), http.MethodGet, "/secrets", "")
@@ -487,7 +488,7 @@ func TestAListingCountsTheHarnessMemoryThatWaits(t *testing.T) {
 		}
 	}
 	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
-		ActiveKeyID: "k1", Now: func() time.Time { return clock }, Waiting: fleet}
+		Now: func() time.Time { return clock }, Waiting: fleet}
 	code, body := call(t, mounted(t, opts, iam.AllGrants...), http.MethodGet, "/secrets", "")
 	if code != http.StatusOK || !strings.Contains(body, `"waiting_memory_values":{"values":{"k0":2,"k1":1}}`) {
 		t.Errorf("the listing = %d %s, want the waiting memory counted under each of its keys", code, body)
@@ -509,7 +510,7 @@ func TestAListingCountsTheHarnessMemoryThatWaits(t *testing.T) {
 func TestAListingCountsTheExecutorSessionsSealedValues(t *testing.T) {
 	t.Parallel()
 	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
-		ActiveKeyID: "k1", Now: func() time.Time { return clock },
+		Now: func() time.Time { return clock },
 		Executor: fakeExecutor{executordomain.SealedCount{
 			Values: secrets.KeyCounts{"k0": 3, "k1": 5}}}}
 	code, body := call(t, mounted(t, opts, iam.AllGrants...), http.MethodGet, "/secrets", "")
@@ -534,13 +535,10 @@ func (f fakeExecutor) SealedKeys(context.Context) (executordomain.SealedCount, e
 // A REKEY IS THE WHOLE ROTATION, THE IDENTITY ESTATE INCLUDED.
 //
 // The keyring that seals the store also seals every person's name, address and
-// second factor, in rows only a record can change — so a rekey that moved the
-// store alone reported a finished rotation while every person's values were
-// still under the key the operator was about to drop. The rekey now moves both
-// and counts both, the listing counts both, and a node that runs no identity
+// second factor, in rows only a record can change. A rekey moves both and
+// counts both, the listing counts both, and a node that runs no identity
 // estate SAYS so (`null`) rather than reading as an estate with nothing to
-// move. An outcome nobody could confirm is `rekey_incomplete`, because the old
-// key is dropped on the strength of this answer.
+// move. An outcome nobody could confirm is `rekey_incomplete`.
 //
 // Mutation: drop the call to Reseal and the first case fails.
 func TestARekeyMovesTheIdentityEstateToo(t *testing.T) {
@@ -548,8 +546,8 @@ func TestARekeyMovesTheIdentityEstateToo(t *testing.T) {
 	opts := func(identity secretsapi.Identity) secretsapi.Options {
 		return secretsapi.Options{Clock: fleettime.New(nil, nil),
 			Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
-			ActiveKeyID: "k1", Identity: identity,
-			Now: func() time.Time { return clock },
+			Identity: identity,
+			Now:      func() time.Time { return clock },
 		}
 	}
 
@@ -601,31 +599,12 @@ func TestARekeyMovesTheIdentityEstateToo(t *testing.T) {
 	}
 }
 
-// A REKEY ONTO A KEY THIS NODE DOES NOT SEAL WITH IS REFUSED.
-//
-// A CLI whose Tier A names a different active key is rekeying onto a key the
-// fleet will not use, and a silent success reports a completed rotation the
-// operator is about to retire the old key on the strength of.
-func TestRekeyRefusesAKeyIDThisNodeDoesNotUse(t *testing.T) {
-	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
-	code, body := call(t, h, http.MethodPost, "/secrets/rekey?key_id=k9", "")
-	if code != http.StatusConflict {
-		t.Fatalf("rekey = %d %s, want 409", code, body)
-	}
-	for _, want := range []string{`"key_id":"k1"`, `"your_key_id":"k9"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the refusal omits %s: %s", want, body)
-		}
-	}
-}
-
 // A SECRET NAMED "rekey" IS STILL ADDRESSABLE. The literal route and the
 // wildcard share a path shape, and a name a company legitimately uses must
 // not become unreachable because of it.
 func TestASecretNamedRekeyIsStillReachable(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	if code, body := call(t, h, http.MethodPut, "/secrets/rekey", "v"); code != http.StatusOK {
 		t.Fatalf("PUT /secrets/rekey = %d %s", code, body)
 	}
@@ -657,7 +636,7 @@ func TestWithoutAFleetTheSurfaceIsRefused(t *testing.T) {
 // other word on this route and both the answer and the row fail.
 func TestTheAuthenticatedOperatorIsRecordedAsTheAuthor(t *testing.T) {
 	t.Parallel()
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	code, written := call(t, h, http.MethodPut, "/secrets/A", "v")
 	if code != http.StatusOK {
 		t.Fatalf("PUT = %d %s", code, written)
@@ -684,7 +663,7 @@ func TestTheAuthenticatedOperatorIsRecordedAsTheAuthor(t *testing.T) {
 // sealed. Mutation: drop the check and every case here stores a row.
 func TestAWriteThatNamesItsProvenanceIsRefused(t *testing.T) {
 	t.Parallel()
-	h, fleet := surface(t, cipherFor(t, "k1"), "k1")
+	h, fleet := surface(t, cipherFor(t, "k1"))
 	for _, tc := range []struct {
 		query, body string
 		names       []string
@@ -737,7 +716,7 @@ func TestAPersonsTokenIsRecordedBesideThePerson(t *testing.T) {
 	t.Parallel()
 	const pat = "pat:0192f00d-0000-7000-8000-00000000000a"
 	h := mountedAs(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock },
 	}, iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
@@ -768,7 +747,7 @@ func TestAPersonsTokenIsRecordedBesideThePerson(t *testing.T) {
 // by nothing at all. The operator's only evidence would be a provider failing
 // to authenticate hours later.
 func TestAWriteRefusesANameNoReferenceCanEverName(t *testing.T) {
-	h, fleet := surface(t, cipherFor(t, "k1"), "k1")
+	h, fleet := surface(t, cipherFor(t, "k1"))
 	for _, name := range []string{"gitlab-token", "my%20token", "9LIVES", "TOKEN.SUB"} {
 		code, body := call(t, h, http.MethodPut, "/secrets/"+name, "value")
 		if code != http.StatusBadRequest {
@@ -793,7 +772,7 @@ func TestAWriteRefusesANameNoReferenceCanEverName(t *testing.T) {
 // bad name is refused for the name rather than for its size: the name is the
 // thing the caller has to change, and a 413 would point at the wrong half.
 func TestABadNameIsRefusedBeforeTheValueIsRead(t *testing.T) {
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	code, body := call(t, h, http.MethodPut, "/secrets/bad-name",
 		strings.Repeat("x", secrets.MaxValueBytes+1))
 	if code != http.StatusBadRequest || !strings.Contains(body, "invalid_name") {
@@ -806,7 +785,7 @@ func TestABadNameIsRefusedBeforeTheValueIsRead(t *testing.T) {
 // read or a delete of one is answered as the absent name it is — not_found
 // and removed:false — rather than as a malformed request.
 func TestANameTheWritePathWouldRefuseNamesNoSecret(t *testing.T) {
-	h, _ := surface(t, cipherFor(t, "k1"), "k1")
+	h, _ := surface(t, cipherFor(t, "k1"))
 	if code, body := call(t, h, http.MethodGet, "/secrets/gitlab-token", ""); code != http.StatusNotFound {
 		t.Errorf("GET = %d %s, want 404", code, body)
 	}
@@ -855,7 +834,7 @@ func TestEveryRouteTakesTheGrantItsVerbNames(t *testing.T) {
 			build := func(grants ...iam.Grant) http.Handler {
 				fleet := coordmem.NewFleet()
 				opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
-					ActiveKeyID: "k1", Now: func() time.Time { return clock }}
+					Now: func() time.Time { return clock }}
 				seed := mounted(t, opts, iam.AllGrants...)
 				if code, body := call(t, seed, http.MethodPut, "/secrets/A", "one"); code != http.StatusOK {
 					t.Fatalf("seed = %d %s", code, body)
@@ -894,8 +873,8 @@ func TestEveryRouteTakesTheGrantItsVerbNames(t *testing.T) {
 func TestARefusedRevealIsTheSameForANameThatDoesNotExist(t *testing.T) {
 	t.Parallel()
 	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-		Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
-		Now: func() time.Time { return clock }}
+		Cipher: cipherFor(t, "k1"),
+		Now:    func() time.Time { return clock }}
 	if code, body := call(t, mounted(t, opts, iam.AllGrants...),
 		http.MethodPut, "/secrets/A", "one"); code != http.StatusOK {
 		t.Fatalf("seed = %d %s", code, body)
@@ -955,7 +934,7 @@ func TestARefusedRevealIsTheSameForANameThatDoesNotExist(t *testing.T) {
 func TestEveryRefusalHereIsTheEnginesEnvelope(t *testing.T) {
 	t.Parallel()
 	sealed := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 	for _, tc := range []struct {
@@ -974,9 +953,6 @@ func TestEveryRefusalHereIsTheEnginesEnvelope(t *testing.T) {
 			httpjson.CodeInvalidName},
 		{"an absent name", sealed, http.MethodGet, "/secrets/NOT_HERE", "",
 			http.StatusNotFound, httpjson.CodeNotFound},
-		{"a rekey onto another key", sealed, http.MethodPost,
-			"/secrets/rekey?key_id=k9", "", http.StatusConflict,
-			httpjson.CodeKeyIDMismatch},
 		{"a write that names its provenance", sealed, http.MethodPut,
 			"/secrets/A?source=operator", "v", http.StatusBadRequest,
 			httpjson.CodeInvalidQuery},
@@ -998,7 +974,7 @@ func TestEveryRefusalHereIsTheEnginesEnvelope(t *testing.T) {
 	}
 }
 
-// fakeAccess is the access log's half of a rotation.
+// fakeAccess is the access log's half of a rekey.
 type fakeAccess struct {
 	report   accessdomain.ResealReport
 	err      error
@@ -1024,7 +1000,7 @@ func TestARekeyMovesTheAccessLogsCommandsToo(t *testing.T) {
 	t.Parallel()
 	opts := func(access secretsapi.Access) secretsapi.Options {
 		return secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
-			ActiveKeyID: "k1", Access: access, Now: func() time.Time { return clock }}
+			Access: access, Now: func() time.Time { return clock }}
 	}
 	moved := &fakeAccess{report: accessdomain.ResealReport{Commands: 2}}
 	code, body := call(t, mounted(t, opts(moved), iam.AllGrants...), http.MethodPost, "/secrets/rekey", "")

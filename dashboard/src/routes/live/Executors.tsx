@@ -33,6 +33,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { emailWords } from "~/app/assistant/fields.ts";
+import { emailsKey } from "~/app/crumbs.ts";
 import { uiletTone } from "~/ui/primitives.tsx";
 import { href, useNavigator } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -257,6 +259,7 @@ export function AwaitingBanner({
         <strong>
           <RunQuestionLine
             question={run.question}
+            emails={run.emails}
             empty={
               questionWithheld(run)
                 ? "Waiting on a question you can’t see."
@@ -444,7 +447,8 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
 }
 
 /**
- * What the take of a run's harness memory left out, file by file. What an
+ * What the take of a run's harness memory left out, file by file, and of a file it
+ * took the rest of, entry by entry. What an
  * applied or dropped take left out also stays on the seat's Memory tab; one the
  * log never held is read here and in a node's own log alone. Nothing where the
  * take left nothing out.
@@ -458,7 +462,12 @@ export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
     <section className="col gap-2">
       <div className="t-label">Memory left out</div>
       {files.map((f) => (
-        <span key={`${f.why} ${f.path}`} className="t-caption">
+        <span key={`${f.why} ${f.path} ${f.entry ?? ""}`} className="t-caption">
+          {f.entry && (
+            <>
+              <InlineCode>{f.entry}</InlineCode> in{" "}
+            </>
+          )}
           <InlineCode close=":">{f.path}</InlineCode> {leftOutWords(f)}
         </span>
       ))}
@@ -515,7 +524,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
               kind="Executor"
               icon="square-terminal"
               identifier={run.turn_id.slice(0, 8)}
-              title={runTitle(run)}
+              title={<span {...emailWords(run.emails)}>{runTitle(run)}</span>}
               status={<RunStatus status={run.status} ending={run.ending} hold={run.hold} />}
               facts={runFacts(run, nameOf)}
             />
@@ -748,7 +757,9 @@ export function Executors() {
                 title: (r) => (r.task_description ? plainText(r.task_description) : undefined),
                 cell: (r) =>
                   r.task_description ? (
-                    <TableTextCell>{taskTitle(r.task_description)}</TableTextCell>
+                    <TableTextCell>
+                      <span {...emailWords(r.emails)}>{taskTitle(r.task_description)}</span>
+                    </TableTextCell>
                   ) : (
                     <EmptyValue label={r.body_withheld ? WITHHELD_WORDS : "No task recorded"} />
                   ),
@@ -924,7 +935,8 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
   // A collected executor's row is gone, and its task is on the
   // `executor_launched` its launch published, which the turn holds.
   const task = taskTitle(run?.task_description || launchedTask(turn.data?.events));
-  usePageLabels(task ? { [turnId]: task } : {});
+  const emails = run?.emails || turn.data?.events?.some((e) => !!e.emails);
+  usePageLabels(task ? { [turnId]: task, ...(emails ? { [emailsKey(turnId)]: "1" } : {}) } : {});
 
   // WHO IS READING IS PART OF WHAT THE PAGE WAITS FOR: drawn before the
   // viewer answered, the page mounted the executor's live output, went back to
@@ -969,7 +981,7 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
         kind="Executor"
         icon="square-terminal"
         identifier={turnId.slice(0, 8)}
-        title={title}
+        title={<span {...emailWords(emails)}>{title}</span>}
         status={
           run ? (
             <RunStatus status={run.status} ending={run.ending} hold={run.hold} />
@@ -1206,7 +1218,7 @@ function CollectedRun({
           {of > 1 ? `What launch ${ordinal} of ${of} did` : "What the executor did"}
         </Card.Title>
       </Card.Header>
-      <div className="col gap-3">
+      <div className="col gap-3" {...emailWords(record.emails)}>
         <PropertiesRail
           groups={[
             {
@@ -1370,7 +1382,9 @@ export function BridgeLog({ run }: { run: ExecutorRow }) {
             {droppedWords(run.bridge_elided_calls ?? [])}
           </Callout>
         )}
-        <BridgeCallGrid calls={calls} told={run.bridge_calls_told ?? []} />
+        <div {...emailWords(run.emails)}>
+          <BridgeCallGrid calls={calls} told={run.bridge_calls_told ?? []} />
+        </div>
       </div>
     </Card>
   );

@@ -128,9 +128,10 @@ func TestABucketForRestoredFilesHasRoomForThem(t *testing.T) {
 }
 
 // BEFORE A NODE'S BROKER RUNS its limit is what it will start under: the one written, or its share of the disk, where the
-// streams that it holds count as free, since they all go, and what is still to come onto that disk doesn't.
+// streams that it holds count as free, since they all go, as does what it keeps of whole copies, and what is still to come
+// onto that disk doesn't.
 //
-// Mutations: leave out what the broker holds; leave out what is still to come.
+// Mutations: leave out what the broker holds; leave out what is still to come; count what it keeps twice.
 func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 	t.Parallel()
 	ctx, b := t.Context(), testBootstrap(t)
@@ -139,19 +140,24 @@ func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	const held = int64(4) << 40 // A file with a hole in it: more than the disk has free.
-	events := filepath.Join(b.Stream.StoreDir, "events.blk")
-	if err := os.WriteFile(events, nil, 0o600); err != nil {
-		t.Fatal(err)
+	holds := func(at ...string) {
+		t.Helper()
+		file := filepath.Join(append([]string{b.Stream.StoreDir}, at...)...)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600), os.Truncate(file, held)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Truncate(events, held); err != nil {
-		t.Fatal(err)
-	}
+	holds("events.blk")
 	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(held) || room.left != room.limit ||
 		room.source != jetstream.BudgetServerStore || room.bucket != 0 {
 		t.Errorf("with %d bytes of streams that go there is room for %+v", held, room)
 	}
 	if room := roomOnceStarted(ctx, &b, held); room.limit >= unstatedLimit(held) || room.left != room.limit {
 		t.Errorf("with as much still to come there is room for %+v", room)
+	}
+	holds("last-whole", "S", "msgs", "1.blk")
+	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(2*held) || room.limit >= unstatedLimit(3*held) {
+		t.Errorf("with as much kept of whole copies there is room for %+v", room)
 	}
 	b.Stream.StoreMaxBytes = 5 * gibibyte
 	if room := roomOnceStarted(ctx, &b, held); room != (restoreRoom{limit: 5 * gibibyte, left: 5 * gibibyte, source: jetstream.BudgetServerStore}) {
@@ -164,9 +170,11 @@ func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 }
 
 // WHAT A RUNNING BROKER HAS ROOM FOR is its limit less what the streams may hold that a restore leaves there: none on the
-// node's own, and on another's each that it doesn't replace, of which the files' bucket is said by itself.
+// node's own, and on another's each that it doesn't replace, of which the files' bucket is said by itself. One that rests
+// has no size to hold them to, since it is given one with the files.
 //
-// Mutations: count what goes; count nothing on another's broker; take a bucket that goes for one that stays.
+// Mutations: count what goes; count nothing on another's broker; take a bucket that goes for one that stays, or one that
+// rests for one of that size.
 func TestTheRoomOnABrokerIsWhatARestoreLeavesOfIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -182,21 +190,26 @@ func TestTheRoomOnABrokerIsWhatARestoreLeavesOfIt(t *testing.T) {
 		name    string
 		on      *config.Bootstrap
 		replace []string
+		bucket  int64 // how much the files' may hold
 		want    restoreRoom
 	}{
-		{"the node's own", &own, goes, restoreRoom{limit: limit, left: limit, source: jetstream.BudgetServerStore}},
-		{"another's", &external, goes, restoreRoom{limit: limit, left: limit - 7*gibibyte, source: jetstream.BudgetAccount, bucket: 4 * gibibyte}},
-		{"another's, whose bucket goes", &external, append(slices.Clone(goes), natsobj.Stream),
+		{"the node's own", &own, goes, 4 * gibibyte, restoreRoom{limit: limit, left: limit, source: jetstream.BudgetServerStore}},
+		{"another's", &external, goes, 4 * gibibyte,
+			restoreRoom{limit: limit, left: limit - 7*gibibyte, source: jetstream.BudgetAccount, bucket: 4 * gibibyte}},
+		{"another's, whose bucket goes", &external, append(slices.Clone(goes), natsobj.Stream), 4 * gibibyte,
 			restoreRoom{limit: limit, left: limit - 3*gibibyte, source: jetstream.BudgetAccount}},
-		{"another's that states no limit", &unstated, goes, restoreRoom{left: -1, source: jetstream.BudgetUnstated, bucket: 4 * gibibyte}},
+		{"another's, whose bucket rests", &external, goes, natsobj.AtRest,
+			restoreRoom{limit: limit, left: limit - 3*gibibyte - natsobj.AtRest, source: jetstream.BudgetAccount}},
+		{"another's that states no limit", &unstated, goes, 4 * gibibyte,
+			restoreRoom{left: -1, source: jetstream.BudgetUnstated, bucket: 4 * gibibyte}},
 	} {
 		broker, err := openRestoreBroker(ctx, tc.on)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		for name, ceiling := range map[string]int64{"CREWLET_GOES": 2, "ACME_STAYS": 3, natsobj.Stream: 4} {
+		for name, ceiling := range map[string]int64{"CREWLET_GOES": 2 * gibibyte, "ACME_STAYS": 3 * gibibyte, natsobj.Stream: tc.bucket} {
 			if _, err = broker.JetStream().CreateOrUpdateStream(ctx, natsjs.StreamConfig{Name: name,
-				Subjects: []string{strings.ToLower(name) + ".>"}, Storage: natsjs.FileStorage, MaxBytes: ceiling * gibibyte}); err != nil {
+				Subjects: []string{strings.ToLower(name) + ".>"}, Storage: natsjs.FileStorage, MaxBytes: ceiling}); err != nil {
 				t.Fatalf("%s: make the stream %s: %v", tc.name, name, err)
 			}
 		}
@@ -346,5 +359,51 @@ func TestFilesOutOfABucketAreRestoredOntoTheBroker(t *testing.T) {
 			t.Errorf("%s: the broker's bucket may hold %d bytes, want %d to %d", tc.name, most, tc.least, tc.most)
 		}
 		restored.Stop(context.Background())
+	}
+}
+
+// A BUCKET THAT RESTS TAKES THE FILES OF A COMPANY THAT IS RESTORED ONTO ITS BROKER, as where they had left it for a provider's and are to go into the
+// broker's own again: it is given as much room as a node gives one that it makes, before the first of them goes there.
+//
+// Mutations: hold the files to what it keeps at rest; leave it as small as that; give it no more than they need.
+func TestABucketAtRestTakesRestoredFiles(t *testing.T) {
+	t.Parallel()
+	ctx, srv, bucket := t.Context(), externaltest.Start(t, queue.MaxPayloadBytes), s3fake.Start(t, "files")
+	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
+		b.Node.ID, b.Coordination.Type = coverageNodeID, config.CoordinationEmbeddedKV
+		b.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
+		b.Store.Objects = bucketOn(bucket)
+	})
+	applyIdentityRecord(t, e)
+	file := keepsAFile(t, e, "what a run left")
+	js := jetStreamOf(t, e.backends)
+	if _, err := natsobj.Open(ctx, js, natsobj.Config{Replicas: 1, MaxBytes: natsobj.AtRest}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := backUp(t, e)
+	target := restoreTarget(t, *e.boot)
+	target.Stream, target.Store.Objects = e.boot.Stream, config.StoreObjects{}
+	e.StopInstead() // By what runs it, so that nobody waits for it.
+	e.Stop(context.Background())
+
+	report, err := Restore(ctx, target, RestoreOptions{From: dir})
+	if err != nil || report.Objects != (backup.ObjectsRestored{Put: 1}) {
+		t.Fatalf("a restore onto it = %v, and its files %+v, want the one of them put there", err, report.Objects)
+	}
+	broker, err := openRestoreBroker(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	most, err := mayHold(ctx, broker, natsobj.Stream)
+	if err != nil || most < config.NatsObjectsMaxBytesFloor {
+		t.Errorf("it may hold %d bytes by then (%v), want as many as a new one", most, err)
+	}
+	restored, err := natsobj.Bind(ctx, broker.JetStream(), natsobj.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is, err := restored.Stat(ctx, file.Key.Name()); err != nil || is.Size != file.Size {
+		t.Errorf("the file is there as %+v (%v), want its %d bytes", is, err, file.Size)
 	}
 }

@@ -332,6 +332,8 @@ const DEFAULTS: Record<string, unknown> = {
     complete: true,
   }),
   turns: { turns: [], next: null },
+  // WHILE AGENTS HAVE NO EMAIL an admin's page asks whether any of this one is kept: none.
+  email_messages: { emails: [], more: false },
   agent: { llm_history: [], next: "" },
   inbox: { handle: "", notices: [], primary_reasons: [], unread: 0, primary: 0 },
   work_my_work: emptyDay("swe"),
@@ -2127,6 +2129,25 @@ test("the turns list keeps the engine's order, with no head that sorts the pages
   expect(within(card).getByRole("button", { name: "Load older turns" })).toBeTruthy();
 });
 
+// WITHHELD IS NOT MISSING here either (`~/routes/live/Turns.test.tsx`): a turn out
+// of an email that comes without its summary says which of the two it is.
+//
+// Mutation: don't tell the row what was withheld.
+test("a seat's turn out of an email says whether its summary was withheld", async () => {
+  for (const [withheld, said] of [
+    [{ emails_withheld: "You may not read those emails." }, "summary not shown"],
+    [{}, "no summary recorded"],
+  ] as const) {
+    mount("#/company/org/seats/swe?tab=turns", {
+      answers: {
+        turns: { turns: [turnRow(1, { summary: "", emails: true })], next: null, ...withheld },
+      },
+    });
+    expect(await screen.findByText(said)).toBeTruthy();
+    cleanup();
+  }
+});
+
 // A TURN STILL RUNNING HAS NOTHING SETTLED: no summary, no iteration count and
 // no final tokens. The list said "no summary recorded · 0 · 0 · running" for a
 // turn the Overview's card named, in the same second, as round 7 on ENG-412 —
@@ -3415,6 +3436,7 @@ test("a parked run is answered from its seat with its context and options", asyn
           {
             turn_id: "t-7",
             launch_id: "q-7",
+            asked_in: "q-7",
             agent_handle: "swe",
             status: "awaiting_clarification",
             question_waits: true,

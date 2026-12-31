@@ -438,8 +438,8 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 	}
 	req := sandbox.RunRequest{Brief: "fix it", System: "SEAT <a & b>", MCPServers: map[string]sandbox.MCPServer{
 		"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp", Headers: map[string]string{"Authorization": "Bearer t"},
-			CallTimeout: 6*time.Minute + 500*time.Millisecond},
-		"local": {Command: "srv", Args: []string{"-x"}, Env: map[string]string{"K": "v"}},
+			CallTimeout: 6*time.Minute + 500*time.Millisecond, AlwaysLoaded: true},
+		"local": {Transport: sandbox.TransportStdio, Command: "srv", Args: []string{"-x"}, Env: map[string]string{"K": "v"}},
 	}}
 	config, err := (Muse{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, p)
 	if err != nil || config != p.MuseSettings() {
@@ -463,7 +463,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		t.Errorf("crewlet = %v", got)
 	}
 	if got := read(box, p.MuseServers()+"/local-"+nonce+".json"); !jsonEqual(got, map[string]any{"type": "stdio",
-		"command": "srv", "args": []any{"-x"}, "env": map[string]any{"K": "v"}, "required": true}) {
+		"command": "/bin/sh", "args": []any{p.mcpServerFile("local")}, "required": false}) {
 		t.Errorf("local = %v", got)
 	}
 	if brief, _ := box.ReadFile(t.Context(), p.Brief()); string(brief) != "fix it" {
@@ -558,7 +558,7 @@ func TestAContinuingMuseRunNamesItsServersAsItsSessionDid(t *testing.T) {
 	const session, freshID = "0b5e0000-0000-4000-8000-0000000000a1", "0b5e0000-0000-4000-8000-0000000000a2"
 	server := func(token string) map[string]sandbox.MCPServer {
 		return map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp",
-			Headers: map[string]string{"Authorization": "Bearer " + token}}}
+			Headers: map[string]string{"Authorization": "Bearer " + token}, AlwaysLoaded: true}}
 	}
 	first := sandbox.NewFakeSandbox("b")
 	p := PathsFor(first)

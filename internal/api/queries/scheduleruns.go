@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -79,7 +80,7 @@ func (s Sources) recentRuns(ctx context.Context) []map[string]any {
 	}
 	runs, _, err := s.Usage.ScheduleHistory(ctx, usage.ScheduleHistoryQuery{Limit: RecentRunsLimit})
 	if err != nil {
-		log.WarnContext(ctx, "schedule_history_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "schedule_history_unreadable", "error", err)
 		return []map[string]any{}
 	}
 	return scheduleRunRows(s.scopeNames(), runs)

@@ -479,7 +479,7 @@ func TestEverySettingsFileAClaudeRunCanBeHandedHoldsItsAddressesPlace(t *testing
 		}
 	}
 	for _, file := range []string{p.ClaudeSettings(), p.ClaudeSettingsPinned(), p.ClaudeSettingsGuarded(),
-		p.ClaudeNotesSettings(), p.ClaudeNotesSettingsPinned(), p.ClaudeNotesSettingsGuarded()} {
+		p.ClaudeSettingsGuardedLine(), p.ClaudeNotesSettings(), p.ClaudeNotesSettingsPinned(), p.ClaudeNotesSettingsGuarded()} {
 		if !slices.Contains(held, file) {
 			t.Errorf("the configuration wrote no %s", file)
 		}

@@ -18,7 +18,7 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 			t.Errorf("lane %s has no integration card named here; add the card's title", lane)
 			continue
 		}
-		if got, want := seataccess.GrantPlace(lane), "Settings, Integrations, "+name+", Agents"; got != want {
+		if got, want := seataccess.GrantPlace(lane), "Company › Integrations › "+name+" › Agents"; got != want {
 			t.Errorf("GrantPlace(%s) = %q, want %q", lane, got, want)
 		}
 	}

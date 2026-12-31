@@ -491,3 +491,40 @@ roles:
 		t.Errorf("where nothing reads a ledger the sync ends with %v, and the program is told %+v", err, told["accounts"])
 	}
 }
+
+// WHOSE KEYS GO TO AN ADDRESS is every agent's with a secret of its own stored, whether a person
+// typed it or the engine keeps it, at the connection or at a product that rests on it.
+//
+// Mutations: count the agents that are on; look at what is typed alone, or at the base alone.
+func TestWhoseKeysGoToAnAddress(t *testing.T) {
+	t.Parallel()
+	const agents = "roles:\n  - {name: Ada, integrations: {desk: {enabled: true}}}\n  - {name: Bob}\n"
+	own := connected(t, strings.Replace(moduletest.Desk, "agent:\n", "agent:\n  keeps:\n    hook: {label: Hook, secret: true, make: token}\n", 1),
+		"integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n"+agents)
+	products := strings.Replace(moduletest.Clubs(), "auth:\n  company: {headers: {Authorization: \"Bearer {company.session}\"}}\n",
+		`agent:
+  settings: {token: {kind: secret, label: Token}}
+  check: {get: "{base.url}/api/me", account: {id: id}}
+auth:
+  company: {headers: {Authorization: "Bearer {company.session}"}}
+  agent: {headers: {Authorization: "Bearer {agent.token}"}}
+`, 1)
+	shop := clubOf(t, "club_shop", products, theClub+"roles:\n  - {name: Ada}\n  - {name: Bob}\n")
+	for name, tc := range map[string]struct {
+		c, at   *connection.Connection
+		setting string
+		held    string
+		want    []string
+	}{
+		"nobody has one":           {own, own, "url", "", nil},
+		"one that is typed":        {own, own, "url", own.SecretName("token", "ada"), []string{"ada"}},
+		"one that is off":          {own, own, "url", own.SecretName("token", "bob"), []string{"bob"}},
+		"one that the engine made": {own, own, "url", own.SecretName("hook", "ada"), []string{"ada"}},
+		"no address":               {own, own, "country", own.SecretName("token", "ada"), nil},
+		"at a product":             {shop, shop.Base, "url", shop.SecretName("token", "ada"), []string{"ada"}},
+	} {
+		if got := tc.c.KeysAt(tc.at, tc.setting, variables{tc.held: "stored"}.read); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the keys of %q go there, want %q", name, got, tc.want)
+		}
+	}
+}

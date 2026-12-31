@@ -1,6 +1,7 @@
 package objstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -130,6 +131,10 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 	switch {
 	case in.err != nil:
 		return Object{}, in.err
+	case errors.Is(err, ErrFull):
+		// NOBODY HAS ROOM TO MAKE where objects go no more: that is said first,
+		// as it would be of one that was taken.
+		return Object{}, untaken(ctx, cmp.Or(s.keeping.Landed(ctx, into.Name), err))
 	case err != nil:
 		return Object{}, untaken(ctx, err)
 	case !in.ended:

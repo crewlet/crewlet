@@ -171,7 +171,7 @@ func TestAMemberWithItsStreamsOffSeesWhatAStartCut(t *testing.T) {
 			}
 			by := &server.ServerInfo{Name: nameOf(c.member), ID: "since", Metadata: map[string]string{}}
 			info.ID, w.record.healths[c.member] = by.ID, health{server: by.ID, told: true}
-			Begun(by.Metadata, t.TempDir(), true, before)
+			Begun(by.Metadata, t.TempDir(), Ended{Clean: true}, before)
 			body, err := json.Marshal(server.ServerAPIJszResponse{Server: by, Data: info})
 			if err != nil {
 				t.Fatal(err)

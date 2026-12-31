@@ -287,6 +287,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBeside: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)},
 			"another company's collector works in this company's object store, and was last there at 2026-09-01T12:00:00Z",
 		},
+		"what the files left behind and nobody can delete": {
+			statelog.KindFilesLeftBehind,
+			statelog.Reading{FilesLeftFor: 30 * time.Hour, FilesLeftBytes: 5 << 30, FilesLeftWaits: "only a newer build can read what 2 uploads left there"},
+			"what the company's files left in the broker's own bucket (5.0 GiB) is still there, 30h past its time: only a newer build " +
+				"can read what 2 uploads left there",
+		},
 		"repositories a Gitlet node's memory cannot index": {
 			statelog.KindCodeMaintenanceRefused,
 			statelog.Reading{CodeMaintenanceRefused: 2, CodeMaintenanceLargest: 19 << 30,
@@ -382,10 +388,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"the files of emails near the room they have": {
 			statelog.KindEmailSpaceNearLimit,
-			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28,
+			statelog.Reading{EmailSpace: []statelog.EmailSpace{{Bytes: 9 << 28, MaxBytes: 10 << 28},
+				{Whose: "outsiders", Bytes: 2 << 28, MaxBytes: 8 << 28}, {Whose: "new writers", Bytes: 1 << 28, MaxBytes: 5 << 28}},
 				EmailSpaceLargestBytes: 24 << 20, EmailSpaceLargestOf: "swe"},
-			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
-				"the largest takes 24.0 MiB and is an email of swe",
+			"take 2.2 GiB of the 2.5 GiB they may, those of outsiders 512.0 MiB of 2.0 GiB, those of new writers " +
+				"256.0 MiB of 1.2 GiB; the largest takes 24.0 MiB and is an email of swe",
 		},
 		"an email of a listed system that was stopped": {
 			statelog.KindEmailSystemStopped,
@@ -395,12 +402,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a company whose mail server says no to itself": {
 			statelog.KindEmailNotTaken,
 			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
-			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+			"emails to the agents have not come in for 7m, though email is on. Another program has port 25 on this server.",
 		},
 		"a mail server behind a load balancer": {
 			statelog.KindEmailNotTaken,
-			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
-			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12, EmailHiddenWhy: "They came from an address inside a network."},
+			"this mail server has turned 12 connection(s) away for 40m, since nobody can tell whose they are. They came from an address inside a network.",
 		},
 		"a wall that does not hold": {
 			statelog.KindEmailLockOpen,
@@ -988,6 +995,25 @@ func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
 	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetSettingWaits ||
 		raised[0].Detail != "12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 30m" {
 		t.Errorf("at its time it raises %+v, want the one that comes no nearer", raised)
+	}
+}
+
+// WHAT THE FILES LEFT BEHIND HAS UNTIL IT WON'T GO BY ITSELF, a day and more past its time, before a person is told of it.
+//
+// Mutations: raise it as soon as it is due; a moment late; leave out what keeps it.
+func TestWhatTheFilesLeftIsRaisedOnceItWontGoByItself(t *testing.T) {
+	t.Parallel()
+	left := func(past time.Duration) []statelog.Alarm {
+		return statelog.Evaluate(statelog.Reading{FilesLeftFor: past, FilesLeftBytes: 7, FilesLeftWaits: "2 objects there aren't the company's"})
+	}
+	if raised := left(statelog.FilesLeftAlarmAfter - time.Second); len(raised) > 0 {
+		t.Errorf("a second before that it raises %v", raised)
+	}
+	raised := left(statelog.FilesLeftAlarmAfter)
+	if len(raised) != 1 || raised[0].Kind != statelog.KindFilesLeftBehind ||
+		raised[0].Detail != "what the company's files left in the broker's own bucket (7 B) is still there, 26h past its time: 2 objects "+
+			"there aren't the company's" {
+		t.Errorf("at its time it raises %+v", raised)
 	}
 }
 
@@ -1962,22 +1988,28 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 	}
 }
 
-// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF NEW WRITERS' HALF, which is full
-// first where strangers write the most; and not where nobody has email.
+// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF A PART OF IT THAT SOME HAVE, which is
+// full first where strangers write the most; and not where nobody has email.
 //
-// Mutation: judge one of the two alone, or new writers against the whole room.
-func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
+// Mutation: judge the first of them alone, or a part against the whole room.
+func TestTheEmailSpaceAlarmFiresBeforeAnyRoomIsFull(t *testing.T) {
 	t.Parallel()
+	of := func(bytes, most int64) statelog.EmailSpace {
+		return statelog.EmailSpace{Bytes: bytes << 20, MaxBytes: most << 20}
+	}
 	for _, c := range []struct {
-		all, ofNew, may int64
-		fires           bool
+		space []statelog.EmailSpace
+		fires bool
 	}{
-		{79, 39, 100, false}, {80, 0, 100, true}, {41, 40, 100, true}, {100, 0, 100, true}, {5, 5, 0, false}, {0, 0, 0, false},
+		{[]statelog.EmailSpace{of(79, 100), of(59, 75), of(39, 50)}, false},
+		{[]statelog.EmailSpace{of(80, 100), of(0, 75), of(0, 50)}, true},
+		{[]statelog.EmailSpace{of(61, 100), of(60, 75), of(0, 50)}, true},
+		{[]statelog.EmailSpace{of(41, 100), of(40, 75), of(40, 50)}, true},
+		{[]statelog.EmailSpace{of(5, 0), of(5, 0), of(5, 0)}, false},
+		{nil, false},
 	} {
-		_, fired := find(statelog.Evaluate(statelog.Reading{EmailSpaceBytes: c.all << 20, EmailSpaceNewBytes: c.ofNew << 20,
-			EmailSpaceMaxBytes: c.may << 20}), statelog.KindEmailSpaceNearLimit)
-		if fired != c.fires {
-			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
+		if _, fired := find(statelog.Evaluate(statelog.Reading{EmailSpace: c.space}), statelog.KindEmailSpaceNearLimit); fired != c.fires {
+			t.Errorf("%+v: fired %v, want %v", c.space, fired, c.fires)
 		}
 	}
 }

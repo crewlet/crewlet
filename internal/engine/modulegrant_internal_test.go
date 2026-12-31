@@ -54,6 +54,8 @@ type clubVendor struct {
 	lasts                int
 	fixed, refuses, away bool
 	grants               string
+	// forgot is that it does not know the company's app.
+	forgot bool
 	// revoking is what happens, once, while it is asked to end a sign-in.
 	revoking func()
 }
@@ -108,7 +110,7 @@ func (v *clubVendor) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
 	}
-	if id != "crewlet" || secret != "sh-1" {
+	if v.forgot || id != "crewlet" || secret != "sh-1" {
 		no("invalid_client")
 		return
 	}
@@ -196,7 +198,7 @@ func pairedNodes(t *testing.T) (*Engine, *Engine, *pairClock) {
 	start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	clock.at.Store(&start)
 	node := func(id string) *Engine {
-		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot,
+		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot, keys: fleetKeysOn(t, fleet, boot),
 			testNode: id, webhookBase: "https://crewlet.example.com", externalBase: "https://crewlet.example.com",
 			environ: config.MapSource{"SECRET": "sh-1"}, clock: clock.now}
 		e.epoch.current.Store(company)
@@ -316,10 +318,17 @@ func TestAModulesSignInThatIsNotRenewedIsOver(t *testing.T) {
 	v := newClubVendor(t)
 	a, b, clock := clubNodes(t, v)
 	clubSignIn(t, v, a, b, "club")
+	if over := overAt(t, a, "club"); over != nil {
+		t.Fatalf("a sign-in that stands is over: %v", over)
+	}
 	v.set(func(v *clubVendor) { v.refuses, v.access = true, "another" })
 	no, ok := errors.AsType[*call.Error](clubAsks(t, a, "club"))
 	if !ok || no.Outcome != module.Refused || !no.SignIn {
 		t.Fatalf("a refused renewal is told as %+v", no)
+	}
+	// THE NODE THAT WAS TOLD KNOWS IT AT ONCE, whatever it had read just before.
+	if over := overAt(t, a, "club"); over == nil {
+		t.Error("the node whose renewal was refused still reads the sign-in as standing")
 	}
 	clock.advance(seenFor)
 	read, renewals, _ := v.now()
@@ -755,6 +764,62 @@ func TestAModulesSignInThatIsNotKeptEndsNoOther(t *testing.T) {
 			}
 			if tc.stands != "" && overAt(t, a, tc.stands) != nil {
 				t.Errorf("the sign-in at %s stands no more", tc.stands)
+			}
+		})
+	}
+}
+
+// A SIGN-IN THAT FAILED SAYS WHO SAID NO AND WHAT TO DO, in the app's name and its own word.
+// Where the app does not know the company's own, signing in again settles nothing: what proves
+// it is wrong, which for a product is on its base's page.
+//
+// Mutation: answer every refusal with "sign in again", or name the product's page.
+func TestAFailedSignInSaysWhatToCorrect(t *testing.T) {
+	t.Parallel()
+	const again = "Sign in again from its page under Company › Integrations"
+	for name, tc := range map[string]struct {
+		at             string
+		forgot         bool
+		said           string // on the way back
+		reason, remedy string
+		settings       string
+	}{
+		"the app is not known": {at: "club", forgot: true, settings: "club",
+			reason: "Acme Club does not take the client secret. It said: invalid_client",
+			remedy: "Give the right one on Acme Club's page, then sign in again"},
+		"nor at a product": {at: "club_shop", forgot: true, settings: "club",
+			reason: "Acme Club Shop does not take the client secret. It said: invalid_client",
+			remedy: "Give the right one on Acme Club's page, then sign in again"},
+		"the person said no": {at: "club", said: "access_denied",
+			reason: "Acme Club reports that the sign-in was turned down. It said: access_denied: Not today",
+			remedy: again + " if that was not meant"},
+		"the app did": {at: "club", said: "server_error",
+			reason: "Acme Club refused the sign-in. It said: server_error: Not today", remedy: again},
+		"the code was no good": {at: "club",
+			reason: "Acme Club did not finish the sign-in. It said: invalid_grant", remedy: again},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := newClubVendor(t)
+			a, b, _ := clubNodes(t, v)
+			started, err := a.StartIntegrationSignIn(t.Context(), integration.Kind(tc.at), signingJane)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, asked := v.allows(t, started.AuthorizeURL)
+			landing := SignInLanding{State: asked.Get("state"), Code: code}
+			switch {
+			case tc.forgot:
+				v.set(func(v *clubVendor) { v.forgot = true })
+			case tc.said != "":
+				landing.Code, landing.Error, landing.Description = "", tc.said, "Not today."
+			default:
+				landing.Code = "another"
+			}
+			_, err = b.CompleteSignIn(t.Context(), landing)
+			no, ok := errors.AsType[*SignInRefusal](err)
+			if !ok || no.Reason != tc.reason || no.Remedy != tc.remedy || no.At != tc.settings {
+				t.Errorf("it says %+v, want %q, %q at %q", err, tc.reason, tc.remedy, tc.settings)
 			}
 		})
 	}

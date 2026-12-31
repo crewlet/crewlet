@@ -271,7 +271,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
 	logCodexGitReplaced(ctx, req, handed)
-	said, err := writeCodexStart(ctx, box, paths, guarded)
+	said, err := writeCodexStart(ctx, box, paths, guarded, req.Memory != nil && codexStartInstructions(req.Memory.Files))
 	if err != nil {
 		return "", err
 	}
@@ -280,7 +280,11 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	system = homesettings.Instructions(system)
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system), guarded.layers, handed)
+	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
+	if err != nil {
+		return "", err
+	}
+	config, err := codexConfigOver(home, codexConfigTOML(served, system), guarded.layers, handed)
 	if err != nil {
 		return "", err
 	}
@@ -296,7 +300,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system), guarded.layers, handed); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(freshServers(f.MCPServers, served), system), guarded.layers, handed); err != nil {
 			return "", err
 		}
 	}

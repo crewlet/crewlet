@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -243,8 +244,8 @@ func backupRefusal(err error) refusal {
 		return refusal{status: http.StatusConflict, code: httpjson.CodeRecordUnverified,
 			hint: "a log this backup replays holds a record signed under a key this " +
 				"node does not hold, which may name a file the backup would not carry; " +
-				"add the key to this node's secrets.keys and restart it, or take the " +
-				"backup from a node that holds it"}
+				"take the backup from a node that holds the key, or give it to this " +
+				"one: " + keyring.Shut}
 	case errors.Is(err, statelog.ErrStreamRecreated):
 		return refusal{status: http.StatusConflict, code: httpjson.CodeLogRecreated,
 			hint: "this node's copy is keyed to an earlier instance of a log that has " +

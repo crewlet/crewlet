@@ -34,15 +34,6 @@
 // (ADR-4278). Not Gitlet: its git holds a share of the node's memory, divided
 // once a process. It starts and stops with the node.
 //
-// # Maintenance mode
-//
-// The company's files move to another store while nothing adds to them, so the
-// fleet is restarted into a mode that starts brokers and no publisher. What the
-// move goes by is a record, never an absence: a normal node writes its admission
-// before it publishes, and a maintenance node withdraws a dead predecessor's,
-// keeps its presence lease (membership) and starts no writer, duty or barrier
-// (statelog.RefuseMaintenance).
-//
 // # Broker membership
 //
 // fleetbroker.go: a member gone for good still votes until removed, while its
@@ -151,9 +142,8 @@
 // [nakFailure] NAKs as the node's ([queue.NakNode]) where [nodesFailure] says,
 // else as the mail's: same backoff and budget, but a spent node's failure is
 // never poison. [nodesFailure] is ONE answer for the mailbox, [controlOutcome]
-// and the give-up: [queue.NodeFault], an infrastructure condition
-// ([builtin.InfrastructureKind]), [sandbox.ErrStoreSilent],
-// [sandbox.ErrUnannounced].
+// and the give-up: [queue.NodeFault], [builtin.InfrastructureKind],
+// [sandbox.ErrStoreSilent], [sandbox.ErrUnannounced], [errWordsUnread].
 //
 // # A refused completion is handed back by the condition it names
 //

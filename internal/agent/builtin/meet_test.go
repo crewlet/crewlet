@@ -324,6 +324,31 @@ func TestAWriterIsToldWhoMayNotHaveItsWords(t *testing.T) {
 	}
 }
 
+// A CALLER IS TOLD WHERE A COLLEAGUE ON OTHER WORK JOINS THEM FROM, by its item, as they
+// join in its run and as one starts in its session; one on the caller's own work is not.
+//
+// Mutation: say every colleague joins on the caller's work, and this goes red.
+func TestACallerIsToldWhichWorkAColleagueIsMetOn(t *testing.T) {
+	t.Parallel()
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	for says, seat := range map[string]builtin.MeetSeat{
+		"agent-ceo joined in its run on ENG-2.":        {State: meet.StateJoined, How: meet.HowRun, On: "ENG-2"},
+		"agent-ceo joined in its run on this work.":    {State: meet.StateJoined, How: meet.HowRun},
+		"agent-ceo has a run starting for the meet.":   {State: meet.StateCalled, How: meet.HowStarted},
+		"for the meet, in its session on acme/api#12.": {State: meet.StateCalled, How: meet.HowStarted, On: "acme/api#12"},
+	} {
+		seat.Seat = "agent-ceo"
+		desk := &meetDesk{answer: builtin.MeetCalled{Meet: uuid.MustParse(sweepMeet), Seats: []builtin.MeetSeat{seat}}}
+		got, _ := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(turnctx.WithJob(t.Context(), sweepJob), turn,
+			map[string]any{"summary": "settle the release date", "message": "Can we ship on Friday?",
+				"colleagues": []any{map[string]any{"handle": "agent-ceo"}}})
+		if got.Failed || !strings.Contains(got.Output, says) {
+			t.Errorf("a caller whose colleague is met as %+v is told %q, want %q in it", seat, got.Output, says)
+		}
+	}
+}
+
 // A CALL SOME NEEDED SEAT CANNOT JOIN STARTS NOTHING AND NAMES EVERY SEAT. The
 // engine's answer of no meet is a refusal the run is told as not ready: each
 // seat named with what it could do or why it cannot, and the caller's two
@@ -379,14 +404,14 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 // THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS: a call
 // naming no job, or made for no seat, is refused before the engine is asked; a message past
 // its bound is refused, never cut; a call names at least one colleague or run and at most
-// meet.MaxColleagues, each colleague an agent other than the caller and each run by its
-// turn id, once, never the calling run; an outcome is answered done or with what is
-// missing, never both or neither, and its words are never dropped by a close that puts
-// none; and the engine's refusal is said as it words it, under its class.
+// meet.MaxColleagues, each colleague an agent other than the caller, a session of theirs by
+// its turn id, and each run by its own, once, never the calling run; an outcome is answered
+// done or with what is missing, never both or neither, and its words are never dropped by a
+// close that puts none; and the engine's refusal is said as it words it, under its class.
 //
 // Mutation: cut a long message to fit (cut-message), let a person be called,
-// let the calling run be named, drop a run's default need, take a missing with a done,
-// or act for a run of no seat, and this goes red.
+// let the calling run be named, drop a run's default need or a colleague's session, take a
+// missing with a done, or act for a run of no seat, and this goes red.
 func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -434,6 +459,9 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 		"a colleague twice": {builtin.CallMeetTool, ctx, map[string]any{
 			"colleagues": colleagues("agent-ceo", "agent-ceo"), "summary": "s", "message": "hi"},
 			tools.RefusalInvalid},
+		"a colleague's session by no turn id": {builtin.CallMeetTool, ctx, map[string]any{
+			"colleagues": []any{map[string]any{"handle": "agent-ceo", "turn_id": "ENG-2"}}, "summary": "s",
+			"message": "hi"}, tools.RefusalInvalid},
 		"too many colleagues": {builtin.CallMeetTool, ctx, map[string]any{
 			"colleagues": colleagues(slices.Repeat([]string{"agent-ceo"}, meet.MaxColleagues+1)...),
 			"summary":    "s", "message": "hi"}, tools.RefusalInvalid},
@@ -482,6 +510,15 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 		!slices.Equal(desk.called.Runs, []builtin.MeetRun{{Turn: otherRun, Needed: true}, {Turn: manyRuns[0]}}) {
 		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both as the engine mints "+
 			"turn ids, the first needed", desk.called, err)
+	}
+	desk = &meetDesk{}
+	if _, err := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn, map[string]any{
+		"colleagues": []any{map[string]any{"handle": "agent-ceo", "turn_id": strings.ToUpper(otherRun)}},
+		"summary":    "s", "message": "hi"}); err != nil || desk.called == nil ||
+		!slices.Equal(desk.called.Colleagues, []builtin.MeetColleague{{Seat: "agent-ceo", Session: otherRun,
+			Needed: true}}) {
+		t.Errorf("a call about a session of agent-ceo's reached the engine as %+v (%v), want it named as the "+
+			"engine mints turn ids", desk.called, err)
 	}
 	seatless, _ := readerTurn(t)
 	seatless.RunID, seatless.Seat = turn.RunID, nil
@@ -641,6 +678,9 @@ func TestAWaitThatHeardNothingSaysWhatTheOthersAreDoing(t *testing.T) {
 			{Seat: "agent-ceo", Owes: true, Doing: builtin.MeetDoingWaitElsewhere}, {Seat: run, Owes: true,
 				Doing: builtin.MeetDoingEnded}}}, says: "Asked and not answered yet: agent-ceo (waiting for something " +
 			"outside this meet) and " + run + " (its run has ended)."},
+		"one waits for a person": {heard: builtin.MeetHeard{Others: []builtin.MeetOther{
+			{Seat: "agent-ceo", Owes: true, Doing: builtin.MeetDoingWaitPerson}}}, says: "Asked and not answered yet: " +
+			"agent-ceo (waiting for a person's answer, and still reached by a message here)."},
 		"some are done": {heard: builtin.MeetHeard{Outcome: 6, Others: []builtin.MeetOther{
 			{Seat: "agent-ceo", Done: true, Doing: builtin.MeetDoingWaitHere}, {Seat: run, Doing: builtin.MeetDoingWork}}},
 			says:    "Done with the outcome in message 6: agent-ceo. Not done yet: " + run + " (at work).",

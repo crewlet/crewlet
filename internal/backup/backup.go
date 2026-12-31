@@ -147,9 +147,8 @@
 // THE OBVIOUS ALTERNATIVE — wait for this node's applier to reach L and read
 // the live rows — lands at some R ≥ L the applier's runs cannot pin, so a file
 // written during the copy and rewritten before R is named by the restore and by
-// neither read; and it needs an applier, which a node in maintenance or seal
-// mode does not run. A node that dialled an external cluster takes no snapshot
-// and has no L, so it carries what its copy names alone (docs/guides/backup.md).
+// neither read. A node that dialled an external cluster takes no snapshot and
+// has no L, so it carries what its copy names alone (docs/guides/backup.md).
 //
 // One residual is stated rather than hidden: a record a restore's applier reads
 // past that rewrote a file is read here as having rewritten it, so an object
@@ -204,6 +203,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -316,10 +316,10 @@ type Manifest struct {
 	// what lets an operator see that before trying.
 	EngineVersion string `json:"engine_version"`
 
-	// Keys names every key of the taking node's keyring (secrets.keys), each
-	// with a fingerprint ([KeyFingerprint]), never the material: what its sealed
-	// values and signed records may be under, so a restore refuses a node whose
-	// keyring lacks one or holds other material under its id.
+	// Keys names every key in the taking node's file (secrets.keys), each
+	// with a fingerprint ([KeyFingerprint]), never the material: any of them opens
+	// the fleet's own keys, which everything in the backup is sealed and signed
+	// under, so a restore refuses a node whose file has none of them.
 	Keys []KeyRef `json:"keys,omitempty"`
 
 	// Stores describes the database copies, one per estate: the node's own
@@ -486,7 +486,11 @@ type Options struct {
 	// does, and a record this node cannot verify refuses the backup rather than
 	// being guessed at (see [objectPass.noteRecord]). A node holding no
 	// replicated estate reads no log and needs none.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
+
+	// File is the keys in this node's file, which the manifest names
+	// ([Manifest.Keys]). Empty names none, and a restore asks for none.
+	File secrets.Keyring
 
 	// Logs is the stream of every state-log domain this build registers
 	// (the engine's register). Required where the node holds the replicated
@@ -589,7 +593,9 @@ type Service struct {
 	tables []objstore.ReferenceTable
 	// ring is the keyring each declaring log's records are opened with
 	// ([Options.Keyring]).
-	ring recordseal.Keyring
+	ring recordseal.Source
+	// file is the keys that the manifest names ([Options.File]).
+	file secrets.Keyring
 	// logs is every registered domain's stream ([Options.Logs]).
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
@@ -703,9 +709,13 @@ func New(opts Options) (*Service, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	ring := opts.Keyring
+	if ring == nil {
+		ring = recordseal.Keyring{}
+	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, file: opts.File, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -851,7 +861,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
-		Keys:          keyRefs(s.ring),
+		Keys:          keyRefs(s.file),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -1277,15 +1287,14 @@ func KeyFingerprint(material string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)[:16]), nil
 }
 
-// keyRefs is ring's keys as a manifest names them, sorted by id. A key whose
-// material does not decode (refused at boot) keeps an empty fingerprint.
-func keyRefs(ring recordseal.Keyring) []KeyRef {
-	refs := make([]KeyRef, 0, len(ring.Keys))
-	for _, k := range ring.Keys {
-		fp, _ := KeyFingerprint(k.Material)
-		refs = append(refs, KeyRef{ID: k.ID, Fingerprint: fp})
+// keyRefs is the keys in a node's file as a manifest names them, sorted by id. A key whose
+// material is no key (refused at boot) keeps an empty fingerprint.
+func keyRefs(file secrets.Keyring) []KeyRef {
+	refs := make([]KeyRef, 0, len(file.Keys))
+	for _, id := range slices.Sorted(maps.Keys(file.Keys)) {
+		fp, _ := KeyFingerprint(secrets.EncodeKey(file.Keys[id]))
+		refs = append(refs, KeyRef{ID: id, Fingerprint: fp})
 	}
-	slices.SortFunc(refs, func(a, b KeyRef) int { return strings.Compare(a.ID, b.ID) })
 	return refs
 }
 

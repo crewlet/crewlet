@@ -45,8 +45,7 @@ func TestEveryLieEndsTheProcess(t *testing.T) {
 	}
 	for job, lies := range map[Job]map[string]string{
 		JobProof: {
-			"a proof that proves too much": `say {"result":{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"verdict":"none","aligned":"no"}}}`,
-			"a proof of another domain":    `say {"result":{"writer":"ada@example.com","proven":"yes","domain":"example.org","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}}}`,
+			"a proof that proves too much": `say {"result":{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"verdict":"none","aligned":"no"}}}`,
 			"a reading":                    "say " + aReading,
 			"a proof with a word too many": `say {"result":{"writer":"ada@example.com","proven":"no","reason":"unproven","both":"no","spf":{"verdict":"none","aligned":"no","why":"` + theirs + `"}}}`,
 			"fewer lines than none":        strings.Replace("say "+aProof, `}}}`, `}},"received":-1}`, 1),
@@ -191,6 +190,17 @@ func TestALieAboutADelivery(t *testing.T) {
 				if got, err := s.Deliver(t.Context(), its, d); got.Outcome != want || (err == nil) == plain {
 					t.Errorf("%s, plain %t, comes to %+v, %v", script, plain, got, err)
 				}
+			}
+		}
+	})
+	t.Run("a relay's hello, which the engine has heard itself", func(t *testing.T) {
+		s := played(t, Options{})
+		for script, can := range map[string]bool{encrypted: false, `say {"result":{"Outcome":"later","Step":"greeting","Code":421}}`: false,
+			`say {"result":{"Outcome":"later","Step":"hello","Code":450}}`: false, `say {"result":{"Outcome":"later","Step":"encrypt"}}`: false,
+			`say {"result":{"Outcome":"later","Step":"rcpt","Code":450,"Encrypted":true}}`: false, later: true} {
+			c, _ := connected(t)
+			if got, err := s.Carry(t.Context(), c, smtptalk.Delivery{Name: script, To: address(t, "ann@example.org"), Message: strings.NewReader("")}); (err == nil) != can || got.Encrypted != can {
+				t.Errorf("%s comes to %+v, %v", script, got, err)
 			}
 		}
 	})

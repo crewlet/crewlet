@@ -12,8 +12,7 @@
   - `internal/coord.TestAWaitingRecordKeepsTheShapeAnOlderNodeReads`
   - `internal/coord/kv.TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing`
   - `internal/engine.TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits`
-  - `internal/engine.TestAFinalPassMovesTheDatabasesThatWait`
-  - `internal/engine.TestAFinalPassWaitsForEveryProcessThatMayStillFile`
+  - `internal/objstore/collect.TestWhatAStoreLacksOfWhatTheRecordsName`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -48,13 +47,10 @@ A pass reads the records once, before it pins the tables. A waiting memory's
 record goes only after its row is committed, so a record already gone when the
 pass read them has its row in every table read after.
 
-A move to another object store leaves an export behind, which the company can ask
-for again, and copies what a waiting memory names. That memory is applied after
-the move as before it, so the row it becomes names the object in the store the
-fleet moved to, and by then the one it left may be gone. The final pass reads the
-records twice, the second time once the store it leaves is sealed and no process
-holds a seat or still keeps what a run left, since filing needs none of the
-admissions a move waits out. An unread list fails it.
+A move to another object store ([ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md))
+copies whatever the old one lists, an export's parts among it. Before it lets that
+store go it asks these records for what the new one lacks, and an unread list holds
+it up. It reads them before the tables, for a pass's own reason above.
 
 The memory that waits is held to 256 MiB, which its bucket reserves whole, so the
 broker refuses every node past it, one that cannot read the broker's room
@@ -84,10 +80,3 @@ is the job's own (`internal/coord`'s `companyexport.go` and
 `harnesspending.go`). A build older than this one, holding the collector during
 a rolling upgrade, does not read the records and collects an object they name a
 day after it was stored.
-
-## Amendment: a move brings an export too
-
-[ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md)
-moves the files while the company works. It copies whatever the old store lists, so an export's parts
-come along with the rest. Before it lets that store go it asks these records for what the new one
-lacks, and an unread list holds it up.

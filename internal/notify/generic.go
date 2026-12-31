@@ -16,7 +16,6 @@ import (
 //     filters have something real to filter against.
 //   - No partition key, so events are never merged; merging two triggers the
 //     spine cannot tell apart loses one.
-//   - Nothing is superseded: it cannot tell state bodies from messages.
 type Generic struct{}
 
 var _ Prompt = Generic{}
@@ -58,10 +57,6 @@ func (Generic) WakesActor(Inbound) bool { return false }
 func (Generic) Provenance(n Inbound, parties Parties) Provenance {
 	return Stated(n, parties, provenance.SourceNotification)
 }
-
-// DigestBody passes the body through unchanged: a backend with no message
-// format of its own has nothing to render a digest into.
-func (Generic) DigestBody(_, body string) string { return body }
 
 // DigestNote implements [Prompt]: nothing, its lead says all there is.
 func (Generic) DigestNote(map[string]string) string { return "" }

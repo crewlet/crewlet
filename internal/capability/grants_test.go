@@ -120,7 +120,7 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 				"`request_access`. This is current",
 			refused + "ask for that one permission with request_access: `integration` is `robots`, `permission` is a permission " +
 				"of the robot's, such as logs.read",
-			"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
+			"Acme Hub › Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
 				"and `level` `read` or `write`.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -239,7 +240,7 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		WorkKey: "work-1",
 		Events:  []*events.Event{notification("github", "dev", nil)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), "", nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -300,9 +301,9 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 		Org: &org.Organization{Name: "Nimbus", Roles: []*org.Role{
 			{Name: "Tech Lead", DeclaredHandle: "lead"}}},
 	}
-	// No chat transport (maintenance mode, an unreachable instance): the
-	// read reports false and the block renders the unreadable hint, VISIBLE
-	// rather than looking like a thread nobody wrote in.
+	// No chat transport (an unreachable instance): the read reports false and
+	// the block renders the unreadable hint, VISIBLE rather than looking like a
+	// thread nobody wrote in.
 	req := Request{
 		Handle:  "lead",
 		WorkKey: "work-2",
@@ -311,7 +312,7 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 			"ts": "1700000002.000100", "thread_ts": "1700000001.000100",
 		})},
 	}
-	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), "", nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -358,7 +359,7 @@ func TestTheSummaryCarriesEveryThreadFact(t *testing.T) {
 	e := &Engine{backends: &Backends{Queue: q}}
 	seat := &org.Role{Name: "Tech Lead", DeclaredHandle: "lead"}
 	began := time.Date(2026, 9, 24, 9, 30, 0, 0, time.UTC)
-	e.publishPrefetchSummary(t.Context(), seat, "agent-1", "run-3", "work-3",
+	e.publishPrefetchSummary(t.Context(), seat, "agent-1", "run-3", "work-3", executorkeep.EmailNone,
 		prefetch.Blocks{
 			ThreadContext:             "- **Ana Ruiz (ana)**: staging redirects in a loop",
 			ThreadContextPosts:        12,
@@ -422,7 +423,7 @@ func TestPrefetchSummaryIsTimed(t *testing.T) {
 		Handle: "lead", RunID: "run-4", WorkKey: "work-4",
 		Events: []*events.Event{notification("github", "dev", nil)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), "", nil, false, nil)
 	after := time.Now().UTC()
 
 	select {

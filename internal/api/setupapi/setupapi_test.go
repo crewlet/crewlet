@@ -331,11 +331,11 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
-			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
+			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, narrowedDigest: narrowed, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
 			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
 			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf, clubDigest: moduletest.Club,
-			pastedDigest: moduletest.Pasted(), unaskingDigest: unasking, openKeyDigest: openKey,
+			pastedDigest: moduletest.Pasted(), hookedDigest: moduletest.Hooked(), unaskingDigest: unasking, openKeyDigest: openKey,
 			sharedDigest: moduletest.Shared("allowed")},
 		Now: func() time.Time { return pinned },
 	})
@@ -409,6 +409,9 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Status == nil {
 		opts.Status = &statusStore{}
 	}
+	if opts.NextLook == nil {
+		opts.NextLook = nextLook
+	}
 	if opts.SSHTests == nil {
 		opts.SSHTests = coordmemory.NewFleet()
 	}
@@ -437,6 +440,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	return svc
 }
 
+// nextLook is the loop's next look in a company that sets no interval of its own.
+func nextLook(state integration.State, now time.Time) time.Time {
+	return now.Add(integration.DefaultSchedule.Next(state.Report, state.Attempts))
+}
+
 // EVERY DEPENDENCY THE ENGINE SUPPLIES IS REQUIRED, and a missing one is refused
 // by name.
 //
@@ -456,6 +464,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			Passes:         setup.NewRunner(nil, nil, nil),
 			Sink:           func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 			Status:         &statusStore{},
+			NextLook:       nextLook,
 			StateCipher:    testCipher(t),
 			StateClaims:    coordmemory.NewFleet(),
 			WebhookBaseKey: oneListener,
@@ -476,6 +485,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Passes":         func(o *setupapi.Options) { o.Passes = nil },
 		"Sink":           func(o *setupapi.Options) { o.Sink = nil },
 		"Status":         func(o *setupapi.Options) { o.Status = nil },
+		"NextLook":       func(o *setupapi.Options) { o.NextLook = nil },
 		"StateCipher":    func(o *setupapi.Options) { o.StateCipher = nil },
 		"StateClaims":    func(o *setupapi.Options) { o.StateClaims = nil },
 		"WebhookBaseKey": func(o *setupapi.Options) { o.WebhookBaseKey = "" },
@@ -989,6 +999,11 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	if got := body["error"]; got != "validation_error" {
 		t.Errorf("error = %v: %s", got, res.Body)
 	}
+	// ITS WORDS ARE THE DOCUMENT'S, so the document is spoken of beside them. Mutation: leave
+	// the hint out always.
+	if hint, _ := body["hint"].(string); !strings.Contains(hint, "whole company document") {
+		t.Errorf("hint = %q: %s", hint, res.Body)
+	}
 	// LOCATED, in the config surface's own shape, so the screen that sent
 	// it can put the refusal beside the field rather than above the form.
 	problems, _ := body["problems"].([]any)
@@ -1006,12 +1021,10 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	if _, ok := body["derived"].(map[string]any); !ok {
 		t.Errorf("the refusal carries no derived hierarchy: %s", res.Body)
 	}
-	// AND THE CREDENTIAL IT SEALED FIRST: the document is checked as the
-	// activation builds it, after the key is in the store, so the refusal
-	// names what it left there. Mutation: drop the sealed names from refuse's
-	// validation arm.
-	if named, _ := body["wrote_secrets"].([]any); !slices.Equal(named, []any{"MODULE_DESK__KEY"}) {
-		t.Errorf("wrote_secrets = %v, want the sealed MODULE_DESK__KEY named", named)
+	// AND NOTHING WAS SEALED FOR IT, so it names nothing. Mutation: have
+	// [configWriter.Check] take every patch.
+	if key, sealed := s.vault.get("MODULE_DESK__KEY"); sealed || body["wrote_secrets"] != nil {
+		t.Errorf("the refused key is sealed as %q, and wrote_secrets = %v", key, body["wrote_secrets"])
 	}
 }
 
@@ -1060,8 +1073,8 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// reads is how many reads of the pointer the request makes before
-		// the store goes down: none, or the setup read and the write's
-		// own check before it seals.
+		// the store goes down: none, or the setup read, the write's own of
+		// its base, and its check of the document, which a rotation has none of.
 		reads  int64
 		sealed bool
 		// rotation is a submission that writes through the `${VAR}` a
@@ -1069,7 +1082,8 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 		rotation bool
 	}{
 		{name: "before anything is read", reads: 0},
-		{name: "after the credentials are sealed", reads: 2, sealed: true},
+		{name: "before the document is checked", reads: 2},
+		{name: "after the credentials are sealed", reads: 3, sealed: true},
 		{name: "a rotation after its credential is sealed", reads: 2, sealed: true,
 			rotation: true},
 	} {
@@ -1190,8 +1204,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// skip is how many reads of the pointer the request makes before the
-		// write meanwhile lands: the setup read alone, or that and the
-		// write's own check before it seals.
+		// write meanwhile lands: the setup read alone, or that, the write's
+		// own of its base, and its check of the document.
 		skip   int64
 		sealed bool
 		// atActivation lands the write meanwhile as the request's own
@@ -1200,7 +1214,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 		atActivation bool
 	}{
 		{name: "before the credentials are sealed", skip: 1},
-		{name: "after the credentials are sealed", skip: 2, sealed: true},
+		{name: "before the document is checked", skip: 2},
+		{name: "after the credentials are sealed", skip: 3, sealed: true},
 		{name: "at the activation, after the revision is stored", sealed: true,
 			atActivation: true},
 	} {
@@ -1906,9 +1921,10 @@ func TestAPassIsHandedTheKeyItsAddressIsReadFrom(t *testing.T) {
 			s.seedDesk(t)
 
 			res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
-			if res.Code != http.StatusOK {
+			if res.Code/100 != 2 {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
+			s.setup.ChecksEnded()
 			in, calls := pass.last()
 			if calls != 1 {
 				t.Fatalf("the pass ran %d times", calls)
@@ -1974,9 +1990,10 @@ func TestACheckRunsTheSamePassReadOnly(t *testing.T) {
 	s.seedDesk(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if res.Code != http.StatusOK {
+	if res.Code != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the pass ran %d times", calls)
@@ -2006,9 +2023,10 @@ func TestACheckWithNoExternalURLRunsAndReportsIt(t *testing.T) {
 	s.seedDesk(t)
 
 	got := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if got.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", got.Code, got.Body)
+	if got.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", got.Code, got.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the check ran %d times", calls)
@@ -2144,8 +2162,8 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 }
 
 // NO FAILED PASS SAYS THAT THE APP REFUSED: one nobody reached, a program still getting
-// ready and a fault of the engine's own are each answered as what they are, on a check and
-// on a pass that writes. Mutation: answer every fault as a refusal.
+// ready and a fault of the engine's own are each answered as what they are on a pass that
+// writes, and stand so in the status after a check. Mutation: answer every fault as a refusal.
 func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	t.Parallel()
 	const away = "Desk could not be reached: the connection failed."
@@ -2169,9 +2187,20 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 				t.Parallel()
 				s := newSurface(t)
 				s.seed(t)
-				s.withPass(t, &recordingPass{err: c.err})
+				status, _ := s.withPass(t, &recordingPass{err: c.err})
 				s.seedDesk(t)
 				res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
+				if route == "check" {
+					s.setup.ChecksEnded()
+					state, _ := status.get("desk")
+					// An app that answers with an error of its own is a 502 too, and was reached.
+					plain, _ := errors.AsType[*integration.Plain](c.err)
+					if silent := plain != nil && plain.Unreached; state.LastError != c.err.Error() ||
+						state.LastProblem != integration.Problem(c.err) || state.Unreached != silent {
+						t.Errorf("the status says %+v of %v", state, c.err)
+					}
+					return
+				}
 				body := decode(t, res)
 				if res.Code != c.status || body["error"] != string(c.code) || body["detail"] != c.detail {
 					t.Errorf("it is answered %d: %s, want %d %s saying %v", res.Code, res.Body, c.status, c.code, c.detail)
@@ -2262,8 +2291,9 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	}
 
 	// A SETTINGS WRITE is the same party on the revision it stores.
+	at, _ := requirementOf(t, s, "desk", "url")["value"].(string)
 	res = s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
-		`{"values": {"url": "https://desk.example.com/eu"}}`, nil)
+		`{"values": {"url": "`+at+`/eu"}}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("a setting = %d: %s", res.Code, res.Body)
 	}

@@ -145,6 +145,12 @@ export interface AccessOptions {
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
   live: boolean;
+  /**
+   * Levels that `levels` does not list, by the names Crewlet has for them: one
+   * taken away at the vendor, or each one while it does not answer. To be read,
+   * never offered. Absent where there is none.
+   */
+  unlisted_levels?: AccessLevel[];
   /** The permissions a seat holds one by one, on a lane without levels. */
   permissions?: AccessPermission[];
   /** Whether the lane narrows a seat by scope at all, whatever `scope` lists now. */
@@ -154,7 +160,8 @@ export interface AccessOptions {
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
    * where the two differ (a project's key). Absent where the
-   * identifier is the name.
+   * identifier is the name. An entry that an agent has and `scope` does not list
+   * is in it too, by the name it had last.
    */
   scope_names?: Record<string, string>;
   /**
@@ -168,8 +175,13 @@ export interface AccessOptions {
    * the identifier stored, for a picker's headings. Absent where entries stand alone.
    */
   scope_groups?: Record<string, string>;
-  /** The shape a typed entry must have, a regular expression; absent where any text may be one. */
+  /**
+   * The pattern a typed entry must match whole, written for a browser (`inForm`
+   * reads it); absent where any text may be one or only the save judges it.
+   */
   scope_typed?: string;
+  /** That rule in words, as they go on after "It has to be"; absent where there is none. */
+  scope_format?: string;
   /** Whether `scope` is the company document's list rather than what the connection listed. */
   scope_document?: boolean;
   /** What the connection listed itself, where `scope_document` replaced `scope`. */
@@ -346,6 +358,8 @@ interface AccessFailure {
   action_url?: string;
   /** The way a person sets out on for it, in place of `action_url`. */
   trip?: AccessTrip;
+  /** Nobody at the app was asked: what was chosen for the agent can't be applied as it is. */
+  unasked: boolean;
 }
 
 /** A way to the vendor and back, whose address is made for whoever presses its button. */
@@ -474,6 +488,8 @@ export interface AccessAnswer {
   unconnected: boolean;
   /** Crewlet is disconnecting it: no agent's access there can be changed. */
   disconnecting: boolean;
+  /** A read of the app is running: read again for its answer. */
+  options_pending: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
@@ -529,13 +545,15 @@ export interface AccessPlanAnswer {
   reviews?: AccessSeatReview[];
 }
 
-/** The control of one seat's lane an `access_not_offered` refusal is about. */
+/** The control of one seat's lane that a refusal is about. */
 export type AccessRefusalField = "level" | "permissions" | "scope" | "grants";
 
 /**
  * An `access_not_offered` refusal's body, beside the envelope's `error` and
  * `message`: the first seat whose draft asks for what the vendor does not
- * offer, on which lane and control, and why.
+ * offer, on which lane and control, and why. A save's `validation_error` names
+ * a `seat`, `lane` and `field` too, where one control of the draft is all that
+ * the document can't hold.
  */
 export interface AccessRefusal {
   seat: string;

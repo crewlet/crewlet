@@ -48,6 +48,7 @@ import {
   ScopeList,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   BanGlyph,
   CircleStopGlyph,
@@ -91,6 +92,7 @@ import {
   changeSummary,
   grantWords,
   lanesOf,
+  hasLevels,
   levelName,
   identityEffect,
   identityIn,
@@ -120,7 +122,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
     // TURNED ON: what it is turned on with.
     const as = identityIn(lane, to);
     if (as) out.push({ kind: "fact", label: "Works with", value: IDENTITY_NAMES[as] });
-    if (lane.levels.length > 0)
+    if (hasLevels(lane))
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
@@ -143,7 +145,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       from: IDENTITY_NAMES[was],
       to: IDENTITY_NAMES[is],
     });
-  if (lane.levels.length > 0 && (from.level ?? "") !== (to.level ?? "")) {
+  if (hasLevels(lane) && (from.level ?? "") !== (to.level ?? "")) {
     out.push({
       kind: "changed",
       label: access,
@@ -472,13 +474,9 @@ export function ReviewDialog({
           </Button>
         </>
       }
+      outcome={<Refused>{error}</Refused>}
     >
       <div className="agent-access-review agent-access-review-cards">
-        {error && (
-          <Callout variant="danger" live="polite">
-            {error}
-          </Callout>
-        )}
         {plan?.step_up && (
           <Callout variant="warning" title="Administration access">
             {raises.length > 0
@@ -682,6 +680,12 @@ export function PermissionsDialog({
 const SCOPE_SEARCH_FROM = 8;
 
 /**
+ * The longest ID that stands beside its name, in characters. In a phone's dialog (390px) a row
+ * has 275px for the two and the ID's type is 7.2px a character: at 18 the name keeps half.
+ */
+const SCOPE_ID_BESIDE = 18;
+
+/**
  * One agent's scope, ticked from what the connection reaches; an open one also takes a typed
  * entry. An empty scope is a choice of its own that clears the list, unless it reaches nothing.
  */
@@ -720,10 +724,13 @@ export function ScopeDialog({
     : choices;
   // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (a
   // product number's digits), a name typed to find one is never offered.
-  const typed =
-    takesTyped(lane, term) && !choices.some((c) => c.value.toLowerCase() === find)
-      ? term.trim()
-      : null;
+  const listed = choices.some((c) => c.value.toLowerCase() === find);
+  const typed = takesTyped(lane, term) && !listed ? term.trim() : null;
+  // WHAT AN ENTRY LOOKS LIKE, once something is typed that is none.
+  const unlike =
+    find !== "" && lane.scope_format && !takesTyped(lane, term)
+      ? `It has to be ${lane.scope_format}`
+      : undefined;
   const add = () => {
     if (!typed) return;
     onChange([...held, typed]);
@@ -736,33 +743,38 @@ export function ScopeDialog({
 
   // EVERY ENTRY BY ITS NAME: the kit's scope list draws the vendor's name
   // first, its second identifier quiet under it (an app's bundle ID), and the
-  // stored ID quiet at the row's end where the two differ.
+  // stored ID quiet at the row's end where the two differ. The end never wraps,
+  // so an ID too long to stand there goes under the name, before the rest.
   const rows = (list: ScopeChoice[]) =>
-    list.map((c) => ({
-      value: c.value,
-      label: c.label,
-      ...(scopeGone(lane, c.value)
-        ? { detail: "No longer there" }
-        : lane.scope_details?.[c.value]
-          ? { detail: lane.scope_details[c.value] }
-          : {}),
-      ...(c.label !== c.value ? { id: c.value } : {}),
-      ...(lane.scope_groups?.[c.value] ? { group: lane.scope_groups[c.value] } : {}),
-    }));
+    list.map((c) => {
+      const under = c.label !== c.value && c.value.length > SCOPE_ID_BESIDE;
+      const detail = under
+        ? c.description
+        : scopeGone(lane, c.value)
+          ? "No longer there"
+          : lane.scope_details?.[c.value];
+      return {
+        value: c.value,
+        label: c.label,
+        ...(detail ? { detail } : {}),
+        ...(c.label !== c.value && !under ? { id: c.value } : {}),
+        ...(lane.scope_groups?.[c.value] ? { group: lane.scope_groups[c.value] } : {}),
+      };
+    });
   // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (a
   // customer ID, a property's digits), are grouped or carry a second identifier,
   // the list searches itself and is counted, with Choose all, and an entry it
-  // does not list is added by its ID.
+  // does not list is added by hand, in the form the engine names.
   const byName =
     lane.scope_details !== undefined ||
-    lane.scope_typed !== undefined ||
+    lane.scope_format !== undefined ||
     lane.scope_groups !== undefined;
   // THE ENGINE'S REFUSAL OVER THE LANE'S OWN, then why names are missing.
   const said = (
     <>
       {(refused || refusedScope(lane, want, seat.name)) && (
         <p
-          className={refused ? "t-caption agent-access-refused" : "t-caption"}
+          className={refused ? "agent-access-refused" : "t-caption"}
           role={refused ? "alert" : undefined}
         >
           {refused ?? refusedScope(lane, want, seat.name)}
@@ -770,7 +782,7 @@ export function ScopeDialog({
       )}
     </>
   );
-  const addWords = `Add ${one} by its ID`;
+  const addWords = `Add ${one} yourself`;
   const picker = byName ? (
     <Stack gap={3}>
       <ScopeList
@@ -797,13 +809,18 @@ export function ScopeDialog({
             size="small"
             variant="secondary"
             leadingIcon={<PlusGlyph size="sm" />}
-            disabledReason={typed ? undefined : `Type ${one}'s ID to add it`}
+            disabledReason={
+              typed
+                ? undefined
+                : (unlike ?? (listed ? "It is in the list already" : `Type ${one} to add it`))
+            }
             onClick={add}
           >
             Add
           </Button>
         </Inline>
       )}
+      {lane.scope_open && unlike && <p className="t-caption">{unlike}.</p>}
       {said}
     </Stack>
   ) : (

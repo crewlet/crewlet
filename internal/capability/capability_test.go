@@ -25,7 +25,7 @@ func on() *bool { v := true; return &v }
 const robotsDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
 // robotsWords are the robots' levels, as their catalog hands them.
-var robotsWords = capability.Words{Levels: []seataccess.Level{
+var robotsWords = capability.Words{Fixed: []seataccess.Level{
 	{ID: "view", Name: "View", Note: "Reads projects."},
 	{ID: "build", Name: "Build", Note: "Everything View does, plus starting a build."},
 	{ID: "admin", Name: "Admin", Note: "Everything Build does, plus managing members."},
@@ -102,6 +102,22 @@ func input(c *config.Company) capability.Input {
 	}
 }
 
+// A LEVEL ITS VENDOR DOES NOT LIST NOW IS READ BY THE NAME IT HAD LAST: an offer has it apart
+// from the levels it lists, and an agent's snapshot is worded from both.
+//
+// Mutation: word an offer by what it lists alone, and the id is all there is to read.
+func TestALevelNoLongerListedKeepsItsName(t *testing.T) {
+	t.Parallel()
+	in := input(company())
+	atLevel(in.Company, "r7")
+	in.Words["robots"] = capability.OfferedWords(in.Company, "robots", seataccess.Options{Lane: "robots",
+		UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager", Note: "It ships."}}})
+	robots := capability.Take(in).Integrations[1]
+	if robots.Level != "r7" || robots.LevelName != "Release manager" || robots.LevelNote != "It ships." {
+		t.Errorf("the level reads %q, %q, %q", robots.Level, robots.LevelName, robots.LevelNote)
+	}
+}
+
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
@@ -126,14 +142,14 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 		"## Your access",
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
 		"- Acme Robots: Build. Everything View does, plus starting a build. Your Crewlet grant " +
-			"sets this; an administrator changes it under Settings, Integrations, Acme Robots, Agents.",
+			"sets this; an administrator changes it under Company › Integrations › Acme Robots › Agents.",
 		"- Acme Hub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
-			"changes it under Settings, Integrations, Acme Hub, Agents.",
+			"changes it under Company › Integrations › Acme Hub › Agents.",
 		"- Not in your Crewlet grant: SSH. An administrator grants an integration under " +
-			"Settings, Integrations, then its Agents tab.",
+			"Company › Integrations, then the integration's Agents tab.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Your access lacks %q:\n%s", want, text)

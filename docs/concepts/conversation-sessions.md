@@ -28,7 +28,7 @@ fired it).
 | A relaunch of a turn that has kept no session of its own (its first job lost with its box, its capture refused or unanswered), in a box of its own | The head its first launch was handed (the turn's **base**), never a second read of the conversation, handed after its lead the relaunch's reseed whole: what became of the run before it, and every call the round's runs made so far ([A relaunch continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
 | A schedule's **next fire** | The session the schedule's last fire left on the seat: a schedule is a conversation of each seat that runs it ([Schedules](#schedules)) |
 | A seat's **follow-up** | The conversation of the turn that scheduled it, as that conversation's next turn ([Schedules](#schedules)) |
-| A seat **started by a meet**, at its call or by a later message no run of it was there to hear | The meet's conversation, as its next turn: the caller's conversation where two seats can share it, else its Worklet task's, else the meet's own `meet:<id>` ([A meet's claim](../../adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-meets-claim)) |
+| A seat **started by a meet**, at its call or by a later message no run of it was there to hear | As its next turn, the conversation of the session [the seat is met in](meets.md#calling-a-meet): the one the call named; else the meet's conversation, if the seat worked in it before; else that of the newest session it kept on the work's item. Of the last two only one that the meet's work may have all of counts. With none, the meet's conversation: the caller's where two seats can share it, else its Worklet task's, else the meet's own `meet:<id>` |
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 
@@ -104,6 +104,23 @@ the siblings that ended beside the head with a session of their own. No launch o
 the turn reads it again. A read that fails, or that the read ladder refuses, fails
 open: the turn runs with no endings and continues nothing, logged as
 `executor_conversation_unread`.
+
+**A turn that held an email counts only where this one may see it.** The read
+leaves out every other ended turn that held an [email](email.md#in-chat): this
+turn is neither told of it nor handed its session, and doesn't absorb it, so it
+is there for a turn that may. One that only wrote emails also counts for a turn
+that works for the same requester, unless
+[an outsider's words](email.md#whose-words-came-with-the-work) came with its work.
+Where nobody can tell what this turn may see, it may see none. The turns a hidden one was told are gone with it, since its
+end absorbed them (below). So in a chat that several people write in, the next
+turn for somebody who may not see the email goes on with none of those either,
+and where no other is left it begins anew, as the chat's first turn did.
+
+**A turn that a meet starts in another conversation than the meet's own** counts
+only turns whose work [came with the same outsider's words as the
+meet's](meets.md#calling-a-meet), or like it with none. It is there to go on from
+one of them, so where the read finds none, or fails, it doesn't start, and the
+seat leaves the meet.
 
 **Bounded by whole endings.** The block tells the head, then the others newest
 first while they fit **24 000 bytes** (about six thousand tokens), and counts the

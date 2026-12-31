@@ -528,7 +528,7 @@ func postureSecrets(t *testing.T) *secretsapi.Service {
 		t.Fatalf("NewCipher: %v", err)
 	}
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmemory.NewFleet(), Cipher: cipher, ActiveKeyID: "k1",
+		Fleet: coordmemory.NewFleet(), Cipher: cipher,
 		Config: postureReads{},
 	})
 	if err != nil {

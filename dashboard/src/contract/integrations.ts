@@ -119,6 +119,8 @@ export interface ReconcileStatus {
    * the stored phase is still whatever the last reconcile concluded.
    */
   disconnecting?: boolean;
+  /** Whether that disconnect also removes the accounts Crewlet made there, as was chosen. */
+  remove_seats?: boolean;
   /** "" | engine | admin | operator — who has to act. */
   actor?: string;
   detail?: string;
@@ -228,6 +230,13 @@ export interface IntegrationRow {
 }
 
 /**
+ * This page as a sentence names it. The engine sends people to it in the same words, held
+ * by `internal/wordsgate.TestTheEngineNamesTheDashboardsPagesAsItDoes`, and
+ * `app/navPages.test.ts` holds them to the sidebar's.
+ */
+export const INTEGRATIONS_PAGE = "Company › Integrations";
+
+/**
  * Every tool the catalogue draws, keyed by the tool, with the answer's
  * surface keys behind it in the engine's order.
  *
@@ -275,6 +284,8 @@ export interface IntegrationTool {
   label: string;
   /** One sentence saying why, about `surface`. Empty when nothing is owed. */
   reason: string;
+  /** True where nobody signs in at a connected tool yet, so nothing says that it works. */
+  unused: boolean;
   /** The surface the state was taken from; absent when nothing is configured. */
   surface?: string;
 }

@@ -142,7 +142,8 @@ describe("each setting", () => {
   });
 
   // SEVERAL SETTINGS SAY WHERE THE FILES ARE, and none of them moves a file by itself.
-  // Mutations: a row for each of them; the setting's own value in it; a pencil that opens.
+  // Mutations: a row for each of them; the setting's own value in it; open the pencil's panel for one
+  // of them.
   test("that says where the files are is one row with the others of its kind", async () => {
     const files = filesIn({ in: "s3:/acme/", also: ["nats"], met: false, waits: "node-c is away" });
     await open(allNodes({ "store.objects.backend": { value: "s3" } }, { files }));
@@ -153,7 +154,9 @@ describe("each setting", () => {
     ]);
     expect(screen.queryByRole("row", { name: /^Files: S3 bucket/ })).toBeNull();
     expect(row("Room for files on the broker")).toBeDefined();
-    expect(held(pencil("Where files are kept"))).toBe(true);
+    await press(pencil("Where files are kept"));
+    const form = screen.getByRole("dialog", { name: "Where files are kept" });
+    expect(within(form).getByRole("radio", { name: "In an S3 bucket" })).toBeDefined();
   });
 
   // A NODE OF ANOTHER VIEW is what the page opens on, and the address says which it is.

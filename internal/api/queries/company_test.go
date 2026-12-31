@@ -1395,9 +1395,9 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 }
 
 // A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
-// present once it is written there, whether or not it resolved, and one the
-// engine makes is present once the node holds it. Where events come to an agent's
-// address alone, nobody lacks a secret before an agent is on.
+// present once it is written there, whether or not it resolved. One that the engine
+// makes or an agent has is present once the node holds it, and ASKED OF NOBODY before.
+// Mutation: say false of it, and a person is told to set what no form asks for.
 func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	t.Parallel()
 	inDocument := strings.NewReplacer(
@@ -1417,15 +1417,17 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 		roles           string
 	}{
 		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true, ""},
-		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false, ""},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, nil, nil, ""},
 		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil, ""},
 		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true, ""},
 		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false, ""},
 		"asked for, and not written": {inDocument, "{}", []string{}, false, false, ""},
 		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil, ""},
 		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true, ""},
+		"written beside agents' own": {besideAgents, `{key: "${DESK_KEY}"}`, []string{}, true, false, ""},
+		"left out beside them":       {besideAgents, "{}", []string{}, nil, nil, ""},
 		"an agent's, with none on":   {file: agentsAlone, settings: "{}", verifiable: []string{}},
-		"an agent's, and not held":   {agentsAlone, "{}", []string{}, false, false, on},
+		"an agent's, and not held":   {agentsAlone, "{}", []string{}, nil, nil, on},
 		"an agent's, and held":       {agentsAlone, "{}", []string{"desk"}, true, true, on},
 	} {
 		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
@@ -2059,8 +2061,9 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 						{Kind: integration.FindingGrantShort, Subject: "ceo"},
 						{Kind: integration.FindingGrantExcess, Subject: "cto"},
 					},
-					Outcome:  integration.OutcomeBlocked,
-					Attempts: 2,
+					Outcome:     integration.OutcomeBlocked,
+					Attempts:    2,
+					RemoveSeats: true,
 				}}
 			},
 		})
@@ -2071,6 +2074,10 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		}
 		if got["phase"] != "degraded" || got["actor"] != "admin" {
 			t.Errorf("phase/actor = %v/%v, want degraded/admin", got["phase"], got["actor"])
+		}
+		// Who asks for a held disconnect again asks for the same.
+		if got["remove_seats"] != true {
+			t.Errorf("remove_seats = %v, want what was asked", got["remove_seats"])
 		}
 		if got["detail"] != "ceo needs maintainer on api-gateway" {
 			t.Errorf("detail = %v", got["detail"])
@@ -2743,8 +2750,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 
 	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
-		Mode: "maintenance", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
-		Waits: "node-c isn't running"}
+		By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned, Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
 		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}
 	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,

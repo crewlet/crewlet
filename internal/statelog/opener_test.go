@@ -235,7 +235,7 @@ func TestALogThatLostTheReanchorsRecordIsNotLevel(t *testing.T) {
 	if _, reached := h.runner.ObserveEnd(stance, 4); reached {
 		t.Fatal("the same end cleared the verdict")
 	}
-	if _, reached := h.runner.ObserveEnd(stance, 5); !reached || h.runner.Identity().OpenerLost {
+	if _, reached := h.runner.ObserveEnd(h.runner.Stance(), 5); !reached || h.runner.Identity().OpenerLost {
 		t.Fatal("the end reaching the record did not clear the verdict")
 	}
 }

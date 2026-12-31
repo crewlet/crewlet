@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -33,6 +34,32 @@ func mustEnvelopes(ring recordseal.Keyring) *Envelopes {
 		panic(err)
 	}
 	return env
+}
+
+// A RENEWAL REACHES THE ENVELOPES THAT ARE BUILT ALREADY, what a request is
+// signed under and what a machine token's answer is checked under alike: a node
+// builds them once, as it starts, and the fleet's keys are renewed while it
+// runs.
+func TestARenewalReachesTheEnvelopesThatAreBuiltAlready(t *testing.T) {
+	t.Parallel()
+	next := recordseal.OneKey("k2", "the estate suite's next fleet key material")
+	live := keyring.NewLive(fleetRing)
+	env, err := NewEnvelopes(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Replace(recordseal.Keyring{ActiveID: next.ActiveID, Keys: slices.Concat(fleetRing.Keys, next.Keys)})
+
+	// A PEER THAT HOLDS THE NEW KEY ALONE judges what the renewed one asks under.
+	peer := mustEnvelopes(next)
+	_, sealed := signed(t, env, request{Op: opTasks.spec.name, To: bootOf("data-a")})
+	if got := peer.admit(sealed, peer.guard(), time.Now(), bootOf("data-a")); got.Disposition != signedask.Admitted {
+		t.Errorf("after the renewal a request is %s to a node that holds the new key alone", got.Disposition)
+	}
+	_, want := peer.verifiers.Get().asking()
+	if id, key := env.verifiers.Get().asking(); id != next.ActiveID || !bytes.Equal(key, want) {
+		t.Errorf("after the renewal a machine token's answer is asked for under %q, want %q's key", id, next.ActiveID)
+	}
 }
 
 // guard is a guard over no file, which takes no write: for a case that admits

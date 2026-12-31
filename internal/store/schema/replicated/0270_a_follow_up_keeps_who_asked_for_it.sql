@@ -1,0 +1,13 @@
+-- A follow-up keeps who asked for its scheduling turn's work and for what, so an
+-- email that a fire writes is checked against that order and not against the
+-- seat's own note of it (ADR-3915, ADR-0212).
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EXECUTOR_LOG stream by its one applier, as 0239 states for the row.
+--
+-- `asked` is the JSON of the order as the record has it: who asked, their words,
+-- and what the seat had said to them before ('' where that is not kept). No
+-- index: nothing looks for a follow-up by its order.
+--
+-- NO BACKFILL: of the follow-ups an older build applied nobody knows who asked.
+ALTER TABLE executor_followups ADD COLUMN asked TEXT NOT NULL DEFAULT '';

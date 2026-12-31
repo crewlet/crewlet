@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,17 +34,65 @@ type jobStep struct {
 	Env        map[string]string
 }
 
+// issuesJob is what they read of the one that keeps the issues of the harnesses that broke.
+type issuesJob struct {
+	Steps []struct{ With struct{ Script string } }
+}
+
 func readCheckJob(t *testing.T) checkJob {
+	t.Helper()
+	check, _ := readJobs(t)
+	return check
+}
+
+func readJobs(t *testing.T) (checkJob, issuesJob) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "harnesses.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var workflow struct{ Jobs struct{ Check checkJob } }
+	var workflow struct {
+		Jobs struct {
+			Check  checkJob
+			Issues issuesJob
+		}
+	}
 	if err = yaml.Unmarshal(raw, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	return workflow.Jobs.Check
+	return workflow.Jobs.Check, workflow.Jobs.Issues
+}
+
+// WHAT BROKE IS READ OFF THE REPORT'S OWN LINE, whatever word a fact goes by: a line the workflow can't
+// read is a leg that could not tell, and its harness breaks every day without an issue. NOTHING BUT NAMES
+// IS READ SO, since a vendor's program could write a report too.
+//
+// Mutations, each red: read names of letters alone; read a line of any text; head the line another way.
+func TestTheWorkflowReadsEveryFactThatBroke(t *testing.T) {
+	t.Parallel()
+	_, issues := readJobs(t)
+	var reads *regexp.Regexp
+	for _, step := range issues.Steps {
+		if m := regexp.MustCompile(`\[, broken\] = /(.+)/m\.exec\(report\)`).FindStringSubmatch(step.With.Script); m != nil {
+			reads = regexp.MustCompile("(?m)" + m[1])
+		}
+	}
+	if reads == nil {
+		t.Fatal("no step of the issues job reads what broke off the report")
+	}
+	c, facts := &check{}, []string{"host", "agent-left-near-cap", "own_folder2"}
+	for _, name := range facts {
+		c.add(finding{fact: name, words: "it does so no more"})
+	}
+	want := strings.Join(facts, ", ")
+	if got := reads.FindStringSubmatch(c.listed("broken", false)); got == nil || got[1] != want {
+		t.Errorf("of the facts %q the workflow reads %q", want, got)
+	}
+	for _, forged := range []string{"host, @somebody", "`host`", "host <b>", "[host](https://example.com)"} {
+		if got := reads.FindStringSubmatch("\nbroken: " + forged + "\n"); got != nil {
+			t.Errorf("the workflow reads %q as facts that broke", got)
+		}
+	}
 }
 
 // EVERY HARNESS THIS BUILD DRIVES HAS A LEG THAT INSTALLS IT, and a rig to

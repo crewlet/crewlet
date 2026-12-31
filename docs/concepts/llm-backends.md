@@ -703,7 +703,9 @@ A rule of the company's goes where its seats read it, in `policies` or
 `behavioral_guidelines`. Claude Code's
 [own rules for its reviewer](https://code.claude.com/docs/en/auto-mode-config) are read
 beside Crewlet's from the box home's `~/.claude/settings.json`, which a
-[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes.
+[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes. A run that adds to
+them adds for [every later run of its seat](code-sandbox.md#what-a-claude-code-run-writes-for-itself),
+and the reviewer judges that write first.
 
 ---
 
@@ -875,7 +877,7 @@ What a vendor says about a limit is said about an **account**, so the engine kee
 - **Entries on one credential pause together.** A session or weekly limit is the whole plan's, so the first entry to hear it sits out every entry on the same account.
 - **A model's own limit holds that model only**, whichever model the vendor names: the engine lists none. "You've hit your Opus limit" (Claude Code's `seven_day_opus`) sits out the entries that hand the harness the same model argument; an entry on Sonnet on the same plan still answers. The argument is matched exactly: `sonnet` is not `claude-sonnet-5-5`, which learns at its first call.
 - **A rotated credential starts clean.** A new token stored under the same `${VAR}` is a new identity with nothing to sit out, and so is a fresh `crewlet llm login`. An apply that changes anything else (a timeout, a seat, another entry's model) changes nothing here.
-- **A keyring rotation starts every sit-out clean once**, since every identity moves with it. It also starts afresh, once, each carried session of a harness that does not resume on its launch's route, including while the rotation rolls out across the nodes, since an entry's identity as a session's entry is keyed by a key derived from the same keyring ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)).
+- **Another key of the fleet's changes nothing here.** An entry's identity, as a sit-out's and as [a session's](code-sandbox.md#a-relaunch-continues-the-turns-session), is keyed by a key derived from the first of [the fleet's own](secret-store.md#the-files-keys-and-the-fleets-own), which stays as others come.
 
 **Which limit, and when it lifts, are read from the harness's fields first.** Claude Code writes a `rate_limit_event` on every run, naming the window limiting the plan (`five_hour` is a session, `seven_day` a week, and a name that goes on after one of them some models' own, as `seven_day_opus` does), its status, the fraction used and its reset as an epoch; the last rejected one a run wrote dates the limit it reported (`limit_reports`). Where no event names it, the sentence does: its reset (`reset_unit: clock`) and its wording (`limit_windows`: "weekly limit" is a week, "hit your Opus limit" one model's). A limit nothing names is `unknown`, and one people set is too ("monthly spend limit"): both hold every model on the plan.
 
@@ -3266,7 +3268,7 @@ removes a field.
 | `event_type_path` | Where a `jsonl` line names its event kind. |
 | `text_events` | The event kinds whose text is the answer. |
 | `error_paths` | A boolean the harness sets when it failed despite exiting zero. |
-| `error_match` | Each line the harness prints when the run failed despite exiting zero: its `match`, conditions by `path` and `equals` (or `prefix`, or `one_of`, a list of values), and what the run's error `says` of it, in the profile's own words, since a run with tools prints the tools' words. For a harness that says so by a value rather than a boolean: `antigravity-cli`'s `result` with `status: "ERROR"`, which a per-minute 429 it gave up on ends with, exit 0, and its step of a builtin the call refuses that ran to `DONE` anyway, the hook's refusal ending it `ERROR`. |
+| `error_match` | Each line the harness prints when the run failed despite exiting zero: its `match`, conditions by `path` and `equals` (or `prefix`, or `one_of`, a list of values), and what the run's error `says` of it, in the profile's own words, since a run with tools prints the tools' words. For a harness that says so by a value rather than a boolean: `antigravity-cli`'s `result` with `status: "ERROR"`, which a per-minute 429 it gave up on ends with, exit 0, and its step of a builtin the call refuses that ran to `DONE` anyway, the hook's refusal ending it `ERROR`. `unasked` says the run asked its model nothing, so no limit or refused sign-in is read out of what it printed, and no error quotes that: `claude-code`'s success of `num_turns` 0, how it ends a prompt that a `UserPromptSubmit` hook of its managed settings, the only settings a call reads, refused, in the hook's words and the whole prompt (measured on 2.1.358). |
 | `usage` | `{input, output, cache_read, cache_write, reasoning, input_includes_cache}`: where the token counts are, each a list of paths tried in order. `reasoning` is added to output, for a harness that reports it apart. `input_includes_cache: true` says the input count already holds the cache reads and writes, which are then not added to it. A step spelled `*` sums over every member of the object or array there — usage paths only ([Token accounting](#token-accounting)). |
 | `usage_file_args` | The flag asking the harness to write its counts to a file, with `{usage_file}`. |
 | `session_args` | The flag naming the call's session, with `{session}` — 32 hex characters minted per call. |

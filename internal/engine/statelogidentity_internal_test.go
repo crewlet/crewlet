@@ -14,6 +14,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -408,7 +409,7 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 	// AN EXPECTATION OF ZERO, WITH NOTHING ESTABLISHED BEFORE IT: the verdict
 	// is cleared as a reading at the checkpoint would, so only the zero
 	// fence's own read of the log, within the call, can refuse this write.
-	running.runner.ObserveEnd(statelog.Stance{}, ahead)
+	running.runner.ObserveEnd(running.runner.Stance(), ahead)
 	if err := running.runner.StreamIdentity(); err != nil {
 		t.Fatalf("the verdict did not clear for the zero case: %v", err)
 	}
@@ -576,13 +577,9 @@ func aProvisionedTrackerLog(t *testing.T) (*stateLog, *jetstream.Queue, *jetstre
 	}
 	// A runner verifies every record against the keyring and refuses to
 	// start without one.
-	ring, err := recordKeyring(&boot)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &stateLog{
-		mode: statelog.ModeNormal, nodeID: "node-a", db: db,
-		ceilings: ceilings, run: t.Context(), ring: ring,
+		nodeID: "node-a", db: db,
+		ceilings: ceilings, run: t.Context(), ring: fleetKeysOn(t, coordmem.NewFleet(), &boot).Signing(),
 	}
 	// The replicated estate first, as the runtime's start opens it before
 	// reading any checkpoint.

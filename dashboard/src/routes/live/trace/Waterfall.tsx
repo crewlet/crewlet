@@ -62,6 +62,7 @@ import {
 } from "react";
 import { Button, Callout, Card, CodeBlock, Tag, cx, InlineCode } from "@crewlethq/ui";
 import { ClockGlyph, CircleAlertGlyph, SquareTerminalGlyph, XGlyph } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { QueryState } from "~/components/common.tsx";
 import { NowLine } from "~/components/time/NowLine.tsx";
 import { SpanBar } from "~/components/time/SpanBar.tsx";
@@ -669,7 +670,9 @@ function SpanDetail({
         >
           <Card.Title>{span.label}</Card.Title>
         </Card.Header>
-        <div className="col gap-3">
+        {/* WHAT IT SAID, ASKED ITS TOOLS AND WAS ANSWERED can repeat an email
+            the turn held. */}
+        <div className="col gap-3" {...emailWords(record?.emails)}>
           <div className="row gap-2 wrap">
             {span.open && (
               <Tag variant="info" dot>
@@ -1077,7 +1080,10 @@ export function LiveOutput({
     </>
   );
   return (
-    <div className="col gap-2 live-output">
+    // ALWAYS KEPT FROM ASK CREWLET'S OUTLINE: the answer says nothing of what
+    // its run holds, and a run can take in an email between two reads. The
+    // assistant reads a run's output by its own question, which decides that.
+    <div className="col gap-2 live-output" {...emailWords(true)}>
       {showing && !stderr ? (
         <ActivityLog
           label="Live output"

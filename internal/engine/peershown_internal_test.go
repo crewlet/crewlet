@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -596,6 +597,59 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 			p.keeps(when, "node-x")
 		}
 	})
+	// Right below the log's first record, where the gate still takes it back, nothing but its row shows that it had read another one.
+	t.Run("this node forgot that the row said the log diverged", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusal{"saying that the log diverged where the log begins", func(at *coord.DomainPosition) {
+			at.LogDiverged, at.CheckpointStoredAt = true, at.CheckpointStoredAt.Add(-time.Hour)
+		}, statelog.ErrLogTruncated, (*statelog.Runner).Truncated})
+		tracker := p.e.core.Load().log.Domain(worklet.Domain{}.Name())
+		readsOne(t, tracker)
+		p.beats()
+		row, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.level = row.Domains[worklet.Domain{}.Name()]
+		readsOne(t, tracker)
+		if err := tracker.log.Purge(t.Context(), p.level.Seq+1); err != nil {
+			t.Fatal(err)
+		}
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("beside its row", true)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("once it is evicted", false)
+		p.keeps("once it is evicted")
+		p.beatless(func() {
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
+		for _, when := range []string{"started beside a row it knows nothing of", "and once more"} {
+			p.starts()
+			p.refuses(when, true)
+		}
+	})
+	// Its rows stay where they were as the log diverges, so by its place the older word is as good as the later one.
+	t.Run("this node had read the row before the log diverged", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusals[slices.IndexFunc(rowRefusals, func(r rowRefusal) bool { return r.name == "saying that the log diverged" })])
+		p.says("node-x", false)
+		p.beats()
+		p.refuses("beside its row as it was", false)
+		p.beatless(func() {
+			p.says("node-x", true)
+			evictsX(t, p.e)
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
+		for _, when := range []string{"by what the readmission found", "and started again"} {
+			p.beats()
+			p.refuses(when, true)
+			p.starts()
+		}
+	})
 	t.Run("the register was away at the readmission", func(t *testing.T) {
 		t.Parallel()
 		p := startsBesideAPeer(t, rowRefusals[0])
@@ -658,6 +712,66 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// EVERY LOG'S READMISSION SAYS WHAT THE ROW DID, and says nothing where nobody could read the row then, which is no no.
+//
+// Mutations: have one log's writer leave it out, or take it for an eviction's; say of a row that isn't there that it asks nothing.
+func TestEveryLogsReadmissionSaysWhatTheRowSaid(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[0])
+	own, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+	for name, at := range own.Domains {
+		at.Asks = new(false)
+		at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt.Truncate(time.Microsecond).UTC(), Generation: at.Generation,
+			Seq: at.Seq + 5, StoredAt: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)}
+		row.Domains[name] = at
+	}
+	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	s := p.e.core.Load().log
+	says := func(when string, whole bool) {
+		t.Helper()
+		logs := s.openLogs()
+		for _, domain := range registeredDomains() {
+			from, held := logs[domain.Name()]
+			if !domain.ClaimsIdentity() {
+				continue
+			}
+			if !held {
+				t.Fatalf("the premise: %s's log, which keeps evictions, doesn't run here", domain.Name())
+			}
+			if at, err := s.lastStandsOn(domain)(t.Context(), "node-nobody"); err != nil || at != (statelog.PeerStands{}) {
+				t.Errorf("of a node without a row the record on %s's log would say %+v (%v), want nothing", domain.Name(), at, err)
+			}
+			verifier, err := s.verifierFor(domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			back, err := statelog.ReadmittedOn(t.Context(), domain, domain.Stream(), statelog.StandingOf(from, verifier), "node-x")
+			if err != nil || back == nil || back.Whole != whole {
+				t.Errorf("%s the record on %s's log says %+v (%v), want what the row said: %v", when, domain.Name(), back, err, whole)
+				continue
+			}
+			want := row.Domains[domain.Name()]
+			if whole && (back.At.Stood != want.Stood || back.At.Asks == nil || *back.At.Asks || back.At.LogDiverged) {
+				t.Errorf("%s the record on %s's log says %+v, want %+v", when, domain.Name(), back.At, want)
+			}
+		}
+	}
+	evictsX(t, p.e)
+	readmitsX(t, p.e)
+	says("beside the row", true)
+	evictsX(t, p.e)
+	p.register.away.Store(true)
+	readmitsX(t, p.e)
+	p.register.away.Store(false)
+	says("with the register away", false)
 }
 
 // A ROW IS KEPT WHOLE AS IT GOES BAD, though nothing is refused over it: a log may lose what it alone names after the next start.
@@ -800,6 +914,34 @@ func (p *besidePeer) readsTo(at coord.DomainPosition, asks *bool) {
 		p.t.Fatal(err)
 	}
 	p.beats()
+}
+
+// A NODE'S REMOVAL SAYS THAT NOBODY TAKES IT ON where the one node left refuses a log over what the node that goes did to it: to whoever
+// asks for it, and on its record, where the alarm finds it. Before that nothing said so, and it waited for good.
+//
+// Mutations: leave it out of the answer; write nothing on the record.
+func TestARemovalBesideTheOneNodeThatRefusesALogSaysSo(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[slices.IndexFunc(rowRefusals, func(r rowRefusal) bool { return errors.Is(r.is, statelog.ErrGenerationPassed) })])
+	evictsX(t, p.e)
+	p.says("node-x", true)
+	p.beats()
+	p.refuses("beside its row", true)
+	waitUntil(t, time.Minute, "this node to leave the removal to another", func() bool { return p.e.declinesRemovals(t.Context()).key != "" })
+	leaves := p.e.id + " leaves it to another one, since its copy of the " + worklet.Domain{}.Name() + " log is out of service, and `crewlet retention " +
+		"status` there says what to do"
+	said, err := p.removesX(NodeRemovalAsk{WithoutCopies: true})
+	if err != nil || !slices.Contains(said.Warnings, "Nobody sees to it yet: "+leaves+".") {
+		t.Fatalf("whoever asks for it is told %q (%v)", said.Warnings, err)
+	}
+	d := &nodeRemovalsDuty{node: p.e.id, records: p.back.Fleet, hands: removalByEngine{p.e}, clock: clockHere, declines: p.e.declinesRemovals,
+		holder: p.e.dutyHolder(nodeRemovalsDutyName), free: seenFree{span: nodeRemovalsDutyTTL}}
+	if _, err := d.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if is := removalOf(t, p.back.Fleet, "node-x"); is.Waits != "nobody has taken it on: "+leaves {
+		t.Errorf("its record says %q", is.Waits)
+	}
 }
 
 // removesX asks for node-x's removal, and has what comes of it.

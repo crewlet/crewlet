@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
 // agyRule is what Antigravity CLI 1.5.30 loads of an `.agents/rules` file at
@@ -14,7 +16,7 @@ import (
 // trigger (`model_decision`, `glob`), `Trigger` or `trigger:always_on` loads
 // nothing. What loads is the body after the frontmatter, as written.
 func agyRule(raw []byte, _ *treeScope) ([]byte, bool) {
-	front, ok := frontmatter(raw)
+	front, ok := claudesettings.Frontmatter(raw)
 	if !ok {
 		return nil, false
 	}

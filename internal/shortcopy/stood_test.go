@@ -63,21 +63,21 @@ func TestANewLeaderIsJudgedByHowItStoodBefore(t *testing.T) {
 	} {
 		r, at, term := ledFleet(), noon.Add(relookEvery), uint64(1)
 		if tc.before {
-			shows(r, ledBy(mail("a", 990), term, "c"), fewer("c"), "1", at)
+			shows(r, underLead(mail("a", 990), term, "c"), fewer("c"), "1", at)
 			r.newLeads(r.own, at.Add(time.Second))
 			at = at.Add(relookEvery)
 		}
 		if tc.dead {
 			term++
 			r.runs[b] = run{crashed: true, began: at}
-			r.newLeads(copies(ledBy(mail("a", 990), term, "b"), false), at)
+			r.newLeads(copies(underLead(mail("a", 990), term, "b"), false), at)
 			at = at.Add(300 * time.Millisecond)
 		}
-		mine := ledBy(mail("a", 990), term+1, "c")
+		mine := underLead(mail("a", 990), term+1, "c")
 		if !tc.dead {
 			mine.ledBy = b // c led before, so b takes over and c does once more.
 			r.newLeads(copies(mine, false), at)
-			mine = ledBy(mine, term+2, "c")
+			mine = underLead(mine, term+2, "c")
 		}
 		r.newLeads(copies(mine, false), at)
 		if r.own = copies(mine, false); tc.since != nil {
@@ -136,7 +136,7 @@ func TestAStoppedCopyIsLetGoAfterALeaderFoundWholeOnce(t *testing.T) {
 		"b came back from a crash, and c leads":  {leaders: []string{"c"}, crashed: b},
 	} {
 		for _, answers := range [][]peerID{{b, c}, {c, b}} {
-			r, mine, at, read := startedRecord("a"), ledBy(mail("a", 990), 1, "b"), noon, uint64(0)
+			r, mine, at, read := startedRecord("a"), underLead(mail("a", 990), 1, "b"), noon, uint64(0)
 			r.runs[b], r.runs[c] = run{began: noon.Add(-time.Hour)}, run{began: noon.Add(-time.Hour)}
 			if tc.crashed != "" {
 				r.runs[tc.crashed] = run{crashed: true, began: noon.Add(-time.Hour)}
@@ -145,7 +145,7 @@ func TestAStoppedCopyIsLetGoAfterALeaderFoundWholeOnce(t *testing.T) {
 				at, read = at.Add(relookEvery), read+3
 				on := func(c streamCopy) streamCopy { c.first, c.last = c.first+read, c.last+read; return atWork(c) }
 				if mine.writes == writingOn {
-					mine = ledBy(on(mail("a", 990)), mine.term, nameOf(mine.ledBy))
+					mine = underLead(on(mail("a", 990)), mine.term, nameOf(mine.ledBy))
 				}
 				r.newLeads(copies(mine, false), at)
 				for _, m := range answers {
@@ -158,7 +158,7 @@ func TestAStoppedCopyIsLetGoAfterALeaderFoundWholeOnce(t *testing.T) {
 				look("")
 			}
 			for i, leader := range tc.leaders {
-				mine = ledBy(mine, uint64(2+i), leader)
+				mine = underLead(mine, uint64(2+i), leader)
 				if r.newLeads(copies(mine, false), at.Add(time.Duration(1+i)*time.Second)); tc.judged {
 					look("")
 				}
@@ -189,13 +189,13 @@ func TestWhatACopyShowedBeforeALeadIsWhatCounts(t *testing.T) {
 		at := noon.Add(relookEvery)
 		cutDown := with(mail("c", 960), func(c *streamCopy) { c.first += 30 })
 		if name == "it was heard before" {
-			shows(r, ledBy(mail("a", 990), 1, "c"), cutDown, "1", at)
+			shows(r, underLead(mail("a", 990), 1, "c"), cutDown, "1", at)
 			r.weighed(c, copyWhole, lack{})
 		} else {
-			r.newLeads(copies(ledBy(mail("a", 990), 1, "c"), false), at)
+			r.newLeads(copies(underLead(mail("a", 990), 1, "c"), false), at)
 		}
 		r.runs[b] = run{crashed: true, began: at}
-		mine := ledBy(mail("a", 990), 2, "b")
+		mine := underLead(mail("a", 990), 2, "b")
 		r.newLeads(copies(mine, false), at.Add(time.Second))
 		if name != "it was heard before" {
 			r.runs[c.member] = run{began: noon.Add(-time.Hour)}
@@ -226,7 +226,7 @@ func TestWhatTheOwnCopyMetEndsWithALeaderInDoubt(t *testing.T) {
 		r.notes(versus{pair{"S", r.self}, m}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
 		r.notes(versus{pair{"S", m}, r.self}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
 	}
-	mine := ledBy(mail("a", 990), 2, "b")
+	mine := underLead(mail("a", 990), 2, "b")
 	r.runs[idOf("b")] = run{crashed: true, began: at}
 	r.newLeads(copies(mine, false), at)
 	hearsFrom(r, mine, "b", "2", at)
@@ -256,8 +256,8 @@ func TestWhatCameBeforeTheJudgementCounts(t *testing.T) {
 	b, at := idOf("b"), noon.Add(relookEvery)
 	r := ledFleet()
 	r.runs[b] = run{crashed: true, began: at}
-	r.newLeads(copies(ledBy(mail("a", 990), 3, "c"), false), at)
-	mine := ledBy(mail("a", 990), 4, "a")
+	r.newLeads(copies(underLead(mail("a", 990), 3, "c"), false), at)
+	mine := underLead(mail("a", 990), 4, "a")
 	r.newLeads(copies(mine, false), at.Add(time.Second))
 	hearsFrom(r, mine, "b", "2", at.Add(2*time.Second))
 	hearsFrom(r, mine, "c", "1", at.Add(2*time.Second))
@@ -266,14 +266,14 @@ func TestWhatCameBeforeTheJudgementCounts(t *testing.T) {
 	}
 
 	r = ledFleet()
-	mine = ledBy(mail("a", 990), 0, "")
+	mine = underLead(mail("a", 990), 0, "")
 	r.newLeads(copies(mine, false), at)
 	hearsFrom(r, mine, "c", "1", at.Add(time.Second))
 	if whole := calledWhole(r); whole != "" {
 		t.Errorf("a's log doesn't run, so whoever leads now can't be told, and %q are called whole", whole)
 	}
 	r.runs[b] = run{crashed: true, began: at}
-	mine = ledBy(mail("a", 990), 1, "c")
+	mine = underLead(mail("a", 990), 1, "c")
 	for _, m := range []string{"b", "c"} {
 		hearsFrom(r, mine, m, map[string]string{"b": "2", "c": "1"}[m], at.Add(2*time.Second))
 	}
@@ -283,7 +283,7 @@ func TestWhatCameBeforeTheJudgementCounts(t *testing.T) {
 
 	r, at = ledFleet(), noon.Add(2*lookEvery+relookEvery)
 	r.runs[b] = run{crashed: true, began: noon}
-	mine = ledBy(mail("a", 990), 2, "b")
+	mine = underLead(mail("a", 990), 2, "b")
 	r.newLeads(copies(mine, false), at)
 	hearsFrom(r, mine, "c", "1", at.Add(time.Second))
 	hearsFrom(r, mine, "c", "1", at.Add(2*time.Second))
@@ -301,7 +301,7 @@ func TestALeaderInDoubtIsThatWhenItLeadsAgain(t *testing.T) {
 	t.Parallel()
 	b, c := idOf("b"), idOf("c")
 	r, at := ledFleet(), noon.Add(relookEvery)
-	mine := ledBy(mail("a", 990), 2, "b")
+	mine := underLead(mail("a", 990), 2, "b")
 	r.newLeads(copies(mine, false), at)
 	for after := relookEvery; after <= lookEvery+staysFor; after += relookEvery {
 		hearsFrom(r, mine, "c", "1", at.Add(after))
@@ -310,9 +310,9 @@ func TestALeaderInDoubtIsThatWhenItLeadsAgain(t *testing.T) {
 		t.Fatal("a's copy and c's met for a minute, b needn't be met, and a's hasn't met all it has to")
 	}
 	at = at.Add(lookEvery + staysFor + relookEvery)
-	mine = ledBy(mine, 3, "c")
+	mine = underLead(mine, 3, "c")
 	hearsFrom(r, mine, "c", "1", at)
-	mine = ledBy(mine, 4, "b")
+	mine = underLead(mine, 4, "b")
 	r.newLeads(copies(mine, false), at.Add(time.Second))
 	r.hears(b, "1", copies(atWork(mail("b", 990)), false), at.Add(time.Second))
 	r.newLeads(copies(mine, false), at.Add(2*time.Second))
@@ -322,12 +322,12 @@ func TestALeaderInDoubtIsThatWhenItLeadsAgain(t *testing.T) {
 
 	r, at = ledFleet(), noon.Add(relookEvery)
 	r.runs[b] = run{crashed: true, began: at}
-	mine = ledBy(mail("a", 990), 2, "b")
+	mine = underLead(mail("a", 990), 2, "b")
 	r.newLeads(copies(mine, false), at)
 	hearsFrom(r, mine, "b", "2", at)
 	hearsFrom(r, mine, "c", "1", at.Add(relookEvery))
 	r.newLeads(copies(with(mine, func(c *streamCopy) { c.lowered = true }), false), at.Add(2*relookEvery))
-	mine = ledBy(mine, 3, "c")
+	mine = underLead(mine, 3, "c")
 	r.newLeads(copies(mine, false), at.Add(3*relookEvery))
 	hearsFrom(r, mine, "c", "1", at.Add(3*relookEvery))
 	hearsFrom(r, mine, "c", "1", at.Add(relookEvery+staysFor))
@@ -345,7 +345,7 @@ func TestTheOneInDoubtIsSparedForTheOwnCopyAlone(t *testing.T) {
 	r, at := ledFleet(), noon.Add(relookEvery)
 	b, c := idOf("b"), idOf("c")
 	r.runs[b] = run{crashed: true, began: at}
-	mine := ledBy(mail("a", 990), 2, "b")
+	mine := underLead(mail("a", 990), 2, "b")
 	r.newLeads(copies(mine, false), at)
 	hearsFrom(r, mine, "b", "2", at)
 	hearsFrom(r, mine, "c", "1", at)
@@ -369,7 +369,7 @@ func TestTheOneInDoubtIsSparedForTheOwnCopyAlone(t *testing.T) {
 func TestNoCloserLookBesideACopyThatStandsStill(t *testing.T) {
 	t.Parallel()
 	r, c, at := ledFleet(), pair{"S", idOf("c")}, noon.Add(relookEvery)
-	mine := stopped(ledBy(mail("a", 990), 1, "c"))
+	mine := stopped(underLead(mail("a", 990), 1, "c"))
 	r.cut[c] = cut{held: mail("c", 990)}
 	r.own = copies(mine, false)
 	if theirs, _ := r.open("S", c.member, at); !theirs {
@@ -393,7 +393,7 @@ func TestNoCloserLookBesideACopyThatStandsStill(t *testing.T) {
 // Mutation: have it meet others twice again.
 func TestAProvenCopyIsProvenAfterALookThatShowsLess(t *testing.T) {
 	t.Parallel()
-	r, c, mine := ledFleet(), pair{"S", idOf("c")}, ledBy(mail("a", 990), 1, "c")
+	r, c, mine := ledFleet(), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
 	r.notes(versus{c, idOf("b")}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
 	r.cut[pair{"S", idOf("b")}] = cut{}
 	shows(r, mine, fewer("c"), "1", noon.Add(relookEvery))
@@ -410,7 +410,7 @@ func TestAProvenCopyIsProvenAfterALookThatShowsLess(t *testing.T) {
 // Mutation: leave a copy that one look found whole as it is then.
 func TestOneLookSaysNothingOnceACrashedMemberMayHaveLed(t *testing.T) {
 	t.Parallel()
-	r, b, c, mine := recordOf("a"), idOf("b"), pair{"S", idOf("c")}, ledBy(mail("a", 990), 1, "c")
+	r, b, c, mine := recordOf("a"), idOf("b"), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
 	r.groups["S"] = ids("a", "b", "c")
 	hearsFrom(r, mine, "b", "1", noon)
 	hearsFrom(r, mine, "c", "1", noon)

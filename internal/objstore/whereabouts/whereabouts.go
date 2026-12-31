@@ -31,8 +31,9 @@
 // may have it. [State] says which it is and why.
 //
 // AS LONG AS THE NODE DOESN'T REACH EACH STORE THAT MAY HOLD FILES IT ASKS EVERY ONE THAT IT HAS OPEN, also one that the
-// record names no more: whoever moved the files took none away, so that it has them until somebody deletes the whole store. A
-// node that can't reach the one that they went to serves what it could serve before.
+// record names no more: what the files left there is still in it. In the store that the fleet keeps itself that stays for as long
+// as a node that runs can't use the one that they went to, and in any other until somebody deletes it. So such a node serves what
+// it could serve before.
 //
 // THE STORE THAT THE FILES GO INTO NEXT IS OPENED AHEAD ([coord.ObjectBackends.Next]), so that whoever moves them turns to
 // none that a node can't reach. Nothing is looked for in it before that.

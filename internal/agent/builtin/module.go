@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
 )
@@ -435,17 +436,17 @@ func (t *ModuleTool) oneFailed(ctx context.Context, turn *turnctx.Turn, err erro
 // no is a request's no: what the app makes of it, who can help, and what comes of calling
 // again.
 func (t *ModuleTool) no(ctx context.Context, turn *turnctx.Turn, err *call.Error) (class tools.Refusal, why, helps, again string) {
-	app, on := t.at(err.OfBase)
+	app, place := t.at(err.OfBase)
 	class, why = tools.RefusalUnavailable, "doesn't answer, or failed"
 	again = "Try again later."
 	const until = "Trying again changes nothing until then."
 	switch err.Outcome {
 	case module.Refused:
 		class, why, again = tools.RefusalConflict, "doesn't take the key it was sent", until
-		helps = "A person has to replace it under Settings, Integrations, " + on + ". Tell them."
+		helps = "A person has to replace it under " + place + ". Tell them."
 		if err.SignIn {
 			why = "doesn't take the company's sign-in any more"
-			helps = "A person has to sign in again under Settings, Integrations, " + on + ". Tell them."
+			helps = "A person has to sign in again under " + place + ". Tell them."
 		}
 	case module.Forbidden:
 		class, why, again = tools.RefusalForbidden, "doesn't let this account do it", until
@@ -511,13 +512,14 @@ func (t *ModuleTool) unsure(err error, why string) tools.Result {
 // maxModuleSays bounds an app's own sentence in what an agent is told.
 const maxModuleSays = 300
 
-// at is the app that a connection is to, and its name: of the tool's own, or of the one
-// that rests on.
-func (t *ModuleTool) at(base bool) (app, connection string) {
+// at is the app that a connection is to, and where a person finds that connection: of the
+// tool's own, or of the one that rests on.
+func (t *ModuleTool) at(base bool) (app, place string) {
+	of, connection := t.of, t.connection
 	if base {
-		return t.of.Base.Title, t.base
+		of, connection = of.Base, t.base
 	}
-	return t.of.Title, t.connection
+	return of.Title, seataccess.ConnectionPlace(module.ConnectionName(of.Title, of.Ref(), connection))
 }
 
 // missing says what a request has nothing to put in place of, and whose it is
@@ -538,13 +540,13 @@ func (t *ModuleTool) missing(no *module.Missing, err error) tools.Result {
 	if of == "agent" {
 		whose = "your own "
 	}
-	app, on := t.at(no.OfBase())
+	app, place := t.at(no.OfBase())
 	if _, kept := t.of.Find(no.Place); kept != nil && kept.SignIn != nil {
 		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: nobody has signed in to %s for the company yet. A "+
-			"person does under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
-			t.Name(), app, on))
+			"person does under %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+			t.Name(), app, place))
 	}
 	return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: %s at %s is not there yet. A person fills it in "+
-		"under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
-		t.Name(), whose+label, app, on))
+		"under %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+		t.Name(), whose+label, app, place))
 }

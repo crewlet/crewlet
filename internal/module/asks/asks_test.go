@@ -49,7 +49,8 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		}
 	}
 	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
-		"An issue was opened or changed: You were assigned|Nobody owns it|It is in your unit's project",
+		"An issue was opened: You were assigned|Nobody owns it|It is in your unit's project",
+		"An issue was changed: You were assigned|Nobody owns it|It is in your unit's project",
 		"A build you started failed: Find out why it failed and fix it.",
 		"The workspace's settings changed: ",
 		"A page changed: It is in your unit's space"}; !slices.Equal(events, want) {
@@ -280,9 +281,9 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
 		"git's sign-in":      {[]string{"host: \"git.{company.region.files}", "host: \"git.{company.region.mcp}"}, []string{"git.mcp-eu.example.com"}, nil},
 		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
-		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
+		"a wider event":      {[]string{"action: edited", "action: [edited, moved]"}, []string{"An issue was changed"}, nil},
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
-		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened or changed"}, nil},
+		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened", "An issue was changed"}, nil},
 		"another space":      {[]string{"{space: page.space.key", "{space: page.home.key"}, []string{"A page changed"}, nil},
 		"nobody more":        {[]string{"        - {followers: true}\n", "", "      follows: 168h\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},

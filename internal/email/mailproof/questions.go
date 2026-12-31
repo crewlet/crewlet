@@ -21,8 +21,8 @@ const MaxQuestions = 40
 // DKIM library takes, of 8,192 bits, fills 1,427 bytes.
 const maxRecord = 8_192
 
-// Resolver answers DNS questions. An empty answer, or a *[net.DNSError] with IsNotFound, is
-// that there is no such record. EVERY OTHER ERROR IS THAT NOBODY ANSWERED. Every name ends with
+// Resolver answers DNS questions. An empty answer, or an error that [IsNone], is that there is
+// no such record. EVERY OTHER ERROR IS THAT NOBODY ANSWERED. Every name ends with
 // a dot, and network is ip4 or ip6 and never both, so that each call is one question and no
 // answer is half of one: an address that is missing reads like one that is not listed.
 //
@@ -31,13 +31,20 @@ const maxRecord = 8_192
 // answer, also where that is nothing: a *[net.Resolver] has an error beside it, and is none
 // for this package.
 //
-// Each call needs a limit of its own, well under the time that [Check] has. A DNS server
-// that is gone does not fail, it says nothing, and would take all of that time alone.
+// EACH CALL ENDS BY ITSELF, well within the time that all questions of a proof have ([MaxWait]):
+// a DNS server that is gone does not fail, it says nothing, and would take all of that time alone.
 type Resolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 	LookupMX(ctx context.Context, name string) ([]*net.MX, error)
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 	LookupAddr(ctx context.Context, addr string) ([]string, error)
+}
+
+// IsNone is whether err is the DNS's word that there is no such record, which is an answer like any
+// other. Of an error that says so and may pass nobody knows whether it will.
+func IsNone(err error) bool {
+	said, is := errors.AsType[*net.DNSError](err)
+	return is && said.IsNotFound && !said.Temporary()
 }
 
 // errSilent is that nobody answered. Both libraries know it by its type, and only where
@@ -127,11 +134,10 @@ func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], nam
 
 // settled is what a resolver's answer comes to: records, none, or silence.
 func settled[T any](records []T, err error) reply[T] {
-	var said *net.DNSError
 	switch {
 	case err == nil:
 		return reply[T]{records: records}
-	case errors.As(err, &said) && said.IsNotFound && !said.Temporary():
+	case IsNone(err):
 		return reply[T]{}
 	}
 	return reply[T]{err: errSilent}

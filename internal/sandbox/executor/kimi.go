@@ -162,12 +162,14 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
 	b.WriteString(launchedStands(paths.kimiSettings(), paths))
+	b.WriteString(serversReady(paths, paths.KimiNoteHelper(), req.MCPServers))
 	line(`ownhome`)
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	b.WriteString(kimiSessionOf(paths))
 	b.WriteString(kimiUsage(paths))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	b.WriteString(kimiCapture(paths))
 	line(`exit "$code"`)
 	return b.String()
@@ -250,9 +252,10 @@ func kimiUsage(paths Paths) string {
         crrecords "$w" && crrecord "$w/wire.jsonl" || continue
         w=$w/wire.jsonl
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
-		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
-        awk -v n="${before:-0}" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
-        crpast "${before:-0}" "$w" 2> /dev/null | ` + kimiUnanswered + `
+		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }; before=${before:-0}
+        awk -v n="$before" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
+        crpast "$before" "$w" 2> /dev/null | ` + kimiUnanswered + `
+        [ ! -d ` + q(paths.MCPServers()) + ` ] || ` + linesPast("before", `"$w"`) + ` 2> /dev/null | awk ` + q(kimiServerFailed) + ` >> ` + q(paths.mcpMissing()) + `
       done
     done; fi
   fi
@@ -261,6 +264,14 @@ func kimiUsage(paths Paths) string {
 fi
 `
 }
+
+// kimiServerFailed is the awk that names each server Kimi Code started the run
+// without, of an agent's wire records from the run's first on: a failure the main
+// agent recorded BEFORE THE RUN'S FIRST STEP, which waits for every server's start.
+// One after it is a server the run had and lost, recorded alike (measured on
+// 2.11.1). Never its `error`, which quotes what the server printed.
+const kimiServerFailed = `/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.begin"/ { exit }
+/^[{]"type":"mcp.server_failed"/ && /[,{]"agentId":"main"[,}]/ && match($0, /[,{]"serverName":"[^"\\]*"/) { print substr($0, RSTART + 15, RLENGTH - 16) }`
 
 // kimiUnanswered reads one agent's wire records for a request with no answer when
 // they end ([unansweredMark]): a step or a compaction begun, with neither its
@@ -553,7 +564,11 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	merged, err := kimiMCPOver(home, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.KimiNoteHelper(), helperErr, false, req.MCPServers)
+	if err != nil {
+		return "", err
+	}
+	merged, err := kimiMCPOver(home, served)
 	if err != nil {
 		return "", err
 	}
@@ -589,7 +604,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
 	if f := req.FreshWiring; f != nil {
-		fresh, err := kimiMCPOver(home, f.MCPServers)
+		fresh, err := kimiMCPOver(home, freshServers(f.MCPServers, served))
 		if err != nil {
 			return "", err
 		}

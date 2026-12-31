@@ -38,6 +38,8 @@ var ways = map[mailread.SignKind]string{
 	mailread.SignNoRoom:      "in a box without room",
 	mailread.SignOffPage:     "off the page",
 	mailread.SignSameColor:   "in the color behind it",
+	mailread.SignCovered:     "covered",
+	mailread.SignDeleted:     "deleted",
 }
 
 // hiding are the ways to hide a text that a person who opens the page does not see, each

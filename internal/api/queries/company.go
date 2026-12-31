@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
@@ -240,6 +241,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		row["endpoint_current"] = endpointCurrent
 		status := integration.SurfaceStatus{
 			Key: kind, Enabled: enabled, Known: reconcileKnown,
+			Unused:       c != nil && c.Unused(),
 			SecretUsable: secretUsable, Routes: routes, EndpointCurrent: endpointCurrent,
 		}
 		if state, checked := reconciled[kind]; reconcileKnown && checked {
@@ -270,11 +272,11 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
 		var secret *bool
-		if c != nil && c.Receives() {
-			if written, inDocument := deliverySecretWritten(c); inDocument {
+		if c != nil && c.Module.Webhook != nil {
+			if written, asked := deliverySecretWritten(c); asked {
 				secret = boolPtr(written)
-			} else if verifiableKnown {
-				secret = boolPtr(slices.Contains(verifiable, name))
+			} else if slices.Contains(verifiable, name) {
+				secret = boolPtr(true)
 			}
 		}
 		add(name, true, secret, detail)
@@ -338,19 +340,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 }
 
 // deliverySecretWritten reports whether the document has an answer for the
-// secret c's deliveries are proven with. inDocument is false where that secret
-// never stands there: one the engine makes or a vendor brings, and an agent's
-// own, are sealed, so only the node can say whether it holds one. So it is
-// with an agent's address beside the company's, which delivers without it.
-func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+// secret c's deliveries are proven with. NOBODY IS ASKED for one that the engine
+// makes, a vendor brings or an agent has, nor for the company's beside agents'
+// addresses, which deliver without it: a node that holds none has nothing to say.
+func deliverySecretWritten(c *connection.Connection) (written, asked bool) {
 	hook := c.Module.Webhook
 	place := hook.Proof.Secret[module.AddressCompany]
-	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
+	if setting, _ := c.Module.Find(place); setting == nil {
 		return false, false
 	}
 	anything := func(string) (string, bool) { return "set", true }
 	_, written, err := c.Text(anything, "", place)
-	return written && err == nil, true
+	written = written && err == nil
+	return written, written || !hook.Has(module.AddressAgent)
 }
 
 // traffic is what the event store can say about inbound deliveries, and about
@@ -403,7 +405,7 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 		Category: events.WebhookCategory, Limit: MaxEventPage,
 	})
 	if err != nil {
-		log.WarnContext(ctx, "integration_counts_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_counts_unreadable", "error", err)
 		return traffic{}
 	}
 	at := listing.At
@@ -480,7 +482,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 	counted, coverage, err := s.Events.NotificationOutcomes(ctx,
 		store.OutcomeQuery{Since: out.since, FloorAt: listing.FloorAt, At: listing.At})
 	if err != nil {
-		log.WarnContext(ctx, "integration_outcomes_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_outcomes_unreadable", "error", err)
 		out.skipped, out.coalesced = nil, nil
 		return
 	}
@@ -641,10 +643,12 @@ func reconcileRow(state integration.State) map[string]any {
 		// needs to know a disconnect was asked for even on a build whose
 		// phase vocabulary it does not share.
 		"disconnecting": state.TearingDown(),
-		"outcome":       string(state.Outcome),
-		"attempts":      state.Attempts,
-		"last_error":    state.LastError,
-		"last_problem":  state.LastProblem,
+		// WHAT WAS CHOSEN WITH IT, so asking for it again asks for the same.
+		"remove_seats": state.RemoveSeats,
+		"outcome":      string(state.Outcome),
+		"attempts":     state.Attempts,
+		"last_error":   state.LastError,
+		"last_problem": state.LastProblem,
 		// THE APP GAVE NO ANSWER, as a value: a screen that read it out of the
 		// fault's words would lose it with the next wording.
 		"unreached": state.Unreached,

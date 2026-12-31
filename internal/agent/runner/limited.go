@@ -29,7 +29,7 @@ func (l *Limited) continuation(provenance.Boundary) string { return l.Reseed() }
 func (l *Limited) reseed(provenance.Boundary) string       { return l.Reseed() }
 func (l *Limited) tellsHeld() (id, tool string)            { return "", "" }
 func (l *Limited) tellsCalled() []types.CallReturned       { return nil }
-func (l *Limited) lead() *sandbox.Lead                     { return nil }
+func (l *Limited) leads() []*sandbox.Lead                  { return nil }
 func (l *Limited) keeps() bool                             { return false }
 func (l *Limited) branch() string                          { return "" }
 func (l *Limited) refusal() error                          { return nil }

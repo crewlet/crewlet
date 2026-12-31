@@ -15,7 +15,11 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notice"
 )
@@ -366,6 +370,10 @@ const UnreadClocks = "clocks"
 // behind could not be said.
 const UnreadOAuthGrants = "oauth_grants"
 
+// UnreadEmails is the unread word of a node that could not read the company's
+// emails, so whether an email budget is used up could not be said.
+const UnreadEmails = "emails"
+
 // OAuthClientReader reads the OAuth clients a person registered at their
 // vendors, each with the redirect its last grant came back through, and the
 // callback a sign-in comes back to now, "" with no public address.
@@ -383,7 +391,7 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	clients, err := s.OAuthClients.RegisteredClients(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_oauth_grants_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_oauth_grants_unread", "error", err.Error())
 		return nil, false
 	}
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
@@ -397,7 +405,7 @@ func (s Sources) clockNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Clock: true})
 	if err != nil {
-		log.WarnContext(ctx, "advisor_clocks_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_clocks_unread", "error", err.Error())
 		return nil, false
 	}
 	var clocks []notice.RefusedClock
@@ -452,6 +460,35 @@ func (s Sources) moduleNotices(now time.Time) []notice.Notice {
 	return notice.FromModules(all, now)
 }
 
+// emailNotices is the notice of each email budget with nothing left, for everybody or for a share of
+// those who write alone; false where the company's emails cannot be read.
+func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
+	if s.Email == nil {
+		return nil, true
+	}
+	budgets, err := s.Email.EmailBudgets(ctx)
+	if err != nil {
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_email_budgets_unread", "error", err.Error())
+		return nil, false
+	}
+	var spent []notice.SpentEmail
+	for _, b := range budgets {
+		of := notice.SpentEmail{Agent: b.Agent, Received: b.Counts == book.CounterReceived, Period: b.Period,
+			Ends: b.ResetsAt, Limit: b.Limit, Setting: b.Setting}
+		// THE LARGEST THAT IS USED UP SAYS IT, since nobody in a smaller one gets in then either.
+		i := slices.IndexFunc(b.Shares, func(its engine.EmailShare) bool { return its.State == types.BudgetRefusing })
+		switch {
+		case b.State == types.BudgetRefusing:
+		case i >= 0:
+			of.Share, of.Part = b.Shares[i].Of, b.Shares[i].Limit
+		default:
+			continue
+		}
+		spent = append(spent, of)
+	}
+	return notice.FromEmailBudgets(spent), true
+}
+
 // AdvisorNotices is `advisor_notices`: the platform notices the Advisor's
 // blocking findings, the fleet's alarms and the held conversations raise
 // (ADR-0116), and what the latest run could not read.
@@ -490,7 +527,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 		}
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_findings_unread", "error", err.Error())
 		out.Unread = append(out.Unread, UnreadFindings)
 	}
 	if !alarmsKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {
@@ -512,8 +549,12 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	if !redirectsKnown {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
-	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, now), listed)
-	return out, err == nil && alarmsKnown && heldKnown && clocksKnown && redirectsKnown
+	emails, emailsKnown := s.emailNotices(ctx)
+	if !emailsKnown {
+		out.Unread = append(out.Unread, UnreadEmails)
+	}
+	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, emails, now), listed)
+	return out, err == nil && alarmsKnown && heldKnown && clocksKnown && redirectsKnown && emailsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

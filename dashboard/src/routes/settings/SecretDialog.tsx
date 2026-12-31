@@ -25,6 +25,7 @@
 import { useState } from "react";
 import { Button, Callout, InlineCode, ValueField } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { isReferenceName, isWholeReference } from "~/lib/references.ts";
 import { pathSegment, rest } from "~/protocol/index.ts";
@@ -107,7 +108,7 @@ export function SecretDialog({
       // stated reason is what a published scale is for. Both are `md` now.
       size="md"
       // WHAT `.dialog-body col gap-3` WAS. The body is the stack now, so the
-      // fields and the banners under them are its own children.
+      // fields and the note under them are its own children.
       stackBody
       onSubmit={() => void submit()}
       footer={
@@ -128,6 +129,19 @@ export function SecretDialog({
               {busy ? "Saving" : editing ? "Save" : "Add"}
             </Button>
           </>
+        )
+      }
+      outcome={
+        unapplied ? (
+          <Callout variant="warning" role="alert">
+            <span className="col" style={{ gap: 4 }}>
+              <span>Saved, but the company is still using the old value.</span>
+              <span className="t-caption">{unapplied}</span>
+              <span className="t-caption">It switches at the next configuration change.</span>
+            </span>
+          </Callout>
+        ) : (
+          <Refused>{error}</Refused>
         )
       }
     >
@@ -173,22 +187,6 @@ export function SecretDialog({
               re-activation that fails is said below rather than here. */}
           {readers.length === 1 ? "One field uses it." : `${readers.length} fields use it.`} Saving
           switches them to the new value. Runs already going finish on the old one.
-        </Callout>
-      )}
-
-      {unapplied && (
-        <Callout variant="warning" role="alert">
-          <span className="col" style={{ gap: 4 }}>
-            <span>Saved, but the company is still using the old value.</span>
-            <span className="t-caption">{unapplied}</span>
-            <span className="t-caption">It switches at the next configuration change.</span>
-          </span>
-        </Callout>
-      )}
-
-      {error && (
-        <Callout variant="danger" role="alert">
-          <span>{error}</span>
         </Callout>
       )}
     </Modal>

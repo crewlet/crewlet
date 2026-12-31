@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -151,6 +152,11 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		Summary: planSummary(res),
 		Review:  spend.Review,
 		Tools:   worklet.CountTurnTools(workTools(spend.AllTools)),
+	}
+	if t.emailsHeld() != executorkeep.EmailNone {
+		// NO ACCOUNT OF A TURN THAT HELD AN EMAIL: whoever may read the task reads its card, and the
+		// words of such a turn are for whoever may read its agent's emails, who finds them on its trail.
+		charge.record.Summary, charge.record.Review = "", ""
 	}
 	// WHICH PHASE BROKE, only on a failed segment: a phase can fail and the
 	// turn still end otherwise (a person's stop is not a failure).
@@ -297,9 +303,7 @@ func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	}
 	halves, ok := e.trackerUsedOrNot()
 	if !ok {
-		// A MAINTENANCE MODE publishes nothing ([Engine.writers]). Nowhere to
-		// charge.
-		return cardedCharge{segmentCharge: charge}
+		return cardedCharge{segmentCharge: charge} // Nowhere to charge it.
 	}
 	charge = withCards(charge)
 	return cardedCharge{segmentCharge: charge, write: halves.as(builtin.Actor{

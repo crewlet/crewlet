@@ -15,6 +15,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/jsonobject"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -44,16 +45,19 @@ type launchRepoConfig struct {
 	Trusts  *launchTrusts      `json:"trusts,omitempty"`
 	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts
 	// inside a trusted checkout alone ([launchRepoConfig.startInside]): Crewlet's own of
-	// Servers, how the run's own plugins' names begin, the settings that decide where its
-	// model calls go, and the record of the folder a start trusts.
+	// Servers, how the run's own plugins' names begin, what the checkout does not decide of
+	// the run, and the record of the folder a start trusts.
 	OwnServers []string      `json:"ownServers,omitempty"`
 	Plugin     string        `json:"plugin,omitempty"`
 	SignIn     *launchSignIn `json:"signIn,omitempty"`
 	TrustAdded string        `json:"trustAdded,omitempty"`
-	// markets are those the run's home knows, nil until they are read, and autoMode whether
-	// it works in Claude Code's auto mode ([launchRepoConfig.readRun]).
-	markets  *homeMarkets
-	autoMode bool
+	// markets are those the run's home knows, nil until they are read; agent is what the home
+	// runs the main thread as, "" for none, and agentAtHome whether the home defines it; and
+	// autoMode is whether the run works in Claude Code's auto mode ([launchRepoConfig.readRun]).
+	markets     *homeMarkets
+	agent       string
+	agentAtHome bool
+	autoMode    bool
 }
 
 // launchHome is the box home whose config the harness loads at every start:
@@ -683,10 +687,10 @@ func pastBlanks(rest []byte) []byte {
 // objectKeys is every key of the JSON object raw, a key given twice listed
 // twice, so a name counts whichever copy the harness keeps.
 func objectKeys(raw []byte) ([]string, error) {
-	members, err := objectMembers(raw)
+	members, err := jsonobject.Members(raw)
 	keys := make([]string, len(members))
 	for i, m := range members {
-		keys[i] = m.key
+		keys[i] = m.Key
 	}
 	return keys, err
 }
@@ -695,60 +699,22 @@ func objectKeys(raw []byte) ([]string, error) {
 // that key matched in any case and given any number of times, as a decoder
 // into a struct takes it; a null one declares none.
 func serverKeys(raw []byte) ([]string, error) {
-	members, err := objectMembers(raw)
+	members, err := jsonobject.Members(raw)
 	if err != nil {
 		return nil, err
 	}
 	var keys []string
 	for _, m := range members {
-		if !strings.EqualFold(m.key, "mcpServers") || string(m.value) == "null" {
+		if !strings.EqualFold(m.Key, "mcpServers") || string(m.Value) == "null" {
 			continue
 		}
-		servers, serr := objectKeys(m.value)
+		servers, serr := objectKeys(m.Value)
 		if serr != nil {
 			return nil, serr
 		}
 		keys = append(keys, servers...)
 	}
 	return keys, nil
-}
-
-// jsonMember is one key of a JSON object and its value.
-type jsonMember struct {
-	key   string
-	value json.RawMessage
-}
-
-// objectMembers is each member of the JSON object raw in order, duplicates
-// kept; raw holding anything else, or more after it, is an error.
-func objectMembers(raw []byte) ([]jsonMember, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, errors.Join(errors.New("not a JSON object"), err)
-	}
-	var members []jsonMember
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := tok.(string)
-		if !ok {
-			return nil, errors.New("a JSON object's key is no string")
-		}
-		m := jsonMember{key: key}
-		if err = dec.Decode(&m.value); err != nil {
-			return nil, err
-		}
-		members = append(members, m)
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("more follows the JSON object")
-	}
-	return members, nil
 }
 
 // keyOf is the key a trust in the checkout name, at root, is filed under:

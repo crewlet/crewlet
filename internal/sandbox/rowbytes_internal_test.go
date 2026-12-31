@@ -589,7 +589,8 @@ func worstLeads(t *testing.T, held HeldCall) []KeptLead {
 	turn := strings.Repeat("a", 64)
 	answer, err := seal.Seal(turn, Lead{Kind: LeadKindAnswer, Job: uuid.NewString(), Seq: math.MaxInt64,
 		Round: math.MaxInt, Answer: &LeadAnswer{Question: markup(decision.MaxQuestion),
-			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, By: markup(iam.MaxLogin),
+			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, Chosen: markup(2 * decision.MaxOptionLabel), By: markup(iam.MaxLogin),
+			ByKind: iam.ActorKind(markup(32)),
 			Label: &provenance.Label{Source: provenance.Source(markup(32)), Trust: provenance.Trust(markup(32)),
 				Authors: []provenance.Author{{Kind: iam.ActorKind(markup(32)), Seat: markup(iam.MaxLogin)}}},
 			Withdrawn: true, Refused: &LeadRefused{Messages: math.MaxInt, Bytes: math.MaxInt, MaxBytes: math.MaxInt},
@@ -1037,7 +1038,7 @@ func worstRow(t *testing.T) PendingRun {
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
 		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen, Stragglers: math.MaxInt,
 		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
-		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
+		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion), AskedIn: uuid.NewString(), WaitsFrom: worstAt}
 	for _, id := range workIDs[:MaxShellsNamed] {
 		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
 	}
@@ -1125,7 +1126,7 @@ func worstRow(t *testing.T) PendingRun {
 	// its share: internal/engine's TestAFrozenReadFitsItsBound holds the
 	// largest read the executor log admits, frozen as a turn's first launch
 	// freezes it, under the bound.
-	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64,
+	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64, Elsewhere: true,
 		Absorbs: []string{plain(64)},
 		Siblings: []BaseSibling{{Turn: plain(64), Object: plain(256), ObjectHash: plain(64),
 			ObjectSize: math.MaxInt64}},
@@ -1201,7 +1202,8 @@ func worstRow(t *testing.T) PendingRun {
 	// constituents too), each at the sixty-four bytes this model gives an id.
 	workingFor := func() *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForKind(plain(32)), Seat: plain(iam.MaxLogin),
-			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants))}
+			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants)),
+			WordsOf: types.EmailConversation(uuid.Max)}
 	}
 	// THE CALLS THE JOB PARKED ON, as many as it may ([MaxParkedCalls]), each
 	// tool name at its bound in its most-escaping bytes, each marked the ask and
@@ -1303,6 +1305,7 @@ func worstRow(t *testing.T) PendingRun {
 			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},
 			{Period: period.Month, Label: "2026-09"}}},
 		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
+		Emails:    executorkeep.EmailHeld(plain(executorkeep.EmailHeldMaxBytes)),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1556,6 +1559,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
 		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
 	}
+	withoutEmails := run
+	withoutEmails.Emails = ""
+	if emails := whole - encoded(t, withoutEmails); emails == 0 || emails > emailsRowBytes {
+		t.Errorf("what the turn holds of emails weighs %d, past its figure %d or none", emails, emailsRowBytes)
+	}
 	withoutKeeper := run
 	withoutKeeper.BoxKeeper, withoutKeeper.BoxKeptOn = nil, ""
 	if keeper := whole - encoded(t, withoutKeeper); keeper == 0 || keeper > keeperRowBytes {
@@ -1634,6 +1642,9 @@ var zeroInTheWorstRow = func() map[string]string {
 		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
 			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
 			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",
+		"MeetBeside": "what comes for a run in a meet is kept beside a question a person answers in words, never beside a " +
+			"held call (AsksInWords), and the held call, which the worst row sets, weighs more, several questions at " +
+			"their caps beside it included (TestSeveralQuestionsWeighLessThanAHeldCall)",
 		"WaitOver": "the engine's carrying a run on claims only a run holding no answer (ClaimWaitOver), and an " +
 			"answer recorded clears it (recordOutcome), so it is never beside the answer, which the worst row " +
 			"sets and which weighs more",
@@ -2087,8 +2098,9 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
-// longest reason, a store's size, and the count past them at its widest, under an
-// operation's id at the most bytes one takes (statelog.MaxCallerOpIDBytes).
+// longest reason, a size, the mark of its harness's configuration and an entry, and the
+// count past them at its widest, under an operation's id at the most bytes one takes
+// (statelog.MaxCallerOpIDBytes).
 func worstMemoryLeftOut() *RunLeftOut {
 	left := executorkeep.LeftOuts{More: math.MaxInt}
 	longest := slices.MaxFunc(executorkeep.LeftOutReasons, func(a, b executorkeep.LeftOutReason) int {
@@ -2096,7 +2108,7 @@ func worstMemoryLeftOut() *RunLeftOut {
 	})
 	for range executorkeep.LeftOutNamedMax {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
-			Why: longest, Size: math.MaxInt64})
+			Why: longest, Size: math.MaxInt64, Config: true, Entry: strings.Repeat("e", executorkeep.EntryKeyMaxBytes)})
 	}
 	return NewRunLeftOut(strings.Repeat("o", 128), left)
 }

@@ -169,8 +169,9 @@
 // text, so a write stores the body and not this turn's label; a fence of any
 // other token, or one quoted inside a longer text, is left as written.
 //
-// A LEAF: it imports the identity vocabulary and nothing else from the engine,
-// so every tool and prompt builder can use it.
+// A LEAF: it imports the identity vocabulary, the rule for what nobody sees in a
+// text (internal/unseen) and nothing else from the engine, so every tool and prompt
+// builder can use it.
 //
 // Content a model reads carries its provenance: ADR-0040, whose authority this
 // package is.

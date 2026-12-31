@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -151,10 +152,23 @@ func (s *Setting) judge(v any, a Answered) string {
 			return fmt.Sprintf("has to be a list of texts, each in quotes, and number %d is none", i+1)
 		}
 		if says := s.judgeText(text, a); says != "" {
+			if n := s.together(text, a); n > 1 {
+				says = fmt.Sprintf("is %d entries: give each a line of its own", n)
+			}
 			return fmt.Sprintf("holds %q, which %s", text, says)
 		}
 	}
 	return ""
+}
+
+// together is how many entries stand in text with commas or blanks between them, and 0 where
+// one of them is none: its form is then what is wrong.
+func (s *Setting) together(text string, a Answered) int {
+	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) })
+	if slices.ContainsFunc(parts, func(part string) bool { return s.judgeText(part, a) != "" }) {
+		return 0
+	}
+	return len(parts)
 }
 
 func (s *Setting) judgeText(text string, a Answered) string {

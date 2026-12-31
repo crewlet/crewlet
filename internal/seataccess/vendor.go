@@ -692,7 +692,7 @@ type PermissionSpec struct {
 	AdministersOnWrite bool `json:"administers_on_write,omitempty"`
 
 	// Unavailable is why no seat can be given it yet, as [Level.Unavailable] is.
-	Unavailable string `json:"unavailable,omitempty"`
+	Unavailable string `json:"unavailable,omitempty" untrusted:"fence"`
 
 	// Needs is what it does nothing without, which a grant of it gives as well. The
 	// form's own rule refuses the pair half-set, so no surface reads this.
@@ -707,7 +707,9 @@ func (p PermissionSpec) Offers(level Access) bool {
 	return level == AccessWrite || level == AccessRead && !p.WriteOnly
 }
 
-// Options is what a vendor offers on one lane now.
+// Options is what a vendor offers on one lane now. A field that the app's side may
+// have worded says so, as it does in a module program's own answer, so whatever
+// tells a model of one marks it as somebody else's words.
 type Options struct {
 	Lane Lane `json:"lane"`
 
@@ -717,6 +719,11 @@ type Options struct {
 	// Live is whether Levels were read from the vendor just now.
 	Live bool `json:"live"`
 
+	// UnlistedLevels are levels that Levels does not hold, by the names Crewlet has for
+	// them ([NamedFrom]): one taken away at the vendor, or each one while it does not
+	// answer. To be read and never chosen or judged by, so what they allow is not in them.
+	UnlistedLevels []Level `json:"unlisted_levels,omitempty"`
+
 	// Permissions is [LaneSpec.Permissions].
 	Permissions []PermissionSpec `json:"permissions,omitempty"`
 
@@ -724,7 +731,7 @@ type Options struct {
 	// chooses in the seat's setting ([IdentitySpec.Account]); empty on any other.
 	// OwnUnavailable is why no seat can get an account of its own now.
 	Identity       IdentityMode `json:"identity,omitempty"`
-	OwnUnavailable string       `json:"own_unavailable,omitempty"`
+	OwnUnavailable string       `json:"own_unavailable,omitempty" untrusted:"fence"`
 
 	// Scope is every entry the company's connection reaches, which a seat's
 	// scope must be within. ScopeOpen is a connection that does not list its
@@ -743,26 +750,31 @@ type Options struct {
 	ScopeListed   []string `json:"scope_listed,omitempty"`
 
 	// ScopeNames is each Scope entry's name where the vendor names one apart
-	// from its id, for the pickers; nil where the entry is its own name.
-	ScopeNames map[string]string `json:"scope_names,omitempty"`
+	// from its id, for the pickers; nil where the entry is its own name. An entry
+	// that an agent has and Scope does not hold is in it too, by the name it had
+	// last ([NamedFrom]).
+	ScopeNames map[string]string `json:"scope_names,omitempty" untrusted:"name"`
 
 	// ScopeDetails is each Scope entry's second identifier where the vendor
 	// gives one beside its id (an app's bundle ID), which a picker shows
 	// quietly under its name; nil where it gives none.
-	ScopeDetails map[string]string `json:"scope_details,omitempty"`
+	ScopeDetails map[string]string `json:"scope_details,omitempty" untrusted:"name"`
 
 	// ScopeGroups is what holds each Scope entry where the vendor nests
 	// them, by entry, for a picker's headings; nil where entries stand alone.
-	ScopeGroups map[string]string `json:"scope_groups,omitempty"`
+	ScopeGroups map[string]string `json:"scope_groups,omitempty" untrusted:"name"`
 
-	// ScopeTyped is the shape an entry a person types must have (a property's
-	// digits), a regular expression Go and the dashboard both read; "" where
-	// any text may be one. The company document holds entries to the same rule.
-	ScopeTyped string `json:"scope_typed,omitempty"`
+	// ScopeTyped is the pattern an entry a person types must match whole (a
+	// property's digits), as a BROWSER reads it and never as Go writes one; ""
+	// where any text may be one or only the save judges it. ScopeFormat is that
+	// rule in words, also where the browser is given no pattern: "an app's
+	// Apple ID, which is digits alone". The company document holds entries to it.
+	ScopeTyped  string `json:"scope_typed,omitempty"`
+	ScopeFormat string `json:"scope_format,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
 	// listed, in a person's words; "" where they were.
-	ScopeUnlisted string `json:"scope_unlisted,omitempty"`
+	ScopeUnlisted string `json:"scope_unlisted,omitempty" untrusted:"fence"`
 
 	// ScopeLive is whether Scope and ScopeOpen were answered by the vendor's
 	// session just now; false where it could not be read, so an empty Scope
@@ -784,10 +796,10 @@ type Options struct {
 
 	// ActionURL is where a person takes the lane's [ByYou] steps at the
 	// vendor, which each such step drawn without one of its own carries.
-	ActionURL string `json:"action_url,omitempty"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
 	// VendorAccount is the account, organization or team the company
 	// connected, as the vendor shows it, for a step that says where to act.
-	VendorAccount string `json:"vendor_account,omitempty"`
+	VendorAccount string `json:"vendor_account,omitempty" untrusted:"name"`
 
 	// Grants is every permission a seat may be granted beside its level on
 	// this lane ([Granter]); nil on a lane that takes no grants, empty on
@@ -795,6 +807,10 @@ type Options struct {
 	// scope may name (the zones the company's agents reach).
 	Grants     []GrantEntry `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
+
+	// GrantsUnseen is that nobody could look which permissions there are, so an empty Grants
+	// takes none away: a sync gives what the document says, and the vendor judges it.
+	GrantsUnseen bool `json:"-"`
 
 	// GrantWhole is where a scoped grant naming no entry applies, and
 	// GrantAccount where one on the whole connection does, in the lane's own
@@ -821,6 +837,90 @@ func (o Options) Level(id string) (Level, int, bool) {
 		}
 	}
 	return Level{}, -1, false
+}
+
+// LevelNamed is what the vendor calls the level with id, now or when it last did,
+// or false where Crewlet never knew.
+func (o Options) LevelNamed(id string) (string, bool) {
+	for _, level := range slices.Concat(o.Levels, o.UnlistedLevels) {
+		if level.ID == id && level.Name != "" {
+			return level.Name, true
+		}
+	}
+	return "", false
+}
+
+// LevelName is [Options.LevelNamed], or id itself where Crewlet never knew.
+func (o Options) LevelName(id string) string {
+	if name, known := o.LevelNamed(id); known {
+		return name
+	}
+	return id
+}
+
+// ScopeName is what the vendor calls a scope entry, now or when it last did, or
+// the entry itself where that is its name or Crewlet never knew another.
+func (o Options) ScopeName(entry string) string {
+	if name := strings.TrimSpace(o.ScopeNames[entry]); name != "" {
+		return name
+	}
+	return entry
+}
+
+// NamedFrom is offers made on c with a name for what they do not list: a level as its
+// vendor's own file calls it, and else a level or an entry as records have it, which is
+// what it was called last, for as long as an agent has it.
+//
+// WHAT AN OFFER LISTS STANDS, an entry listed without a name of its own included. Of two
+// records that name one thing apart, the one looked at later is taken.
+func NamedFrom(c *config.Company, offers []Options, records map[string]Record) []Options {
+	out := slices.Clone(offers)
+	for i, o := range out {
+		fixed, _ := KnownLevels(c, o.Lane.Kind(), o.Lane)
+		for _, level := range fixed {
+			o = o.naming(level)
+		}
+		out[i] = o.namedFrom(records)
+	}
+	return out
+}
+
+// naming is o with level's words, unless it has a name for that one.
+func (o Options) naming(level Level) Options {
+	if _, named := o.LevelNamed(level.ID); !named {
+		o.UnlistedLevels = append(slices.Clone(o.UnlistedLevels), Level{ID: level.ID, Name: level.Name, Note: level.Note})
+	}
+	return o
+}
+
+// namedFrom is [NamedFrom] for one offer.
+func (o Options) namedFrom(records map[string]Record) Options {
+	handles := slices.SortedStableFunc(slices.Values(slices.Sorted(maps.Keys(records))), func(a, b string) int {
+		return records[b].Lanes[o.Lane].ObservedAt.Compare(records[a].Lanes[o.Lane].ObservedAt)
+	})
+	listing := o.Listing()
+	o.ScopeNames = maps.Clone(o.ScopeNames)
+	for _, handle := range handles {
+		lr := records[handle].Lanes[o.Lane]
+		for _, known := range []*GrantWords{lr.Words, lr.Shown} {
+			if known == nil {
+				continue
+			}
+			if known.Level != nil {
+				o = o.naming(*known.Level)
+			}
+			for entry, name := range known.ScopeNames {
+				if o.ScopeNames[entry] != "" || slices.Contains(listing, entry) {
+					continue
+				}
+				if o.ScopeNames == nil {
+					o.ScopeNames = map[string]string{}
+				}
+				o.ScopeNames[entry] = name
+			}
+		}
+	}
+	return o
 }
 
 // StepsInput is what a vendor draws one op's steps from.
@@ -867,7 +967,7 @@ type Level struct {
 	// ID is the identifier the vendor's API takes, which the document
 	// stores; Name is the vendor's exact name for it.
 	ID   string `json:"id"`
-	Name string `json:"name"`
+	Name string `json:"name" untrusted:"name"`
 
 	// Administers marks an administration role (D10), DERIVED by the vendor
 	// from its own facts and never stored in the document.
@@ -875,12 +975,12 @@ type Level struct {
 
 	// Note is the sentence that says what the level means where its name
 	// cannot.
-	Note string `json:"note,omitempty"`
+	Note string `json:"note,omitempty" untrusted:"fence"`
 
 	// Unavailable is why no seat can be given the level yet,
 	// empty where one can. A picker offers it disabled with this reason,
 	// rather than as a choice a save would only fail at.
-	Unavailable string `json:"unavailable,omitempty"`
+	Unavailable string `json:"unavailable,omitempty" untrusted:"fence"`
 }
 
 // ToolState is whether a seat can use its credential through a tool right now.

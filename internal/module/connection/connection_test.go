@@ -113,6 +113,63 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	}
 }
 
+// AN AGENT THAT WORKS AS THE COMPANY IS OFFERED NO TOOL THAT NEEDS AN ACCOUNT OF ITS OWN: one that
+// signs with what such an account has, or names it, would refuse every call. Nor is any agent
+// offered a tool that takes a higher level.
+//
+// Mutations, each red: offer the first every tool of its level; offer every level each tool.
+func TestWhichToolsAnAgentIsOffered(t *testing.T) {
+	t.Parallel()
+	definition := strings.NewReplacer("  keeps:\n", "  keeps:\n    account_id: {label: Account, by: program}\n",
+		"    scope: {label: Projects, one: project, empty: every project}\n", "").Replace(moduletest.Shared("allowed")) + `
+tools:
+  jobs: {about: List the jobs., get: "https://api.robots.example.com/jobs", as: company}
+  me: {about: Read who you are., get: "https://api.robots.example.com/me", as: agent}
+  mine: {about: List your jobs., get: "https://api.robots.example.com/jobs/{agent.account_id}", as: company}
+  members: {about: List the members., get: "https://api.robots.example.com/members", as: company, from: admin}
+`
+	for access, want := range map[string][]string{
+		"level: build, identity: own":     {"jobs", "me", "mine"},
+		"level: build, identity: company": {"jobs"},
+		"level: admin, identity: company": {"jobs", "members"},
+	} {
+		c := connected(t, definition, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true, `+access+`}}}]
+`)
+		var got []string
+		for i := range c.Module.Tools {
+			if tool := &c.Module.Tools[i]; c.Offers("ada", tool) {
+				got = append(got, tool.Name)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("with %s it is offered %q, want %q", access, got, want)
+		}
+	}
+}
+
+// NOBODY SIGNS IN AT A CONNECTION before an agent is on, where the company gave no key of its
+// own: what only proves an event is none. Mutation: count that, and it says that it works.
+func TestAConnectionNobodySignsInAtIsUnused(t *testing.T) {
+	t.Parallel()
+	provesToo := strings.NewReplacer("    signing_secret: {secret: true, make: token}\n", "",
+		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	const off, on = "\nroles: [{name: Ada}]\n", "\nroles: [{name: Ada, integrations: {desk: {enabled: true}}}]\n"
+	for name, c := range map[string]struct {
+		file, rest string
+		want       bool
+	}{
+		"no key and nobody on": {moduletest.Desk, "integrations: {desk: {}}" + off, true},
+		"an agent on":          {moduletest.Desk, "integrations: {desk: {}}" + on, false},
+		"a key of its own":     {moduletest.Desk, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}` + off, false},
+		"one that proves too":  {provesToo, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}` + off, false},
+	} {
+		if got := connected(t, c.file, c.rest).Unused(); got != c.want {
+			t.Errorf("%s: unused %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // AN AGENT USES A CONNECTION ONCE IT IS TURNED ON THERE, and a person never does.
 func TestWhoUsesAConnection(t *testing.T) {
 	t.Parallel()

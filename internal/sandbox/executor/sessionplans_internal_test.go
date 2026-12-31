@@ -87,7 +87,8 @@ func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 // seat's and never the session's (projects/*/memory/).
 //
 // Mutations, each red: name Claude's projects/<key>/memory/, settings.json or
-// the whole of .claude as a plan path; name Qwen's settings.json.
+// the whole of .claude as a plan path; name Qwen's settings.json; drop `plans`
+// from the names of Claude Code's folder that are its own.
 func TestNoPlanPathIsSettingsHooksLoginOrMemory(t *testing.T) {
 	t.Parallel()
 	const session = "11111111-2222-4333-8444-0000000000a1"
@@ -102,6 +103,9 @@ func TestNoPlanPathIsSettingsHooksLoginOrMemory(t *testing.T) {
 		}
 		for _, p := range row.Paths {
 			got := path.Join(row.Root(paths), strings.ReplaceAll(p.Pattern, sessionToken, session))
+			if folder := folderHolding(paths, got); folder != "" {
+				t.Errorf("%s's plan path %s would be kept as one of the seat's files in %s", name, got, folder)
+			}
 			for _, k := range kept {
 				if pathsOverlap(got, k) {
 					t.Errorf("%s's plan path %s lies in or around %s, which is a run's settings, a hook, "+

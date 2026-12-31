@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -24,6 +25,11 @@ type recordingTelemetry struct {
 	topics []string
 	sent   []*events.Event
 	err    error
+	held   executorkeep.EmailHeld
+}
+
+func (r *recordingTelemetry) EmailsHeld(context.Context, *turnctx.Turn) executorkeep.EmailHeld {
+	return r.held
 }
 
 func (r *recordingTelemetry) Publish(_ context.Context, topic string, ev *events.Event) error {
@@ -120,7 +126,7 @@ func TestReadingAPageRecordsWhichPage(t *testing.T) {
 // and a search that showed nothing is no read at all.
 func TestASearchRecordsItsRankedPagesAndItsQuery(t *testing.T) {
 	t.Parallel()
-	out := &recordingTelemetry{}
+	out := &recordingTelemetry{held: executorkeep.EmailOfMany}
 	search := rankedSearcher{hits: []knowledge.Hit{
 		{PageID: "a", Container: "ENG", Title: "Deploys", Backend: "confluence"},
 		{Title: "unaddressable"},
@@ -137,6 +143,10 @@ func TestASearchRecordsItsRankedPagesAndItsQuery(t *testing.T) {
 	if read.Via != types.ReadViaSearch || read.Query != "deploy rollback" ||
 		read.Backend != "confluence" {
 		t.Errorf("read = via %q query %q backend %q", read.Via, read.Query, read.Backend)
+	}
+	// THE QUERY CAN BE THE WORDS OF AN EMAIL its turn just read, so the record says that it holds some.
+	if out.sent[0].Emails != executorkeep.EmailOfMany {
+		t.Errorf("the search says that its turn held %q of its agent's emails", out.sent[0].Emails)
 	}
 	// THE RANK IS THE POSITION SHOWN: the hit with no id keeps its place in
 	// the count although nothing can address it.

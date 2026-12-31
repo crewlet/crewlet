@@ -47,6 +47,8 @@ func TestAStreamMadeAnewHasNothingOfTheOldOnes(t *testing.T) {
 		if _, short := r.fullest("S"); !short {
 			t.Fatalf("%s: the old stream's copy isn't short", name)
 		}
+		r.parts(pair{"S", idOf("b")}, r.self, now)
+		r.strayed["S"], r.shorter[pair{"S", idOf("c")}] = now, difference{since: now, last: now}
 		r.before = madeAt("a", "S-2", noon, 990)
 		r.look(r.before, madeAt("b", "S-2", noon, 990), now)
 		if member, short := r.fullest("S"); short || r.shortHere("S") || len(r.standing()) > 0 {
@@ -56,8 +58,8 @@ func TestAStreamMadeAnewHasNothingOfTheOldOnes(t *testing.T) {
 			t.Errorf("%s: its copy vouches by what the old one's met", name)
 		}
 		_, looks := r.closer[oldLook]
-		if _, rests := r.rest[oldLook]; looks || rests {
-			t.Errorf("%s: looks at the old one's copies are kept: %v, %v", name, r.closer, r.rest)
+		if _, rests := r.rest[oldLook]; looks || rests || len(r.parted)+len(r.strayed)+len(r.shorter) > 0 {
+			t.Errorf("%s: looks at the old one's copies are kept: %v, %v, %v, %v, %v", name, r.closer, r.rest, r.parted, r.strayed, r.shorter)
 		}
 		r.before = madeAt("a", "S-2", noon, 989)
 		r.look(r.before, madeAt("b", "S-2", noon, 990), now.Add(relookEvery))

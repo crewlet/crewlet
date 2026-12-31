@@ -284,14 +284,14 @@ const refillsTold = 100
 // can't be read, any may have been until now.
 func refillsIn(storeDir string, now time.Time) string {
 	at := map[string]time.Time{}
-	kept, err := setAsideIn(storeDir, func(string) bool { return true }, now)
+	kept, err := setAsideIn(storeDir, nil, func(string) bool { return true }, now)
 	if err != nil {
 		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
 			"detail", "which copies this member had refilled can't be read, so the others take any of them for one until they have compared it")
 		at[""] = now.UTC()
 	}
 	for _, a := range kept {
-		if !a.used && a.At.After(at[a.Stream]) {
+		if !a.used && a.Outcome != outcomeUntold && a.At.After(at[a.Stream]) {
 			at[a.Stream] = a.At.UTC()
 		}
 	}

@@ -72,6 +72,12 @@ type claudeEventWire struct {
 	// ToolUseResult is what a user line's call returned, as Claude Code itself
 	// holds it ([claudeLeft]).
 	ToolUseResult json.RawMessage `json:"tool_use_result"`
+	// Name and Error are a `plugin_install` line's, of a marketplace, and Plugins and
+	// PluginErrors the init event's ([claudePlugins]).
+	Name         json.RawMessage `json:"name"`
+	Error        json.RawMessage `json:"error"`
+	Plugins      json.RawMessage `json:"plugins"`
+	PluginErrors json.RawMessage `json:"plugin_errors"`
 }
 
 // claudeMessageWire is one line's message, each key raw: its content (blocks,
@@ -306,6 +312,8 @@ type claudeEvents struct {
 	// selected is whether the run's memory selector ran, whose request no
 	// figure counts ([claudeMemorySelected]).
 	selected bool
+	// plugins is what the stream said of the run's plugins before it began.
+	plugins claudePlugins
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -549,16 +557,24 @@ func (d *claudeEvents) Line(line []byte) {
 		d.refusal(line)
 	case claudeUnreviewedEvent:
 		d.unreviewed = claudeUnreviewedWhy(line)
+	case claudePluginsEvent:
+		d.plugins.switched(line)
 	case "system":
-		d.began = d.began || looseString(ev.Subtype) == "init"
-		if looseString(ev.Subtype) == subtypeCompactBoundary {
+		switch looseString(ev.Subtype) {
+		case "init":
+			if !d.began {
+				d.pluginsBegan(ev)
+			}
+			d.began = true
+		case "plugin_install":
+			d.plugins.fetched(ev)
+		case subtypeCompactBoundary:
 			d.unsaid = true
-		}
-		d.task(ev)
-		if looseString(ev.Subtype) == "api_retry" {
+		case "api_retry":
 			d.again = true
 			d.retried = d.retried || string(ev.ErrorStatus) == "null"
 		}
+		d.task(ev)
 		if said, ok := claudeSteerSaid(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.handed(said)
 		}
@@ -638,11 +654,19 @@ func (d *claudeEvents) Line(line []byte) {
 		text := wire.Result
 		wire.Result = nil
 		result := wire.result()
-		d.idled = d.ended && !result.IsError && string(wire.NumTurns) == "0" && string(text) == `""`
+		d.idled = d.ended && result.Unasked
 		d.resulted = !d.idled
 		d.ended, d.idle, d.since = true, true, false
 		if !result.succeeded() {
 			result.Result = looseString(text)
+		}
+		switch said := strings.Fields(result.unaskedWords()); {
+		case d.idled && len(said) > 0:
+			// WHAT THE ANSWER LACKS: a turn a hook refused after it, on a background
+			// command's end say, of which the model never heard.
+			d.transcript.add(activityline.Words(activityline.TagError, "a turn after the run's result never "+
+				"reached the model: "+firstLine(strings.Join(said, " "), transcriptDetailLimit)))
+		case !d.idled && !result.succeeded():
 			d.transcript.add(activityline.Words(activityline.TagError,
 				"the run ended: "+firstLine(result.failure(), transcriptDetailLimit)))
 		}

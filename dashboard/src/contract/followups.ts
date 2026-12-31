@@ -41,6 +41,11 @@ export interface FollowUpWorkingFor {
    */
   login?: string;
   apps?: string[];
+  /**
+   * The conversation of the email whose words came with the work, whomever it is for, or
+   * `untold`: its fires write an email to nobody first.
+   */
+  words_of?: string;
 }
 
 /** One pending follow-up. */
@@ -52,7 +57,10 @@ export interface FollowUpRow {
   turn_id: string;
   /** The conversation each fire continues: the scheduling turn's, or "" for its own. */
   conversation_key: string;
+  /** What to do then, "" where its turn held emails the reader may not read. */
   task: string;
+  /** What that turn held of its agent's emails, absent for none. */
+  emails?: string;
   /** A one-shot's instant; null for a recurrence, which has `cron`. */
   at: string | null;
   cron?: string;
@@ -73,6 +81,8 @@ export interface FollowUpRow {
 export interface FollowUpsAnswer {
   handle: string;
   followups: FollowUpRow[];
+  /** Why a task of it is missing, in the engine's sentence; absent where none is. */
+  emails_withheld?: string;
 }
 
 /** A page of every seat's follow-ups working for the reader, by seat then id. */
@@ -80,4 +90,6 @@ export interface FollowUpsForMeAnswer {
   followups: FollowUpRow[];
   /** The page after this one; absent on the last. */
   next_cursor?: string;
+  /** See [FollowUpsAnswer.emails_withheld]. */
+  emails_withheld?: string;
 }

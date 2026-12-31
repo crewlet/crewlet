@@ -19,6 +19,13 @@
  */
 
 /**
+ * This page as a sentence names it. The engine sends people to it in the same words, held
+ * by `internal/wordsgate.TestTheEngineNamesTheDashboardsPagesAsItDoes`, and
+ * `app/navPages.test.ts` holds them to the navigation's.
+ */
+export const MODELS_PAGE = "Settings › Models & Fleets";
+
+/**
  * How an entry's harness signs in. `subscription`: the operator's own harness login:
  * a headless token, or the files `crewlet llm login` wrote. `api-key`: one key,
  * put in the harness's own key variable, billed to the metered account.

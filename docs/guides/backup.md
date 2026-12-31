@@ -86,7 +86,7 @@ One directory, and the **manifest is the claim**: a directory holding `manifest.
   - A record this build cannot read that may write a file (a newer build's during a rolling upgrade: a file record, a kind this build has never heard of, or one whose writer said it may touch a whole project) **refuses the backup** (`409 record_unreadable`): take it from a node running the newer build. A newer record whose writer said it touches no file (a task's, say) refuses nothing.
   - A record missing from the log between the copy and the snapshot: `503 log_gap`, take it again.
   - A copy whose position is on an earlier instance of a since-recreated log: `409 log_recreated`, take it once this node has re-keyed to the live log.
-  - Every record is read as the appliers read it, its signature checked under this node's `secrets.keys` first ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)). One signed under a key this node does not hold refuses the backup (`409 record_unverified`): add the key and restart the node, or back up from a node that holds it. One whose signature does not verify refuses it as bytes no node signed (`500 backup_failed`, the reason in this node's log).
+  - Every record is read as the appliers read it, its signature checked under [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own) first ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)). One signed under a key this node can't open refuses the backup (`409 record_unverified`): back up from another node, or give this one the key that its warning `fleet_key_shut` names. One whose signature does not verify refuses it as bytes no node signed (`500 backup_failed`, the reason in this node's log).
 - **A backup takes what its previous one holds** (`s3`). A key is minted for one upload and never names other bytes, so an object this node's previous backup holds is the same object. When that backup's directory is still on this host (the `dir` this node last announced), each object in it is **linked** into the new backup (copied where the filesystem refuses a link, another mount among them) and read back against its row's size and SHA-256 before it counts, so a copy that rotted earlier is fetched again. Only what is new is read from the bucket. Each is a complete file of the new backup, never a reference into the old: shipping or deleting either directory leaves the other whole. The manifest's `objects.reused` and `objects.reused_from` say how many and from where.
 - **An object the store has lost is recorded, an object it could not answer for fails the backup.**
   - An object the store *answered* it does not hold, or holds at another size or digest than its file records, is one the backup cannot carry. It carries everything else, lists it in the manifest's `objects.lost` as `{"object", "named_by"}` (the key and what names it, its row's owner joined by `/`: `PROJECT/path` for a project's file, `<seat>/<turn>` for a seat's executor session, which no one replaces: its conversation's next turn starts fresh), logs `backup_objects_lost`, and announces like any other. Refusing would refuse every later backup too, and with them the trim of every log in the fleet, over one lost file. The `objects_missing` alarm sends somebody to bring the file back. Only what a restore names is lost: a file the copy names that a later record replaced or removed, whose old object the collector has since deleted, is owed by nothing the restore brings back, so it is not listed (`backup_objects_removed_since_copy` counts them).
@@ -271,7 +271,8 @@ to another store while the company works, and backups go on meanwhile:
   backup on `s3` does, and leaves `OBJ_crewlet_files` out. One that had begun to take them with
   the streams is refused as the first new file goes elsewhere (`503 objects_moved`): take it
   again. The node's own schedule does, five minutes later.
-- **Delete the old bucket only after the first backup on the new store** has finished.
+- **Delete a provider's bucket only after the first backup on the new store** has finished.
+  What the files left in the fleet's own is deleted by itself, a day later.
 - **A backup from before is restored to where the node's own file says**, like any other
   ([Restoring](#restoring)), and not to where the files went after it.
 
@@ -447,16 +448,13 @@ It restores, a line of progress for each step:
 7. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it.
 8. **The stop of the agents' [email](../concepts/email.md)**, where the backup
-   holds any. The restored company knows nothing of what its emails did after
-   the backup: an answer that arrived long ago would go out once more, whoever
-   got one since would be told that there is none, and an email that was erased
-   since is back. So no node takes, checks or sends an email until an
-   administrator has [looked at them](#before-email-goes-on) and run `crewlet
-   email resume`. `crewlet email status` and the log line `email_stopped` of
-   every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well. It counts for all that
-   was written since the backup, so a data node that comes back with newer rows
-   stops email no second time.
+   holds any ([why](../concepts/email.md#stopping-it-at-once)). No node takes,
+   checks or sends an email until an administrator has [looked at
+   them](#before-email-goes-on) and run `crewlet email resume`. `crewlet email
+   status` and the log line `email_stopped` of every node say so. This stop
+   takes the place of one that the backup holds, and names whose that was, who
+   has to agree as well. It counts for all that was written since the backup, so
+   a data node that comes back with newer rows stops email no second time.
 
 Then the node's own snapshots are removed, since they are of the database that
 was replaced, and then the marker. Without `-force` the refusal says where the
@@ -476,9 +474,11 @@ A stream reserves all that it may hold of its broker's limit
 (`stream.store_max_bytes`, or three quarters of the disk). The bucket for files out
 of `objects/` reserves what `store.objects.nats_max_bytes` says, else what a node
 gives a bucket that it makes, or half as much again as the files take where that
-is more. A restore that the broker would refuse for want of room is refused before
-anything is written or fetched, saying how much is missing and what sets the limit;
-one onto a limit that the broker doesn't state is tried.
+is more. One that is there already keeps its size, unless the files
+[had left it](../concepts/object-store.md#moving-the-files-to-a-bucket) and it keeps
+no room for them. A restore that the broker would refuse for want of room is
+refused before anything is written or fetched, saying how much is missing and what
+sets the limit; one onto a limit that the broker doesn't state is tried.
 
 #### Before email goes on
 
@@ -487,7 +487,7 @@ one onto a limit that the broker doesn't state is tried.
 | | Goes out |
 |---|---|
 | `-state checking,rewrite,waiting` | what your agents had written |
-| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to each of these writers whose day is over by then, also to one who got an answer after the backup |
+| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to whoever wrote one with a line `answer` whose time is over by then, also to one who got an answer after the backup. One who has a finished answer under `waiting` gets that instead |
 
 [`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 
@@ -573,10 +573,12 @@ aws s3 sync objects/ s3://acme-files/crewlet/
   `crewlet.code.cache.chained` climbs back as maintainers publish; nothing
   alarms meanwhile.
 
-**Stream half:** for an external cluster, `nats stream restore` per snapshot;
-for embedded, restore into a fresh `stream.store_dir` on a node started for
-that purpose. Restore every snapshot, except the one a restore into a [new
-bucket](#restoring-into-a-new-bucket) leaves out. Then:
+**Stream half:** `nats stream restore` per snapshot, onto an external cluster
+with at least as many servers as a stream has copies. Restore every snapshot,
+except the one a restore into a [new bucket](#restoring-into-a-new-bucket) leaves
+out. **Embedded members take no snapshot by hand**: only the engine starts their
+broker, and it makes empty streams there at once. What does go back onto them is
+a [cold copy](#the-cold-backup-runbook), the files of every member. Then:
 
 - **Restore whole estates together, then cold-start the whole fleet.** Fencing
   epochs and the activation pointer must never move backwards while any live
@@ -840,16 +842,11 @@ Anybody whose password changed since needs a new reset link
 (`reset-password`), issued **after** `invalidate-all`: the generation ends an
 earlier link, so it is `410 reset_spent` when its person opens it.
 
-Then read `crewlet iam people`: a restore under a different keyring shows every
-person as *can't be read: this node's keyring is missing its key* rather than
-as somebody with no name, and refuses their passwords as [ones it can't
-check](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not);
-putting that key back on the ring ends both. Somebody
-removed **before** the artefact was taken stays removed: its rows hold their
-tombstone and none of their values, though its stream snapshot still holds the
-identity log's records that wrote them if the trim had not passed them, and the
-restored log trims them on its ordinary schedule. Somebody removed after it is
-the first case above, and the reason a backup is what an erasure has to
+Somebody removed **before** the artefact was taken stays removed: its rows hold
+their tombstone and none of their values, though its stream snapshot still holds
+the identity log's records that wrote them if the trim had not passed them, and
+the restored log trims them on its ordinary schedule. Somebody removed after it
+is the first case above, and the reason a backup is what an erasure has to
 outlast: until every backup taken before the trim passed a removed person's
 records is deleted, whoever holds the keyring can read, and restore, the
 person from it. See [what a

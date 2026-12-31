@@ -183,8 +183,8 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 	}
 	answer, _ := lastToolAnswer(f, "ok")
 	ids := sreAt("operator")
-	for _, want := range []string{"Set up Acme Cloud for SRE", "[" + ids.On + "] Turn SRE on at Operator",
-		"SRE works on Acme Cloud at Operator, which does not hold yet"} {
+	for _, want := range []string{"Set up Acme Cloud for SRE", "[" + ids.On + "] Turn SRE on at \"Operator\"",
+		`SRE works on Acme Cloud at "Operator", which does not hold yet`} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("the model read %q, want %q", answer.Content, want)
 		}
@@ -538,7 +538,7 @@ func TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat(t *testing.T) {
 		t.Errorf("SRE's Viewer goal reads done while SRE holds Administer: %+v", ready)
 	}
 	answer, _ := lastToolAnswer(f, "p2")
-	if want := "SRE works on Acme Cloud at another level than Viewer yet."; !strings.Contains(answer.Content, want) {
+	if want := `SRE works on Acme Cloud at another level than "Viewer" yet.`; !strings.Contains(answer.Content, want) {
 		t.Errorf("the model read %q, want %q", answer.Content, want)
 	}
 }

@@ -151,10 +151,11 @@ delivers that name on the host's loopback, and under Docker Engine or Podman on
 Linux the variable names the address the boxes' network reaches the host at
 ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
-**One keyring on every node.** Every node holds the same `secrets.keys`:
-records are signed under it, the company document is sealed under it, and an
-embedded fleet's broker admits a route or leaf link only on a key derived from
-it, so a node on another keyring is refused by every member it dials
+**One keyring on every node.** Every node holds the same `secrets.keys`: it
+opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
+which everything is signed and sealed under, and an embedded fleet's broker
+admits a route or leaf link only on a key derived from it, so a node on another
+keyring is refused by every member it dials
 ([The broker: members and leaves](#the-broker-members-and-leaves)).
 
 **And one `api.external_url` on every node that serves the API.** A browser
@@ -251,9 +252,65 @@ leaf listener admit only a route or leaf link presenting a key derived from
 A node on another keyring is refused, counted in
 `crewlet.broker.peer.refusals` and named by key in the members'
 `broker_peer_refused` lines; a leaf a member turns away fails its boot naming
-the key it presented. Keyring rotation moves the broker with no step of its
+the key it presented. Changing the key moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
+
+### From one node to several
+
+**The embedded broker of a node that ran alone can't become a member of a cluster
+with what it holds.** A cluster goes by its own list of streams, which knows none
+of them: it would delete them, or make empty ones in their place. So a node that
+last ran alone, and has streams in its `stream.store_dir`, doesn't start with
+`stream.cluster` set. It says so and changes nothing. Take the block out again,
+and it goes on as before.
+
+**A member that ran alone meanwhile doesn't start in its cluster either**: what it
+did alone would stand in its copies where the others have something else. **Where it
+is all that is left of that cluster**, it has the only copy of the company, and new
+servers beside it hold nothing to copy: it goes the way of a company on one node,
+below. To have it back while its cluster still runs:
+
+1. While it still runs alone, copy out by hand what somebody needs of what it did
+   alone: nothing brings that into the others' logs.
+2. Stop it. Give it a new `stream.store_dir` and a new `store.replicated_path`, and
+   leave `store.path` as it is: its [own history](backup.md#what-state-exists-and-where)
+   is there alone. Keep the old ones, which alone have what it did alone.
+3. Start it as a member. It copies what the others hold.
+4. If it wrote to a log while it was alone, it remembers records that the others don't
+   have, and [asks about each such log](retention.md#a-log-that-ends-before-what-this-node-had-read)
+   before it serves it. `crewlet retention status` there names them, and `crewlet
+   retention reanchor -stream <log> -discard` answers one. **That gives up for good
+   what was written to this log on it alone**: on the tracker's the tasks, on the
+   chat's the messages, on the code log the pushes.
+
+A company on one node, or on the last one of a cluster, moves to several over an
+external NATS server:
+
+1. Set up [the server or cluster](deployment.md#an-external-nats-server).
+2. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
+   with `stream.replicas: 1`. Its broker makes each log anew there, so it serves none of
+   them at first. `crewlet retention status` names them, and `crewlet retention reanchor
+   -stream <log>` [says how each goes on](retention.md#re-anchoring-a-recreated-or-restored-log)
+   from what this node had read. Do that for every log before the backup. The tasks and
+   the chat are served again then, and the files and the messages that still wait for an
+   agent are kept.
+3. [Back the node up](backup.md) and stop it right after: what the company does
+   later isn't in the backup.
+4. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`. The
+   old files stay as they are, and with the old Tier A the node still starts on
+   them. Never run both: they are the same company twice.
+5. [Restore the backup](backup.md#restoring) on that node and start it.
+6. Start the other nodes, each with an id of its own, an empty database and the
+   same `secrets.keys`. They take the company from the first.
+7. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
+   [its copies](node-settings.md#settings-of-the-whole-fleet).
+
+**Changing `stream.type` alone doesn't move the company either.** The streams stay
+in `stream.store_dir`, and the external server has none of them.
+
+A new company that is to run on three embedded members starts with all three.
 
 ### A new member counts once the group has taken it in
 
@@ -708,9 +765,7 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in
-  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
-  start alone.
+  systemd).
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -880,8 +935,7 @@ as [one that should run](#a-node-that-should-run-and-doesnt).
 
 **Start it** on its page or through any other node. With no other to ask, open the node's
 [own address](../reference/api-endpoints.md#while-a-node-is-stopped) and give the page one of
-its own tokens that holds `admin`. It starts as its command line says, unless you name a
-`-mode`.
+its own tokens that holds `admin`.
 
 **A stop lasts as long as `crewlet run` does.** Whoever starts the node's service again, or
 its machine, starts the node: to keep it down through a reboot, disable the service too.
@@ -910,9 +964,8 @@ crewlet fleet start node-b -wait
 ```
 
 The node is down already, so nothing holds the start up or is checked first: it says
-itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
-the node comes back in the mode it was last asked for. To have it tried no more, [stop
-it](#stopping-a-node-and-starting-it-again).
+itself what is still wrong. A node that is back by then is left as it is. To have it tried
+no more, [stop it](#stopping-a-node-and-starting-it-again).
 
 **With no other node to ask, open the node's own address in a browser.** Give the page a
 token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
@@ -957,8 +1010,7 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in
-[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+**Neither is raised** for a node somebody drained or stopped, for one that starts for the
 first time, or for one evicted from every log.
 
 ### Removing a node
@@ -1055,9 +1107,11 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
 ([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
-be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
-removal, and nothing but the answer to your request says so: re-anchor what one of them asks
-about, and it goes on. After half an hour without a step forward,
+be re-anchored on them. A node sees to removals only while its own copy of every log that
+says who counts is in service and up to date, and leaves them to another otherwise. Where
+every node left does that, nobody has taken the removal on: it says so within a few
+minutes, names one of them and why, and goes on once one of them is back in order. The
+answer to your request says it at once, where the node you ask can tell. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 
@@ -1131,8 +1185,8 @@ lease lapses or is released. A rolling deploy converges that way.
   [A build reads what it is asked whole](../concepts/scaling.md#a-build-reads-what-it-is-asked-whole-or-runs-none-of-it).
 - **A roll finishes within the hour, or its wakes are dead-lettered.** Every
   node pulls each domain's wake feed from one durable consumer, so a node on the
-  older build that meets a record the newer build wrote (or a node not yet
-  restarted onto a key a keyring rotation added) hands it back for a peer that
+  older build that meets a record the newer build wrote (or a node that can't
+  open the key it was signed under) hands it back for a peer that
   can read it, waiting two to thirty seconds between attempts, rather than
   acknowledge it for the whole fleet (`crewlet.tracker.feed.deferred` counts
   each). A record no node has read within an hour of being stored is kept whole,
@@ -1239,6 +1293,9 @@ nodes.
   files in the same bucket and prefix, so [neither's collector deletes
   anything](../concepts/object-store.md#another-company-in-the-same-place). Give
   one of them a place of its own.
+- **`files_left_behind`**: the company's files were moved out of the fleet's own
+  bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
+  can't be deleted. The alarm names what keeps it.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.
@@ -1256,7 +1313,7 @@ nodes.
   hours apart. What rests on the clocks is in
   [Every machine's clock](deployment.md#every-machines-clock).
 - **`offline_revision_not_published`**: at warn, from the node that logs it. A
-  `crewlet config import`, `activate` or `rekey` made there while it was
+  `crewlet config import` or `activate` made there while it was
   stopped was built on a revision the fleet has since moved on from. It is
   withheld rather than published over the fleet's newer company; the node starts
   on it, says so on every start while it stands, and moves to the fleet's

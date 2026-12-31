@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -141,6 +143,24 @@ func (c *Connection) BeforeSignIn(read Lookup, err error) string {
 		return "Fill in " + words.And(lacks) + " and save it"
 	}
 	return "Fill in " + words.And(lacks) + " and save them"
+}
+
+// SignInSecret is what proves the app that somebody signs in as, as a sentence names it: its
+// secret, or its ID where it has none. at is the connection on whose page it is given, which
+// for a product is its base's. Both are empty where nobody signs in, or the module fixes it.
+func (c *Connection) SignInSecret() (called string, at *Connection) {
+	k := c.Module.SignIn()
+	if k == nil {
+		return "", nil
+	}
+	half, name, _ := strings.Cut(cmp.Or(k.SignIn.Client.Secret, k.SignIn.Client.ID), ".")
+	if at = c; half == "base" {
+		at = c.Base
+	}
+	if setting, _ := at.Module.Find("company." + name); setting != nil {
+		return (setup.Requirement{Field: name, Label: setting.Label}).Noun(), at
+	}
+	return "", nil
 }
 
 // beforeSignIn is [Connection.BeforeSignIn] for the setup as it is, and whether that is done
@@ -276,6 +296,13 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 		//nolint:nilerr // A sign-in that is over is what the look found, not a look that failed.
 		return []integration.Finding{c.over(in.Over, in.Ends)}, k.SignIn.Optional, nil
 	}
+	// THE VENDOR'S LAST WORD COMES WITH A TOKEN, so one is asked for before anything goes
+	// out with it: the engine then says that it is over, and not a program whose every
+	// request was refused. A vendor that gave no answer said nothing about it.
+	_, err = in.Token(ctx)
+	if why, over := errors.AsType[*call.Over](err); over {
+		return []integration.Finding{c.over(why, in.Ends)}, k.SignIn.Optional, nil
+	}
 	if lacking := module.Lacking(c.scopes(), in.Scopes); len(lacking) > 0 {
 		found = append(found, c.signInFinding(integration.FindingGrantShort, "Sign-in allows too little",
 			"The company's sign-in at "+app+" lacks "+words.Count(len(lacking), "permission", "permissions")+
@@ -296,7 +323,17 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 const signInMayNot = "Sign-in may not do this"
 
 func (c *Connection) signInFinding(kind integration.FindingKind, title, detail, remedy string) integration.Finding {
-	return integration.Finding{Kind: kind, Subject: c.subject(""), Title: title, Detail: detail, Remedy: remedy}
+	return integration.Finding{Kind: kind, Subject: c.signInSubject(), Title: title, Detail: detail, Remedy: remedy}
+}
+
+// signInSubject is what a finding about the company's sign-in is about: the row of the
+// connection's form that has the button, so that a page leads there. A secret that somebody
+// pastes is named by its setting, and a sign-in told as one would ask for a key.
+func (c *Connection) signInSubject() string {
+	if k := c.Module.SignIn(); k != nil {
+		return c.path(k.Name)
+	}
+	return c.subject("")
 }
 
 // over is that nothing goes out any more with whoever signed in, which ended at ends where

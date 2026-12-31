@@ -95,7 +95,7 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 		}
 		// NAMED BY ITS PLACE, never by its path alone, which another text may share.
 		file := fmt.Sprintf("%s/%d-%s", paths.memoryMerge(), i+1, path.Base(rel))
-		if err := box.WriteFile(ctx, file, []byte(t.Content)); err != nil {
+		if err := box.WriteFile(ctx, file, []byte(paths.laid(t.Content))); err != nil {
 			return fmt.Errorf("executor: writing the text of %q the run is to merge: %w", t.Path, err)
 		}
 		texts = append(texts, memorySavesText{Path: rel, Digest: t.Digest, File: file, Kept: true, Lines: t.Lines})
@@ -103,8 +103,8 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 	files[paths.memorySaves()+"/open.json"] = texts
 	hooks := map[string]any{}
 	for _, event := range []string{claudeEventToolBatch, claudeEventFinish} {
-		hooks[event] = []any{map[string]any{"hooks": []claudeCommandHook{{Type: "command",
-			Command: claudeMemoryHelper(paths) + " -event " + event, Timeout: int(ClaudeHookTimeout.Seconds())}}}}
+		hooks[event] = []any{map[string]any{"hooks": []claudeCommandHook{
+			claudeExecHook(ClaudeHookTimeout, paths.ClaudeNoteHelper(), append(claudeMemoryArgs(paths), "-event", event)...)}}}
 	}
 	files[paths.claudeMemoryPlugin()+"/hooks/hooks.json"] = map[string]any{"hooks": hooks}
 	files[paths.claudeMemoryPlugin()+"/.claude-plugin/plugin.json"] = claudeSkillsManifest{Name: claudeMemoryPluginName,
@@ -135,10 +135,18 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 	return nil
 }
 
-// claudeMemoryHelper is the helper's command, without what it fires at.
+// claudeMemoryArgs are the helper's arguments, without what it fires at, and
+// claudeMemoryHelper is its command line with them.
+func claudeMemoryArgs(paths Paths) []string {
+	return []string{"-adapter", "claude-memory", "-config", paths.memorySaves() + "/config.json"}
+}
+
 func claudeMemoryHelper(paths Paths) string {
-	return shellword.Quote(paths.ClaudeNoteHelper()) + " -adapter claude-memory -config " +
-		shellword.Quote(paths.memorySaves()+"/config.json")
+	line := shellword.Quote(paths.ClaudeNoteHelper())
+	for _, arg := range claudeMemoryArgs(paths) {
+		line += " " + shellword.Quote(arg)
+	}
+	return line
 }
 
 // claudeMemorySavesGate is the part of a run's script, after the checkouts' gate,

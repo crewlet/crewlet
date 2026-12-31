@@ -257,19 +257,30 @@ func claudeProjectKey(dir string) string {
 
 // claudeHarnessDirs are the directories under the box's home a Claude Code
 // memory directory may lie in but neither be nor hold: its configuration
-// directory, the sessions under it and the seat's own.
-var claudeHarnessDirs = []string{".claude", ".claude/projects", ".claude/projects/" + claudeProjectDir}
+// directory, the sessions under it and the seat's own, and the `.claude` of the
+// directory a run starts in.
+var claudeHarnessDirs = []string{".claude", ".claude/projects", ".claude/projects/" + claudeProjectDir, claudeWorkFolder}
 
 // claudeHarnessFiles are the paths under the box's home a Claude Code memory
 // directory may neither be nor lie in, since its clear empties it: the state
-// and credentials, the home's settings, instructions and the config the seat
-// carries apart (hooks, plugins, agents, commands, output styles and skills),
-// and the executor's own directory. Each lies in .claude or in the home
-// itself, so a directory holding one holds .claude or is the home, both
-// refused already (TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused).
-var claudeHarnessFiles = []string{".claude.json", ".claude/.credentials.json", ".claude/settings.json",
-	".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/hooks", ".claude/plugins", ".claude/agents",
-	".claude/commands", ".claude/output-styles", ".claude/skills", workDirName}
+// and credentials, the home's settings and instructions, what Claude Code loads
+// from its folder, or from that of the directory it starts in, by where it lies
+// (hooks, plugins, agents, commands, output styles, rules, workflows and skills),
+// and the executor's own directory. Each lies in a .claude or in the home itself,
+// so a directory holding one holds a .claude or is the home, both refused already
+// (TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused).
+var claudeHarnessFiles = append(claudeLoadedIn(claudeFolder), append(claudeLoadedIn(claudeWorkFolder),
+	".claude.json", ".claude/.credentials.json", ".claude/plugins", workDirName)...)
+
+// claudeLoadedIn is what Claude Code loads from folder, its own or a project's, by where it lies.
+func claudeLoadedIn(folder string) []string {
+	var out []string
+	for _, name := range []string{"settings.json", "settings.local.json", "CLAUDE.md", "hooks", "agents", "commands",
+		"output-styles", "rules", "workflows", "skills"} {
+		out = append(out, folder+"/"+name)
+	}
+	return out
+}
 
 // claudeRefuses is why dir, under the box's home, may not hold a scope of
 // Claude Code's memory: it is or holds one of the harness's own directories,
@@ -277,6 +288,9 @@ var claudeHarnessFiles = []string{".claude.json", ".claude/.credentials.json", "
 // or holds the workspace and so its checkouts ([executorkeep.LeftInCheckout]).
 // One lying in a checkout is found so where it is listed ([memoryScope.inCheckout]).
 func claudeRefuses(dir string) executorkeep.LeftOutReason {
+	if dir == sandbox.WorkspaceSubdir {
+		return executorkeep.LeftInCheckout
+	}
 	for _, d := range claudeHarnessDirs {
 		if within(d, dir) {
 			return executorkeep.LeftHoldsHarnessFiles
@@ -286,9 +300,6 @@ func claudeRefuses(dir string) executorkeep.LeftOutReason {
 		if within(dir, f) {
 			return executorkeep.LeftHoldsHarnessFiles
 		}
-	}
-	if within(sandbox.WorkspaceSubdir, dir) {
-		return executorkeep.LeftInCheckout
 	}
 	return ""
 }
@@ -314,8 +325,9 @@ func claudePlace(f memoryFacts, abs string) memoryPlace {
 	return at
 }
 
-// claudeMemoryScopes are Claude Code's carried scopes.
-var claudeMemoryScopes = []memoryScope{
+// claudeMemoryScopes are Claude Code's carried scopes: its memories, its skills, the servers of its state,
+// the files of the directory it starts in (claudeworkspace.go), and then the folders around them.
+var claudeMemoryScopes = slices.Concat([]memoryScope{
 	{Dir: claudeAutoMemoryStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
 			dir, by := claudeAutoMemoryDir(f)
@@ -346,13 +358,16 @@ var claudeMemoryScopes = []memoryScope{
 			}
 			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeLocalAgentMemory))
 		}},
-}
+	claudeSkillsScope, claudeServersScope,
+}, claudeWorkScopes, []memoryScope{claudeFolderScope, claudeWorkFolderScope})
 
 // claudeInitLine is how the init event of a Claude Code run's stream begins,
-// and claudeNoStream what [claudeStatedMemory]'s read says of a stream that
-// holds nothing, which no line of one begins with.
+// claudeOwnLines a pattern of each line its script writes there, and
+// claudeNoStream what [claudeStatedMemory]'s read says of a stream that holds
+// nothing else, which no line of one begins with.
 const (
 	claudeInitLine = `{"type":"system","subtype":"init",`
+	claudeOwnLines = `^{"type":"crewlet\.`
 	claudeNoStream = "-"
 )
 
@@ -362,13 +377,14 @@ const (
 // holds no init line, will not read (grep's failure is the pipe's, so not the
 // read's), or holds one that does not read whole within a file's bound; ""
 // where the line names no such path, which is memory off, or where the stream
-// is empty or absent (silent): a harness that wrote nothing kept nothing.
+// is absent or holds the script's own lines alone (silent): a harness that wrote
+// nothing kept nothing.
 func claudeStatedMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, _ memoryStore,
 	_ func() (memoryFacts, error)) (string, statedRead, error) {
 	stream := shellword.Quote(paths.Stream())
-	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ]; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+
-		shellword.Quote(claudeInitLine)+` `+stream+` | head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+`; fi`,
-		sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ] || { grep -a -q -v -e '^$' -e `+shellword.Quote(claudeOwnLines)+` `+stream+
+		`; [ $? = 1 ]; }; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+shellword.Quote(claudeInitLine)+` `+stream+
+		` | head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+`; fi`, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode > 1 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}

@@ -95,6 +95,7 @@ describe("which chunk draws a screen", () => {
         "gitlet-repo",
         "home",
         "inbox",
+        "integrations",
         "doclet",
         "access",
         "fleet-wizard",
@@ -253,6 +254,31 @@ describe("which chunk draws a screen", () => {
     }
     expect(new ChunkLoadError("mcp-tools", null).title).toBe(
       "The MCP & tools screens could not be loaded",
+    );
+  });
+
+  // INTEGRATIONS IS A CHUNK BESIDE SETTINGS', its directory, every page of it and
+  // the integration peek, so neither fetches the other (lazyScreen.ts says why),
+  // and a failed load names the page as the sidebar does.
+  // Mutation: draw Integrations from Settings' chunk, or export the peek from its index.
+  test("Integrations and the integration peek are a chunk of their own", async () => {
+    const at = (...path: string[]) => {
+      const where = resolve(path);
+      return where.resolved ? chunkOf(where) : null;
+    };
+    expect(at("company", "integrations")).toBe("integrations");
+    expect(at("company", "integrations", "email")).toBe("integrations");
+    expect(at("company", "integrations", "store", "acme")).toBe("integrations");
+    expect(at("company")).toBe("settings");
+    const drawn = ["IntegrationPeek", "Integrations"];
+    const integrations = await loadChunk("integrations");
+    const settings = await loadChunk("settings");
+    for (const name of drawn) {
+      expect(name in integrations, name).toBe(true);
+      expect(name in settings, name).toBe(false);
+    }
+    expect(new ChunkLoadError("integrations", null).title).toBe(
+      "The Integrations screens could not be loaded",
     );
   });
 

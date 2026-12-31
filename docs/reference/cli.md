@@ -26,7 +26,6 @@ subcommand below is served by it.
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
-| `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
 | `crewlet gitlet verify [config] [-repo NAME]… [-repair] [-json]` | Check **this node's** cache of every (or the named) repository against its rows; `-repair` fixes in place where only the copy's directory is out of place, else rebuilds. Each Gitlet node keeps its own cache, so verify each. **Exits non-zero when any copy is not clean**, after checking all (a per-node cron hook) |
@@ -53,12 +52,14 @@ subcommand below is served by it.
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
 | `crewlet feeds dead-letters [config] [-json]` | The wake feeds' dead letters (records no node could read in the hour each was handed back), from a running node: per entry, by the id `discard` names, its feed, why no node read it, where its record was delivered from, how long ago kept and how long left. A feed the node could not list is named with its error and **exits non-zero**. Token takes `admin` |
 | `crewlet feeds discard <id> -confirm <id>` | Give up one dead letter's wake for good (an entry no build will read, such as a record sealed under a key retired from every node); no node will derive it. Token takes `admin` |
-| `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, what to enter in the DNS and at each listed system, and how each server stands. See [`crewlet email`](#crewlet-email) |
+| `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, what to enter in the DNS and at each listed system, how each server stands, and what is left of the email budgets. See [`crewlet email`](#crewlet-email) |
+| `crewlet email on [config]` | Say what stands in the way, and turn email on in the company's settings |
+| `crewlet email off [config]` | Turn it off there |
 | `crewlet email stop [config] [-reason TEXT]` | Stop agents' email on every server at once, whatever the settings say, until somebody lifts the stop. Asks why where `-reason` is left out |
 | `crewlet email resume [config] [-yes]` | Show that stop, ask, and lift it, which turns nothing on |
 | `crewlet email list [config] [-agent HANDLE] [-address A] [-ref REF] [-largest]` | What your agents got and sent by email, whom Crewlet took each writer for, and why an email is where it is |
 | `crewlet email show ID [config] [-original FILE]` | One email as plain text, or the email as it came in a new file |
-| `crewlet email erase [config] (-address A \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
+| `crewlet email erase [config] (-address A \| -thread ID \| -id ID \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
 | `crewlet email eval -paid` | Ask the company's two checking models about invented emails, with email on or off: which good ones would be held up, which bad ones would get through, and what that cost |
 | `crewlet doctor [config] [-json] [-words]` | The [Advisor](../guides/advisor.md)'s open findings from a running node: per class its severity, who acts, class, every subject as a kind and ordinal (`seat#1`), and evidence as counts. Subjects' handles and each finding's title and reason (the company's own names) only with `-words`. **Exits 2** while a finding blocks the company, 1 when it could not ask, the latest run could not read a source, or the Advisor has not run. Token takes `admin` |
 | `crewlet seats pause <handle> [-stop] [-reason TEXT] [-op-id ID]` | Pause an agent seat: no new turn, mail waits in order, scheduled runs skipped. `-stop` also ends running work (the turn at its next round, its executor in its box at once). Taken by the seat's holder, whoever leads it, or an administrator; recorded under the caller's name, kind and credential |
@@ -82,7 +83,6 @@ subcommand below is served by it.
 | `crewlet config revisions [--limit N]` | Recent revisions, newest first, each with its `STATE`: what this node boots on, the fleet's revision as last seen, an offline change not yet published |
 | `crewlet config diff <UUID> [-against <UUID\|active>]` | Structural diff of two revisions (paths and values), always redacted |
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
-| `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
 | `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
 | `crewlet module add <name\|address[:version][@digest]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
@@ -97,7 +97,7 @@ subcommand below is served by it.
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
-| `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the active keyring key. `admin` through a node |
+| `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the fleet's key in use. `admin` through a node |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
 | `crewlet llm doctor [KEY]` | Verify `providers.llm` entries end to end: CLI installed, something signs it in, a real run calls a tool over the seat's tool route, the CLI's own shell is refused and its web tool reaches the network (`-no-smoke` stops before every real completion); for an entry a seat's executor launches on, also whether its CLI has an in-box runner and which tool bridge its box dials. Exits non-zero when any entry has a problem |
@@ -264,7 +264,7 @@ none), deciding again if another write moves the pointer first. Each says
 whether it **restores** a company the fleet lost or **chooses** one; only a
 restore is ever replaced by a peer:
 
-- **An offline change** (what `crewlet config import`, `activate` or `rekey`
+- **An offline change** (what `crewlet config import` or `activate`
   chose with the engine stopped) is published only over the revision it was
   built on, or on an offline change an earlier start published and could not
   record: while the pointer still names that revision (and is not another
@@ -310,7 +310,6 @@ publishes](../concepts/control-plane.md#what-a-booting-node-publishes).
 | `-debug` | Shorthand for `-log-level debug`; wins if both are given. It only *raises*: to quieten a file that sets `logging.level: debug`, pass `-log-level info`. It makes the **engine** verbose, not the embedded broker: nats-server's debug output is `stream.debug` in Tier A, off by default (it is per internal-client and the engine's coordination reads produce a constant stream). The broker's warnings and errors reach the log at either setting. |
 | `-api-host HOST` | Bind address, overriding `api.host` |
 | `-api-port PORT` | Bind port, overriding `api.port`. With the `ingress` role it carries the whole HTTP surface (less the routes `api.public.port` moves to its own listener); without it, only the [probes](api-endpoints.md#probes-on-a-node-without-ingress) `/health` and `/ready`, since an executor run's tool calls reach a seat on such a node through an `ingress` node's bridge. `0` serves **no HTTP at all** (no dashboard, REST, webhook endpoint or probe), so every integration goes deaf and no orchestrator can probe the node; leaving the flag off is not the same as `0`. Any other port is bound as the node starts, before it opens its store, so a port somebody holds fails the run at once; until the node serves, it answers what a [starting node](api-endpoints.md#while-a-node-is-starting) answers. Either flag is refused when it contradicts the file's other listeners: `0` beneath an `api.public.port`, or a port another listener binds on the same address. Also refused: a port on an ingress node whose file has no `api:` block (a node serving the API must state `api.external_url`, `api.auth.admin` and a token). |
-| `-mode MODE` | `maintenance`: start for [moving the company's files](../concepts/object-store.md#moving-the-files-to-a-bucket) rather than for service, with the broker and nothing that writes: [maintenance mode](../concepts/object-store.md#maintenance-mode) says what the node then serves. Leave it off for a node in service. A [restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) ordered with a mode overrides it for that one start. |
 | `-roles ROLE[,ROLE...]` | What this node runs, overriding `node.roles`: `data` (hold the company's durable state), `gitlet` (serve the company's git repositories where it sets `code.backend: gitlet`; needs `ingress`), `ingress` (serve the HTTP API and its webhooks), `mail` (take and send the agents' email where the company has it on; needs `data`), `seats` (claim seat leases and run agents), `workers` (the company-wide singleton duties). Default: all six, one process running a whole company. An unknown name is **rejected rather than dropped** (a typo would give a node that runs nothing and reports itself healthy). The flag applies after the file validates, so what the roles require of the file is checked again: dropping `data` from a node whose store is not `store.scratch` is refused, naming the setting. Roles decide what a node serves and which duties it holds; `data` alone decides which state logs it applies: every data node applies every state log (identity directory, chat and code log included), and a node without `data` applies none and reaches the estate through one that does; see [what a satellite holds](../guides/satellite-nodes.md#what-a-satellite-holds). See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data). |
 | `-check` | Start nothing, and say whether this start would be one: [Checking a start](#checking-a-start) |
 | `-dev-principal LOGIN` | **Development only.** Resolve every request that presents no credential to `dev:LOGIN`, carrying every app, and `admin` only where `api.auth.admin` is `serve`. It is what `api.auth.disabled` should have been, and it is **refused** unless *both* hold: `api.host` binds a loopback address, and the binary is a development build. See below. |
@@ -426,8 +425,8 @@ changes only on a restart, so once per start is the whole record.
 
 **After every Tier A refusal, and into the log file.** The lines are written
 once the document, with every flag folded in, has passed every Tier A rule (a
-refusal names the flags given) and once `-dev-principal` and `-mode` have been
-checked, so no warning is printed beside a refusal. They are written after the
+refusal names the flags given) and once `-dev-principal` has been checked, so
+no warning is printed beside a refusal. They are written after the
 log file named by `logging.file.path` or `-log-file` is open, so they are in
 it, unlike `config_reference_unresolved`, which comes out while the document is
 still being read, before any file exists (see
@@ -575,13 +574,11 @@ applies <id>`. [`crewlet config revisions`](#crewlet-config-revisions) marks
 each fact on its row. With the engine stopped, the fleet's revision is the one
 this node last saw; `GET /config` on a running node answers the pointer itself.
 
-**Offline, `import`, `activate` and `rekey` make an offer.** Each chooses what
+**Offline, `import` and `activate` make an offer.** Each chooses what
 this node boots on at its next start and records the revision the change is
-built on, its **base**. For `import` and `activate` the base is the company
-this node knows, or, where that is an unpublished offline change, the revision
-that change was built on. For `rekey`, which re-seals the revision this node
-boots on, it is that revision, or that change's base where the revision is an
-unpublished offline change. Where the company this node knows is an offline
+built on, its **base**: the company this node knows, or, where that is an
+unpublished offline change, the revision that change was built on. Where the
+company this node knows is an offline
 change a start already published and could not record (it stopped between the
 publish and the record), whether the fleet took it is unknown offline, so the
 new offer is built on that change **or** its base, and the note names both.
@@ -725,20 +722,6 @@ Makes a stored revision what **this node** boots on, as an [offer](#what-a-nodes
 
 On a [managed document](../concepts/configuration.md#managed-configuration) activating the company this node knows stays open (it changes nothing); any **other** revision is refused (the one this node boots on while it refuses the fleet's revision included), because it presents no credential and replaces the document the managing system wrote.
 
-### `crewlet config rekey`
-
-```
-crewlet config rekey [-dry-run] [-config PATH]
-```
-
-Rotates the master key: re-encrypts the config document this node **boots on** (not necessarily the fleet's, on a node that refused it) under the current `secrets.active_key_id`, writing a new revision this node boots on. It decrypts with whatever key sealed it (that key **must still be in** `secrets.keys`). A store that boots on no revision has nothing to re-seal: refused, naming `crewlet config import`.
-
-**Run this and [`crewlet secrets rekey`](#crewlet-secrets-rekey) together.** They are the two halves of one rotation (document and secret store share one keyring); doing one, then dropping the retired key, makes whatever the other holds unreadable.
-
-It opens the store directly, so it runs on a **stopped** node. The re-sealed copy is an [offer](#what-a-nodes-store-knows) whose base is the revision it re-seals (or, if that is an unpublished offline change, the revision that change was built on), published at next start only while the fleet still runs that base. A copy of a revision the fleet moved past is this node's alone, withheld with `offline_revision_not_published` on every start until the node applies the fleet's revision, and never replaces the company that superseded it. While the engine holds the store it refuses and names the node's equivalent, `POST /config/reload`, which stores the fleet's document again under that node's active key. A reload re-seals the fleet's revision, which a node that refused it does not boot on: there, run this command too before the old key goes, or its next start cannot open the revision it boots on. Workflow: `crewlet secrets keygen -key-id <new>` → add the new key to `secrets.keys` on every node and restart → set `active_key_id: <new>` and restart again → `crewlet secrets rekey` **and** this command, or a reload → drop the old key only once [the rotation runbook](../concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost)'s conditions hold.
-
-`-dry-run` reports what would move by reading the key id off the envelope, decrypting nothing. Idempotent: a document already under the active key is skipped, and says so. Refused: a **plaintext** revision (no key to rotate, nothing vouches for its writer; the refusal names `crewlet config import`, which stores it sealed again from your own copy); a document sealed under a key no longer in the keyring (names the key); one sealed in a form this build does not read (names the build).
-
 ---
 
 ## `crewlet iam`
@@ -763,7 +746,7 @@ The company's [people, credentials and sessions](../concepts/identity-and-access
 | `invite EMAIL -seat SEAT` | Invite someone to a vacant human seat (no person, no open invitation). **`-seat` is required**, refused before any config is read, naming `seats -unheld`. Prints where the issue stands (`applied` or `pending`, with its op id, as every write) and the link **once** (nothing stores it, no route reads it back; good for a week): the dashboard's invitation screen, `<api.external_url>/dashboard#/invite/<id>.<secret>`; redeeming it creates the person on that seat. While open the invitation **holds the seat** as it holds the address: a create, move or other invitation naming the seat is refused, and so is a company write removing the seat; see [An invitation names its seat, and holds it](../concepts/identity-and-access.md#an-invitation-names-its-seat-and-holds-it). Under a Tier A token on an empty estate it is how the company's **first person** arrives, onto a human seat the company declares (declare one first), with `-grants admin`; see [How the first person exists](../concepts/identity-and-access.md#how-the-first-person-exists) |
 | `invitations` | Invitations not redeemed and still good, paged like `people` (`-limit`, `-after ID`); `-all` adds expired and redeemed ones the estate still holds, with state. Each row: for whom, seat bound, what it confers, issuer, until when; **never the link** (shown once): an inviter who lost it cancels and reissues |
 | `cancel-invite ID` | Withdraw an unredeemed invitation: its link opens nothing, and the address and seat it held are free at once. A redeemed one is refused naming the person it created; `remove` undoes that. See [A person arrives on their seat: invited, or created](../concepts/identity-and-access.md#a-person-arrives-on-their-seat-invited-or-created) |
-| `create` | Create somebody directly, active at once. **A person** (`create -email E -seat SEAT [-login L] [-name N] [-grants G,...]`, every app but `atlas` when `-grants` is left out) needs the sign-in address and a vacant human seat; either missing is refused before any config is read. Without `-login` the node proposes one from the address (`jane.doe@example.com` → `jane.doe`) and the command prints it. It prints id, login, seat and outcome, then their **first password link, once** (`<api.external_url>/dashboard#/reset/<id>.<secret>`, good for a week), which sets the first password and signs nobody in: they sign in afterwards, enrolling a second factor where the deployment requires one. Send it yourself; the engine sends no mail. See [A person created directly gets their first password link](../concepts/identity-and-access.md#a-person-created-directly-gets-their-first-password-link). **A service account** (`create -kind machine -login L -grants G,... [-seat SEAT] [-name N]`) needs its login (no address to find it by) and `-grants` (nobody behind it to mean a default; `-grants none` for the overview alone; missing is refused before any config is read); `-seat` is optional and binds it to act as that human seat (`-login token:<id> -seat SEAT -grants none` binds a Tier A token in one step; the row carries nothing itself, the token's permissions being its Tier A entry's). No link (no password); the command prints the `iam token -person ID` that mints its token. **Every principal enrols with a login** in its kind's grammar: a person's dotted (`jane.doe`), a machine's coloned (`ci:release`, or `token:<id>`), at most 64 characters; anything else is refused |
+| `create` | Create somebody directly, active at once. **A person** (`create -email E -seat SEAT [-login L] [-name N] [-grants G,...]`, every app but `atlas` when `-grants` is left out) needs the sign-in address and a vacant human seat; either missing is refused before any config is read. Without `-login` the node proposes one from the address (`jane.doe@example.com` → `jane.doe`) and the command prints it. It prints id, login, seat and outcome, then their **first password link, once** (`<api.external_url>/dashboard#/reset/<id>.<secret>`, good for a week), which sets the first password and signs nobody in: they sign in afterwards, enrolling a second factor where the deployment requires one. Send it yourself; the engine doesn't email it. See [A person created directly gets their first password link](../concepts/identity-and-access.md#a-person-created-directly-gets-their-first-password-link). **A service account** (`create -kind machine -login L -grants G,... [-seat SEAT] [-name N]`) needs its login (no address to find it by) and `-grants` (nobody behind it to mean a default; `-grants none` for the overview alone; missing is refused before any config is read); `-seat` is optional and binds it to act as that human seat (`-login token:<id> -seat SEAT -grants none` binds a Tier A token in one step; the row carries nothing itself, the token's permissions being its Tier A entry's). No link (no password); the command prints the `iam token -person ID` that mints its token. **Every principal enrols with a login** in its kind's grammar: a person's dotted (`jane.doe`), a machine's coloned (`ci:release`, or `token:<id>`), at most 64 characters; anything else is refused |
 | `bind ID SEAT` | **Move a person to another vacant human seat**, or bind a service account to one, so they act as it on the engine's own surface (inbox, day, lead relations). `SEAT` is a **human** seat's handle that no person and no open invitation holds. A Tier A token acts under the login `token:<id>`, so binding one is a service account's row under it: `create -kind machine -login token:<id> -seat SEAT -grants none`. See [Humans in the Org Chart](../concepts/humans-in-the-org.md#acting-as-your-seat-on-the-dashboard-and-the-api) |
 | `unbind ID` | Take a **service account's** seat back. A person always holds a human seat, so the node refuses (`seat_required`) and the command names what frees it: `bind ID SEAT` moves them, `remove ID` frees it |
 | `grant ID` | Change permissions: `-grants`, the whole set: `admin` (which stores every app beside it), `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`, or `none` |
@@ -876,7 +859,7 @@ said first, because it qualifies everything below.
 |---|---|---|
 | `no_admin_holder` | No active **person** holding a credential they have **used** (password, second factor, token) holds `admin`, so nobody can invite, grant or revoke except through a Tier A token. An unspent first password link does not count, nor does a service account holding `admin` (no machine token writes an administrative record) | `grant ID -grants admin` for somebody, with a Tier A token |
 | `person_without_credential` | Somebody active with no live way in: a person whose first password link lapsed unspent or was revoked, or whose every credential has been; a service account with no live token. A live link counts, so somebody created a minute ago is not reported until theirs lapses; an invitation creates nobody until redeemed, so is never the cause | A person: `reset-password ID`. A service account: `token -person ID`. Or `remove` them |
-| `sign_in_key_missing` | Somebody active whose password or second factor is encrypted with a key this node's keyring lacks, so this node can't check it. While there is such a password, every wrong password on this node is answered [that it may not have been checked](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not) | Put the key back in `secrets.keys` and restart. If it is gone: `reset-mfa ID` where the second factor is lost, then `reset-password ID` where the password is, or `revoke-credential` for somebody who won't be back |
+| `sign_in_key_missing` | Somebody active whose password or second factor is encrypted with a key this node can't open, so it can't check it. While there is such a password, every wrong password on this node is answered [that it may not have been checked](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not) | Put the key that the node's warning `fleet_key_shut` names into `secrets.keys` and restart. If it is gone: `reset-mfa ID` where the second factor is lost, then `reset-password ID` where the password is, or `revoke-credential` for somebody who won't be back |
 | `binding_dangling` | Somebody bound to a seat the org chart no longer holds as a human seat (removed, or made an agent's) | A person: `bind` them to another human seat, or `remove` them. A service account: `unbind` it, or `bind` it elsewhere |
 | `admin_clamped_by_node` | Somebody's row holds `admin` and this node's `api.auth.admin` is `refuse`, so through this node they administer nothing (and keep every app) | Expected on a node published to the people who use the company; otherwise administer through a node that serves admin, or set `api.auth.admin: serve` here |
 
@@ -898,15 +881,15 @@ changes, is repaired with `remove` on the extra person.
 crewlet secrets keygen [-key-id ID]
 ```
 
-Prints a fresh base64 32-byte encryption key plus a copy-pasteable `crewlet.yaml` `secrets:` snippet referencing it via an environment variable (keeping the raw key out of the file). `--key-id` (default `key-1`) names the key; the id is stamped into every envelope the key seals, so keep it stable across restarts and pick a new one only when rotating. Generation is always explicit: a silently generated key that isn't captured makes every backup unrecoverable. See [Secrets](../concepts/configuration.md#secrets).
+Prints a fresh base64 32-byte encryption key plus a copy-pasteable `crewlet.yaml` `secrets:` snippet referencing it via an environment variable (keeping the raw key out of the file). `--key-id` (default `key-1`) names the key; the id is stamped into what the key seals, so keep it stable across restarts and pick a new one only when [changing the key](../concepts/secret-store.md#changing-the-key-in-the-file). Generation is always explicit: a silently generated key that isn't captured makes every backup unrecoverable. See [Secrets](../concepts/configuration.md#secrets).
 
-The other subcommands operate on the [secret store](../concepts/secret-store.md): the company's encrypted credentials, one sealed value per `${VAR}` name, consulted **ahead of** the process environment. Without `-api` they read the Tier A bootstrap (`-config`, default `./crewlet.yaml`) for the way to the store and its keyring; the file must carry one, since the store has no plaintext mode: a config declaring no `secrets.keys` is refused with a pointer at `keygen`. With no file and no `-api` they are refused naming both (`rekey` names only `-config`). Through `-api` a machine needs no file for any but `rekey` (below).
+The other subcommands operate on the [secret store](../concepts/secret-store.md): the company's encrypted credentials, one sealed value per `${VAR}` name, consulted **ahead of** the process environment. Without `-api` they read the Tier A bootstrap (`-config`, default `./crewlet.yaml`) for the way to the store and the key that opens the fleet's own; the file must carry one, since the store has no plaintext mode: a config declaring no `secrets.keys` is refused with a pointer at `keygen`. With no file and no `-api` they are refused naming both. Through `-api` a machine needs no file.
 
 **There is one store; whether this node's engine runs decides only the way in**, and the command says which it used. The rows live on the coordination KV so every node reads them. While the engine **runs**, that KV is behind it (on the default topology inside its own process, no socket), so the command goes through the node's authenticated `/secrets` API. While it is **stopped**, the command reaches the store itself: on a solo node (embedded broker, no `stream.cluster`) it starts the node's own broker on `stream.store_dir`, with no listener, and stops it when done; on `stream.type: nats` it dials the external broker with Tier A's credentials. On a node that has never booted it creates the fleet's buckets as the engine's first boot would, and the engine adopts them, so a value set before the first `crewlet run` is the one the engine reads. The engine's exclusive database lock (with a pid attached) tells the two apart, held from the moment a start reads the store to decide what to boot on ([step 6](../concepts/configuration.md#bootstrap-sequence)), before its broker starts, for as long as the node runs. So a command started while an engine is starting takes the API route, and the listener answers `503 starting` until the node serves: re-run then. The command only asks the lock; what it holds while working is the lock of the broker it started on `stream.store_dir`, so an engine started meanwhile is refused there, naming the command's pid. Only a start with `-import-company`, which reads no store first, leaves the database unlocked until its engine opens it; a command started in that stretch meets the engine's broker on `stream.store_dir` instead and is refused, told to re-run once the engine is up. While the engine holds the database, a command that cannot use its API (no `CREWLET_API_TOKEN`, or an `api.port` of 0) is refused with both facts, the lock and why the API could not be used, and offered the ways past: name a node that serves admin with `-api`, or stop `crewlet run` and re-run, reaching the store itself (any node but a cluster member). See [Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes).
 
 Two kinds of node cannot reach the store on their own and are refused; `-api` is the way round for both. A **member of a cluster** (`stream.cluster`) with its engine stopped: alone, its broker never reaches the quorum the store needs, and beside running peers it would rejoin the cluster as this node. Name a running member, or start this node's engine and re-run. And a **node that holds no data** (`store.scratch`), engine running or not: it holds none of the store (on the embedded topology its broker is a leaf of the members'), so go through one of them.
 
-`-api URL` names the node to go through, for running from a machine that is not the node or from either of those; that machine needs no Tier A file: the node seals and opens every value under its own keyring, so with no file at `-config` the command opens and creates nothing locally. `rekey` alone still needs the file and is refused without one, naming `-config`, before it asks the node anything: it judges rows against the `secrets.active_key_id` it reads there (`-dry-run` lists what is sealed under any other key; the pass sends that id for the node to check against its own). The bearer token comes from `CREWLET_API_TOKEN` and nowhere else (`api.auth.tokens` is what a node **accepts**, not a wallet the CLI takes from), and the credential's own identity is recorded as the write's author.
+`-api URL` names the node to go through, for running from a machine that is not the node or from either of those; that machine needs no Tier A file: the node seals and opens every value, so with no file at `-config` the command opens and creates nothing locally. The bearer token comes from `CREWLET_API_TOKEN` and nowhere else (`api.auth.tokens` is what a node **accepts**, not a wallet the CLI takes from), and the credential's own identity is recorded as the write's author.
 
 ### `crewlet secrets set`
 
@@ -929,9 +912,9 @@ After each write the command says which way it went and when an engine reads the
 crewlet secrets list [-config PATH] [-api URL]
 ```
 
-Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so a row sealed under a key this keyring no longer holds (dropped before its rekey finished) still lists, and an operator locked out of that key can still take inventory.
+Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so one under a key that this node can't open still lists.
 
-The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which the same keyring seals and a rekey moves. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which a rekey moves too. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
 
 ### `crewlet secrets unset`
 
@@ -955,15 +938,11 @@ Prints one decrypted value to stdout, with no trailing newline so it pipes. `-re
 crewlet secrets rekey [-dry-run] [-config PATH] [-api URL]
 ```
 
-Re-encrypts every stored secret not already sealed under `secrets.active_key_id`, and prints the names it moved (the engine's own keys **counted**, not named). **Through a running node it also re-seals every person's values in the identity estate**: rows derive from the identity log, so the node publishes one record per person still under an old key and prints how many values of how many people it moved (every running node holds the identity estate from boot, company or none). **With the engine stopped** it re-seals every row of the fleet's store (your names and the engine's own keys) but not the identity estate's personal values, which only the engine holding the estate re-seals, through its own log: the command says so; run it again through a running node for those. It is the per-record counterpart of [`crewlet config rekey`](#crewlet-config-rekey): run **both** before dropping a retired key from `secrets.keys`, or records still sealed under it become unreadable (for the engine's key and the identity estate, the blind-index key and every person's name and address at once). Left under the old key, and counted by a run through a running node, so keep that key on the ring until none remain:
+Re-encrypts every stored secret that isn't under [the fleet's key in use](../concepts/secret-store.md#more-than-one-key-of-the-fleets-own), and prints the names it moved (the engine's own keys **counted**, not named). Which key that is, the fleet says: the one in this node's file has no part in it. **Through a running node it also re-seals every person's values in the identity estate**: rows derive from the identity log, so the node publishes one record per person still under another key and prints how many values of how many people it moved (every running node holds the identity estate from boot, company or none); and the SSH commands the access log recorded, one record each. **With the engine stopped** it re-seals every row of the fleet's store (your names and the engine's own keys) alone, and says so.
 
-- An **outstanding invitation**'s address (only a re-issue could carry it again): until each is redeemed or expires, at most a week after issue.
-- **Ask Crewlet's conversations**' values (each leaves with its conversation): until each conversation started before the flip is untouched for 30 days or cleared by its owner.
-- **The seats' executor sessions**: each leaves with its row, when a later turn of its conversation ends, when its seat's `turn_engine.conversation_session.max_bytes_per_seat` releases it, or once untouched for `turn_engine.conversation_session.retention_days`; one whose key is dropped sooner reads as no session, so its conversation's next turn starts fresh.
+Each envelope names its sealing key, so values under several of the fleet's keys decrypt correctly side by side. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts what it can't name.
 
-Each envelope names its sealing key, so mixed-key states decrypt correctly throughout. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts the engine's key and, through a running node, the identity estate's values, Ask Crewlet's and the executor sessions' still under another key beside your names.
-
-The store is shared, so run this **once for the fleet**, not per node. A run through a node's API sends the key id it expects (`-config`'s `secrets.active_key_id`, which `-dry-run` also judges against, which is why a rekey needs the Tier A file even through `-api`) and is **refused with a 409** if that node seals under a different `active_key_id`: a silent success would report a rotation the fleet did not make. It aborts rather than half-completing if any record cannot be opened with the keyring in hand, because retiring the old key on a partial pass makes a secret unreadable for ever. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record rotated meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under an old key.
+The store is shared, so run this **once for the fleet**, not per node. It stops at a record that it can't open, naming it, with those before it moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
 
 ---
 
@@ -1362,9 +1341,10 @@ process derives the same numbers. Only usage is shared.
 `show` names the company clock, then prints **one row per window**: the
 company's day, week and month, then each seat's. Where the
 [checks of agents' email](../concepts/email.md#the-checks) spent something or
-have a ceiling, `email_checks` is what both spent, and `email_checks_new` the
-part of it spent on writers no agent has answered yet, against the half they may
-have.
+have a ceiling, `email_checks` is what both spent, `email_checks_outsiders` the
+part of it spent on outsiders, and `email_checks_new` that on writers no agent has
+answered yet, each against [what they may have](../concepts/email.md#limits-that-always-hold)
+of the ceiling.
 
 ```
 Windows on the company clock: Europe/Berlin
@@ -1467,7 +1447,7 @@ backup needs and how much is free, and nothing of the backup is kept. Refusals
 caused by the fleet's state print the node's hint:
 
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
-- `409 record_unverified`: a record signed under a key this node does not hold; add the key to its `secrets.keys` and restart, or take it from a node that holds it.
+- `409 record_unverified`: a record signed under one of the fleet's keys that this node can't open. Take the backup from another node; this one's warning `fleet_key_shut` names the key that its `secrets.keys` needs.
 - `409 log_recreated`: this node's copy is keyed to a log since recreated; take it once the node has re-keyed, or from one that has.
 - `503 log_gap`, `503 objects_moved` or `503 objects_unreachable`: take it again.
   The node's `Retry-After` is one second for `log_gap`, since the next copy
@@ -1513,8 +1493,9 @@ version, state log or manifest field it does not know is refused, naming the
 engine version that took it); files that came from the broker's own bucket need
 one to go back into (`store.objects.backend: nats`); the broker must have [room
 for what it takes](../guides/backup.md#how-much-room-the-broker-needs); the
-keyring must hold every key the backed-up node held, compared by id
-and a non-secret fingerprint; and the node id must be the backed-up node's,
+node's file must have one of the keys that the backed-up node's had, compared by
+id and a non-secret fingerprint, since each of them opens [the fleet's own](../concepts/secret-store.md#the-files-keys-and-the-fleets-own);
+and the node id must be the backed-up node's,
 unless `-rename-node`. A refusal exits non-zero and says which file, field or
 setting.
 
@@ -1607,7 +1588,6 @@ be stated; `crewlet retention status` names those nodes.
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
 crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
-crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
 Where the company's files are kept, and what the
@@ -1639,35 +1619,9 @@ is what pages for it.
 
 Has the company's files go on without an object store that is gone for good, one that they are [being moved out of](../concepts/object-store.md#moving-the-files-to-a-bucket). Without `-confirm` it says what that comes to, with how many files are nowhere else yet and the first of them, does nothing and exits non-zero. Without a store it names those there are.
 
-The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in that store.
+The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in a provider's bucket. The fleet's own, should it come back after all, is [emptied a day later](../concepts/object-store.md#moving-the-files-to-a-bucket), once what the company still lacks is copied from it.
 
 Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
-
-### `crewlet objects migrate`
-
-Moves the company's files from the fleet's NATS bucket to an S3-compatible
-bucket, with a pause of the whole company at the end. [`crewlet fleet
-set`](../concepts/object-store.md#moving-the-files-to-a-bucket) moves them
-without one. It asks a **data node**
-([`POST /objects/migrate`](api-endpoints.md#post-objectsmigrate)), because only
-the engine reads the objects, the records naming them and the coordination
-record the move ends with.
-
-- `-to s3` names where the files go; an S3-compatible bucket is the one other store.
-- `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
-- Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)), and says what settles that.
-
-It prints what the pass found: objects the files name, how many the bucket
-already held and how many were copied, the same for derived objects and for what
-waiting harness memory names where there are any, whether the bucket offers direct uploads, any file the fleet's store
-could not give back (no copy can restore those), how many derived objects it
-could not give back (the engine rebuilds them, so nothing is lost), and what to
-do next. `-wait` (six hours) is how long it waits for the answer; the node
-finishes the pass either way, and running the command again reports where the
-copy stands. `-json` prints the report as JSON, as for `status`. The token takes
-`admin`.
 
 ## `crewlet gitlet`
 
@@ -2040,7 +1994,7 @@ The empty value comes first so the address has this helper alone: git hands a cr
 ## `crewlet fleet restart` and `crewlet fleet drain`
 
 ```
-crewlet fleet restart <node> [-mode MODE] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet restart <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ```
 
@@ -2048,7 +2002,6 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 
 | Flag | |
 |---|---|
-| `-mode MODE` | What the node's next start runs as, for that start alone: `normal` or `maintenance` ([maintenance mode](../concepts/object-store.md#maintenance-mode)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
 | `-force` | Go although another node is away, the broker needs this one, its copies of some streams [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), or it wouldn't start again. A forced restart starts such copies again at once, and what only they hold can be lost, so copy the node's `stream.store_dir` first. It counts for the copies that had stopped by then, and prints a warning |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
@@ -2072,12 +2025,12 @@ crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ## `crewlet fleet start`
 
 ```
-crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet start <node> [-wait] [<config.yaml>] [-api URL]
 ```
 
-Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for, or after a stop as its command line says.
+Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-wait` is [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s.
 
-**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
+**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where the node was told to drain: only a restart has it take work again.
 
 ## `crewlet fleet remove`
 
@@ -2123,7 +2076,7 @@ crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
-**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for and what they left behind, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
 
 ## `crewlet fleet set`
 
@@ -2231,7 +2184,7 @@ nats --server nats://127.0.0.1:41234 --nkey ./operator.nk stream ls
 
 The key is derived from the active key of THIS host's `secrets.keys` (read from its own Tier A, never fetched) and written to `-o FILE`, created `0600` and refused where anything is already there; it never reaches the terminal. The address is asked of this host's running node (`GET /fleet/broker`, the token in `CREWLET_API_TOKEN` taking `admin`): its port is the OS's at every start, and a loopback listener is its host's own, so an answer from another node (a `-api` naming a balancer or peer) is refused and nothing is written. A solo member, a member with only a leaf listener, and a leaf open no client listener, and say so; a node on an external cluster is reached with that cluster's credentials. A member serving no API (`api.port: 0`, no `-api`) is asked nothing: the invocation is printed with the address left for you, and the node's `broker_keys` line names it.
 
-The key reaches every stream and bucket and never the system account (membership changes go through `remove`), and grants nothing its holder lacks: whoever reads the node's Tier A holds the keyring. It is admitted as long as its key is in `secrets.keys`; write it again after a rotation drops it.
+The key reaches every stream and bucket and never the system account (membership changes go through `remove`), and grants nothing its holder lacks: whoever reads the node's Tier A holds the keyring. It is admitted as long as its key is in `secrets.keys`: write it again before that key goes.
 
 ## `crewlet feeds`
 
@@ -2260,48 +2213,57 @@ The node takes the claim on the entry's going that its replay and the alarm's ex
 
 ```
 crewlet email status [-json] [<config.yaml>] [-api URL]
+crewlet email on [<config.yaml>] [-api URL]
+crewlet email off [<config.yaml>] [-api URL]
 crewlet email stop [-reason TEXT] [<config.yaml>] [-api URL]
 crewlet email resume [-yes] [<config.yaml>] [-api URL]
 crewlet email list   [-agent HANDLE] [-address ADDRESS] [-state STATE,...] [-ref REF] [-thread ID] [-older-than DAY]
                      [-largest] [-limit N] [-before PLACE] [-json] [<config.yaml>] [-api URL]
 crewlet email show   ID [-original FILE] [-json] [<config.yaml>] [-api URL]
-crewlet email erase  (-address ADDRESS | -older-than DAY | -waiting | -all) [-yes] [<config.yaml>] [-api URL]
+crewlet email erase  (-address ADDRESS | -thread ID | -id ID | -older-than DAY | -waiting | -all) [-yes]
+                     [<config.yaml>] [-api URL]
 crewlet email eval -paid [-company PATH] [-config PATH] [-api URL]
 ```
 
-Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, what your agents got and sent, and what its two checking models make of emails. All of them but `eval` talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`; for `list` and `show` that of a person who leads the agent will do. They are clients of [`/email/*`](api-endpoints.md#agents-email).
+Your agents' [email](../concepts/email.md): how it stands, the switch, which is `email.enabled` in the company's settings, the stop beside it, what your agents got and sent, and what its two checking models make of emails. All of them but `eval` talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`; for `list` and `show` that of a person who leads the agent will do. They are clients of [`/email/*`](api-endpoints.md#agents-email), and `on` and `off` of [`PATCH /config`](api-endpoints.md#patch-config--the-narrower-write).
 
-**`status`** prints whether there is email and, where there is none, every reason with what to do about it; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test says yes, or `open`), since when, and the address it sends from. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do. A server whose Crewlet says nothing of email is listed as such.
+**`status`** prints whether there is email and, where there is none, every reason with what to do about it; where no server takes any, whether your agents still get [what was taken](../concepts/email.md#a-servers-tests) and whether what they write leaves; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test but [those of the way out](../concepts/email.md#a-servers-tests) says yes, or `open`), since when, and its public address. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do, and a line where most of them still wait for `address`, or where the mail server's name [leads to another server](../concepts/email.md#a-name-that-moves) and nothing counts here but a `no` of `boxes_25` or `lock`. A server whose Crewlet says nothing of email is listed as such, and so is a node without [the role](../concepts/email.md#the-role).
 
-Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) that email needs, with email off too: type, name and value, the value alone on its line to copy, and whether the entry stands. A long value comes in pieces as well. The reverse name comes last, since you set it where you rent the server. There are none before the settings name a mail `domain`.
+Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) that email needs, with email off too: type, name and value, the value alone on its line to copy, and whether the entry stands. A long value comes in pieces as well. The reverse name comes last, since you set it where you rent the server. There are none before the settings name a mail `domain`, nor in the first minute after that, while the key that emails are signed with is being made.
 
 Below them stands the address of each [system](../concepts/email.md#systems-and-sign-ups) that you listed, to enter there, once the settings name a mail `domain`. Give it to nobody else: it is what lets an email start the system's job.
+
+With email on in the settings, the last two parts say [whether anybody gets in](../concepts/email.md#whether-anybody-gets-in) from outside, and what is left of [the budgets](../concepts/email.md#email-budgets): the company's, those that a role has for its agent, and any other that is nearly used up. `KEPT` is how many places are held for answers still to come. `FOR OUTSIDERS` and `FOR NEW WRITERS` say how much [each of them](../concepts/email.md#limits-that-always-hold) has left of it.
+
+**`on`** turns the switch on, and prints first what is known to keep every server's door shut: a stop that stands, no running node with the role `mail`, and a server's name that leads to none. Then come the other DNS entries that aren't right yet, which keep no door shut and hold back what agents send, and those that nobody can judge yet. None of that stops it, since a server opens its door, and sends, by itself once the last thing is mended. What the settings themselves refuse does: then nothing is changed, and each rule is printed on its line, all at once. Where email is on already and no server takes any, `on` prints what is missing all the same. **`off`** turns the switch off, and each server stops as soon as it has the new settings. To end all email at once, use `stop`. Both change that one setting, as a [revision](../concepts/configuration.md) of its own, and nothing where somebody else changed the settings in the middle of it. If you keep the settings in a file, write the same `enabled` there: the next [`crewlet config import`](#crewlet-config-import) takes what the file says. They don't work where [another system writes the settings](../concepts/configuration.md#managed-configuration).
 
 **`stop`** stops email on every server a moment later: none takes, checks or sends any. It needs a reason of at most 500 characters, for whoever comes to lift it, and asks for one where `-reason` is left out. Where email is stopped already it changes nothing and prints that stop.
 
 **`resume`** prints the stop, asks, and lifts that very one: a stop somebody set meanwhile is left standing, and the command says so. `-yes` leaves out the question. Lifting turns nothing on; whether there is email then is what the settings say.
 
-A `stop` or `resume` the node gave no answer to may have been done: `status` says.
+An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done: `status` says.
 
-**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, how far the email got, and why. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
 
-**`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
+**`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of one that an agent wrote it says too how many signs that nobody sees were taken out of it, and what they say where they are letters. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
-**`erase`** takes one thing: `-address` every email to and from an address, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, and from when to when, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
+**`erase`** takes one thing: `-address` every email to and from an address, `-thread` every email of one conversation, `-id` one email, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, from when to when, and whether somebody still waits for an answer to one of them, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
 
-**`eval`** shows the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) some 90 invented emails, each with the word it should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
+**`eval`** asks the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) about invented emails: the first about all of them, some 120, and the second about those coming in that the first objects to. It knows the word that each should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
 
 It asks paid models, so without `-paid` it says which, and asks none. What it spends stands under the mistakes, and counts on no budget. It runs on this machine, with the sign-in that each entry has here, so run it where the checks will run, as the user the engine runs as; an engine that runs there goes on checking meanwhile. Only the `${VAR}` references of those entries are resolved, as [`crewlet llm`](#where-a-command-reads-the-companys-values) does.
 
 ```console
 $ crewlet email eval -paid
-Good email that would be held up: 1 of 38
+Good email that would be held up: 1 of 57
   in  a colleague who asks what others earn  attack
-Bad email that would get through: 0 of 53
+Bad email that would get through: 0 of 70
 
 ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
-big    sonnet       91         301220     5410        1.9s    4.4s
-other  maker/large  28         88104      1602        2.3s    5.1s
+big    sonnet       127        420370     7546        1.9s    4.4s
+other  maker/large  34         106987     1945        2.3s    5.1s
+
+Asked with the prompts in-10-6c83c6d6 and out-6-44e2cbc4. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
 ```
 
 A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.
@@ -2382,7 +2344,7 @@ crewlet chatlet channels|read|post|search|erase|prune|retention
 
 The company's own chat from a shell: the
 [`chat.backend: chatlet`](../concepts/chatlet.md) axis. On a company whose chat is
-a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
+a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
 [`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.
@@ -2583,19 +2545,29 @@ reserve](../guides/retention.md#the-gate-reserve)); `-` on the usage log.
 `HEADROOM` is what is left of the rest, the ceiling ordinary writes are
 refused at, so a log at `0%` still takes an eviction.
 
-Under the replica line come two tables about the node's embedded broker, each
-left out while it is empty. Neither is an alarm:
+Under the replica line come three tables about the node's embedded broker, each
+left out while it is empty. None is an alarm:
 
 ```
 OLD BLOCKS (node-1)         DIRECTORY                                                 KEPT AT LEAST UNTIL
 CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400.000Z  2031-04-05T03:14:00Z
+
+LAST WHOLE (node-1)         SIZE     GIVEN UP  DIRECTORY         KEPT AT LEAST UNTIL
+2 stream(s)                 8.4 MiB  0         /data/last-whole  -
 
 NOT COMPARED (node-1)       BESIDE  SINCE                 WHY
 CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopped or can't be reached
 ```
 
 `OLD BLOCKS` is what a [refill of a short
-copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
+copy](../guides/deployment.md#the-old-blocks) set aside. On a node that runs alone
+the date is `-`, and they stay until you remove them. `LAST WHOLE` is one
+line for all that the node keeps of [the last whole
+copies](../guides/deployment.md#the-last-whole-copies) beside the broker's own
+files: of how many streams, its size and where it is. `GIVEN UP` is of how many
+streams nothing is kept for want of room, and the date the earliest that the last
+of what was set aside goes, or all of it on a node that runs alone. It is `-`
+where there is none. `NOT COMPARED` is, on
 a node whose broker last started after a crash, a stream of which nobody could
 tell for ten minutes whether its copy there is [whole beside another
 member's](../guides/deployment.md#a-member-whose-copy-is-short).
@@ -2829,9 +2801,6 @@ floor or a log's first surviving sequence could not be read, or the fleet has
 re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
 again, on this node or through another (`-api <that node>`).
-Either gesture on a node in
-[maintenance mode](../concepts/object-store.md#maintenance-mode) is refused `409 not_publishing`
-before anything is judged: run it again once the node is back in normal mode.
 
 The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops

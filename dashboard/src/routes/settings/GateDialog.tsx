@@ -73,6 +73,7 @@
 import { useState } from "react";
 import { Button, Callout, ConsequenceList, InlineCode, Input, Link, Tag } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
@@ -370,6 +371,80 @@ export function GateDialog({
           )}
         </>
       }
+      outcome={
+        <div className="col gap-3">
+          {gesture?.unanswered && (
+            <Refused variant="warning">
+              <span className="col" style={{ gap: 6 }}>
+                <span>
+                  <strong>No answer</strong> ({gesture.unanswered}). Finish it with the same
+                  operation id to see the result.
+                </span>
+                <span className="t-caption">
+                  Operation <InlineCode>{gesture.opId}</InlineCode>
+                  {gesture.force && <> · forced</>}
+                </span>
+              </span>
+            </Refused>
+          )}
+          {/* A REFUSAL RENDERS WHEREVER IT ARRIVED — beside the answer a gesture
+              already had when it was a Finish that was refused, since that answer
+              is still true, and with its own remedies either way. */}
+          {refusal && (
+            <Refused>
+              <span className="col" style={{ gap: 6 }}>
+                {answered && <strong>Finishing it was refused, and wrote nothing.</strong>}
+                <span>{refusal.detail}</span>
+                {refusal.hint && <span className="t-caption">{refusal.hint}</span>}
+                {refusal.actions
+                  .filter((a) => a !== "force")
+                  .map((a) => (
+                    <span key={a} className="t-caption">
+                      {actionWords(a, { stream: "", refused: true, code: refusal.code })}
+                    </span>
+                  ))}
+              </span>
+            </Refused>
+          )}
+          {/* FORCE, OFFERED ONLY WHERE THE REFUSAL SAYS IT IS THE WAY PAST IT,
+              and under it: at the end of the body it would lie behind it. It has
+              its own tick and its own typed confirmation, as the one gesture
+              here nobody's evidence cleared. */}
+          {offersForce && (
+            <>
+              <ConsequenceList
+                items={[
+                  {
+                    kind: "choice",
+                    key: "force",
+                    label: "Force the eviction",
+                    description:
+                      "Only if you know it’s gone. Its records stop applying everywhere.",
+                    tone: "danger",
+                    checked: forcing,
+                    disabled: busy,
+                    onCheckedChange: setForcing,
+                  },
+                ]}
+              />
+              {forcing && (
+                <label className="col" style={{ gap: 6 }}>
+                  <span className="t-caption">
+                    Type <InlineCode>{node}</InlineCode> again to force it
+                  </span>
+                  <Input
+                    value={typedForce}
+                    onChange={(e) => setTypedForce(e.target.value)}
+                    spellCheck={false}
+                    disabled={busy}
+                    aria-label={`Type ${node} again to force it`}
+                  />
+                </label>
+              )}
+            </>
+          )}
+        </div>
+      }
     >
       {!answered && (
         <>
@@ -453,21 +528,6 @@ export function GateDialog({
         </>
       )}
 
-      {gesture?.unanswered && (
-        <Callout variant="warning" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            <span>
-              <strong>No answer</strong> ({gesture.unanswered}). Finish it with the same operation
-              id to see the result.
-            </span>
-            <span className="t-caption">
-              Operation <InlineCode>{gesture.opId}</InlineCode>
-              {gesture.force && <> · forced</>}
-            </span>
-          </span>
-        </Callout>
-      )}
-
       {gesture?.answer && (
         <>
           {gesture.unanswered && (
@@ -476,61 +536,6 @@ export function GateDialog({
             </span>
           )}
           <GateOutcome result={gesture.answer} evict={evict} />
-        </>
-      )}
-
-      {/* A REFUSAL RENDERS WHEREVER IT ARRIVED — beside the answer a gesture
-          already had when it was a Finish that was refused, since that answer
-          is still true, and with its own remedies either way. */}
-      {refusal && (
-        <Callout variant="danger" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            {answered && <strong>Finishing it was refused, and wrote nothing.</strong>}
-            <span>{refusal.detail}</span>
-            {refusal.hint && <span className="t-caption">{refusal.hint}</span>}
-            {refusal.actions
-              .filter((a) => a !== "force")
-              .map((a) => (
-                <span key={a} className="t-caption">
-                  {actionWords(a, { evict, stream: "", refused: true, code: refusal.code })}
-                </span>
-              ))}
-          </span>
-        </Callout>
-      )}
-      {/* FORCE, OFFERED ONLY WHERE THE REFUSAL SAYS IT IS THE WAY PAST IT,
-          and behind its own tick and its own typed confirmation: it is the
-          one gesture here nobody's evidence cleared. */}
-      {offersForce && (
-        <>
-          <ConsequenceList
-            items={[
-              {
-                kind: "choice",
-                key: "force",
-                label: "Force the eviction",
-                description: "Only if you know it’s gone. Its records stop applying everywhere.",
-                tone: "danger",
-                checked: forcing,
-                disabled: busy,
-                onCheckedChange: setForcing,
-              },
-            ]}
-          />
-          {forcing && (
-            <label className="col" style={{ gap: 6 }}>
-              <span className="t-caption">
-                Type <InlineCode>{node}</InlineCode> again to force it
-              </span>
-              <Input
-                value={typedForce}
-                onChange={(e) => setTypedForce(e.target.value)}
-                spellCheck={false}
-                disabled={busy}
-                aria-label={`Type ${node} again to force it`}
-              />
-            </label>
-          )}
         </>
       )}
     </Modal>
@@ -628,7 +633,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
-                  {actionWords(a, { evict, stream: d.stream, opId: result.op_id })}
+                  {actionWords(a, { stream: d.stream, opId: result.op_id })}
                 </span>
               ))}
           </li>
@@ -693,12 +698,11 @@ function DomainAnswer({ d }: { d: RetentionGateDomain }) {
 function actionWords(
   action: string,
   {
-    evict,
     stream,
     opId,
     refused = false,
     code = "",
-  }: { evict: boolean; stream: string; opId?: string; refused?: boolean; code?: string },
+  }: { stream: string; opId?: string; refused?: boolean; code?: string },
 ): string {
   switch (action) {
     case "retry_same_op":
@@ -722,17 +726,13 @@ function actionWords(
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":
-      // KEYED ON THE REFUSAL, NEVER THE GESTURE: three refusals send `wait`
-      // and each waits on something else. Either gesture refused
-      // `not_publishing` waits for the node to run in normal mode, which
-      // neither a lease nor a position says anything about.
+      // KEYED ON THE REFUSAL, NEVER THE GESTURE: each refusal that sends
+      // `wait` waits on something else.
       switch (code) {
         case "eviction_refused":
           return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
-        case "not_publishing":
-          return `Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`;
       }
       // A REFUSAL THIS BUILD HAS NO WORDS FOR: the engine's hint above says
       // what it waits on, and a guess here would contradict it.

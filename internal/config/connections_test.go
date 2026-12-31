@@ -714,6 +714,34 @@ func TestAWiderScopeOfAModuleIsARaise(t *testing.T) {
 	}
 }
 
+// WHOEVER CHOSE IT ON THE AGENTS TAB WROTE NO DOCUMENT, so what is wrong with an agent's
+// access is told them by the app's name, the thing itself and what it has to be, with no path.
+//
+// Mutation: report any of them with [problems.add].
+func TestAPersonReadsWhatIsWrongWithAnAgentsAccess(t *testing.T) {
+	t.Parallel()
+	open := &module.Scope{Label: "Accounts", One: "account", Empty: "every account",
+		Shape: &module.Shape{Pattern: regexp.MustCompile("^[a-z]+$"), Says: "small letters"}}
+	many := make([]string, 501)
+	for i := range many {
+		many[i] = "a" + strings.Repeat("a", i%200) + strings.Repeat("b", i/200)
+	}
+	for part, want := range map[string]string{
+		"scope: [EU]":  `"EU" is no account at Stripe: it has to be small letters.`,
+		`scope: [" "]`: "Each entry chosen at Stripe names one account, in at most 256 characters.",
+		"scope: [" + strings.Join(many, ", ") + "]": "501 are chosen for one agent at Stripe, and the most is 500. Take some out.",
+	} {
+		problems := config.Problems(reaching(t, open, true, part).ValidateAdmission())
+		if len(problems) != 1 || problems[0].Said != want {
+			t.Errorf("a person reads %+v, want %q", problems, want)
+		}
+	}
+	problems := config.Problems(permitted(t, true, "contents: read, workflows: write").ValidateAdmission())
+	if want := "Workflows needs Contents at Read and write: a changed workflow is a push."; len(problems) != 1 || problems[0].Said != want {
+		t.Errorf("a person reads %+v, want %q", problems, want)
+	}
+}
+
 // AN AGENT IS NARROWED TO WHAT ITS MODULE HAS, each once and as the file says they look.
 func TestAnAgentsScopeAndGrantsAreItsModules(t *testing.T) {
 	t.Parallel()

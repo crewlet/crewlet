@@ -102,14 +102,20 @@ func (w *Watch) Members(ctx context.Context) ([]Member, error) {
 // this member's own copy met every other one since its start, which may have cut it down: a difference takes a minute to count there.
 func (r *record) surely(stream string, member peerID) bool {
 	mine := r.own[stream]
-	_, short := r.fullest(stream)
 	switch {
-	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members) || r.meetsAll(stream) || r.leadOpen(stream):
+	case mine.writes != writingOn || !r.ownWhole(stream, mine.members):
 		return false
 	case slices.ContainsFunc(mine.members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] }):
 		return false
 	}
 	return member == r.self || r.countsWhole(pair{stream, member})
+}
+
+// ownWhole is whether nothing says that this member's own copy of stream, which members have, may lack messages: it is short of none,
+// was proven since a crash, and a mailbox's met the others, under a leader that is known to be whole.
+func (r *record) ownWhole(stream string, members []peerID) bool {
+	_, short := r.fullest(stream)
+	return !short && (!r.runs[r.self].crashed || r.proven(stream, members)) && !r.meetsAll(stream) && !r.leadOpen(stream)
 }
 
 // finds is whether member's copy of stream was found to lack messages, this member's own among them. Only a copy that is written and

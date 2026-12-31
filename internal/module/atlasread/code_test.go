@@ -123,8 +123,8 @@ func newForgeRig(t *testing.T) *forgeRig {
 	}
 	r.source = atlasread.Source(c, asker, connection.NewCodeHost(c, connection.CodeHostOptions{Asker: asker, Read: read,
 		Agents: func() ([]deliver.Agent, bool) {
-			return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}}, {Handle: "dev", IDs: []string{"acct-dev"}}}, true
-		}}))
+			return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}, On: true}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}, true
+		}}), nil)
 	return r
 }
 
@@ -406,13 +406,13 @@ func TestOnlyWhatHostsCodeIsAskedForFiles(t *testing.T) {
 		"one with nothing for the atlas": {quiet[:strings.Index(quiet, "\natlas:\n")], false, false},
 	} {
 		cfg, c := company(tc.definition)
-		src := atlasread.Source(c, nil, connection.NewCodeHost(c, connection.CodeHostOptions{}))
+		src := atlasread.Source(c, nil, connection.NewCodeHost(c, connection.CodeHostOptions{}), nil)
 		if _, hosts := src.(collect.CodeHost); hosts != tc.hosts || collect.Connected(src, cfg) != tc.on {
 			t.Errorf("%s: it hosts code: %v, and is read: %v", name, hosts, collect.Connected(src, cfg))
 		}
 	}
 	cfg, c := company(moduletest.Forge)
-	if _, hosts := atlasread.Source(c, nil, nil).(collect.CodeHost); hosts || !collect.Connected(atlasread.Source(c, nil, nil), cfg) {
+	if _, hosts := atlasread.Source(c, nil, nil, nil).(collect.CodeHost); hosts || !collect.Connected(atlasread.Source(c, nil, nil, nil), cfg) {
 		t.Error("one that is no code host of the company's hands files over")
 	}
 }

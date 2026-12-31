@@ -62,6 +62,24 @@ func StoodSince(was, now coord.StoodIn, live time.Time) coord.StoodIn {
 	return was
 }
 
+// furthestStood is which of a and b, two words of one node in no known order, is the furthest that it ever read, on the log created
+// at live: the one that the other gives way to ([StoodSince]). NUMBERS OF TWO LOGS AREN'T COMPARED. Where neither gives way, one
+// is of an earlier log, and that one it is, also over a place on the log as it is now: the node never decided to go on without it.
+// On one log each gives way to the other only where both were stored in one instant, and the higher sequence is the later there.
+func furthestStood(a, b coord.StoodIn, live time.Time) coord.StoodIn {
+	one, other := StoodSince(a, b, live), StoodSince(b, a, live)
+	if SameRecord(one.StreamCreatedAt, other.StreamCreatedAt) {
+		if other.Seq > one.Seq {
+			return other
+		}
+		return one
+	}
+	if other.StreamCreatedAt.Before(one.StreamCreatedAt) {
+		return other
+	}
+	return one
+}
+
 // stoodAt is whether s is a place in the very generation that rec opened, on log, created at live: at its record
 // or past it, by THE VERY RECORD s names, which no clock of a broker's moves. Where a restore took that one, all
 // that is left is when it was stored: another generation it let have the same number was opened later. Told wrong
@@ -171,10 +189,9 @@ func (in ReanchorInputs) losing(refusal error) error {
 			"takes its rows.", words.And(in.GonePeers), each, thenReadmit("<node>"))
 	}
 	say := fmt.Sprintf("this node's database was replaced. By %s it had read %s up to %s. "+
-		"%s. If you still have the replaced database, stop this node, put "+
-		"that one back and start it again, which loses nothing. If you don't, this node's newest backup or another data "+
+		"%s. If you still have the replaced database, %s. If you don't have it, this node's newest backup or another data "+
 		"node may hold more, so look there first.%s%s Otherwise re-run with the discard flag, which gives "+
-		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, held, in.lostAsWell())
+		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, in.back("that one"), held, in.lostAsWell())
 	return joined(refusal, say)
 }
 

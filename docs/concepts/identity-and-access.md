@@ -229,7 +229,7 @@ bridged calls. It goes to **an administrator**, to **whoever leads that
 seat** (`audit.seat.read`, the rule that decides who reads a seat's trail),
 and, for an executor's question, to **the person it is put to**. Everybody
 else gets the status alone, with `body_withheld: true` and the body's version
-counters at zero, so a screen says "not shown to you" and never re-asks.
+counters at zero, so a screen says that it is hidden and never re-asks.
 
 **Their own account** is everybody's too: their own row, credentials and
 sessions, the self arms of the directory ([Your own
@@ -454,7 +454,9 @@ meets, the executor it launched, and that executor's sessions). One meet is the
 trail of every seat that called it or was called, each of which reads all of it,
 so the lead of any of them does too. A lead reads their agents'
 [email](email.md#who-can-read-it) as well, by a right of its own (`email.read`),
-since an email is a stranger's words and not the agent's. An
+since an email is a stranger's words and not the agent's. The words of a
+turn that held an email take both: whoever has the trail without the email reads
+how the turn went and none of them. An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's
@@ -473,7 +475,7 @@ run, which `run_in: direct` on a `providers.llm` entry (or
 engine host as that user; a seat's `mcp_env` decides which credentials its
 children get. A
 holder can run anything on every engine host and read whatever the engine's
-user can: the Tier A file, the keyring every session cookie is signed under,
+user can: the Tier A file, which opens the key every session cookie is signed under,
 and every credential the store holds. A separate "runtime" permission would
 have the same reach, so there is none. Hand admin out as you would a shell on
 those hosts. A machine token may carry it (a deploy job applying configuration
@@ -510,8 +512,8 @@ it is offered. Some verbs belong to agents alone, marked **seat-only** on
 their rows: `meet.call`, which spends a colleague seat's turn;
 `list_sessions` and `read_session`, with which a seat's executor reads its own
 executor sessions; `schedule_followup` and `list_followups`, with which it
-schedules and lists its own later turns; `send_email`, `read_email` and
-`close_email`, with which it [handles its own
+schedules and lists its own later turns; `send_email`, `read_email`,
+`list_emails` and `close_email`, with which it [handles its own
 email](email.md#how-an-agent-answers); `sign_up_email`, with which it
 [signs up at a site](email.md#systems-and-sign-ups); `withdraw_ask` and
 `request_access`, with which it takes back a question and asks for more access;
@@ -554,11 +556,12 @@ Inside a turn somebody woke (a person's message, assignment of a work item, comm
 - a work item's creation and every move of its assignee, whatever they wake, since an idle agent's pickup of its next item reads both; and so does the engine as it tells the item's holder that its blocker ended, that its pull request merged, that another item waits on it or that it went quiet, so that turn too works for whoever the item is for;
 - a change's open and reopen, a push and a merge, whatever they wake; the engine's later records about them read it back: a revision's facts, a failed check of its head, that the head conflicts or may be merged, and a landing the change's home found each wake the agent they tell for whom the push was made;
 - an enqueue, whatever it wakes; the merge queue reads it back: its landing, its removal of the change and a close it could not make each wake the agent they tell for whom the enqueue was made, and its close of the landed change's work item is made for them and decided within the apps they use;
+- an [email that answers nobody](email.md#writing-first): the turn in which the agent [hears what became of it](email.md#an-email-wakes-its-agent) works for them, whoever got it;
 - any other write where it may wake another agent.
 
 The agent it wakes works for them, composed again on its own node and kept within what the writing turn used for them, as does every agent a chain of writes reaches; two writes one agent makes for two different people, or for one person from turns that used different permissions for them, wake its colleague in two turns wherever the wake asks something of the colleague. The pickup of an item filed or assigned for somebody works for them too, a turn works through only the waiting messages in its thread written for whom it works for, and a parked run's question is answered only by a reply written for whom the run works for, under the permissions the run holds them to; a busy agent's run takes in a message for its requester only under those permissions too, and two runs pass each other words only where both work for one person under the same permissions. A wake that asks nothing of the agent, arriving after a turn of its already read past the change, is dropped whoever it was written for and runs nothing ([ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). An agent writing in a turn nobody woke writes for itself, and the agent it wakes works for it.
 
-**Where the bound ends.** What an agent writes on a vendor's surface (an installed module's app) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and meets.
+**Where the bound ends.** What an agent writes on a vendor's surface (an installed module's app) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. Crewlet does look up whether that one was at work with an outsider's words, [which decides who may be written to first](email.md#whose-words-came-with-the-work). To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and meets.
 
 **Rolling upgrade.** An older node cannot read a record the newer build wrote with its requester, so it hands that write's wake back for a newer node instead of waking anybody. A wake no newer node took is kept until one delivers it (a node already running within seconds of the keep, else the next to start), save the losses [Running a Fleet](../guides/fleet.md#draining-and-rolling-upgrades) names. During the roll a wake can come late, never from a node that could not read whom its write was made for ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
 
@@ -825,9 +828,10 @@ invitation takes the sealed copy with it.
 An invitation with no verifier is **redeemable by nobody**: admitting it on its
 id would admit exactly what the secret closes.
 
-**The engine never sends mail.** `crewlet iam invite` and `POST
-/iam/invitations` hand the inviter the URL; delivery is theirs. A person whose
-seat has a contact identity can also be sent it over the company's chat
+**The engine doesn't email the link itself.** `crewlet iam invite` and `POST
+/iam/invitations` hand the inviter the URL; delivery is theirs, or that of the
+[mail hook](../guides/platform-mail.md) where the deployment runs one. A person
+whose seat has a contact identity can also be sent it over the company's chat
 surface.
 
 **It stays redeemable for one week**, the security horizon: the link is a bearer
@@ -1176,8 +1180,8 @@ until it opens, and its secret is 256 bits (`crypto/rand` for a reset, a MAC
 under the company's key for a first password link, whose retry must hand back the
 same one). A `410` is said only by a node whose identity rows **vouch** for it:
 that hold every record the identity log does and retain none they could not
-apply. One behind the log, or holding a record signed under a keyring key it was
-not restarted with, may be missing a link issued through a peer, so it answers
+apply. One behind the log, or holding a record signed under a key it can't
+open, may be missing a link issued through a peer, so it answers
 every link that does not open there `503 identity_unavailable`, counting nothing
 (an unheld id and a wrong secret alike, so the two still say nothing about which
 ids exist). An invitation's link is answered the same way.
@@ -1548,7 +1552,7 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed, not encrypted**: whoever holds the link can read the inviting seat holder's address from it. That is accepted, since the link is the credential the inviter sent, the invitation already names who sent it, and the issuer needs the address to ask the inviter for a new invitation; a forwarded link discloses it as it discloses the invitation.
 
-**The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
+**The request is signed under the fleet's own key.** Each of [the fleet's keys](secret-store.md#the-files-keys-and-the-fleets-own) derives a P-256 key, never stored, so every node signs and publishes the same ones. The one in use signs; the newest four are published at `GET /auth/oidc/jwks`, the one that signs always among them, each named by its thumbprint.
 
 **What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
@@ -1575,7 +1579,7 @@ Every field is there because a node has to answer with it and has no other way t
 
 | Field | What it is for |
 |---|---|
-| key tag | Which keyring entry signed this, so a verifier looks one key up rather than trying each; this makes adding a key zero-downtime |
+| key tag | Which of the fleet's keys signed this, so a verifier looks one up rather than trying each, and a session outlives a change of the key in use |
 | generation | The fleet-wide counter `crewlet iam invalidate-all` moves, so one write ends every session and every machine token in the company |
 | lineage | The session's identity, and the subject its records arbitrate on |
 | person | So a node can read their row without first reading the session's |
@@ -1777,8 +1781,7 @@ a rollout is never read as a stall (which would answer 503 for everybody); it
 is answered for the people that record is about, below.
 
 A node holding a record about the person it **cannot apply** (a newer build's
-during a rollout, or one signed under a keyring key it was not restarted with
-during a rotation) answers 503 however current its position reads: its applier
+during a rollout, or one signed under a key it can't open) answers 503 however current its position reads: its applier
 moved past the record without writing its rows, so a missing session row may be
 exactly the session that record opened. Every set-aside record is checked, not
 only the earliest, and only for the person's own bucket, so a record about
@@ -2150,7 +2153,7 @@ the same answer from every surface.
 | **Everybody** | The overview's reads a tool or route asks about: `lookup_colleague`, `GET /iam/seats`; `work.thread` (admits the request; `comment_on_work_item` decides once the item is read); `fleet.health.read`, which `fleet_health` asks of whoever woke a granted seat's turn before reading anything, so a seat whose role carries the health grant reads it for anybody of the company who may act, nobody else; `list_artifacts` (a filter answering only what reading admits); `list_dashboard_sources` (names reads, holds no row); a browser's report that an artifact finished rendering (`artifacts.ready`) | Any principal whose stage may act |
 | **App** | Every Worklet and Doclet read and write: the board, a project, its files, views and reading its catalogue (writing it is Admin's); filing, updating, merging and placing work, a project's tags; reading, listing, searching, writing, saving and commenting on pages. The chat: reading and searching rooms, saying something, reacting, moving one's own membership, and, a person's, making a room, opening a conversation, a room's topic, purpose and whole membership. And the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): every code verb admits a holder of the app and leaves the decision to the repository's grant where it is decided; inside a turn a colleague seat woke, the colleague's grant too (writes: only for the seat's own work, at the access the write needs; [Reads made for somebody else](gitlet.md#reads-made-for-somebody-else), [Writes made for somebody else](gitlet.md#writes-made-for-somebody-else)). **Reads**: `code.read`, `code.git` (git transport), and thirteen tools (`code_list_repos`, `code_get_repo`, `code_resolve`, `code_read`, `code_diff`, `code_compare`, `code_landed_in`, `code_log`, `code_blame`, `code_list_changes`, `code_get_change`, `code_get_check_failures`, `code_search`, which leaves each repository to the Gitlet node that answers it), decided on the node that answers ([Who may read and push](gitlet.md#who-may-read-and-push)). **Branch and repository changes**: ten tools (`code_commit_files`, `code_revert`, `code_cherry_pick`, `code_create_branch`, `code_delete_branch`, `code_create_repo`, `code_update_repo`, `code_delete_repo`, `code_restore_repo`, `code_protect_branch`), on the git transport's footing: a token bound to nobody is refused by the tool before routing; decided by the Gitlet node and the repository's committer for a commit, the data node for a repository's lifecycle ([Engine-built commits](gitlet.md#engine-built-commits), [Repositories made by tools](gitlet.md#repositories-made-by-tools)). **Changes**: `code_open_change`, `code_update_change`, `code_close_change`, decided by the repository's committer from its own chart: whoever may push a branch opens a change from it; its owner, a maintainer or any person steers it ([Opening, editing and closing a change](gitlet.md#opening-editing-and-closing-a-change)). **A change's conversation**: `code_request_review`, `code_review_change`, `code_comment_on_change`, `code_resolve_finding`, `code_apply_suggestions`, `code_rebase_change` and `code_revert_change` (engine writes and forced pushes judged as every engine write; a revert's push opens its own change), decided by the data node that commits the repository: who reviews the repository and did not write the change reviews it; a person is asked to review only where they hold the app; an author answers a finding and its raiser, a maintainer or a person dismisses one ([Reviews and findings](gitlet.md#reviews-and-findings)); `code_merge_change` and `code_dequeue_change`, decided by the committer from the target's gate. **Checks**: `code_get_check_failures` (as the code reads) and `code_rerun_checks`, decided by the repository's checks writer from its own chart: a person reruns any ended attempt, a seat only one its infrastructure ended and only where it may write the repository or wrote the change ([Who records a check](gitlet.md#who-records-a-check)). **Human-only** beside the class: `code_report_check` (a seat runs no CI); `code_import_repo` (Gitlet dials another host; the grant is no question, every person holding the app creates a project for any owner the chart holds); `code_purge_unreachable` (asks a recent proof, by whoever maintains the repository) | The row's app (`worklet`, `doclet`, `chatlet` or `gitlet`), which an administrator holds through `Expand`. WHICH room is the chat's own rule, decided where the write lands: a private room is its members'. WHICH repository, and what on it, is the repository's grant: a person holding `gitlet` maintains every repository, a credential bound to no seat reads every one, and a seat holds the lower of its `code.access` tier and its relation on the chart. Inside a turn somebody woke, the app is decided for them too ([An agent uses only the apps of the person it works for](#an-agent-uses-only-the-apps-of-the-person-it-works-for)) |
 | **App or asked** | Reading one work item, and commenting on it (`get_work_item`, `comment_on_work_item`) | `worklet`, or the person an open ask on the item names, and on the comment only their answer ([You may answer what you were asked](#what-each-app-opens)) |
-| **Self** | The caller's own tool skills (`load_tool_skill`), and an agent seat's own executor sessions (`list_sessions`, `read_session`), follow-ups (`schedule_followup`, `list_followups`) and email (`send_email`, `read_email`, `close_email`, `sign_up_email`); and a person's own follow-ups, those agent seats keep working for them (`followups.for_me.read`, a person's alone) | The caller, **nobody else**, not even admin |
+| **Self** | The caller's own tool skills (`load_tool_skill`), and an agent seat's own executor sessions (`list_sessions`, `read_session`), follow-ups (`schedule_followup`, `list_followups`) and email (`send_email`, `read_email`, `list_emails`, `close_email`, `sign_up_email`); and a person's own follow-ups, those agent seats keep working for them (`followups.for_me.read`, a person's alone) | The caller, **nobody else**, not even admin |
 | **Own record** | Marking an inbox, pinned views; `mark_chat_read`, marks over one's own code notices (`code_mark_inbox`) and comment notices (`artifact_mark_inbox`, no app), files of a change marked viewed (`code_mark_viewed`), one's own Home board (`save_home_board`, no app, a seated person's) | The owner, or admin, with the row's app |
 | **Own or lead** | Priorities, a person's day and queue (`set_priorities`, `my_work`, `work_inbox`, `get_person`); whether a seat works (`pause_seat`, `resume_seat`, `steer_turn`); what a [meet](meets.md#steering-a-meet) is told (`steer_meet`, decided on each seat in it, one that admits being enough); what its conversation carries into its next launch (`reset_session_plans`); what its harness remembers (`delete_seat_memory`); `run_schedule` (decided on every seat the schedule wakes); a follow-up a seat scheduled for itself (`cancel_followup`, which the seat itself takes on its own alone); `answer_executor`; one seat's own trail (`audit.seat.read`: turns, executor's live output, executor sessions with transcripts, pending follow-ups); one agent's [email](email.md#who-can-read-it) (`email.read`, a person's alone); watching one seat's browser, its state and its screen (`executors.browser.watch`, a person's alone); and taking that browser from its agent and acting in it while holding it (`executors.browser.control`, a person's alone, in their own dashboard session; [Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)) | The owner, whoever leads them, or admin, with `worklet` on the four Worklet verbs and no app on the rest (a lead who uses no app still runs their team). A seat's owner is the person bound to it; for a note to a turn whose executor is in its box, or a take of its browser, the seat the executor's record names under its sealed anchor, which the asking node reads itself ([ADR-0067](https://github.com/crewlet/crewlet/blob/main/adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md)). An executor's question: its **requester** (the person whose message woke the turn that launched it), otherwise whoever leads the executor's seat, so nobody who merely leads the requester answers it |
 | **Saved view** | Saving a view | With `worklet`: a **personal** view (naming an owner) is its owner's, or admin's; a **shared** one is its container's lead's (a project's, a unit's, or the page owner and whoever leads them) or admin's, the only way to a workspace-wide tab. Replacing a stored view asks twice: for the view written and for the one it overwrites as it stands |
@@ -2184,7 +2187,7 @@ is told it is a seat rather than that it lacks a permission.
 **And some verbs are only an agent's.** `meet.call` (whom a seat
 may call to a [meet](meets.md)), `list_sessions`,
 `read_session`, `schedule_followup`, `list_followups`, `send_email`,
-`read_email`, `close_email`, `sign_up_email`, `withdraw_ask`, `request_access`,
+`read_email`, `list_emails`, `close_email`, `sign_up_email`, `withdraw_ask`, `request_access`,
 `atlas_record` and `atlas_dispute` carry the opposite
 mark, **seat-only**: no person and no token
 takes them (`403` with the reason `seat_only`, no permission named), and an
@@ -2560,24 +2563,24 @@ Every write that sets or frees an address, a login or a seat is **one record on 
 
 ### What is in the clear, and what is not
 
-A person's **name** and **email address** are sealed under the **fleet keyring** (the Tier A `secrets.keys` every node holds) *before* the record is published, with the person's id and which value it is as additional authenticated data. They are ciphertext on the broker, in every node's database, snapshot and backup, and a value moved to another person's row or another column does not open. Sealing happens at the **writer**, so every data node writes the same ciphertext (the fleet's byte-for-byte identity) and the applier never opens anything.
+A person's **name** and **email address** are sealed under the **fleet keyring** ([the fleet's own keys](secret-store.md#the-files-keys-and-the-fleets-own)) *before* the record is published, with the person's id and which value it is as additional authenticated data. They are ciphertext on the broker, in every node's database, snapshot and backup, and a value moved to another person's row or another column does not open. Sealing happens at the **writer**, so every data node writes the same ciphertext (the fleet's byte-for-byte identity) and the applier never opens anything.
 
-A password's **digest** and an authenticator app's **seed** are sealed the same way. The seed is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing). Each is sealed before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. The associated data is the person, **the credential it was set as**, and the field: without the credential, a replaced one in an old backup could be pasted over the current one and would open. Each is opened only to check what somebody presents, at a sign-in, a step-up and a password change. A seed that does not open (not this credential's, or sealed under a key this node's ring no longer holds) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
+A password's **digest** and an authenticator app's **seed** are sealed the same way. The seed is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing). Each is sealed before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. The associated data is the person, **the credential it was set as**, and the field: without the credential, a replaced one in an old backup could be pasted over the current one and would open. Each is opened only to check what somebody presents, at a sign-in, a step-up and a password change. A seed that does not open (not this credential's, or sealed under a key this node can't open) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
 
-**A password under a key this node's ring lacks can't be checked here.** The ring is behind in a rotation, or the key is gone:
+**A password under a key this node can't open can't be checked here.** The node's file lacks what opens it, or the key is gone:
 
 - **At a sign-in, every refusal of a password on that node is one `503 identity_unavailable`**, whoever was named: the password may be wrong, or this server can't check it, and an administrator's reset link settles it. Said of the people under that key alone, it would name them. It carries no `Retry-After`, costs the same derivation, climbs the same curve and is a counted failure; the node logs `api_sign_in_key_missing` with the keys. A password that opens and is right signs in as ever.
-- **It ends by itself** once nobody who could sign in with a password has one under a key the ring lacks. Somebody suspended or removed and a revoked password don't count.
+- **It ends by itself** once nobody who could sign in with a password has one under such a key. Somebody suspended or removed and a revoked password don't count.
 - **At a step-up and a password change** only the caller's own password decides, since they are signed in: theirs under a missing key is that `503`, anybody else's changes nothing.
-- **`crewlet iam check` names who is left** (`sign_in_key_missing`), as the node it asks sees them, somebody whose second factor's seed is under such a key included. Put the key back in `secrets.keys` and restart. If it is gone, reset the second factor of whoever's is lost (`crewlet iam reset-mfa`; it ends any link issued before), then send each a reset link (`crewlet iam reset-password`). For somebody who won't be back, revoke the password (`crewlet iam revoke-credential`).
+- **`crewlet iam check` names who is left** (`sign_in_key_missing`), as the node it asks sees them, somebody whose second factor's seed is under such a key included. The node's warning `fleet_key_shut` names the key that `secrets.keys` needs: put it there and restart. If it is gone, reset the second factor of whoever's is lost (`crewlet iam reset-mfa`; it ends any link issued before), then send each a reset link (`crewlet iam reset-password`). For somebody who won't be back, revoke the password (`crewlet iam revoke-credential`).
 
-**A keyring lost for good ends password sign-in for everybody whose password is under it**, second factors with it. The way back is a Tier A token, which needs no password: with it an administrator resets the second factor (`crewlet iam reset-mfa`) of whoever holds one, then issues the reset links. People sign in by login then, not by address: the key addresses are looked up by was sealed under that keyring too.
+**One of the fleet's keys lost for good ends password sign-in for everybody whose password is under it**, second factors with it. The way back is a Tier A token, which needs no password: with it an administrator resets the second factor (`crewlet iam reset-mfa`) of whoever holds one, then issues the reset links. Where the key that addresses are looked up by was under it too, people sign in by login, not by address.
 
 An invitation's address is sealed under the same keyring, bound to the **invitation**, since there is no person yet.
 
 A **login** is in the clear, deliberately: it is a name the company chose, printed beside every change an operator reads, and blinding it would cost you your own audit trail for nothing.
 
-**Rotating the keyring moves these values too.** `crewlet secrets rekey` re-seals the secret store's rows in place; these rows are derived from the log, so a node rewriting its own would disagree with its peers. The rekey therefore publishes one record per person holding a value under an old key, which every data node applies, and reports how many it moved. It counts the addresses of **outstanding invitations** under an old key and leaves them: only a re-issue could carry one again, so the old key stays on the ring until each is redeemed or lapses (at most a week). See [the secret store's rotation runbook](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost).
+**`crewlet secrets rekey` moves these values too**, to [the fleet's key in use](secret-store.md#more-than-one-key-of-the-fleets-own). It re-seals the secret store's rows in place; these rows are derived from the log, so a node rewriting its own would disagree with its peers. The rekey therefore publishes one record per person holding a value under another key, which every data node applies, and reports how many it moved. It counts the addresses of **outstanding invitations** under another key and leaves them: only a re-issue could carry one again, and each goes as it is redeemed or lapses (at most a week).
 
 An address is looked up by its **blind**: a keyed hash, so a node holding the key computes it from an address and nobody else can go the other way. Signing in opens nothing.
 
@@ -2654,8 +2657,7 @@ After the removal applies, **no row on any node holds a value of theirs that
 opens** under any keyring, and every snapshot a node donates afterwards copies
 those rows. Every data node erases the same bytes, so byte-for-byte identity
 holds, including on a node that held back an invitation to that address (signed
-under a keyring key it was not restarted with, or a newer build's). An
-invitation is filed under its address's bucket, so the removal's record names
+under a key it can't open, or a newer build's). An invitation is filed under its address's bucket, so the removal's record names
 that bucket as well as the person's, and that node applies the invitation first
 and erases it like its peers.
 
@@ -2667,7 +2669,7 @@ operator, by design) can read it:
   `CREWLET_IAM_LOG` until the [trim](../guides/retention.md#a-removed-persons-values-stay-on-the-identity-log-until-the-trim)
   passes them: never before `min_age` (a week by default), later while a trim
   term holds the log. A node that retained one of those records (a newer
-  build's, or signed under a keyring key it was not restarted with) keeps its
+  build's, or signed under a key it can't open) keeps its
   copy in its deferred table until it applies it.
 - **Backups.** A `crewlet backup` carries the stream as well as the rows: one
   taken before the removal holds the person whole, and one taken after still
@@ -2708,10 +2710,9 @@ do not accept the proposed one.
 
 **A value that will not open is not a removed person.** A removal deletes the
 row, so a node that has not applied it yet still shows the person (opened), and
-one that has shows nobody. A value that does not open is a key this node's
-keyring lacks: dropped from the ring before `crewlet secrets rekey` moved the
-values off it, or a restore under a different keyring. It renders as *sealed*;
-putting the key back on the ring ends it.
+one that has shows nobody. A value that does not open is under one of the
+fleet's keys that this node can't open. It renders as *sealed*; the node's
+warning `fleet_key_shut` names the key that `secrets.keys` needs.
 
 ### A stalled identity log does not stop your agents
 

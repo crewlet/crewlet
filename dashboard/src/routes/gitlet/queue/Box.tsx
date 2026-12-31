@@ -285,8 +285,10 @@ export function EntryChecks({
   }
   if (tip?.error) {
     return (
-      <p className="code-queue__checks muted">
-        Its checks are unavailable{tip.detail ? `: ${tip.detail}` : ""}.
+      <p className="code-queue__checks">
+        <span className="muted">
+          Its checks are unavailable{tip.detail ? `: ${tip.detail}` : ""}.
+        </span>
       </p>
     );
   }

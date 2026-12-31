@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -18,9 +19,11 @@ import (
 
 // The tools an executor's run sees the runs around it with (ADR-0176):
 // `list_runs` and `wait_for_run`, offered on the run's surface
-// of its own beside `ask_and_wait` while other runs are in flight around it.
-// Each reads and writes through the engine's [RunsDesk], which decides every
-// refusal; the tools word the call and its answer.
+// of its own beside `ask_and_wait` while other runs are in flight around it, and
+// `list_runs` wherever the run may call a colleague into a meet too, since it is how
+// the run tells which of their sessions the meet is about. Each reads and writes
+// through the engine's [RunsDesk], which decides every refusal; the tools word the
+// call and its answer.
 
 // The tools' wire names, each declared once in internal/toolname.
 const (
@@ -31,9 +34,15 @@ const (
 // RunsDesk is the engine's view of the runs around an executor's run
 // (internal/engine's runsDesk). Declared here, by the consumer.
 type RunsDesk interface {
-	// Around is every other run in flight around turnID's run, in the order
-	// they started. An error is a store that could not say.
-	Around(ctx context.Context, turnID string) ([]prompts.RunAround, error)
+	// Around is every other run in flight around turn's: its seat's, then other seats'
+	// on its work, then those on other parts of its goal, each in the order they
+	// started. An error is a store that could not say.
+	Around(ctx context.Context, turn *turnctx.Turn) ([]prompts.RunAround, error)
+
+	// Sessions is the sessions of another seat's that turn's run may name for a meet, each
+	// newest first: its runs in flight, then the last it ended. A [*RunRefused] is a seat
+	// the run may call into none; any other error a store that could not say.
+	Sessions(ctx context.Context, turn *turnctx.Turn, seat string) ([]prompts.RunAround, error)
 
 	// Wait records turnID's job parking until target leaves its seat's slots,
 	// with the run's reason and the branch it pushed. A [*RunRefused] is the
@@ -64,8 +73,8 @@ const (
 	// RunRefusedInvalid is an argument the engine checks against the record (a
 	// wait's branch or reason) that is not one it takes.
 	RunRefusedInvalid RunRefusal = "invalid"
-	// RunRefusedUnreachable is a run of another seat, which the chart does
-	// not let the caller's seat call into a meet.
+	// RunRefusedUnreachable is a run of another seat, or that seat's sessions, which
+	// the chart does not let the caller's seat call into a meet.
 	RunRefusedUnreachable RunRefusal = "unreachable"
 )
 
@@ -149,7 +158,8 @@ func turnArg(args map[string]any, tool string) (string, *tools.Result) {
 
 // ---- list_runs --------------------------------------------------------- //
 
-// listRuns is `list_runs`: the runs in flight around the caller's.
+// listRuns is `list_runs`: the runs in flight around the caller's, or a colleague's
+// sessions.
 type listRuns struct{ desk RunsDesk }
 
 var _ tools.SeatCallable = (*listRuns)(nil)
@@ -158,20 +168,30 @@ func (t *listRuns) Name() string { return ListRunsTool }
 
 func (t *listRuns) Description() string {
 	return "List the other runs in flight near this one: your seat's, and other seats' on the same or a linked " +
-		"work item, in the same conversation, or on work one of you filed or wrote. Each says how it relates to " +
-		"yours (`relation`) and where it stands. Use it before you duplicate or collide with another run's " +
-		"work, then `" + WaitForRunTool + "` where yours has to come after."
+		"work item, in the same conversation, on work one of you filed or wrote, or on another part of the same " +
+		"top-level item. Each says how it relates to yours (`relation`) and where it stands. Use it before you " +
+		"duplicate or collide with another run's work, then `" + WaitForRunTool + "` where yours has to come " +
+		"after."
 }
 
 func (t *listRuns) Parameters() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{}}
+	return map[string]any{"type": "object", "properties": map[string]any{
+		"handle": map[string]any{"type": "string", "description": "A colleague: lists their own sessions instead, " +
+			"running and lately ended, to tell which one a meet with them is about."},
+	}}
 }
 
 func (t *listRuns) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
 	return t.CallForTurn(ctx, nil, args)
 }
 
-// listedRun is one run as `list_runs` answers it.
+// listedEnded is the stage of a session that ended, which a meet goes on with in a turn of
+// its own.
+const listedEnded = "ended"
+
+// listedRun is one run as `list_runs` answers it. Ended is a colleague's sessions' alone,
+// and WorkItemTitle theirs and that of a run on another part of the caller's goal, each
+// absent where there is none to say.
 type listedRun struct {
 	Turn             string `json:"turn_id"`
 	Seat             string `json:"seat"`
@@ -179,6 +199,7 @@ type listedRun struct {
 	Relation         string `json:"relation"`
 	Stage            string `json:"stage"`
 	WorkItem         string `json:"work_item"`
+	WorkItemTitle    string `json:"work_item_title,omitempty" untrusted:"name"`
 	SameRequester    bool   `json:"same_requester"`
 	WorksForKind     string `json:"works_for_kind"`
 	WorksFor         string `json:"works_for" untrusted:"name"`
@@ -186,6 +207,7 @@ type listedRun struct {
 	ThisConversation bool   `json:"this_conversation"`
 	Branch           string `json:"branch"`
 	Started          string `json:"started"`
+	Ended            string `json:"ended,omitempty"`
 	Title            string `json:"title" untrusted:"fence"`
 	TakesMessages    bool   `json:"takes_messages"`
 }
@@ -195,27 +217,28 @@ type listedRuns struct {
 	Runs []listedRun `json:"runs"`
 }
 
-func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, _ map[string]any) (tools.Result, error) {
+func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	// A READ NEEDS THE RUN ALONE, never the job that asks.
 	if turn == nil || turn.RunID == "" {
 		return refusedBy(tools.RefusalUnavailable, waitless(), ListRunsTool+" is unavailable here: it reads "+
 			"the runs around a seat's executor run, and this call was not made by one."), nil
 	}
-	runID := turn.RunID
-	around, err := t.desk.Around(ctx, runID)
-	if err != nil {
-		return readFailure(ctx, ListRunsTool, err), nil
+	around, refusal := t.asked(ctx, turn, strings.TrimSpace(argString(args, "handle")))
+	if refusal != nil {
+		return *refusal, nil
 	}
-	self := ""
-	if turn.Seat != nil {
-		self = turn.Seat.Handle()
-	}
-	read := newForeignRead(turn, self)
+	read := newForeignRead(turn, turn.Handle())
 	out := listedRuns{Runs: make([]listedRun, 0, len(around))}
 	for i, r := range around {
 		listed := listedRun{Turn: r.Turn, Seat: r.Seat, ThisSeat: r.OwnSeat, Relation: string(r.Relation),
-			Stage: r.Stage, WorkItem: r.Item, SameRequester: r.SameRequester, TakesMessages: r.TakesMessages,
-			ThisConversation: r.SameConversation}
+			Stage: r.Stage, WorkItem: r.Item, WorkItemTitle: r.ItemTitle, SameRequester: r.SameRequester,
+			TakesMessages: r.TakesMessages, ThisConversation: r.SameConversation}
+		if r.ItemTitle != "" {
+			namesBy(read)
+		}
+		if !r.Ended.IsZero() {
+			listed.Stage, listed.Ended = listedEnded, r.Ended.UTC().Format(time.RFC3339)
+		}
 		if r.Whole() {
 			// ITS LABEL ON THE ANSWER, a run with no title included: whom it
 			// works for is a name somebody chose.
@@ -231,6 +254,43 @@ func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, _ map[st
 		out.Runs = append(out.Runs, listed)
 	}
 	return read.answer(ctx, ListRunsTool, out, "")
+}
+
+// asked is the runs around turn's run, or the sessions of the colleague handle names, or
+// why neither is answered.
+func (t *listRuns) asked(ctx context.Context, turn *turnctx.Turn, handle string) ([]prompts.RunAround,
+	*tools.Result) {
+
+	if handle == "" {
+		around, err := t.desk.Around(ctx, turn)
+		if err != nil {
+			r := readFailure(ctx, ListRunsTool, err)
+			return nil, &r
+		}
+		return around, nil
+	}
+	seat, refusal := resolveSeat(turn, nil, handle)
+	switch {
+	case refusal != nil:
+		return nil, refusal
+	case seat.Kind == string(org.KindHuman):
+		r := failedArg("handle", fmt.Sprintf("%s (%s) is a person, who keeps no sessions: ask them on the work.",
+			seat.Name, seat.Handle))
+		return nil, &r
+	case seat.Handle == turn.Handle():
+		r := failedArg("handle", seat.Handle+" is your own seat: leave `handle` out for its other runs.")
+		return nil, &r
+	}
+	sessions, err := t.desk.Sessions(ctx, turn, seat.Handle)
+	if refused, ok := errors.AsType[*RunRefused](err); ok {
+		r := refusedBy(refused.Reason.class(), err, refused.Said)
+		return nil, &r
+	}
+	if err != nil {
+		r := readFailure(ctx, ListRunsTool, err)
+		return nil, &r
+	}
+	return sessions, nil
 }
 
 // ---- wait_for_run ------------------------------------------------------ //

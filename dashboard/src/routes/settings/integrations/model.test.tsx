@@ -54,7 +54,7 @@ function rolled(
   label: string,
   reason = "",
 ): IntegrationTool[] {
-  return [{ key, surfaces: [key], state, label, reason }];
+  return [{ key, surfaces: [key], state, label, reason, unused: false }];
 }
 
 function listing(key: string, over: Partial<SetupToolState> = {}): SetupToolState {
@@ -154,6 +154,12 @@ test("an app the engine says waits for a person says so without a reason too", (
   expect(as("attention").issues).toEqual([]);
   expect(as("attention").bucket).toBe("attention");
   expect(as("not_connected").bucket).toBe("working");
+  // NOR IS ONE THAT NOBODY SIGNS IN AT YET said to work. Mutation: call it connected.
+  const rollups = rolled("acme", "connected", "No agent on it").map((t) => ({
+    ...t,
+    unused: true,
+  }));
+  expect(deriveTool(acme, inputs({ rows, rollups })).bucket).toBe("unused");
 });
 
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
@@ -553,7 +559,16 @@ test("an issue a control here answers offers it, and holds it where the form can
           ],
         },
       }),
-      setup: new Map([["acme_crm", listing("acme_crm")]]),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: [
+              { kind: "secret", config_path: "integrations.acme.api_key" },
+            ] as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
     }),
   );
   const onFix = vi.fn();
@@ -563,6 +578,17 @@ test("an issue a control here answers offers it, and holds it where the form can
   cleanup();
   const held = { ...tool, blocked: "Reading the setup state needs Admin." };
   render(<IssueRow tool={held} issue={tool.issues[0]!} onFix={onFix} />);
+  fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
+  expect(onFix).toHaveBeenCalledTimes(1);
+  cleanup();
+  render(
+    <IssueRow
+      tool={tool}
+      issue={tool.issues[0]!}
+      onFix={onFix}
+      held={() => "Managed by gitops."}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
   expect(onFix).toHaveBeenCalledTimes(1);
 });
@@ -636,6 +662,139 @@ test.each([
   cleanup();
   show(about("integrations.acme_ads"));
   expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
+});
+
+// WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED: there is nothing to paste, so what is
+// missing, ended, refused, ends soon or allows too little leads to the form's own button, and
+// the page's head offers no key. A key that was pasted keeps Replace key.
+// Mutation: choose by the finding's kind alone.
+type Row = Partial<SetupToolState["requirements"][number]>;
+const CONSENT: Row = { field: "token", label: "Sign in", kind: "consent", config_path: "" };
+const KEY: Row = {
+  field: "key",
+  label: "Key",
+  kind: "secret",
+  config_path: "integrations.acme_crm.settings.key",
+};
+const AT_FORM = { label: "Sign in", intent: "signin" };
+const AGAIN = { label: "Sign in again", intent: "signin" };
+const NEW_KEY = { label: "Replace key", intent: "rotate" };
+const SETTINGS = { label: "Open settings", intent: "settings" };
+// THE PHASE IS THE ENGINE'S for the kind (`FindingKind.Verdict`): what ends soon works today.
+const phaseOf = (kind?: string) => (kind === "credential_expiring" ? "ready" : "unconfigured");
+const answers = (finding: Partial<ReconcileFinding>, rows: Row[]) =>
+  deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({
+        key: "acme_crm",
+        configured: true,
+        reconcile: {
+          phase: phaseOf(finding.kind),
+          actor: "operator",
+          findings: [{ detail: "x", phase: phaseOf(finding.kind), ...finding } as ReconcileFinding],
+        },
+      }),
+      rollups: rolled("acme", "attention", "Action required"),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: rows.map((r) => ({
+              hint: [],
+              required: true,
+              present: true,
+              resolved: true,
+              ...r,
+            })) as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
+    }),
+  );
+const HERE = "integrations.acme_crm";
+test.each([
+  ["nobody signed in", "credential_missing", `${HERE}.token`, AT_FORM],
+  ["it ended or was refused", "credential_rejected", `${HERE}.token`, AGAIN],
+  ["it ends soon", "credential_expiring", `${HERE}.token`, AGAIN],
+  ["it allows too little", "grant_short", `${HERE}.token`, AGAIN],
+])("where %s, the finding leads to the form's sign-in", (_state, kind, subject, fix) => {
+  const tool = answers({ kind, subject }, [CONSENT, KEY]);
+  expect(tool.issues.map((i) => i.fix)).toEqual([fix]);
+  expect(tool.notes).toEqual([]);
+  expect(tool.action.kind).toBe("manage");
+});
+
+// A KEY ABOUT TO END is a person's to replace before it does, said once: the page's own words
+// for a tool that needs one offered "Finish setup" for it, and its note stood below.
+// Mutation: leave credential_expiring to the notes.
+test.each([
+  ["a pasted key", `${HERE}.settings.key`, NEW_KEY],
+  ["the connection's", HERE, NEW_KEY],
+  ["an agent's own", "sre", undefined],
+])("%s that ends soon is one issue, with what answers it", (_what, subject, fix) => {
+  const ends = { detail: "it ends on 4 January", remedy: "make another" };
+  const tool = answers({ kind: "credential_expiring", subject, ...ends }, [KEY]);
+  expect(tool.issues).toHaveLength(1);
+  expect(tool.issues[0]).toMatchObject({
+    problem: "It ends on 4 January.",
+    remedy: "Make another.",
+    tone: "warning",
+  });
+  expect(tool.issues[0]!.fix).toEqual(fix);
+  expect(tool.notes).toEqual([]);
+});
+
+// "FINISH SETUP" IS FOR A SETUP THAT IS NOT: where the engine says that a person has to act
+// and no finding says for what, one with every answer in it has nothing to finish.
+// Mutation: offer it whenever the roll-up needs a person.
+test.each([
+  [false, { label: "Finish setup", intent: "continue" }],
+  [true, undefined],
+])("with no finding to go by and satisfied %s, the way on is the setup's", (satisfied, fix) => {
+  const tool = deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "ready" } }),
+      rollups: rolled("acme", "attention", "Expiring", "a credential ends soon"),
+      setup: new Map([["acme_crm", listing("acme_crm", { satisfied })]]),
+    }),
+  );
+  expect(tool.issues.map((i) => i.problem)).toEqual(["A credential ends soon."]);
+  expect(tool.issues[0]!.fix).toEqual(fix);
+});
+
+// WHAT COMES BEFORE IT IS SAID BESIDE THE BUTTON, so the finding has the one way there.
+test("a sign-in that waits for something leads to the form's row all the same", () => {
+  const waits: Row = { ...CONSENT, before: "Save the client ID first" };
+  const tool = answers({ kind: "credential_missing", subject: `${HERE}.token` }, [waits]);
+  expect(tool.issues[0]?.fix).toEqual(AT_FORM);
+});
+
+// ONE THAT NAMES THE CONNECTION AS A WHOLE is about what it can't do without, as the form has it.
+test.each([
+  ["a pasted key by its setting", `${HERE}.settings.key`, [CONSENT, KEY], NEW_KEY, "rotate"],
+  ["a connection with a key", HERE, [KEY], NEW_KEY, "rotate"],
+  ["one with a sign-in alone", HERE, [CONSENT], AGAIN, "manage"],
+  ["one whose key is beside the point", HERE, [{ ...KEY, required: false }], SETTINGS, "manage"],
+  ["one whose key Crewlet made", HERE, [{ ...KEY, mintable: true }], SETTINGS, "manage"],
+  ["one whose sign-in is", HERE, [{ ...CONSENT, required: false }], SETTINGS, "manage"],
+  ["an agent's own key", "sre", [KEY], undefined, "manage"],
+  ["the connection it rests on", "integrations.acme_cloud", [KEY], undefined, "manage"],
+  ["a form that was not read", HERE, [], undefined, "manage"],
+])("a refusal of %s offers what answers it", (_what, subject, rows, fix, action) => {
+  const tool = answers({ kind: "credential_rejected", subject }, rows);
+  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.action.kind).toBe(action);
+});
+
+// AND WHERE THE ENGINE'S WORDS ARE CUT the page's own say nothing of a key either.
+test("a sign-in without the engine's words is not called a key", () => {
+  const [issue] = answers({ kind: "credential_rejected", subject: `${HERE}.token`, detail: "" }, [
+    CONSENT,
+  ]).issues;
+  expect(issue!.problem).toBe("The company's sign-in was refused.");
+  expect(issue!.remedy).toBeUndefined();
 });
 
 // AN AGENT'S OWN WAIT IS ITS ROW'S: the engine marks it `seat`, so the issue

@@ -24,6 +24,8 @@ const (
 	// fills its agent's inbox waits for email too, which a stop keeps away for longer and a start of
 	// the engine for less. Nobody has measured it.
 	SentAgainAfter = 5 * time.Minute
+	// TriedAgainWithin is the longest time from one try to deliver an email to the next ([waits]).
+	TriedAgainWithin = 3 * time.Hour
 	// longestWait is the longest that any step waits, so that nothing which goes wrong is
 	// looked at later than a day after. It is also the longest for which another mail server
 	// is told to come again: that of Microsoft 365 gives up after a day.
@@ -33,8 +35,8 @@ const (
 	// measured it.
 	aheadOfTime = longestWait + clockError
 	clockError  = time.Hour
-	// checkClaim is how long a check is its claimer's: the check runs for at most 90
-	// seconds, and before that it waits for a free slot. Nobody has measured it.
+	// checkClaim is how long a check is its claimer's: well over what the engine gives one, its
+	// wait for a free slot included (emailCheckTime in internal/engine). Nobody has measured it.
 	checkClaim = 5 * time.Minute
 	// vainRest is the longest that an email waits for its next check after one that gave no
 	// word. Somebody may wait for it, so it leaves within the hour once a model that failed
@@ -49,8 +51,8 @@ const (
 	// usually still at it. Nobody has measured it.
 	rewriteWait = 15 * time.Minute
 	// placesWait is when an email is looked at again that only answers still to come leave
-	// no room for. One of them may go at any moment, and each look is a record. Nobody has
-	// measured it.
+	// no room for, and one whose day is over and whose answer can't leave yet. That may change
+	// at any moment, and each look is a record. Nobody has measured it.
 	placesWait = time.Hour
 )
 
@@ -62,7 +64,7 @@ var wakesAgain = []time.Duration{time.Hour, 4 * time.Hour, 12 * time.Hour}
 // waits is the time from one try to deliver an email to the next, the last one for all that
 // follow. RFC 5321 (section 4.5.4.1) asks for half an hour at least; the two shorter ones are
 // for servers that turn away whoever they have not seen before, for a few minutes.
-var waits = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour}
+var waits = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, TriedAgainWithin}
 
 // How often something is tried.
 const (
@@ -105,8 +107,9 @@ const (
 	// are not. Nobody has measured the three figures.
 	stoppedEmails = 3
 	stoppedWithin = 30 * 24 * time.Hour
-	// StoppedKept is how long the row of a stopped email has to be kept for that.
-	StoppedKept = stoppedWithin
+	// StoppedKept is how long the row of a stopped email has to be kept for that: until the last day on
+	// which it may be the first of three that shut somebody out.
+	StoppedKept = stoppedWithin + ShutOutFor
 	// ShutOutFor is how long that lasts: longer than a server brings an email again, so what
 	// is refused in it comes back to its writer, and short enough that a person who was shut
 	// out by mistake can write again.
@@ -121,9 +124,15 @@ const (
 	// in a loop leaves the others the rest.
 	fromOutsider = 5
 	fromKnown    = 100
-	// fromUnknownDomain is for everybody at a domain that nobody of the company has had to
-	// do with, where somebody can make as many addresses as he likes.
+	// fromUnknownDomain is for all outsiders of one domain together whom no agent has answered,
+	// since whoever has a domain can make as many addresses there as he likes.
 	fromUnknownDomain = 10
+	// domainPart is the part of the company's day that those of one domain have together who were
+	// answered: a fifth, and never less than the new ones have. Of the 200 emails that a company
+	// receives in a day where it sets no budget (internal/config) that is 40, the days of eight
+	// people, and one firm leaves most of what all outsiders have ([shares]) to the others. It is
+	// less while the company's own domain has only begun to send ([slowStart]), ten at first.
+	domainPart = 5
 	// answersInThread is for one outsider: as many as he may write emails.
 	answersInThread = fromOutsider
 	// firstByAgent and firstByCompany are the emails to outsiders who did not write first.
@@ -136,32 +145,38 @@ const (
 	maxLines = 1000
 )
 
+// sureQuarters is how many quarters of a domain's day the emails have together that are at most so sure to
+// be their writer's own ([sureness]): half for what a signature alone proves, as strangers have of a limit,
+// and three with what a server of the domain's brought, as all outsiders have ([shares]). So whoever sends
+// copies on leaves the rest to what is surer, and a firm whose emails are forwarded, or come from a program
+// that its domain doesn't list, has its half. Nobody has measured the two.
+var sureQuarters = [...]int64{signed: 2, listed: 3, himself: 4}
+
 // A domain that begins to send is watched by the large mail services, and one that sends
 // a thousand emails on its first day looks taken over: Google says to begin low and that
 // "immediately doubling" may be held back (support.google.com/mail/answer/81126), and senders
 // of newsletters raise by at most a half at a time. It starts with slowStart a day and may send
-// half as many more after every slowDays days on which it sent, until that is slowTop. From
+// half as many more after every SlowDays days on which it sent, until that is slowTop. From
 // then on the company's own budget counts alone. Nobody has measured the three.
 const (
 	slowStart = 50
-	slowDays  = 3
+	SlowDays  = 3
 	slowTop   = 1000
 )
 
-// New writers wake an agent newWakes at a time, and one that was handed newWakesFor ago is
-// no longer counted. An inbox with more than 64 waiting wakes is held for colleagues too
-// (internal/queue/aside.go), and strangers must not be what fills it. Nobody has measured
-// the two.
+// Outsiders of one domain wake an agent wakesAtOnce at a time, and so do all new writers ([crowds]).
+// One that was handed wakesFor ago is no longer counted. An inbox with more than 64 waiting wakes is
+// held for colleagues too (internal/queue/aside.go), and neither strangers nor one firm must be what
+// fills it. Nobody has measured the two.
 const (
-	newWakes    = 3
-	newWakesFor = time.Hour
+	wakesAtOnce = 3
+	wakesFor    = time.Hour
 )
 
 // How much of what somebody else wrote a row keeps.
 const (
-	// maxSubject and maxName are bytes: more than a mail program shows of either.
-	maxSubject = 255
-	maxName    = 255
+	// maxName is bytes, as [mailtext.MaxSubject] is: more than a mail program shows of it.
+	maxName = 255
 	// maxReason is for why an email did not arrive: a whole line of another mail server's
 	// answer, which may have 512 bytes (RFC 5321 section 4.5.3.1.5).
 	maxReason = 512

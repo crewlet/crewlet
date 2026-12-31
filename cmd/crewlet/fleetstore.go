@@ -51,7 +51,8 @@ func openFleetStore(ctx context.Context, boot *config.Bootstrap, bootstrapPath s
 	if err := store.Probe(boot.Store.Path); err != nil {
 		return nil, nil, err
 	}
-	// The keyring admits this process to the broker and opens the store.
+	// The keys in the file admit this process to the broker and open the
+	// fleet's, which the store is sealed under.
 	if err := boot.Secrets.OpenFromVault(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -142,8 +143,8 @@ func (f fleetBackend) SetMany(ctx context.Context, values map[string]string, by 
 // The identity estate is not here to move — its values are re-sealed by the
 // engine that holds it, through its own log — so the rotation says nothing
 // about it ([noIdentityHere]).
-func (f fleetBackend) Rekey(ctx context.Context, activeKeyID string) (rotation, error) {
-	rekeyed, err := f.Store.Rekey(ctx, activeKeyID)
+func (f fleetBackend) Rekey(ctx context.Context) (rotation, error) {
+	rekeyed, err := f.Store.Rekey(ctx)
 	return rotation{Rekeyed: rekeyed}, err
 }
 
@@ -152,14 +153,14 @@ func (f fleetBackend) Rekey(ctx context.Context, activeKeyID string) (rotation, 
 // which is not here.
 func (f fleetBackend) Inventory(ctx context.Context) (heldSecrets, error) {
 	held, err := f.Store.Inventory(ctx)
-	return heldSecrets{Rows: held.Records, Held: engineHeld{Keys: held.Engine}}, err
+	return heldSecrets{Rows: held.Records, Held: engineHeld{Keys: held.Engine}, Active: held.Active}, err
 }
 
-// fleetSecrets is the fleet's store, reached directly, under boot's keyring.
-func fleetSecrets(fs *engine.FleetStore, boot *config.Bootstrap) (*fleetsecrets.Store, error) {
-	cipher, err := boot.Secrets.Cipher()
+// fleetSecrets is the fleet's store, reached directly, under the fleet's keys.
+func fleetSecrets(fs *engine.FleetStore) (*fleetsecrets.Store, error) {
+	cipher, err := secrets.NewCipher(fs.Keys.Sealing())
 	if err != nil {
-		return nil, fmt.Errorf("secrets keyring: %w", err)
+		return nil, fmt.Errorf("the fleet's keys: %w", err)
 	}
 	return fleetsecrets.New(fs.Fleet, cipher), nil
 }

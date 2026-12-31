@@ -29,8 +29,8 @@ import (
 // state log would carry them into its trim, every snapshot, every
 // rejoin and the identity claim. Nor is it a class of the ageless positions
 // register ([PositionKey]): a bucket is ONE raft group with ONE leader, and
-// the busiest record the fleet writes would share them with the trim's inputs,
-// the write fence and the nodes' admissions.
+// the busiest record the fleet writes would share them with the trim's inputs
+// and the write fence.
 
 // # Why the bucket has no age, and who forgets a record
 //

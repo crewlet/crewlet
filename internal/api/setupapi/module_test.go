@@ -3,7 +3,9 @@ package setupapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -413,6 +417,7 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 		s := installed(t, "")
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
 		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs"
+		s.vault.values["MODULE_DESK__TEAM"] = "Acme"
 		return s
 	}
 	orphans := func(res *httptest.ResponseRecorder) []string {
@@ -439,6 +444,13 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 	res = s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if got := orphans(res); res.Code != http.StatusOK || !slices.Equal(got, []string{"MODULE_DESK__KEY", "MODULE_DESK__SIGNING_SECRET"}) {
 		t.Errorf("a forced disconnect answered %d and names %q", res.Code, got)
+	}
+	// What a check found is no credential, so it goes rather than staying for nobody.
+	if _, there := s.vault.get("MODULE_DESK__TEAM"); there {
+		t.Error("the value a check found stays after a forced disconnect")
+	}
+	if _, there := s.vault.get("MODULE_DESK__SIGNING_SECRET"); !there {
+		t.Error("a secret is deleted, which somebody has to revoke at the app first")
 	}
 	if s.block(t, "desk") != nil {
 		t.Error("the block is still there")
@@ -467,6 +479,7 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	})
 	mount(t, s.mux, s.setup, s.config)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", "", nil)
+	s.setup.ChecksEnded()
 	if res.Code/100 != 2 || len(pass.calls) != 1 || pass.calls[0].Sink != nil {
 		t.Fatalf("it answered %d after %+v: %s", res.Code, pass.calls, res.Body)
 	}
@@ -559,6 +572,12 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 
+// narrowed is the robots' service where a person pastes each robot's token, which it ends when
+// it is asked to, and where one that is on has to be given a project.
+var narrowed = strings.NewReplacer("empty: every project}", "required: true}", "\nauth:\n",
+	"\n  revoke: {post: \"https://api.robots.example.com/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n",
+).Replace(moduletest.Pasted())
+
 // unasking is the robots' service whose form may be left empty, and openKey the same with a
 // key as its one question.
 var (
@@ -587,6 +606,7 @@ var (
 	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
+	narrowedDigest     = strings.ReplaceAll(moduletest.Digest, "11", "19")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
 	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
@@ -598,6 +618,7 @@ var (
 	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
 	unaskingDigest     = strings.ReplaceAll(moduletest.Digest, "11", "17")
 	openKeyDigest      = strings.ReplaceAll(moduletest.Digest, "11", "18")
+	hookedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "20")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
@@ -697,6 +718,30 @@ func TestWhoHasAFormOfItsOwnAtAModule(t *testing.T) {
 	}
 }
 
+// THE FORM OF AN AGENT THAT IS OFF NAMES WHAT SAVING IT TURNS IT ON FOR as the vendor called it
+// last, which the module's file has not. A ledger that can't be read costs it the name alone.
+//
+// Mutation: leave the connection without the names, and it says the id.
+func TestTheFormOfAnAgentThatIsOffNamesWhatItReaches(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, pastedDigest, `{"enabled": true`, `{"scope": ["p1"], "enabled": false`).Replace(robotsCompany))
+	s.access.lastNamed = seataccess.Options{ScopeNames: map[string]string{"p1": "Storefront"}}
+	says := func() string {
+		form, _ := seat(t, s.state(t, "robots"), "sre-lead")["module"].(map[string]any)
+		on, _ := form["turns_on"].(map[string]any)
+		said, _ := on["says"].(string)
+		return said
+	}
+	if got := says(); !strings.HasSuffix(got, " for Storefront.") {
+		t.Errorf("its form says %q", got)
+	}
+	s.access.lastNamed, s.access.answerErr = seataccess.Options{}, errors.New("the ledger did not answer")
+	if got := says(); !strings.HasSuffix(got, " for p1.") {
+		t.Errorf("with the ledger unread its form says %q", got)
+	}
+}
+
 // seat is one agent's part of a state.
 func seat(t *testing.T, state map[string]any, handle string) map[string]any {
 	t.Helper()
@@ -774,7 +819,7 @@ func (s *surface) answersAt(t *testing.T, who func(token string) string) {
 		fmt.Fprint(w, `{"error": "No such token."}`)
 	}))
 	t.Cleanup(vendor.Close)
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 }
 
 // WHAT AN AGENT'S VENDOR REFUSES IS NEVER SAVED, since all that is saved goes into the
@@ -826,7 +871,7 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s := staffedBy(t, levelledDigest, "false")
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil)
 	if _, there := s.vault.get(sealed); res.Code != http.StatusBadGateway || there {
 		t.Errorf("with nobody to ask, the save answered %d: %s", res.Code, res.Body)
@@ -914,6 +959,81 @@ func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
 	after, _ := decode(t, res)["state"].(map[string]any)
 	if held := seat(t, after, "cto"); held["enrolled"] != true || form(after, "cto")["turns_on"] != nil {
 		t.Errorf("once saved its form says %v", held)
+	}
+}
+
+// AN AGENT THAT CAN'T BE ON YET SAYS SO ON ITS FORM, before anybody types a key there. A save
+// sent all the same is refused in words that name no place of the document, and leaves the
+// store as it was: neither the key is in it, nor the one before it among those to be ended.
+// Once its projects are chosen the form is free, and the same save turns the agent on.
+//
+// Mutations: say of the form what a module without a required reach has it say; have
+// [configWriter.CheckSeat] take every seat; set aside before the writer runs; answer the
+// problem's Message; speak of the document beside it.
+func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
+	t.Parallel()
+	const token, past = "MODULE_ROBOTS__TOKEN__CTO", "MODULE_ROBOTS__RETIRED__CTO"
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, narrowedDigest, `"level": "build"`, `"level": "build", "scope": ["p1"]`).Replace(robotsCompany))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1", token: "pat-1"}
+	var reaches []string
+	s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+		return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"cto": {There: true, On: true, ID: "R1", Level: "view", Scope: reaches}}}, nil
+	}})
+	turnsOn := func() string {
+		of, _ := seat(t, s.state(t, "robots"), "cto")["module"].(map[string]any)
+		said, _ := json.Marshal(of["turns_on"])
+		return string(said)
+	}
+	if got := turnsOn(); got != `{"choose":"CTO's projects","held":true,"says":"With no project chosen, CTO can't be turned on at Acme Robots."}` {
+		t.Errorf("its form says of what saving it does %s", got)
+	}
+
+	save := func() *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/robots/inputs",
+			`{"seat": "cto", "values": {"connection.enabled": "true", "token": "pat-2"}}`, nil)
+	}
+	res := save()
+	body := decode(t, res)
+	if want := "Choose at least one project for CTO at Acme Robots first: an agent turned on with none can reach nothing there."; res.Code != http.StatusBadRequest ||
+		body["error"] != "validation_error" || body["detail"] != want || body["hint"] != nil || body["wrote_secrets"] != nil {
+		t.Errorf("the save answered %d: %s", res.Code, res.Body)
+	}
+	if held, _ := s.vault.get(token); held != "pat-1" {
+		t.Errorf("after a refused save the agent has %q", held)
+	}
+	if kept, there := s.vault.get(past); there {
+		t.Errorf("a refused save set %q aside", kept)
+	}
+
+	cto := func() (role *config.Role) {
+		for r := range s.activeCompany(t).EachRole() {
+			if r.Handle == "cto" {
+				role = r
+			}
+		}
+		return role
+	}
+	role := cto()
+	role.Integrations.Connections["robots"] = config.RoleConnection{Enabled: new(false), Scope: []string{"p1"}}
+	entity, err := json.Marshal(role)
+	if err == nil {
+		_, err = s.config.ApplyEntity(t.Context(), configapi.ApplyEntityRequest{Kind: "roles", ID: "cto", Body: entity,
+			Summary: "a project for it", By: iam.Actor{Name: "operator", Kind: iam.ActorOperator}})
+	}
+	if err != nil {
+		t.Fatalf("choose a project for it: %v", err)
+	}
+	reaches = []string{"p1"}
+	if got := turnsOn(); got != `{"choose":"another level and its projects","says":"Saving turns CTO on at View for p1."}` {
+		t.Errorf("once a project is chosen its form says %s", got)
+	}
+	if res := save(); res.Code != http.StatusCreated || !*cto().Integrations.Connections["robots"].Enabled {
+		t.Fatalf("once a project is chosen the save answered %d: %s", res.Code, res.Body)
+	}
+	held, _ := s.vault.get(token)
+	if kept, _ := s.vault.get(past); held != "pat-2" || kept != `[{"token":"pat-1"}]` {
+		t.Errorf("the agent signs in with %q, and %q waits for its end", held, kept)
 	}
 }
 
@@ -1026,7 +1146,7 @@ func TestAnAgentsTestAsksItsVendor(t *testing.T) {
 	}))
 	defer vendor.Close()
 	s := staffed(t, "true")
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"seat": "sre-lead", "field": "token", "value": "pat-typed"}`, nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
 		t.Fatalf("it answered %d: %s", res.Code, res.Body)
@@ -1176,6 +1296,53 @@ func TestAnAgentHasTheLevelScopeAndGrantsAModulesProgramLists(t *testing.T) {
 	}
 }
 
+// A SETTING THE DOCUMENT CAN'T HOLD IS SAID AT ITS CONTROL, as one the vendor does not offer
+// is: the refused save, and its check, name the agent, the lane and the field beside the
+// document's own problems. Two agents' settings are no one control's, and one the draft left as
+// it was is none of its.
+//
+// Mutation: name the first problem's control whatever the others are about, or one the draft
+// does not change, and a row goes red.
+func TestADocumentRefusedForOneControlNamesIt(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/robots/access"
+	long := strings.Repeat("a", 300)
+	on := func(handle, scope string) string {
+		return `"` + handle + `": {"robots": {"enabled": true, "level": "build", "scope": ["` + scope + `"]}}`
+	}
+	for name, c := range map[string]struct {
+		stored, draft string
+		problems      int
+		at            map[string]any
+	}{
+		"one agent's scope": {robotsCompany, on("sre-lead", long), 1,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two entries of it": {robotsCompany, on("sre-lead", long+`", "b`+long), 2,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two agents' scopes": {robotsCompany, on("sre-lead", long) + ", " + on("cto", long), 2, map[string]any{}},
+		"one the draft leaves": {strings.Replace(robotsCompany, `"level": "build"`, `"level": "build", "scope": ["`+long+`"]`, 1),
+			on("cto", "shop"), 1, map[string]any{}},
+	} {
+		s := newSurface(t)
+		s.access.options = []seataccess.Options{{Lane: robots, Live: true, Levelled: true, Scoped: true,
+			Levels: []seataccess.Level{{ID: "build", Name: "Build"}}}}
+		s.seedDocument(t, c.stored)
+		for _, query := range []string{"", "?dry_run=true"} {
+			res := s.do(t, http.MethodPut, route+query, `{"seats": {`+c.draft+`}}`, nil)
+			body := decode(t, res)
+			problems, _ := body["problems"].([]any)
+			if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeValidationError) || len(problems) != c.problems {
+				t.Fatalf("%s%s answered %d: %.400s", name, query, res.Code, res.Body)
+			}
+			for _, part := range []string{"seat", "lane", "field"} {
+				if body[part] != c.at[part] {
+					t.Errorf("%s%s names the %s %v, want %v", name, query, part, body[part], c.at[part])
+				}
+			}
+		}
+	}
+}
+
 // refusedAt is a save of the Agents tab at route that is refused for its field, saying
 // says, and moves nothing.
 func refusedAt(t *testing.T, s *surface, route, draft, field, says string) {
@@ -1233,6 +1400,49 @@ func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T
 		res := s.do(t, http.MethodDelete, "/setup/integrations/desk", body, nil)
 		if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); string(got) != want {
 			t.Errorf("DELETE %s answered %d and names %s, want %s", body, res.Code, got, want)
+		}
+	}
+}
+
+// A SECRET THAT STAYS IS NAMED ONCE, also a key that a text to run carries, which is a row
+// of the form and kept for the connection too. Mutation: join the two lists as they are.
+func TestAForcedDisconnectNamesASecretOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},
+	"integrations": {"cloud": {"settings": {"slug": "acme", "region": "eu-1", "anchor": "acme:12:anchor/a1"}}},`, 1))
+	s.vault.values = map[string]string{"MODULE_CLOUD__AUTHORITY": "made-1", "MODULE_CLOUD__KEY": "made-2"}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/cloud", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_CLOUD__AUTHORITY","MODULE_CLOUD__KEY"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+}
+
+// AN AGENT'S ACCOUNT STAYS WHOLE through a forced disconnect, so that it can be turned on
+// again: the ID beside its secret is there as before. Every secret that still works is
+// named, one that no form shows too.
+//
+// Mutations: delete the agent's ID with what a check found; name only what a form shows.
+func TestAForcedDisconnectLeavesAnAgentsAccountWhole(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, hookedDigest, 1))
+	held := map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1",
+		"MODULE_ROBOTS__HOOK__SRE_LEAD": "made", "MODULE_ROBOTS__NUMBER__SRE_LEAD": "7"}
+	s.vault.values = maps.Clone(held)
+	if said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead")); strings.Contains(string(said), "HOOK") {
+		t.Fatalf("the form shows the webhook's secret, so this shows nothing: %s", said)
+	}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/robots", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_ROBOTS__KEY","MODULE_ROBOTS__HOOK__SRE_LEAD","MODULE_ROBOTS__TOKEN__SRE_LEAD"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+	for name, value := range held {
+		if there, _ := s.vault.get(name); there != value {
+			t.Errorf("%s is %q after a forced disconnect, want %q", name, there, value)
 		}
 	}
 }

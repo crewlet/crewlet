@@ -160,8 +160,11 @@ func TestAGrantRequestsAnswerIsDrawnInTheEnginesWords(t *testing.T) {
 
 	_, err := answer.Preview(t.Context(), grantRoutes(false), wednesday, map[string]any{
 		"item": "ENG-58", "answers": "c-ask", "choice": seataccess.GrantOptionTemporary("abcde12345")})
+	// Mutation: say the permission, the reason or what is missing as the app does and this
+	// fails.
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(),
-		"a person adds Origin Rules: Edit to the company's connection at https://robots.example.com/keys first") {
+		`"Origin Rules: Edit" cannot be granted yet: "The provisioner token does not hold Origin Rules: Edit"; `+
+			`a person adds "Origin Rules: Edit" to the company's connection at https://robots.example.com/keys first`) {
 		t.Errorf("a grant the connection lacks was prepared, or refused without what to add: %v", err)
 	}
 }

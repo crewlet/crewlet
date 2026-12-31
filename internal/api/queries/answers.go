@@ -1443,6 +1443,7 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 	// — the seat trail's readers' ([Sources.reach]). See livestate's
 	// mask.go for the split.
 	reach := s.reach(ctx, seat.Handle())
+	words := s.emailWords()
 	answer := map[string]any{
 		"handle":   seat.Handle(),
 		"agent_id": agentID,
@@ -1463,7 +1464,8 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 		// same transcript the live one was, so a reader without the
 		// seat's body is shown each row's columns — when, which phase,
 		// what it cost, its summary — and not its payload.
-		"llm_history": maskHistory(history, reach),
+		// A turn that held emails is shown whoever may read those.
+		"llm_history": maskHistory(words.rows(ctx, history), reach),
 		// The cursor the caller pages with, or "" at the end of the
 		// record. Its absence is why a seat's transcript was a hard fifty
 		// rows with no way past them, while the events it was made of sat
@@ -1482,18 +1484,19 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 	// exactly the kind of trap that survives until something depends on it.
 	if overlay := s.State.AgentOverlay(agentID); overlay != nil {
 		answer["live"] = overlay.For(reach)
+		words.live(ctx, seat.Handle(), overlay.LiveCalls)
 	}
-	return answer, nil
+	return words.noted(answer), nil
 }
 
 // reach is what the asking principal may see of the live state of the seat
-// with handle: its body where the authority table's `audit.seat.read` admits
-// them to the seat — an admin, or its lead — through the SAME decision the
-// seat's turns, memory and sessions are read under, never a second copy
-// of who that is; the work item it is on where they hold Worklet; the
-// company's configuration (which entries served a run, a failure's own text)
-// where they are an admin; and their own record, to which an executor's
-// question may be put.
+// with handle: its body where the authority table's `audit.seat.read` admits them
+// to the seat (an admin, or its lead), THE SAME decision the seat's turns, memory
+// and sessions are read under; the work item it is on where they hold Worklet; the
+// company's configuration (which entries served a run, a failure's own text) where
+// they are an admin; its agent's emails, which the words of a turn that held any ask
+// beside the body, where `email.read` admits them; and their own record, to which a
+// run's question may be put, with whether an email's words in one are theirs to read.
 //
 // AN UNDECIDABLE DECISION IS NO BODY: a chart this node cannot read withholds
 // the transcript and still shows the status, because what is withheld is the
@@ -1509,6 +1512,9 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	r := livestate.Reach{Tracker: principal.Can(iam.GrantWorklet),
 		Record: iam.RecordOwner(principal)}
 	r.Config = readsConfig(ctx)
+	r.Emails = s.mayReadEmailOf(ctx, "agent", handle) == nil
+	r.OwnEmails = authz.Decide(ctx, principal, authz.ActionEmailRead,
+		authz.Object{Kind: authz.KindPerson, ID: r.Record, Owner: r.Record}, s.Chart, s.FleetTime).Allowed
 	switch {
 	case r.Config:
 		r.Body = true
@@ -1644,11 +1650,13 @@ func (s Sources) liveCall(ctx context.Context, p Params) (any, error) {
 	// an empty list included — see [livestate.Overlay.LiveCallSeq].
 	answer := map[string]any{"agent_id": agentID, "handle": handle,
 		"live_calls": []any{}, "live_call_seq": 0}
+	words := s.emailWords()
 	if overlay := s.State.AgentOverlay(agentID); overlay != nil {
 		answer["live_call_seq"] = overlay.LiveCallSeq
 		answer["live_calls"] = livestate.MaskCalls(overlay.LiveCalls, s.reach(ctx, handle))
+		words.live(ctx, handle, overlay.LiveCalls)
 	}
-	return answer, nil
+	return words.noted(answer), nil
 }
 
 // phaseHistory is the seat's finished calls, newest first, as the rows the
@@ -1680,7 +1688,7 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 	}
 	listing, coverage, err := s.Events.SeatPhases(ctx, agentID, before)
 	if err != nil {
-		log.WarnContext(ctx, "agent_history_unavailable", "agent_id", agentID, "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "agent_history_unavailable", "agent_id", agentID, "error", err)
 		return []store.EventRecord{}, "", nil
 	}
 	records := listing.Rows
@@ -1714,7 +1722,8 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 // store filtered, and the difference shows up as rows that vanish when a reader
 // scrolls.
 func (s Sources) events(ctx context.Context, p Params) (any, error) {
-	q, err := s.eventFilters(p)
+	words := s.emailWords()
+	q, err := s.eventFilters(ctx, p, words)
 	if err != nil {
 		return nil, err
 	}
@@ -1749,8 +1758,8 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := listing.Rows
-	return map[string]any{
+	rows := words.rows(ctx, listing.Rows)
+	return words.noted(map[string]any{
 		"events": rows,
 		// The cursor the caller pages with next, echoed rather than left
 		// for a client to assemble: (time, id) is the table's key and a
@@ -1767,7 +1776,7 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 		// is named here, because its rows are simply absent from the page
 		// and nothing else on it could say so.
 		"coverage": coverage,
-	}, nil
+	}), nil
 }
 
 // eventSeries answers the log's own time axis.
@@ -1777,7 +1786,7 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 // show is worse than no bar at all. The store compiles both from one predicate;
 // this makes sure both are handed the same one.
 func (s Sources) eventSeries(ctx context.Context, p Params) (any, error) {
-	filters, err := s.eventFilters(p)
+	filters, err := s.eventFilters(ctx, p, s.emailWords())
 	if err != nil {
 		return nil, err
 	}
@@ -1815,7 +1824,7 @@ func (s Sources) eventSeries(ctx context.Context, p Params) (any, error) {
 // ONE READER, for the reason the store has one predicate: a filter added to the
 // list and forgotten here would draw an axis over a wider set than the rows
 // beneath it, silently.
-func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
+func (s Sources) eventFilters(ctx context.Context, p Params, words *emailWords) (store.ListQuery, error) {
 	q := store.ListQuery{
 		Type:     p.String("type"),
 		Source:   p.String("source"),
@@ -1840,6 +1849,9 @@ func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
 		// records, one migration later. See ADR-0017.
 		WorkKey: p.String("work_key"),
 	}
+	// WHO WROTE TO AN AGENT is an email's to say, so nobody finds it out by
+	// narrowing the log to an address who is not shown it on the rows.
+	q.HideEmailActors = q.Actor != "" && words.may(ctx, "") != nil
 	item, err := workItemParam(p)
 	if err != nil {
 		return store.ListQuery{}, err
@@ -2062,7 +2074,9 @@ func (s Sources) event(ctx context.Context, p Params) (any, error) {
 		}
 		return nil, err
 	}
-	return EventAnswer{EventRecord: rec, Coverage: coverage}, nil
+	words := s.emailWords()
+	rec = words.row(ctx, rec)
+	return EventAnswer{EventRecord: rec, Coverage: coverage, EmailsWithheld: words.note()}, nil
 }
 
 // trace answers every row sharing one trace.
@@ -2083,12 +2097,13 @@ func (s Sources) trace(ctx context.Context, p Params) (any, error) {
 	// filled (see internal/eventfan), because a trace of exactly the cap
 	// holds every row it has and `len(rows) == cap` would badge a complete
 	// trace as cut.
-	return map[string]any{
+	words := s.emailWords()
+	return words.noted(map[string]any{
 		"trace_id":  id,
-		"events":    trace.Rows,
+		"events":    words.rows(ctx, trace.Rows),
 		"truncated": trace.Total > len(trace.Rows),
 		"coverage":  coverage,
-	}, nil
+	}), nil
 }
 
 // retention answers what the state log's history costs and what is stopping it

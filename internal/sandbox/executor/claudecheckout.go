@@ -101,11 +101,9 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = box.WriteFile(ctx, paths.ClaudeCheckoutsPlugin()+"/.claude-plugin/plugin.json", manifest); err != nil {
 		return false, fmt.Errorf("executor: writing the run's checkouts plugin: %w", err)
 	}
-	q := shellword.Quote
-	command := q(paths.ClaudeNoteHelper()) + " -adapter claude-nested -config " + q(paths.ClaudeRepo()+"/nested.json")
 	hooks, err := json.MarshalIndent(map[string]any{"hooks": map[string]any{claudeEventToolUsed: []any{
-		map[string]any{"matcher": "*", "hooks": []claudeCommandHook{{Type: "command", Command: command,
-			Timeout: int(ClaudeHookTimeout.Seconds())}}},
+		map[string]any{"matcher": "*", "hooks": []claudeCommandHook{claudeExecHook(ClaudeHookTimeout,
+			paths.ClaudeNoteHelper(), "-adapter", "claude-nested", "-config", paths.ClaudeRepo()+"/nested.json")}},
 	}}}, "", "  ")
 	if err != nil {
 		return false, err

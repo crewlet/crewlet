@@ -341,6 +341,18 @@ claude-code:
   text_events: ["result"]
   text_paths: [["result"]]
   error_paths: [["is_error"]]
+  error_match:
+    # A prompt a UserPromptSubmit hook refuses reaches no model: exit 0, a
+    # success of no turns, its result the hook's words and the whole prompt.
+    # `--setting-sources ""` leaves a call no settings but the managed ones
+    # (measured on 2.1.358).
+    - match:
+        - {path: ["type"], equals: "result"}
+        - {path: ["subtype"], equals: "success"}
+        - {path: ["is_error"], equals: false}
+        - {path: ["num_turns"], equals: 0}
+      says: "it asked its model nothing, as a UserPromptSubmit hook of Claude Code's managed settings refused the prompt: the machine's (/etc/claude-code on Linux, /Library/Application Support/ClaudeCode on macOS) or the account's"
+      unasked: true
   # The result event's counts: the whole run's, every request summed.
   usage:
     input: [["usage", "input_tokens"]]

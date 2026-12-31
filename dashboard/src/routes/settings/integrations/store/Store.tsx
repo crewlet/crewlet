@@ -27,6 +27,7 @@ import { DIRECTORY, entryOf, type Line } from "../categories.ts";
 import { BUCKET_WORDS, type BuiltInService, type Model } from "../model.ts";
 import { active } from "../Landing.tsx";
 import { ServiceMark, serviceStatus } from "../parts.tsx";
+import { EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "../email/words.tsx";
 import { AddDialog, InstallDialog, RemoveDialog } from "./dialogs.tsx";
 import { ModulePage, type Saved } from "./ModulePage.tsx";
 import { look, storeHref, storePath, updateOf } from "./modules.ts";
@@ -51,6 +52,16 @@ function builtIn(
       title: s.name,
       summary: s.sentence,
       status: s.on ? serviceStatus(s) : undefined,
+    };
+  }
+  if (line.kind === "email") {
+    const status = model.email && active(line, model, []) ? standingWords(model.email) : null;
+    return {
+      ...at,
+      mark: <EmailMark size={MARK} />,
+      title: EMAIL_NAME,
+      summary: EMAIL_LINE,
+      status: status ?? undefined,
     };
   }
   const entry = entryOf(line)!;

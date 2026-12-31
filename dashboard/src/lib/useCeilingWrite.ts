@@ -58,6 +58,7 @@ import {
   type CeilingScope,
   type Period,
 } from "./ceilings.ts";
+import type { RefusalWords } from "./configRefusal.ts";
 import { nodeStanding, type Standing } from "./nodeStanding.ts";
 import { useLastHealth } from "./useLastHealth.ts";
 import { useSavedToast } from "./savedToast.ts";
@@ -85,13 +86,7 @@ export type CeilingWriteState =
       readonly standing: Standing["kind"];
       readonly summary: string;
     }
-  | {
-      readonly kind: "refused";
-      readonly message: string;
-      readonly reload: boolean;
-      /** A feature the company's plan withholds: the plan page to ask for it on. */
-      readonly planPage?: string;
-    };
+  | ({ readonly kind: "refused" } & RefusalWords);
 
 /** A write checked and ready to store, held while a warning is confirmed. */
 interface Prepared {
@@ -178,7 +173,7 @@ export function useCeilingWrite(
         });
         return;
       }
-      setState({ kind: "refused", ...refusalWords(outcome, scope) });
+      setState({ kind: "refused", ...refusalWords(outcome, scope, "write") });
     },
     [scope],
   );
@@ -198,7 +193,7 @@ export function useCeilingWrite(
           if (scope.kind !== "seat") {
             const read = await getConfig(signal);
             if (read.kind !== "document") {
-              setState({ kind: "refused", ...refusalWords(read, scope) });
+              setState({ kind: "refused", ...refusalWords(read, scope, "check") });
               return;
             }
             etag = read.etag;
@@ -208,7 +203,7 @@ export function useCeilingWrite(
           } else {
             const read = await getEntity("roles", scope.handle, signal);
             if (read.kind !== "entity") {
-              setState({ kind: "refused", ...refusalWords(read, scope) });
+              setState({ kind: "refused", ...refusalWords(read, scope, "check") });
               return;
             }
             etag = read.etag;
@@ -250,7 +245,7 @@ export function useCeilingWrite(
             return;
           }
           if (after.kind !== "valid") {
-            setState({ kind: "refused", ...refusalWords(after, scope) });
+            setState({ kind: "refused", ...refusalWords(after, scope, "check") });
             return;
           }
           const warnings = introducedWarnings(

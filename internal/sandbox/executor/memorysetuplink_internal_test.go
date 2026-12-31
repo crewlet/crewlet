@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -137,7 +138,7 @@ func TestALinkTheSetupLeftAtAMemoryDirectoryStays(t *testing.T) {
 // setup, which leaves it unknown.
 func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			theirs, others := s.person(t), s.person(t)
@@ -167,22 +168,14 @@ func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 
 			relink("")
 			put(t, dir, s.under(s.files[1]), "a run's\n")
-			if !s.stands { // whole, as Hermes Agent is taken to have left a file in no skill's directory
-				put(t, dir, s.under(s.files[0]), s.memory().Files[0].Content+"a run's\n")
-			}
+			// Whole, as Hermes Agent is taken to have left a file in no skill's directory.
+			put(t, dir, s.under(s.files[0]), s.memory().Files[0].Content+"a run's\n")
 			launched := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
-			switch {
-			case s.stands: // no clear empties it, so what the run left there stands, and only that
-				if readBoxFile(dir, s.under(s.files[0])) != s.memory().Files[0].Content {
-					t.Error("the seat's file was not restored in the directory the run made")
-				}
-			case !s.holds(dir, s.memory()):
+			if !s.holds(dir, s.memory()) {
 				t.Error("the seat's files were not restored in the directory the run made")
 			}
 			put(t, dir, s.under(s.files[1]), "the second note, changed\n")
-			if !s.stands {
-				s.takes(t, box, "with a directory there", "", s.files[1])
-			}
+			s.takes(t, box, "with a directory there", "", s.files[1])
 
 			relink(theirs)
 			s.takes(t, box, "with a link put back as the run worked", executorkeep.LeftPlaceUnusable)
@@ -205,7 +198,7 @@ func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 // Mutations, each red: drop no link; drop the noted one.
 func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			revert := func(box sandbox.Sandbox, from string) sandbox.MemorySetup {
@@ -250,7 +243,7 @@ func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
 // of links no record spoke for.
 func TestABoxWhoseLinksNobodyCanVouchForIsNotTaken(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		for what, spoil := range map[string]func(t *testing.T, box sandbox.Sandbox, dir, last string) string{
 			"its record gone": func(t *testing.T, box sandbox.Sandbox, dir, last string) string {
 				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
@@ -433,7 +426,7 @@ func TestALinkIsToldFromARunsWithoutTheFirstJobsMemory(t *testing.T) {
 			last = launchMemory(t, s.runner, box, nil, sandbox.MemorySetup{Made: true})
 			link(t, theirs, dir) // the run's
 			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
-			if fi, err := os.Lstat(dir); !s.stands && !s.scope.Shared && (err != nil || !fi.IsDir()) {
+			if fi, err := os.Lstat(dir); !s.scope.Shared && (err != nil || !fi.IsDir()) {
 				t.Errorf("a run's link is %v (%v) after the next launch, want a directory", fi, err)
 			}
 
@@ -534,8 +527,11 @@ func TestARevertRemovesNoLinkOutsideTheHomeOrInACheckout(t *testing.T) {
 	checked := 0
 	for name, s := range linkedStores(t) {
 		for _, in := range []string{"outside the home", "in a checkout"} {
-			if in == "in a checkout" && !s.scope.WorkspaceRepo {
+			if in == "in a checkout" && !s.scope.WorkspaceRepo && !s.beside {
 				continue
+			}
+			if in != "in a checkout" && path.Dir(s.scope.stored()) == sandbox.WorkspaceSubdir {
+				continue // its parent is where every run starts, and none does outside the home
 			}
 			checked++
 			t.Run(name+"/"+in, func(t *testing.T) {
@@ -638,9 +634,6 @@ func TestQwensOtherKeysBehindTheSetupsLinkAreNotRead(t *testing.T) {
 func TestASingleLinkInAMemoryDirectoryCostsNothingBesideIt(t *testing.T) {
 	t.Parallel()
 	for name, s := range linkedStores(t) {
-		if s.stands {
-			continue // no launch lists or empties it
-		}
 		for _, to := range []string{"a file", "a directory"} {
 			t.Run(name+"/"+to, func(t *testing.T) {
 				t.Parallel()
@@ -683,7 +676,7 @@ func sharedPairs(t *testing.T) map[string][2]linkedStore {
 	for name, s := range linkedStores(t) {
 		for _, o := range linkedStores(t) {
 			if s.runner.harness.Name() == o.runner.harness.Name() && s.scope.Shared && o.scope.Shared &&
-				!s.stands && !o.stands && s.scope.stored() != o.scope.stored() {
+				s.scope.stored() != o.scope.stored() {
 				out[name+" beside "+o.scope.stored()] = [2]linkedStore{s, o}
 			}
 		}
@@ -736,7 +729,7 @@ func TestWhatNoDigestIsHadOfCostsItsDirectoryNothing(t *testing.T) {
 	t.Parallel()
 	tried := 0
 	for name, s := range linkedStores(t) {
-		if !s.scope.Shared || s.stands {
+		if !s.scope.Shared {
 			continue
 		}
 		tried++

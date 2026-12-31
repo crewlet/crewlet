@@ -80,14 +80,31 @@ type Report struct {
 	// compare for ten minutes; each absent when there is none.
 	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
 	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
+
+	// LastWhole is the files that broker keeps of copies as they were when all were last whole. Absent
+	// while every one of them is its own.
+	LastWhole *LastWholeReport `json:"last_whole,omitempty"`
+}
+
+// LastWholeReport is files that are kept beside the broker's own, blocks that it dropped and copies, all of them in
+// one sum: of how many streams, how much room they take and where they are. KeptUntil is the earliest the last of
+// those set aside is removed, absent where none is, or all of them on a node that runs alone. GivenUp is of how many
+// streams nothing is kept for want of room.
+type LastWholeReport struct {
+	Streams   int        `json:"streams"`
+	Bytes     int64      `json:"bytes"`
+	Dirs      []string   `json:"dirs"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
+	GivenUp   int        `json:"given_up"`
 }
 
 // SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
-// removed, which is later where a copy of the stream is found short until then.
+// removed, which is later where a copy of the stream is found short until then. Nil is on a node
+// that runs alone, where they stay until a person removes them.
 type SetAsideReport struct {
-	Stream    string    `json:"stream"`
-	Dir       string    `json:"dir"`
-	KeptUntil time.Time `json:"kept_until"`
+	Stream    string     `json:"stream"`
+	Dir       string     `json:"dir"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
 }
 
 // UncomparedReport is a stream of which nobody could hold this node's copy against Beside's since
@@ -306,8 +323,9 @@ func (h Health) wrongStream(stream string) string {
 // it serves reads. A `wrong_stream` names [Health.Identity], so it reads here
 // as it did where a read or write met it; a checkpoint past an end the applier
 // has not observed yet is decided from this health's own end, as
-// [Health.Refusal] does.
-func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
+// [Health.Refusal] does. eachOwn is whether each data node follows the log from its own rows
+// ([Halt.EachOwn]): one that lacks records there goes on without them in the end, and no reanchor does.
+func (h Health) NotReady(now time.Time, stream string, eachOwn bool) *DomainRefusal {
 	code := h.Refusal(now)
 	if code == "" {
 		return nil
@@ -323,8 +341,15 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 			"be above; it clears once coordination and the broker answer"
 	case RefuseBelowFloor:
 		out.Detail = fmt.Sprintf("the record this node's applier needs next is gone "+
-			"from %s (its checkpoint is %d): it adopts a peer's snapshot, and another "+
-			"node serves meanwhile", stream, h.Position.Seq)
+			"from %s (its checkpoint is %d): it adopts another node's snapshot by itself. "+
+			"Where no node has one that it can take, ", stream, h.Position.Seq)
+		if eachOwn {
+			out.Detail += "it goes on without the missing records by itself, and " +
+				"`statelog_records_given_up` in its log says which"
+		} else {
+			out.Detail += "`crewlet retention reanchor -stream " + stream + "` on this node " +
+				"says what going on without the missing records gives up"
+		}
 	case RefuseWrongStream:
 		if h.StreamRecreated {
 			out.Causes = append(out.Causes, CauseRecreated)
@@ -780,9 +805,15 @@ type ReportInputs struct {
 
 	Replica ReplicaReport
 
-	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	// Copies is what the node's embedded broker says of its copies beside its alarms.
+	Copies BrokerCopies
+}
+
+// BrokerCopies is [Report.SetAside], [Report.Uncompared] and [Report.LastWhole].
+type BrokerCopies struct {
 	SetAside   []SetAsideReport
 	Uncompared []UncomparedReport
+	LastWhole  *LastWholeReport
 }
 
 // NewReport assembles the answer.
@@ -793,8 +824,9 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
-		SetAside:         in.SetAside,
-		Uncompared:       in.Uncompared,
+		SetAside:         in.Copies.SetAside,
+		Uncompared:       in.Copies.Uncompared,
+		LastWhole:        in.Copies.LastWhole,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}

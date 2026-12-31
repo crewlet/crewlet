@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -107,6 +108,9 @@ type retentionReport struct {
 	// Uncompared its copies that nobody could compare for ten minutes.
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
 	Uncompared []statelog.UncomparedReport `json:"uncompared"`
+
+	// LastWhole is the files that the node keeps of copies as they were when all were last whole.
+	LastWhole *statelog.LastWholeReport `json:"last_whole"`
 }
 
 // retentionDomain is one registered domain's row.
@@ -613,14 +617,24 @@ func retentionReplica(w io.Writer, report retentionReport) {
 }
 
 // retentionCopies prints what the node's broker says of its copies of streams beside its alarms, and
-// nothing where it has nothing to say. NEITHER IS AN ALARM: the old blocks are kept in case somebody misses
-// what only they hold, and a copy nobody could compare isn't known to lack anything.
+// nothing where it has nothing to say. NONE IS AN ALARM: the old blocks, and those of the last whole copies, are
+// kept in case somebody misses what only they hold, and a copy nobody could compare isn't known to lack anything.
 func retentionCopies(w io.Writer, report retentionReport) {
+	until := func(at *time.Time) string {
+		if at == nil {
+			return "-"
+		}
+		return at.UTC().Format(time.RFC3339)
+	}
 	if len(report.SetAside) > 0 {
 		fmt.Fprintf(w, "\nOLD BLOCKS (%s)\tDIRECTORY\tKEPT AT LEAST UNTIL\n", report.NodeID)
 		for _, s := range report.SetAside {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, s.KeptUntil.UTC().Format(time.RFC3339))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, until(s.KeptUntil))
 		}
+	}
+	if last := report.LastWhole; last != nil {
+		fmt.Fprintf(w, "\nLAST WHOLE (%s)\tSIZE\tGIVEN UP\tDIRECTORY\tKEPT AT LEAST UNTIL\n%d stream(s)\t%s\t%d\t%s\t%s\n",
+			report.NodeID, last.Streams, humanBytes(last.Bytes), last.GivenUp, cmp.Or(strings.Join(last.Dirs, ", "), "-"), until(last.KeptUntil))
 	}
 	if len(report.Uncompared) > 0 {
 		fmt.Fprintf(w, "\nNOT COMPARED (%s)\tBESIDE\tSINCE\tWHY\n", report.NodeID)
@@ -1151,12 +1165,8 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 }
 
 // waitAdvice is where to watch what a refusal's `wait` waits on — keyed on the
-// REFUSAL, never on the verb, because three refusals send it and each waits on
-// something else: an eviction's on the node being gone, a readmission's on
-// the node catching up, and either gesture's `not_publishing` on that node
-// leaving maintenance mode. Keyed on the verb, a gesture refused
-// `not_publishing` was told to watch a lease or a position that had nothing to
-// do with it.
+// REFUSAL, never on the verb, because each waits on something else: an
+// eviction's on the node being gone, a readmission's on the node catching up.
 //
 // Nothing for a refusal this build does not know: the node's own hint above
 // the line still says what it waits on, and a guess here would contradict it.
@@ -1169,9 +1179,6 @@ func waitAdvice(refusal string) string {
 		return "its SEQ in `crewlet retention status`, at the domain's own GEN, " +
 			"says when it has caught up, and `crewlet retention snapshots` whether " +
 			"a peer can donate one; then run this again"
-	case "not_publishing":
-		return "it is in maintenance mode while the company's files are moved: once " +
-			"it has been restarted into normal mode, run this again"
 	}
 	return ""
 }

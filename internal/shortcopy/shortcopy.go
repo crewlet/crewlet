@@ -96,9 +96,10 @@
 // IT ENDS THERE TOO WHERE THE SERVER'S LIST OF STREAMS IS NO LONGER WRITTEN, the metadata group's
 // copy, until the server starts again. So it is asked about each stream's raft group instead, which
 // runs for as long as the copy is written ([record.unsaid]). The stopped list alone costs that
-// member no lead and no reader: it may hold the only whole copy. But its server refuses any request that changes a group,
-// whoever asks, before the leader answers. So it gives up leads without a request
-// ([Watch.handOverConsumers]), and nobody refills a copy meanwhile ([record.spare]).
+// member no lead and no reader: it may hold the only whole copy. But its server refuses any
+// request to change a group, whoever asks, before the leader answers. So it gives up leads
+// without a request ([Watch.handOverConsumers]), and nobody refills a copy meanwhile
+// ([record.spare]).
 //
 // ITS MEMBER GIVES UP WHAT IS READ THROUGH IT ([record.leaves]). The server moves the stream's
 // lead alone. Measured: a mailbox's consumer led there was handed none of 263 letters in 270 s,
@@ -196,7 +197,7 @@
 // A consumer with a replica count of its own keeps one fewer afterwards where the stream
 // drops messages by its limits. The engine makes none.
 //
-// Only a node that runs publishers refills: it writes a stream's settings.
+// It writes a stream's settings, as the fleet's own do, which leave the copies alone then.
 //
 // # What a start does with a short copy
 //
@@ -255,10 +256,10 @@
 //
 // # The old blocks
 //
-// They stay until every copy has been whole for three days in a row ([keepFor]), the
-// time in a note beside them. NOBODY COMPARES THE NEW COPY WITH THEM, since a stream
-// that expires or drops acknowledged messages always holds less than its old blocks:
-// the three days are for a person to notice what no copy holds. They don't go back into
+// They stay until every copy has been whole for three days ([keepFor]), and on a node alone
+// until a person removes them ([OldBlocks]). NOBODY COMPARES THE COPY WITH THEM, since one
+// that expires or drops acknowledged messages always holds less: the days are for a person to
+// see what no copy holds. They don't go back into
 // the group, since they lack what the copy was refilled for. Measured: a member started
 // with them and its raft log dropped what the leader lacked in two runs of three. In the
 // third, and in all five without that log, it took the lead by its count, and a block
@@ -288,11 +289,11 @@
 //
 // While the whole copy is down, the short ones have nobody to compare with that holds
 // more, and one leads until it is back. Where that one compacted its raft log
-// meanwhile, its snapshot makes the whole copy short too, before any look, and nothing
-// is left to compare with. NO ABSENCE IS SHORT ENOUGH: a member compacts every two to
-// three minutes from its own start, after 8 MB or 65,536 writes, and as soon as it is
-// elected if it never did. Measured: absences of 40 s that met the first cost the whole
-// copy in 33 of 40, and ones of up to 10 s that met none cost it in none of 160. A member that
+// meanwhile, its snapshot makes the whole copy short too, before any look. Then only the files
+// its member keeps are left (internal/shortcopy/lastwhole), and no alarm says so. NO ABSENCE IS
+// SHORT ENOUGH: a member compacts every two to three minutes from its start, after 8 MB or
+// 65,536 writes, and when elected if it never did. Measured: ones of 40 s that met the first
+// cost the copy in 33 of 40, ones of up to 10 s in none of 160. A member that
 // lost messages and comes back with others that were stopped before the last one can do
 // the same within milliseconds of its election: a race the hand-over can lose.
 // A consumer led by a short copy until the look, or of a single copy placed on it,
@@ -394,9 +395,10 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []peerID
-	// leads is whether it leads the stream, and leader who does by its account.
-	leads  bool
-	leader peerID
+	// leads is whether it leads the stream, ledSince when it was elected by its server's clock, and leader who does by its account.
+	leads    bool
+	ledSince time.Time
+	leader   peerID
 
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
@@ -406,6 +408,8 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+	// replaces is whether a message replaces the last one of its subject, as in a bucket without a history.
+	replaces bool
 	// ceiling is the most bytes that its server lets it take, 0 for no limit, as of a regular look.
 	ceiling int64
 
@@ -415,6 +419,8 @@ type streamCopy struct {
 	bytes           uint64
 	copies          int
 	lowered, moving bool
+	// emptied is the message through which somebody had the stream let go of all, 0 for none, as of a regular look.
+	emptied uint64
 	// stands is how its server says that all the copies stand, which only the leader's knows.
 	stands Stream
 
@@ -473,6 +479,9 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			if c.msgs > 0 {
 				c.firstAt = s.State.FirstTime
 			}
+			if c.leads && s.Cluster.LeaderSince != nil {
+				c.ledSince = s.Cluster.LeaderSince.Round(0).UTC() // As a note or another member has it.
+			}
 			if leader != "" && leader != member {
 				c.members = append(c.members, leader)
 			}
@@ -487,8 +496,9 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
-				c.copies, c.ceiling = s.Config.Replicas, max(s.Config.MaxBytes, 0)
+				c.copies, c.ceiling, c.replaces = s.Config.Replicas, max(s.Config.MaxBytes, 0), s.Config.MaxMsgsPer == 1
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
+				c.emptied = jsprovision.Emptied(s.Config.Metadata)
 			}
 			out[s.Name] = c
 		}
@@ -729,6 +739,12 @@ type record struct {
 	names   names
 	runs    map[peerID]run
 	differs map[pair]difference
+	// parted is the copies that a look found to differ from this member's, until it is over, and strayed the streams of which one may
+	// have lost messages since all were last whole ([record.parts]), each with when a look last showed that it had, zero if none did.
+	parted  map[pair]parting
+	strayed map[string]time.Time
+	// shorter is since when the looks find another one's copy to hold fewer than this member's, as differs is of this one's.
+	shorter map[pair]difference
 	handed  map[pair]handed
 	// asks is how often a stream's election may still ask again, and lagged the streams of which another
 	// member was, since everyone was last asked, for lagging behind.
@@ -1010,7 +1026,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, begun: map[peerID]time.Time{}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, begun: map[peerID]time.Time{}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -1032,6 +1048,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	r.own = own
 	r.notesNew(own, now)
 	r.standsStill(own, false, now)
+	r.givesUp(now) // What this look finds is for the next one to tell.
 	defer func() {
 		r.weigh(others, r.before, now)
 		r.remains(others, now)
@@ -1061,6 +1078,14 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 				r.weighAnew(stream)
 			}
 			continue
+		}
+		switch other := beside(theirs, mine, r.before[stream]); {
+		case v.missing > 0:
+			r.parts(p, r.self, now)
+		case other.missing > 0:
+			r.parts(p, p.member, now)
+		case other.whole():
+			delete(r.shorter, p)
 		}
 		if !v.unsure {
 			r.heard[p] = true
@@ -1389,6 +1414,9 @@ func (r *record) forget(own map[string]streamCopy) {
 // drop forgets what was found of the copies gone names.
 func (r *record) drop(gone func(stream string) bool) {
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.parted, func(p pair, _ parting) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.strayed, func(stream string, _ time.Time) bool { return gone(stream) })
+	maps.DeleteFunc(r.shorter, func(p pair, _ difference) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.judged, func(p pair, _ bool) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.led, func(stream string, _ *led) bool { return gone(stream) })

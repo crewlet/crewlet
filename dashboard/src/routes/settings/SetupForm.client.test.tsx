@@ -5,7 +5,7 @@
  */
 
 import type { ReactElement, ReactNode } from "react";
-import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { LayerHost } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConsentSignIn, SetupForm } from "./SetupForm.tsx";
@@ -210,6 +210,31 @@ test("a sign-in waits for the connection to be saved, and says so", () => {
   expect(button.parentElement?.textContent).toContain("Connect Acme Club first.");
 });
 
+// WHO IS SIGNED IN IS THREE ANSWERS: somebody, nobody, and that the engine could not read it,
+// which is never told as nobody. Mutation: draw null as false.
+test.each([
+  ["somebody", true, true, "Sign in again", "Signed in"],
+  ["nobody", false, false, "Sign in", null],
+  [
+    "not known",
+    false,
+    null,
+    "Sign in",
+    "Crewlet can’t tell just now whether somebody is signed in.",
+  ],
+])("%s signed in reads as itself", (_who, present, resolved, button, said) => {
+  form({
+    ...acmeClub(),
+    configured: true,
+    requirements: [
+      req({ field: "session", label: "Sign in to Acme Club", kind: "consent", present, resolved }),
+    ],
+  });
+  expect(screen.getByRole("button", { name: button })).toBeTruthy();
+  const words = ["Signed in", "Crewlet can’t tell just now whether somebody is signed in."];
+  expect(words.filter((w) => screen.queryByText(w))).toEqual(said ? [said] : []);
+});
+
 // THE ENGINE KNOWS WHAT IS MISSING where a saved connection still can't sign anybody in, and
 // its words win over the form's own. Mutation: hold the button back before the connect alone.
 test.each([
@@ -285,4 +310,73 @@ test("a connected Acme Cloud is said beside the step and nowhere above the field
   openSteps();
   expect(screen.getByText("Acme Cloud connected")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
+});
+
+// ANOTHER ADDRESS TAKES THE STORED KEY AGAIN: its field says so as soon as the address differs,
+// a save waits for it, and the old address takes both back.
+// Mutation: ask the engine first, or keep the mark of the save that was held.
+test("another address asks for the stored key again", async () => {
+  const wrote = vi.fn();
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") wrote(init.body);
+    return engineJson({}, 200);
+  });
+  const tool = acmeClub({ connected: true });
+  form({
+    ...tool,
+    configured: true,
+    requirements: [
+      req({
+        field: "url",
+        label: "Address",
+        kind: "url",
+        value: "https://old.example.com",
+        keys_of: ["Engineer"],
+      }),
+      req({
+        field: "key",
+        label: "Access token",
+        kind: "secret",
+        required: true,
+        present: true,
+        value: "${CLUB_KEY}",
+        sent_to: ["url"],
+      }),
+    ],
+  });
+  const again =
+    "Enter the access token again: the stored one was given for https://old.example.com.";
+  // Its address is marked up, so the sentence is read across the marks.
+  const said = () => screen.getByRole("form").textContent;
+  const address = screen.getByLabelText(/^Address/);
+  expect(said()).not.toContain(again);
+  fireEvent.change(address, { target: { value: "https://new.example.com" } });
+  expect(said()).toContain(again);
+  expect(screen.getByText("Engineer then signs in there too.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("One answer is not filled in yet.");
+  expect(wrote).not.toHaveBeenCalled();
+  fireEvent.change(address, { target: { value: "https://old.example.com" } });
+  expect(said()).not.toContain(again);
+  expect(screen.queryByText("Engineer then signs in there too.")).toBeNull();
+});
+
+// A TAB CLOSED OVER WHAT WAS TYPED asks first, and what a save took is nobody's to lose.
+// Mutation: hold what the form opened with for as long as it is open.
+test("a form asks before it goes away until what was typed is saved", async () => {
+  vi.stubGlobal("fetch", async () => engineJson({}, 200));
+  form({
+    ...acmeClub({ connected: true }),
+    configured: true,
+    requirements: [
+      req({ field: "url", label: "Address", kind: "url", value: "https://old.example.com" }),
+    ],
+  });
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(asks()).toBe(false);
+  const address = screen.getByLabelText(/^Address/);
+  fireEvent.change(address, { target: { value: "https://old.example.com/desk" } });
+  expect(asks()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(asks()).toBe(false));
 });

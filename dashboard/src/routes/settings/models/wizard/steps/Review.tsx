@@ -110,10 +110,10 @@ export function joinsFleet(
   return chose ?? (fleet.members.length === 0 || runsAlready(fleet, models, draft));
 }
 
-/** The other models a change leaves with no use at all. */
+/** The other models a change leaves with no use at all; a check of email keeps its own. */
 export function orphansOf(data: Pick<ModelsData, "models">, draft: Draft): string[] {
   return data.models
-    .filter((m) => m.key !== draft.key)
+    .filter((m) => m.key !== draft.key && !m.uses.email)
     .filter((m) => {
       const jobs = SEAT_JOBS.flatMap((j) => m.uses.jobs[j].map((seat) => [j, seat] as const));
       if (jobs.length === 0 && !m.uses.assistant && !m.uses.advisor) return false;

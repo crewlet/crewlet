@@ -1174,7 +1174,7 @@ var iamBoolParams = map[string]bool{"all": true}
 // under the wrong keyring look like a company of anonymous people.
 func personName(row map[string]any) string {
 	if truthy(row["sealed"]) {
-		return "(can't be read: this node's keyring is missing its key)"
+		return "(can't be read: this node is missing its key)"
 	}
 	return str(row["name"])
 }
@@ -1356,7 +1356,7 @@ func inviteMailNote(answer map[string]any) string {
 		return "This link could not be mailed (" + strings.TrimSuffix(str(answer["mail_detail"]), ".") +
 			"). It is shown once: send it to them yourself."
 	}
-	return "This link is shown once. Send it to them yourself; Crewlet doesn't send email."
+	return "This link is shown once. Send it to them yourself; Crewlet doesn't email this link."
 }
 
 // invitations prints the invitations a listing answered — never a link, which
@@ -1376,7 +1376,7 @@ func (p *iamPrinter) invitations(asked url.Values, answer map[string]any,
 		row, _ := raw.(map[string]any)
 		email := str(row["email"])
 		if truthy(row["sealed"]) {
-			email = "(can't be read: this node's keyring is missing its key)"
+			email = "(can't be read: this node is missing its key)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			str(row["id"]), str(row["state"]), dash(email),
@@ -1503,7 +1503,7 @@ func seatInvitation(invitation map[string]any) string {
 	id := str(invitation["id"])
 	switch {
 	case truthy(invitation["sealed"]):
-		return id + " (address can't be read: this node's keyring is missing its key)"
+		return id + " (address can't be read: this node is missing its key)"
 	case str(invitation["email"]) != "":
 		return id + " (" + str(invitation["email"]) + ")"
 	}
@@ -1530,7 +1530,7 @@ func (p *iamPrinter) reset(answer map[string]any, err error) error {
 	fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 	fmt.Fprintln(p.w, "This link is shown once. It sets a new password "+
 		"and signs them out everywhere. Send it to them yourself (Crewlet "+
-		"doesn't send email).")
+		"doesn't email this link).")
 	return nil
 }
 
@@ -1632,7 +1632,7 @@ func (p *iamPrinter) created(answer map[string]any, err error) error {
 		fmt.Fprintf(p.w, "\npassword link for %s\n%s\n\n", id, link)
 		fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 		fmt.Fprintf(p.w, "This link is shown once. Send it to them yourself "+
-			"(Crewlet doesn't send email). Run this again with "+
+			"(Crewlet doesn't email this link). Run this again with "+
 			"-op-id %s to show the same link.\n",
 			dash(str(answer["op_id"])))
 	case iam.Kind(str(answer["kind"])) == iam.KindMachine:

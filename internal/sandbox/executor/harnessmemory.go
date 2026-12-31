@@ -145,6 +145,10 @@ type memoryStore struct {
 	// Root; every other file is kept whole ([executorkeep.WholeFile]).
 	Formats map[string]string
 
+	// Layered are the files the box's setup and the seat each hold entries of, by their
+	// stored path ([layeredFile]): each lies in a shared scope and has a format of entries.
+	Layered map[string]layeredFile
+
 	// Never are globs over a path under the box's home that are never carried,
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
@@ -202,10 +206,22 @@ type memoryStore struct {
 	SkillName func(content, dir string) string
 
 	// Reserved, where set, reports whether a skill name of a shared skill
-	// scope is one the harness lists the launch's own skills under from a
-	// directory outside every scope: a seat's skill of such a name would hide
-	// the launch's, and is never the seat's ([memoryStore.shadowing]).
+	// scope is one the harness lists the launch's own skills under, from a
+	// directory outside every scope or by a later launch: a seat's skill of such
+	// a name would hide the launch's, and is never the seat's
+	// ([memoryStore.shadowing]).
 	Reserved func(name string) bool
+
+	// SkillsByPlace is a harness that knows a skill by where it truly lies, so a link in
+	// one of its folders to a skill in another adds none: a take passes over it, and what a
+	// run moved from the one to the other is taken as moved ([memoryStore.linkedSkills]).
+	SkillsByPlace bool
+
+	// Faults, where set, is each of files, those a run changed that a take would keep whole, by
+	// stored path, that the harness in box can't read and that costs a run more than itself. None
+	// is kept ([executorkeep.LeftInvalid]). An error leaves those it does not name unchecked.
+	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error)
+
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -380,12 +396,17 @@ type memoryScope struct {
 
 	// File is a scope that is the one file at Dir, never a directory: a
 	// harness's state kept beside its directories, where a directory scope
-	// would hold its lock too. A listing reads that path alone, never walking
-	// it, and reads a directory or a link there as no file; a clear removes it
-	// as a file (`rm -f`), so a link goes and its target stays, and a
-	// directory stands and leaves the scope out ([memoryLaunch.Uncleared]).
-	// Never keyed, placed, shared, stated or announced, each a directory.
+	// would hold its lock too, or one it reads among a run's work. A listing
+	// reads that path alone, never walking it, and reads a directory or a link
+	// there as no file; a clear removes it as a file (`rm -f`), so a link goes
+	// and its target stays, and a directory stands and leaves the scope out
+	// ([memoryLaunch.Uncleared]). Never keyed, placed, stated or announced,
+	// each a directory.
 	File bool
+
+	// Part, on a shared file scope, is what of its file the seat keeps, the rest
+	// being its harness's (memorypart.go).
+	Part *filePart
 
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
 	// the box's memory in, named from the launch's facts: the realpath of the
@@ -416,8 +437,19 @@ type memoryScope struct {
 	// WorkspaceRepo is a scope in the workspace whose files are a repository's
 	// where the workspace is one's checkout itself: the launch then neither
 	// empties nor restores it, and nothing is taken from it
-	// ([executorkeep.LeftInCheckout]).
+	// ([executorkeep.LeftInCheckout]). A shared one that is not has the seat's
+	// there beside the repository's ([repoScopes.Beside]).
 	WorkspaceRepo bool
+
+	// Folder, on a shared scope, is a directory its harness works in whether or not the
+	// seat's files are there, and says what of it is not the seat's (memoryfolder.go).
+	// Never placed: the folder is where its harness is told.
+	Folder *memoryFolder
+
+	// Around has a Folder hold everything under Dir that no other scope of the row does: a
+	// harness's own folder, the home's or a project's. After each scope it is around, since a path
+	// is the first scope's that holds it ([memoryStore.scopeOf]).
+	Around bool
 }
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
@@ -485,12 +517,12 @@ func (s memoryScope) stored() string {
 }
 
 // holds reports whether rel, a stored path under Root, lies in s: is its
-// file, or lies under its directory.
+// file, or lies under its directory and is not its harness's own there.
 func (s memoryScope) holds(rel string) bool {
 	if s.File {
 		return rel == s.stored()
 	}
-	return within(rel, s.stored())
+	return within(rel, s.stored()) && (s.Folder == nil || !s.Folder.own(s.below(rel)))
 }
 
 // inBox is where s's files lie in a box whose placed scopes places names, by
@@ -629,7 +661,12 @@ var harnessMemory = map[string]memoryStore{
 		Formats: map[string]string{claudeAutoMemoryStored + "/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
 			claudeUserAgentStored + "/*/" + claudeMemoryIndex:    executorkeep.ClaudeMemoryIndex.Name(),
 			claudeProjectAgentStored + "/*/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
-			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name()},
+			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name(),
+			claudeSettingsStored: executorkeep.ClaudeSettings.Name(), claudeWorkSettingsStored: executorkeep.ClaudeSettings.Name(),
+			claudeWorkLocalSettingsStored: executorkeep.ClaudeSettings.Name(),
+			claudeServersStored:           executorkeep.ClaudeServers.Name(), claudeWorkServersStored: executorkeep.ClaudeServers.Name()},
+		Layered: map[string]layeredFile{claudeSettingsStored: claudeSettingsFile, claudeWorkSettingsStored: claudeSettingsFile,
+			claudeWorkLocalSettingsStored: claudeSettingsFile, claudeServersStored: claudeServersFile, claudeWorkServersStored: claudeServersFile},
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
@@ -637,14 +674,23 @@ var harnessMemory = map[string]memoryStore{
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
 		Announces:      claudeAutoMemoryStored,
 		SavedAsItWorks: true,
+		SkillName:      claudeSkillName,
+		Reserved:       claudeReserved,
 		// What a write of Claude Code's own leaves where it was killed: the file it
-		// moves over a note, and the one it rebuilds an index in (2.1.357).
-		Never: []string{"**/*.md.tmp.*", "**/.*.backfill-*.tmp"},
+		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
+		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},
 		Told: "A Claude Code note about one project alone names it, by the name the run's brief gives: " +
 			"`project: <name>` under `metadata:` in its header (a list for several) and `[<name>]` after the dash " +
 			"of its `MEMORY.md` line. Any other note leaves both out and holds everywhere. Each launch sorts " +
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
-			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file.",
+			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
+			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
+			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
+			"time, and other text files up to 1 MiB each. So are the MCP servers it adds, the plugins it installs for the " +
+			"user (a new box fetches them again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` " +
+			"and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not a secret, whose file may go with it, what a program " +
+			"fetched there (`node_modules`), or a setting that would decide how a run is started: its model, sign-in, " +
+			"permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -656,9 +702,24 @@ var harnessMemory = map[string]memoryStore{
 			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
 		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters, a write past 160 lines or " +
 			"20,000 answered with a call to drop entries (measured, 2.1.357); topic files on demand; " +
-			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory)",
+			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory); of " +
+			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, skills, subagents, " +
+			"commands, output styles, workflows and settings.json (measured, 2.1.358, a home holding those files alone); " +
+			"of its state, the user's MCP servers and those of the directory it starts in (measured, 2.1.358); and of " +
+			"that directory, its instructions, its .mcp.json and its .claude, the whole of it as the home's, where a run " +
+			"that starts in a checkout below it has the instructions, the rules and the servers alone (measured, 2.1.358)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
-		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
+		Why: "the folder: what Claude Code's own cloud runner seeds a session with of a host's ~/.claude, and what " +
+			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Of the one it reads where a run " +
+			"starts, all but what its program has git ignore in a project as its own (read, project.json beside " +
+			"it). Its skills: each directory of " +
+			"skills/ with a SKILL.md, or link to one, goes by its own name, whatever its header says, and one named " +
+			"as a plugin's skill hides that (measured, 2.1.358). Its settings: of a settings.json with one value of a " +
+			"wrong type it reads nothing, without a word in the stream, and `claude doctor` names every such value, " +
+			"running none of the file's hooks (measured, testdata/claude/2.1.358/settings). Its MCP servers: `claude mcp " +
+			"add` writes the user's and a directory's into its state, and the next run connects both without a question, " +
+			"one it can't read costing itself alone (measured, 2.1.358). The memories: " +
+			"read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
 			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
 			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +
 			toolname.CodeCheckout + ", ADR-0093, moved by autoMemoryDirectory, CLAUDE_COWORK_MEMORY_PATH_OVERRIDE " +
@@ -680,7 +741,11 @@ var harnessMemory = map[string]memoryStore{
 			"testdata/claude/2.1.358/extraction). Either of the dream and post-turn passes " +
 			"runs by itself, unmarked, if a later release opens it, since the script reads a release " +
 			"past 2.1.330 as 2.1.330"},
-	CodexName: {State: memoryOff,
+	CodexName: {State: memoryOn, Name: "Codex", Root: func(p Paths) string { return p.Home },
+		Scopes:    codexMemoryScopes,
+		SkillName: codexSkillName, Reserved: codexReserved, SkillsByPlace: true,
+		Installs: skillInstalls(codexSkillsStored),
+		Faults:   codexFaults,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
 				"(precedence 30), over the home's config.toml (user, 20) and a trusted repository's " +
@@ -697,10 +762,26 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundOff,
 		Off: "the store and its pipeline: memories/ is rebuilt by the pipeline from a database of rollouts and " +
 			"a .git baseline the box does not carry, so carried files alone would be overwritten or orphaned",
-		Why: "not carried: derived from an uncarried database. memories/ is regenerated by a background pipeline " +
-			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
-			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
-			"pipeline's phases read from the 0.171.0 binary"},
+		Loader: "AGENTS.md of the folder, or AGENTS.override.md in its place, whole at the start; each skill by its " +
+			"name, its body on demand; agents/*.toml as the subagents it may start; rules/*.rules over every command; " +
+			"and of the directory a run starts in, untrusted, its AGENTS.md or override and its skills, but none of the " +
+			"rest of its .codex (measured, 0.180.0)",
+		WebMarks: []string{`"type":"web_search"`, `"type":"` + codexSpawnedWebEvent + `"`},
+		Told: "What a Codex run writes in `~/.codex` is in the seat's later runs too: `AGENTS.md`, loaded whole into " +
+			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules` and other " +
+			"text files up to 1 MiB each. So are, where `~/workspace` is no checkout, its `AGENTS.md` and the skills of " +
+			"its `.codex/skills` and `.agents/skills`. Not `config.toml`, Codex's own `memories/`, a secret, whose file " +
+			"may go with it, or what a program fetched there (`node_modules`).",
+		Why: "the folder: every name Codex's program keeps there for itself is left out (read, each path joined to " +
+			"codex_home at rust-v0.180.0, and what a home held after runs: testdata/codex/0.180.0/folder/home.json), and " +
+			"a new home holding the rest gives the next run each (measured, 0.180.0: subagents, skills, instructions, " +
+			"rules). Its skills: a directory at any depth with a SKILL.md, by its header's name, every one listed though " +
+			"two share one, a linked directory once at its real place (measured); a `$name` in the text takes the first " +
+			"of a name (read, ext/skills/src/selection.rs). A rules file it can't read costs every other (measured). " +
+			"Not carried: config.toml, one of whose settings it can't read ends every start (measured); " +
+			"memories/, regenerated by a background pipeline from a SQLite database of rollouts and a .git " +
+			"baseline, so the files alone would be overwritten or orphaned (read, codex-rs memories/README.md at " +
+			"rust-v0.171.0); features.memories and the pipeline's phases read from the 0.171.0 binary"},
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
@@ -808,7 +889,7 @@ var harnessMemory = map[string]memoryStore{
 		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
 		StateFiles: []string{".hermes/" + hermesSkillsDir + "/.curator_state",
 			".hermes/" + hermesSkillsDir + "/.curator_suppressed", ".hermes/" + hermesSkillsDir + "/.usage.json"},
-		Others: hermesOthers, Fetched: hermesFetched, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
+		Others: hermesOthers, Fetched: hermesFetched, SkillName: executorkeep.HermesSkillName, Installs: skillInstalls(hermesSkillsDir),
 		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
@@ -847,7 +928,7 @@ var harnessMemory = map[string]memoryStore{
 	MuseName: {State: memoryOn, Name: "Muse Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
 			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: byRealpath(museProjectKey)},
-			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
+			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory, WorkspaceRepo: true}},
 		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md":        executorkeep.MuseMemoryIndex.Name()},
@@ -864,8 +945,8 @@ var harnessMemory = map[string]memoryStore{
 		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
 			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +
 			"of its working directory: testdata/muse/1.4.25/key/measured.txt) and project (.agents/memory " +
-			"under the working directory, <home>/workspace, which is no checkout: a run started in a " +
-			"checkout writes that repository's, which stays with it, uncarried), each a hand-kept " +
+			"under the working directory, <home>/workspace: in a checkout, or a workspace that is one, " +
+			"that repository's, which stays with it, uncarried), each a hand-kept " +
 			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
 			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
 			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
@@ -926,10 +1007,10 @@ var harnessMemory = map[string]memoryStore{
 		// a field one box changed is its; where both did, the dream's, extraction's
 		// and capacity dream's fields go to the later of each, the rest to the later
 		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
-		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
-		// dream, so the next reads what changed since (read, scheduleDream,
-		// prepareDreamBaseline). Of two dreams at once the first applied's stands
-		// beside the later's meta.json, and the next reads some notes again.
+		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last dream, so
+		// the next reads what changed since (read, scheduleDream, prepareDreamBaseline). Of
+		// two at once the first applied's stands beside the later's meta.json, and the next
+		// reads some notes again, as in a new direct box those that name the home ([Paths.laid]).
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
 			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
@@ -1227,10 +1308,19 @@ func IsMemoryIndex(runner, path string) bool {
 	return harnessMemory[runner].formatOf(path) == executorkeep.ClaudeMemoryIndex.Name()
 }
 
-// inScope reports whether a stored file under Root lies in one of row's
-// scopes, carried or not.
-func (row memoryStore) inScope(rel string) bool {
-	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.holds(rel) })
+// inScope is the scope of row's a stored file under Root lies in, carried or not, and false
+// for one in none. WHAT A FOLDER'S HARNESS KEEPS THERE FOR ITSELF is in none, the folder
+// around that one's included.
+func (row memoryStore) inScope(rel string) (memoryScope, bool) {
+	for _, s := range row.Scopes {
+		if s.holds(rel) {
+			return s, true
+		}
+		if s.Folder != nil && within(rel, s.stored()) {
+			break
+		}
+	}
+	return memoryScope{}, false
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one
@@ -1239,12 +1329,8 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
 		return memoryScope{}, false
 	}
-	for _, s := range row.Scopes {
-		if s.holds(rel) {
-			return s, true
-		}
-	}
-	return memoryScope{}, false
+	s, in := row.inScope(rel)
+	return s, in && !s.inTree(rel)
 }
 
 // scopeOfHome is [memoryStore.scopeOf] of rel, a path under the box's home.

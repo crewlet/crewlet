@@ -67,6 +67,13 @@
 // integration statuses ([Ledger], coord.SeatAccess), and every writer holds the
 // kind's provisioning lease while it writes, which is what makes a plain put
 // safe (the argument coord.Integrations makes in full).
+//
+// # What a vendor calls things outlives its answer
+//
+// A record keeps the name of each level and scope entry its seat has or was seen with
+// ([LaneRecord.Words], [LaneRecord.Shown]), since a vendor that is silent, or that has let go
+// of one, names nothing. [NamedFrom] puts those names beside an offer for whoever reads
+// it, and never in what it offers.
 package seataccess
 
 import (

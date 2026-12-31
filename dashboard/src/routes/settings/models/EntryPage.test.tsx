@@ -80,6 +80,17 @@ test("a model no seat uses says so once, with the assistant beside it", () => {
   expect(screen.getByText("Ask Crewlet runs on it.")).toBeDefined();
 });
 
+// AN ENTRY THAT ONLY EMAIL USES is not one that nobody uses.
+test("a model says which checks of email run on it", () => {
+  page({ key: "big", used_by: [{ email: "check", position: 0 }] });
+  expect(screen.getByText("The check of every email runs on it.")).toBeDefined();
+  cleanup();
+  page({ key: "sonnet", used_by: [...USED_BY, { email: "second_check", position: 0 }] });
+  const list = screen.getByRole("list", { name: "Who runs on sonnet" });
+  const row = within(list).getByText("Email").closest("li")!;
+  expect(row.textContent).toContain("The second check of an email runs on it.");
+});
+
 test("a sitting-out model's Retry now opens the retry flow", () => {
   const onFlow = page({
     key: "default",

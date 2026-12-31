@@ -1016,11 +1016,10 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 // A REFUSAL'S `wait` SAYS WHAT THAT REFUSAL WAITS ON, NOT WHAT ITS VERB USUALLY
 // DOES.
 //
-// Three refusals carry `wait`, each for something different; rendered by the
-// verb, `not_publishing` was sent to a lease or position unrelated to the
-// mode it was waiting out. Each is rendered here by the route's own
-// renderer from the engine's own error, so the codes this command switches on are
-// the codes a node sends, and a refusal with no `wait` gets none of their lines.
+// Each refusal that carries `wait` waits for something else. Each is rendered
+// here by the route's own renderer from the engine's own error, so the codes this
+// command switches on are the codes a node sends, and a refusal with no `wait`
+// gets none of their lines.
 //
 // A 503 GATE REFUSAL IS THE NODE'S ANSWER, not "this node cannot serve that": a
 // readmission whose register nobody could read is the judgement's own answer, and
@@ -1034,7 +1033,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 	advice := map[string]string{
 		"eviction_refused":    "LIVE column in `crewlet retention status`",
 		"readmission_refused": "says when it has caught up",
-		"not_publishing":      "it is in maintenance mode",
 	}
 	for _, c := range []struct {
 		name, verb, code string
@@ -1051,13 +1049,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			fmt.Errorf("engine: readmit node node-4: %w", &engine.ReadmissionUnjudged{
 				Node: "node-4",
 				Err:  errors.New("read the positions register: coordination is unreachable")})},
-		// THE ENGINE'S OWN ERROR, whose told sentence is the detail this
-		// command prints: a hand-built ErrNotPublishing told nothing, so
-		// the line the operator reads was never exercised.
-		{"an eviction in maintenance mode", "evict", "not_publishing",
-			engine.NotPublishing("an eviction", statelog.ModeMaintenance)},
-		{"a readmission in maintenance mode", "readmit", "not_publishing",
-			engine.NotPublishing("a readmission", statelog.ModeMaintenance)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			node.mu.Lock()
@@ -1081,8 +1072,7 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			}
 			// The node capitalises the sentence, so it is matched from its
 			// second letter.
-			if told, ok := statelog.Tell(c.err); ok && c.code == "not_publishing" &&
-				!strings.Contains(said, told[1:]) {
+			if told, ok := statelog.Tell(c.err); ok && !strings.Contains(said, told[1:]) {
 				t.Errorf("the refusal never prints the engine's own sentence %q:\n%s",
 					told, said)
 			}
@@ -1432,15 +1422,17 @@ func TestRetentionStatusSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 		}
 		return stdout
 	}
-	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "NOT COMPARED") {
+	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "LAST WHOLE") || strings.Contains(out, "NOT COMPARED") {
 		t.Errorf("a node that has nothing to say of its broker's copies says it:\n%s", out)
 	}
 	at := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
-	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: at}}
+	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: &at}, {Stream: "OLD", Dir: "/data/set-aside/OLD/1"}}
 	node.report.Uncompared = []statelog.UncomparedReport{{Stream: "POST", Beside: "node-2", Since: at, Why: "member node-2 is stopped"}}
+	node.report.LastWhole = &statelog.LastWholeReport{Streams: 2, Bytes: 3 << 30, Dirs: []string{"/data/last-whole", "/data/set-aside"}, KeptUntil: &at, GivenUp: 1}
 	out := strings.Join(strings.Fields(status()), " ")
-	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z",
-		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped"} {
+	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z OLD /data/set-aside/OLD/1 - LAST WHOLE",
+		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped",
+		"KEPT AT LEAST UNTIL 2 stream(s) 3.0 GiB 1 /data/last-whole, /data/set-aside 2031-04-02T03:14:00Z"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it doesn't say %q:\n%s", want, out)
 		}

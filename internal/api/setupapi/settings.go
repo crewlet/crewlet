@@ -69,6 +69,12 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// THE AGENTS' KEYS FOLLOW THE ADDRESS, so another one is no plain setting while they have any.
+	if at := s.takesKeys(req.Values, state.Requirements); at != nil {
+		refuseValue(w, &setup.ValueError{Field: at.Field, ConfigPath: at.ConfigPath,
+			Problem: "This address is where the agents' keys are sent. Change it on " + state.Module.Title + "'s page."})
+		return
+	}
 	s.writeInputs(w, r, fc, state, inputsRequest{IfMatch: req.IfMatch, Summary: req.Summary,
 		Values: req.Values})
 }

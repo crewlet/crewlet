@@ -27,6 +27,7 @@ import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
+import { inForm } from "../../wrongForm.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { PERMISSION_LEVEL_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
@@ -43,6 +44,8 @@ export interface Lane extends AccessOptions {
   key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
+  /** The app is being asked what it offers now. */
+  reading?: boolean;
 }
 
 /** What the next sync does with what an agent that is off was signed in with ([AccessOptions.signed_in]). */
@@ -61,7 +64,21 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
     // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
     name: laneWords({ ...o, key: o.lane }).name || answer.name,
     levels: o.levels ?? [],
+    reading: answer.options_pending,
   }));
+}
+
+/** What is said of a list the app has not given: it is being read, or it could not be. */
+function unreadWords(lane: Lane): string {
+  return lane.reading
+    ? `Reading what ${lane.name} offers`
+    : `Crewlet could not read what ${lane.name} offers`;
+}
+
+/** Why a lane that has levels offers none to choose from, or null where it offers some. */
+export function levelsUnread(lane: Lane): string | null {
+  if (!hasLevels(lane) || lane.levels.length > 0) return null;
+  return unreadWords(lane);
 }
 
 /** The menu heading over a lane's levels: where the list was read from. */
@@ -302,9 +319,18 @@ export function takesAccessAway(step: AccessStep): boolean {
   return TAKING_OPS.has(step.op) && TAKING_VERBS.has(step.verb);
 }
 
-/** The vendor's exact name for a level, or its id where the vendor no longer lists it. */
+/**
+ * Whether an agent has a level on this lane, whatever its list holds now: it is
+ * empty while the vendor does not answer.
+ */
+export function hasLevels(lane: Lane): boolean {
+  return lane.levels.length > 0 || lane.levelled === true;
+}
+
+/** The vendor's exact name for a level, now or when it last had one, or its id where none is known. */
 export function levelName(lane: Lane, id: string | undefined): string {
-  return lane.levels.find((l) => l.id === id)?.name ?? id ?? "None";
+  const named = [...lane.levels, ...(lane.unlisted_levels ?? [])].find((l) => l.id === id);
+  return named?.name ?? id ?? "None";
 }
 
 /** Whether a seat's scope is offered: only on a lane that narrows by scope. */
@@ -314,7 +340,11 @@ export function scopeApplies(lane: Lane): boolean {
 
 /** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
-  if (!want.enabled || want.level || lane.levels.length === 0) return null;
+  // HELD WHILE THE LEVELS AREN'T READ TOO, or a sync takes what nobody can.
+  if (!want.enabled || want.level || !hasLevels(lane)) return null;
+  // NOBODY CAN CHOOSE FROM A LIST THAT ISN'T THERE, so the reason says where it is.
+  const unread = levelsUnread(lane);
+  if (unread) return lane.reading ? `${unread}…` : `${unread}.`;
   return `Choose the access at ${lane.name} for every agent that is on.`;
 }
 
@@ -451,12 +481,13 @@ export function scopeQuiet(lane: Lane, id: string): string {
 /**
  * Whether `text` may be added as an entry a person typed: the lane takes typed
  * entries and the text has the shape the engine holds entries to
- * (`scope_typed`), so a name typed to search is never stored as an ID.
+ * (`scope_typed`), so a name typed to search is never stored as an ID. A shape
+ * the page can't judge is the save's to refuse.
  */
 export function takesTyped(lane: Lane, text: string): boolean {
   const entry = text.trim();
   if (!lane.scope_open || entry === "") return false;
-  return lane.scope_typed ? new RegExp(lane.scope_typed).test(entry) : true;
+  return inForm(lane.scope_typed, entry) !== false;
 }
 
 /** What a scope picker says in place of itself, and where a person makes an entry to offer. */
@@ -475,7 +506,7 @@ export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeU
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
   const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
-  if (!lane.scope_live) return { words: `Crewlet could not read your ${noun}` };
+  if (!lane.scope_live) return { words: unreadWords(lane) };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
   const link = words?.noneLink;
   return link
@@ -583,7 +614,9 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
     : s.outcome === "failed"
       ? s.error?.actor === "crewlet"
         ? `not finished ${ago(s.at, now)}`
-        : `refused ${ago(s.at, now)}`
+        : s.error?.unasked
+          ? `waiting on a person since ${ago(s.at, now, { since: true })}`
+          : `refused ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;

@@ -153,7 +153,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 	case len(offer.Permissions) > 0:
 		out.Grant = permissionWords(offer, want.Permissions)
 	case want.Level != "":
-		out.Grant = levelName(offer, want.Level)
+		out.Grant = offer.LevelName(want.Level)
 	default:
 		out.Grant = "On"
 	}
@@ -169,7 +169,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 			out.Unused = unusedWords(offer, want.Permissions, have.Ceiling)
 		}
 	case have.Level != "":
-		out.Holds = levelName(offer, have.Level)
+		out.Holds = offer.LevelName(have.Level)
 	}
 	if want.Enabled && (offer.Scoped || len(want.Scope) > 0) {
 		out.Scope = scopeWords(offer, want.Scope)
@@ -188,8 +188,8 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 }
 
 // reasonOf is why lane la, worded as view, is not in sync, in the engine's
-// own words: that the vendor refused the last sync, whose own words stay in
-// view.Refusal (a reader hands them to a model only fenced as the vendor's);
+// own words: that its access has to be chosen; that the vendor refused the last
+// sync, whose own words stay in view.Refusal (a reader hands them to a model only fenced as the vendor's);
 // an entry its scope names that the company's connection does not list (an
 // account missing from the business); that the seat's own account isn't ready;
 // or that the integration is being disconnected. "" for a lane in sync, off, or
@@ -200,9 +200,18 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 		return DisconnectingWords(view.Integration)
 	case StatusTryingAgain:
 		return "The last sync did not finish, and Crewlet tries again by itself."
-	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
+	case StatusChangedAtVendor:
+		if offByHand(la.Desired, la.Observed) {
+			return "Somebody turned its account off at " + view.Integration +
+				", and Crewlet leaves it off until a person decides."
+		}
+	case StatusRefused, StatusNeedsYou:
 	default:
 		return ""
+	}
+	if la.Sync != nil && la.Sync.Outcome == OutcomeFailed && la.Sync.Error != nil && la.Sync.Error.Unasked {
+		// IN OUR OWN WORDS, with no name the app gave: nobody there was asked.
+		return view.Name + "'s access at " + view.Integration + " has to be chosen."
 	}
 	refused := view.Integration + " refused the last sync."
 	if view.Refusal != "" && la.Sync != nil && la.Sync.Outcome == OutcomeFailed {
@@ -214,7 +223,7 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 		var missing []string
 		for _, entry := range la.Desired.Scope {
 			if !slices.Contains(listed, entry) {
-				missing = append(missing, entry)
+				missing = append(missing, offer.ScopeName(entry))
 			}
 		}
 		if len(missing) > 0 {
@@ -262,15 +271,6 @@ func unusedWords(offer Options, grant, ceiling Permissions) string {
 	return strings.Join(parts, ", ")
 }
 
-// levelName is a stored level by the vendor's name for it, or its id where the
-// offer names none.
-func levelName(offer Options, id string) string {
-	if level, _, ok := offer.Level(id); ok {
-		return level.Name
-	}
-	return id
-}
-
 // scopeWords is a scope by the vendor's names, or the vendor's default reach.
 func scopeWords(offer Options, scope []string) string {
 	if len(scope) == 0 {
@@ -278,10 +278,7 @@ func scopeWords(offer Options, scope []string) string {
 	}
 	named := make([]string, 0, len(scope))
 	for _, entry := range scope {
-		if name := strings.TrimSpace(offer.ScopeNames[entry]); name != "" {
-			entry = name
-		}
-		named = append(named, entry)
+		named = append(named, offer.ScopeName(entry))
 	}
 	return strings.Join(named, ", ")
 }
@@ -294,6 +291,9 @@ func outcomeWords(s SyncResult) string {
 	case OutcomeFailed:
 		if s.Error != nil && s.Error.Actor == ByCrewlet {
 			return "Not finished"
+		}
+		if s.Error != nil && s.Error.Unasked {
+			return "Waiting on a person"
 		}
 		return "Refused"
 	case OutcomeWaiting:

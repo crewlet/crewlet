@@ -160,11 +160,11 @@ func (v vendor) levelOf(in seataccess.StepsInput) string {
 	return v.Module.PermissionWords(in.Want.Permissions, keys)
 }
 
-// levelIn is what a person calls a level: as the vendor offers it now, or as the file
-// has it.
+// levelIn is what a person calls a level: as the vendor calls it now or did last, or as
+// the file has it.
 func (v vendor) levelIn(o seataccess.Options, level string) string {
-	if l, _, ok := o.Level(level); ok {
-		return l.Name
+	if name, known := o.LevelNamed(level); known {
+		return name
 	}
 	return v.levelNamed(level)
 }
@@ -179,9 +179,9 @@ func (v vendor) scopeNamed(o seataccess.Options, scope []string) string {
 	}
 	names := make([]words.Said, 0, len(scope))
 	for _, entry := range scope {
-		name := o.ScopeNames[entry]
-		if name == "" {
-			name = entry
+		name := o.ScopeName(entry)
+		if name == entry {
+			name = v.lastNamed().ScopeName(entry)
 		}
 		names = append(names, words.Said(name))
 	}
@@ -255,7 +255,9 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 		s.unoffered = s.refusal(refused) // for the next agent as well
 		return nil, s.unoffered
 	}
-	if s.nobody = errors.Is(err, ask.ErrNobody); s.nobody {
+	// AN ACCOUNT NOBODY READ YET IS NO FAILURE EITHER: the sync that reads it asks this
+	// first, so the first agent would wait for itself.
+	if s.nobody = errors.Is(err, ask.ErrNobody) || errors.Is(err, ask.ErrUnread); s.nobody {
 		answer, err = s.unseen(), nil
 	}
 	if err != nil {
@@ -265,8 +267,8 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 	return answer, nil
 }
 
-// unseen is what can be given where the program looks with the agents' accounts and nobody
-// is on yet. THE FIRST AGENT IS ALWAYS HERE, so a person can name what it reaches.
+// unseen is what can be given where the program looks with the agents' accounts and none
+// is known yet. THE FIRST AGENT IS ALWAYS HERE, so a person can name what it reaches.
 func (s *session) unseen() *ask.OptionsAnswer {
 	out := &ask.OptionsAnswer{}
 	if reach := s.Module.Reach(); reach != nil {
@@ -282,7 +284,7 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 	if err != nil {
 		return seataccess.Options{}, err
 	}
-	out.ActionURL, out.VendorAccount = answer.Where, answer.VendorAccount
+	out.ActionURL, out.VendorAccount, out.GrantsUnseen = answer.Where, answer.VendorAccount, s.nobody
 	out.Live, out.OwnUnavailable = s.Module.ListsLevels(), closed(answer.Own)
 	for _, l := range answer.Levels {
 		if out.Live {
@@ -308,7 +310,7 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 		return out, nil
 	}
 	if reach.Shape != nil {
-		out.ScopeTyped = reach.Shape.Pattern.String()
+		out.ScopeTyped, out.ScopeFormat = reach.Shape.InBrowser(), reach.Shape.Says
 	}
 	if answer.Scope == nil {
 		out.ScopeUnlisted = s.Module.Title + " did not say what there is to choose"
@@ -742,7 +744,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		if _, unfinished := errors.AsType[*ask.Unfinished](err); unfinished {
 			err = fmt.Errorf("%w: %w", seataccess.ErrUnanswered, err)
 		}
-		return res, s.told(fmt.Errorf("%s: %w", s.Module.Title, err))
+		return res, fmt.Errorf("%s: %w", s.Module.Title, err)
 	}
 	res.CredentialID, res.Did = answer.Made, answer.Did
 	if answer.ID != "" && !in.Record.Held() {

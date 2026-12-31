@@ -16,6 +16,7 @@ import {
   Link,
   ListOverflow,
   Select,
+  Stack,
   Tag,
   type SelectOption,
 } from "@crewlethq/ui";
@@ -26,8 +27,10 @@ import { GrantsCell } from "./Grants.tsx";
 import {
   choosesAccess,
   goneWords,
+  hasLevels,
   levelName,
   levelsHeading,
+  levelsUnread,
   permissionCount,
   permissionWords,
   scopeLabel,
@@ -41,21 +44,24 @@ import { laneWords } from "./words.ts";
 /** Whether an agent that is on has anything to choose at a product. */
 export function hasChoices(lane: Lane): boolean {
   return (
-    (choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions !== undefined)) ||
+    (choosesAccess(lane) && (hasLevels(lane) || lane.permissions !== undefined)) ||
     Boolean(lane.scoped && laneWords(lane).scope) ||
     lane.grants !== undefined
   );
 }
 
-/** The access chosen, in words: a level, or a count of permissions that names them on hover. */
+/**
+ * The access chosen, in words: a level, or a count of permissions that names them on hover.
+ * A LEVEL IS SAID WHILE THE VENDOR DOES NOT ANSWER TOO, by the name it had last.
+ */
 export function AccessHeld({ lane, want }: { lane: Lane; want: AccessDesired }) {
-  if (lane.levels.length === 0 && lane.permissions)
+  if (!hasLevels(lane) && lane.permissions)
     return (
       <span title={permissionWords(lane, want.permissions)}>
         {permissionCount(lane, want.permissions)}
       </span>
     );
-  if (lane.levels.length === 0) return null;
+  if (!hasLevels(lane)) return null;
   return want.level ? (
     <span>{levelName(lane, want.level)}</span>
   ) : (
@@ -133,6 +139,15 @@ function ScopeUnavailable({ lane, want }: { lane: Lane; want: AccessDesired }) {
   );
 }
 
+/** The button that opens a choice's dialog, ringed as the kit rings a picker once the engine refused what it changes. */
+function Opener({ refused, children }: { refused?: boolean; children: ReactNode }) {
+  return (
+    <span className="agent-access-opener" data-refused={refused || undefined}>
+      {children}
+    </span>
+  );
+}
+
 /**
  * The choices themselves, a pair each: the words a column has for it, and the
  * control. A reader who may change nothing here reads what is chosen.
@@ -179,7 +194,8 @@ export function AccessChoices({
   const held = want.scope ?? [];
   const gone = goneWords(lane, held);
   const items: [string, ReactNode][] = [];
-  if (!scopeOnly && choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions))
+  const unread = levelsUnread(lane);
+  if (!scopeOnly && choosesAccess(lane) && (hasLevels(lane) || lane.permissions))
     items.push([
       "Access",
       <span key="access" id={choiceId("level")} className="agent-access-choice">
@@ -198,44 +214,53 @@ export function AccessChoices({
             onChange={(v) => onLevel(String(v))}
           />
         )}
+        {unread && !readOnly && !shut && <span className="agent-access-quiet">{unread}</span>}
         {editsPermissions && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={<PencilGlyph size="sm" />}
-            label={`Edit ${seat.name}'s ${lane.name} permissions`}
-            title={permissionWords(lane, want.permissions)}
-            disabled={shut}
-            aria-describedby={refused("permissions")["aria-describedby"]}
-            onClick={onPermissions}
-          />
+          <Opener refused={refused("permissions").error}>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={<PencilGlyph size="sm" />}
+              label={`Edit ${seat.name}'s ${lane.name} permissions`}
+              title={permissionWords(lane, want.permissions)}
+              disabled={shut}
+              aria-describedby={refused("permissions")["aria-describedby"]}
+              onClick={onPermissions}
+            />
+          </Opener>
         )}
       </span>,
     ]);
   if (scope)
     items.push([
       scope.noun,
-      <span key="scope" id={choiceId("scope")} className="agent-access-choice">
-        {!readOnly && !editsScope ? (
-          <ScopeUnavailable lane={lane} want={want} />
-        ) : (
-          <ScopeHeld lane={lane} want={want} />
-        )}
-        {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
-            chosen, a plus where none is yet. */}
-        {editsScope && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
-            label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
-            disabled={shut}
-            aria-describedby={refused("scope")["aria-describedby"]}
-            onClick={onScope}
-          />
-        )}
+      // WHAT IS GONE HAS A LINE OF ITS OWN: beside the first name, a phone's
+      // line left the name two letters.
+      <Stack key="scope" gap={1}>
+        <span id={choiceId("scope")} className="agent-access-choice">
+          {!readOnly && !editsScope ? (
+            <ScopeUnavailable lane={lane} want={want} />
+          ) : (
+            <ScopeHeld lane={lane} want={want} />
+          )}
+          {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
+              chosen, a plus where none is yet. */}
+          {editsScope && (
+            <Opener refused={refused("scope").error}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
+                label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
+                disabled={shut}
+                aria-describedby={refused("scope")["aria-describedby"]}
+                onClick={onScope}
+              />
+            </Opener>
+          )}
+        </span>
         {gone && <span className="agent-access-quiet">{gone}</span>}
-      </span>,
+      </Stack>,
     ]);
   if (!scopeOnly && lane.grants !== undefined)
     items.push([

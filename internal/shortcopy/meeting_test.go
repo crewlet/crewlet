@@ -761,11 +761,12 @@ func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
 // the group of a copy that another one is held against is asked for too.
 //
 // Mutation: ask who reads once for good, only once a look, or at every asking while the two differ; judge before the logs' ends are
-// there; or ask only for the copies in doubt.
+// there; ask only for the copies in doubt; or for each log.
 func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
 	of := versus{pair{"S", r.self}, b}
+	r.own = copies(mail("a", 990), false)
 	for name, tc := range map[string]struct {
 		here, there     time.Duration // Since when it is known who reads.
 		byHere, byThere string        // Who does by that.
@@ -798,6 +799,10 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	if r.asksReaders(b, nil, now) {
 		t.Error("with nothing looked at it is asked again where the two differ")
 	}
+	r.own = copies(held("a", 990, 1, 1000), false)
+	if r.closer[of] = (closeLook{began: now}); r.asksReaders(b, []string{"S"}, now) {
+		t.Error("it is asked again for a log, whose copies are level whoever reads it")
+	}
 	clear(r.closer)
 	q := question{groups: []string{"g"}, from: map[string]raftLog{"g": {}}, to: map[string]raftLog{}, theirs: map[string]streamCopy{}}
 	if q.said() {
@@ -815,6 +820,14 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	r.closer[versus{pair{"S", b}, c}] = closeLook{}
 	if got := r.groupsOf(r.asksAbout(c, false, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
+	}
+	r.own = copies(with(mine, func(c *streamCopy) { c.dropsOnAcks = false }), false)
+	if got := r.groupsOf(r.asksAbout(c, false, now)); len(got) != 0 {
+		t.Errorf("of a log, which the counts alone tell of, c is asked about %v", got)
+	}
+	r.parts(pair{"S", c}, c, now)
+	if got := r.groupsOf(r.asksAbout(c, false, now)); !slices.Equal(got, []string{mine.group}) {
+		t.Errorf("once the counts differed c is asked about %v, want the group %q", got, mine.group)
 	}
 }
 
@@ -959,7 +972,7 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 				r.notes(of, proof{since: before.Add(-staysFor), last: before})
 			}
 			if tc.alone {
-				goesOn(r, idOf("c"), began)
+				staysHeard(r, idOf("c"), began)
 			}
 		}
 		r.runs[idOf(tc.crashed)] = run{crashed: true, began: began}

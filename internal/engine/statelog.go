@@ -104,6 +104,9 @@ type runningLog struct {
 	// for a domain with no gate: "not evicted".
 	evicted func(ctx context.Context) (bool, error)
 
+	// evicts is who its log is taken to evict beside whom it does, for [runningLog.evicting] alone.
+	evicts []string
+
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
 	// and how long an undecodable record has been held ([progress] says why
 	// it is not in [statelog.Health]).
@@ -123,12 +126,11 @@ type runningLog struct {
 	// ([stateLog.observeLacking]).
 	lacksSince atomic.Bool
 
-	// gapThrough is the last of the records this log lost right after this node's
-	// checkpoint, where a peer applied them, so only its snapshot brings them; zero
-	// otherwise ([stateLog.observeGap]). gap is what the last beat found, used under
+	// brought is the gap that a peer's snapshot brings back, nil for none
+	// ([runningLog.gapNow]). gap is what the last beat found, a peer or not, used under
 	// [stateLog.publishing].
-	gapThrough atomic.Uint64
-	gap        logGap
+	brought atomic.Pointer[logGap]
+	gap     logGap
 
 	// looks is what the heartbeat remembers of asking about its peers' records.
 	looks peerLooks
@@ -144,7 +146,7 @@ type runningLog struct {
 
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
-	// compacted, one writer each, so "as of a position" has no answer about
+	// compacted, derived by one node each, so "as of a position" has no answer about
 	// them.
 	reader *statelog.Reader
 
@@ -162,7 +164,19 @@ type runningLog struct {
 // opened under its domain's verifier. Never the raw signed frames (ADR-0031),
 // whose signature a standing read would decode as the envelope.
 func (d *runningLog) standing() statelog.StandingLog {
-	return statelog.StandingOf(d.log, d.verifier)
+	log := statelog.StandingOf(d.log, d.verifier)
+	if len(d.evicts) > 0 {
+		return statelog.Evicting(log, d.evicts)
+	}
+	return log
+}
+
+// evicting is d as a reanchor's facts are read of it once nodes are evicted too ([statelog.Evicting]): a view, and never run.
+// further is whether any of them isn't taken as evicted there already: where none is, the facts would be the same again.
+func (d *runningLog) evicting(nodes []string) (view *runningLog, further bool) {
+	all := slices.Compact(slices.Sorted(slices.Values(slices.Concat(d.evicts, nodes))))
+	further = slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(d.evicts, node) })
+	return &runningLog{domain: d.domain, spec: d.spec, runner: d.runner, log: d.log, verifier: d.verifier, evicts: all}, further
 }
 
 // observeLag stores this applier's distance behind the log as a duration.
@@ -210,14 +224,6 @@ func (d *runningLog) lagAt(now time.Time) time.Duration {
 
 // stateLog is this node's whole state-log runtime.
 type stateLog struct {
-	// mode is what this node started for. In a mode that publishes nothing
-	// the logs still apply, heartbeat and serve reads but append nothing: no
-	// reader gets a read index, so a linearizable read is refused
-	// `maintenance` ([statelog.ReaderDeps.Mode]), and the operator gestures
-	// that append ([NodeGate], [Engine.Reanchor]) are refused through
-	// [stateLog.appends].
-	mode statelog.MaintenanceMode
-
 	// logs is every log this node runs ([logSet]), written once after every
 	// log started and before any loop reading it is launched. Nothing starts
 	// or stops a log while the node runs (an adoption relaunches the appliers
@@ -339,9 +345,10 @@ type stateLog struct {
 	// says nothing.
 	floor BrokerFloor
 
-	// ring is the Tier A keyring every record is signed under and verified
-	// against, read once: only a restart changes it.
-	ring recordseal.Keyring
+	// ring is the keys that every record is signed under and verified against, and
+	// lookForKeys reads them anew where a record is under one that isn't there.
+	ring        recordseal.Source
+	lookForKeys func(context.Context) error
 
 	// snapshot is what this node's snapshot loop last concluded, for the
 	// position heartbeat (the loop runs on the staleness interval, the
@@ -747,20 +754,21 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	if err != nil {
 		return nil, err
 	}
-	// The keyring is required wherever a domain runs, checked here so the
-	// refusal names the configuration. Every record is signed under it: the
-	// broker's admission vouches for a connection, never a record.
-	ring, err := recordKeyring(boot)
-	if err != nil {
-		return nil, err
-	}
+	// Every record is signed: the broker's admission vouches for a connection,
+	// never a record. Checked here, before anything runs.
+	ring := e.keys.Signing()
 	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), ring); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
-		mode:   e.Mode(),
-		ring:   ring,
+		ring: ring,
+		lookForKeys: func(ctx context.Context) error {
+			// In one window, as at a start: a log waits on the answer.
+			looking, looked := context.WithTimeout(ctx, host.Clustered().SequenceBudget())
+			defer looked()
+			return e.keys.Look(looking)
+		},
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		starting: e.starting,
 		epoch:    e.applyEpoch,
@@ -1179,7 +1187,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		return nil, err
 	}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
-		Domain: domain, Spec: spec, Applier: applier, Fetch: consumer, Verifier: verifier,
+		Domain: domain, Spec: spec, Applier: applier, Fetch: consumer, Verifier: verifier, LookForKeys: s.lookForKeys,
 		// The replicated estate, not the node's own file: the applier pins
 		// a connection for its loop's life on the estate's pool, sized one
 		// per log ([estateLogs]); on the node's file it would refuse its
@@ -1355,7 +1363,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 	deps := statelog.Deps{
 		// Every append is signed (ADR-0031): every applier refuses a record
 		// that is not a frame this deployment's keyring opens.
-		Domain: domain, Spec: spec, Log: publishTo, Signer: signer,
+		Domain: domain, Spec: spec, Signer: signer,
+		Log:    s.watchesEnd(publishTo, domain.Name(), runner),
 		Waiter: runner, NodeID: s.nodeID,
 		// The same log read by position through its verifier: decoding the
 		// raw frame would read every record as nobody's.
@@ -1388,6 +1397,34 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		return nil, nil, fmt.Errorf("engine: build %s's write authority: %w", domain.Name(), err)
 	}
 	return publisher, seams.Evicted, nil
+}
+
+// endWatcher takes the broker's answer to this node's own append for a reading of the log's end. A NEW record's sequence is one
+// past where the log ended, so one at or below what these rows had read before shows that they aren't this log's, without
+// another read. Every later write is refused then, until a heartbeat has looked: whether the log was restored or built again
+// this can't tell. It shows nothing once others wrote the log past these rows ([statelog.Runner.VerifyCheckpoint] does).
+type endWatcher struct {
+	statelog.Appender
+	stands func() statelog.Stance
+	past   func(ctx context.Context, at statelog.Stance, last uint64)
+}
+
+// watchesEnd is domain's log for whatever appends to it as the log goes on (the publisher, a read index's barrier, the trim's
+// record), whose answers runner is told of. A reanchor's own record isn't watched: it is what adopts the log.
+func (s *stateLog) watchesEnd(log statelog.Appender, domain string, runner *statelog.Runner) statelog.Appender {
+	return endWatcher{Appender: log, stands: runner.Stance, past: func(ctx context.Context, at statelog.Stance, last uint64) {
+		s.observeEnd(ctx, domain, runner, at, last)
+	}}
+}
+
+// Append is the log's own. A collapsed duplicate says where an EARLIER record stands, so it is no reading.
+func (w endWatcher) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	before := w.stands()
+	seq, duplicate, err := w.Appender.Append(ctx, subject, msgID, expect, body)
+	if err == nil && !duplicate && seq > 0 && seq <= max(before.At.Seq, before.Opener.Seq) {
+		w.past(context.WithoutCancel(ctx), before, seq-1)
+	}
+	return seq, duplicate, err
 }
 
 // barrierEncoder is how a domain writes the framework's barrier as a record on
@@ -1425,7 +1462,6 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 	deps := statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   spec,
-		Mode:   s.mode,
 		DB:     s.estate().Reader(),
 		Waiter: runner,
 		// Assembled on every read: a captured value would freeze the
@@ -1444,16 +1480,15 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
 	}
-	// No read index in a mode that publishes nothing: it is an appender, and
-	// the reader refuses a linearizable read there (see the mode field).
-	if encode != nil && s.mode.Publishes() {
+	if encode != nil {
 		// Signed like every record, and admitted through the gate reserve: a
 		// barrier bypassing it would spend the room a node gate is promised.
 		var admission statelog.Admission
 		if running.reserve != nil {
 			admission = running.reserve
 		}
-		index, err := statelog.NewReadIndex(domain, spec, appendTo, appendTo.Members, running.signer, admission, encode,
+		index, err := statelog.NewReadIndex(domain, spec, s.watchesEnd(appendTo, domain.Name(), runner), appendTo.Members,
+			running.signer, admission, encode,
 			func() uint32 { return runner.Committed().Generation }, s.metrics)
 		if err != nil {
 			return nil, fmt.Errorf("engine: build %s's read index: %w", domain.Name(), err)
@@ -1742,8 +1777,10 @@ func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
 // the log from one replaying to the floor. The last end says this node is on
 // this log at all: a checkpoint past it is refused. Unreadable refuses. It also
 // hands the stream's identity and the end to the runner, which the publisher
-// asks before appending, so a log rebuilt since the last heartbeat is refused
-// within a zero-expectation write ([statelog.Fence.ClearForZero]).
+// asks before appending, and compares the record at the runner's checkpoint, so
+// a log rebuilt, or restored and written past these rows, since the last
+// heartbeat is refused within a zero-expectation write
+// ([statelog.Fence.ClearForZero]).
 func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 	runner *statelog.Runner) func(context.Context) (statelog.LogEnds, error) {
 
@@ -1756,7 +1793,17 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 			return statelog.LogEnds{}, fmt.Errorf("engine: read the log's ends: %w", err)
 		}
 		s.observeStream(ctx, domain, runner, stance, stats)
-		return statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil
+		// A restored log written past this node's rows has ends that say nothing.
+		ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
+		established, err := runner.VerifyCheckpointWithin(ctx, ends)
+		if established != nil {
+			s.logDiverged(ctx, domain, established)
+		}
+		if err != nil {
+			return statelog.LogEnds{}, fmt.Errorf("engine: compare the log with the record at this node's "+
+				"checkpoint: %w", err)
+		}
+		return ends, nil
 	}
 }
 
@@ -2840,9 +2887,11 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		}
 	}()
 
+	gaps := s.gapsNow()
 	outcome, need, err := e.join(ctx, s, s.openLogs())
+	need.gaps = gaps
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
-		outcome, err = e.goesBackAlone(ctx, s, outcome)
+		outcome, err = e.goesBackAlone(ctx, s, outcome, need)
 	}
 	switch {
 	case outcome != "":
@@ -3034,17 +3083,19 @@ func (s *stateLog) tellLost(why error) {
 // tries again, or a node would come back minutes after its logs do. A
 // lost estate is logged at ERROR, naming the file, as the one outcome an
 // operator may fix by hand.
-func (s *stateLog) requestRejoin(now time.Time) {
+//
+// It reports whether it began an attempt: one can be over before a caller reads rejoining.
+func (s *stateLog) requestRejoin(now time.Time) bool {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
 	rejoin := s.rejoin
 	if rejoin == nil || s.rejoining {
-		return
+		return false
 	}
 	lost := !s.estateOpen()
 	ask := !now.Before(s.rejoinAfter)
 	if !lost && !ask {
-		return
+		return false
 	}
 	s.rejoining = true
 	s.done.Add(1)
@@ -3113,6 +3164,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		log.WarnContext(s.run, "statelog_rejoin_deferred",
 			"node", s.nodeID, "retry_in", retry, "error", err.Error())
 	}()
+	return true
 }
 
 // joinNeed is what a join asks the fleet for and why ([stateLog.replayable]),
@@ -3137,6 +3189,10 @@ type joinNeed struct {
 	// lost is, by log, what these rows applied and the log lost from inside it since,
 	// which an artefact has to cover ([stateLog.lostInside]).
 	lost map[string]statelog.LostRows
+
+	// gaps is, by log, [runningLog.gapNow] as the ask began. A beat may find that nobody has the lost records any more, and
+	// clear that, while the ask still waits for offers.
+	gaps map[string]logGap
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -3280,7 +3336,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if lacksRemoved(domain, rowsOn(cp, stats), stats.FirstSeq, gone, time.Now()) ||
 			running != nil && running.lacksSince.Load() {
 			behind = append(behind, name)
-		} else if running != nil && running.gapThrough.Load() > at.Seq {
+		} else if running != nil && running.gapNow().through > at.Seq {
 			// PAST THE WHOLE GAP, or the artefact would stop in it as these rows do,
 			// and as it is now: the log may have lost more since the beat.
 			through, gapErr := gapAfter(ctx, appendTo, at.Seq)
@@ -3471,7 +3527,7 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 		wg.Go(func() {
 			at, l := m.Domains[domain.Name()], logs[domain.Name()]
 			found[i] = weighOnLog(ctx, domain, l, at, floors, s.removedOf(domain))
-			if running := s.Domain(domain.Name()); running != nil && running.gapThrough.Load() > 0 &&
+			if running := s.Domain(domain.Name()); running != nil && running.gapNow().through > 0 &&
 				found[i].refused == nil && found[i].unread == nil {
 				found[i] = weighOnGap(ctx, domain.Name(), l, at.Seq)
 			}

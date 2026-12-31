@@ -51,7 +51,7 @@ import { useAct } from "~/lib/useAct.ts";
 import { useWriteAccess, type WriteAccess } from "~/lib/useWriteAccess.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { RaiseBudgetButton } from "./budgetWrite.tsx";
-import { RefusalNote, WriteButton, pressable } from "./WriteButton.tsx";
+import { WriteButton, pressable } from "./WriteButton.tsx";
 import { AnswerRunButton } from "./answers.tsx";
 import { SteerTurnDialog } from "./writes.tsx";
 
@@ -243,7 +243,6 @@ export function SeatControlDialog({
             variant={kind === "stop" ? "danger" : "primary"}
             pressing={busy}
             blocked={tooLong}
-            showRefusal={false}
             onPress={() => void submit()}
           >
             {kind === "resume" ? "Resume" : kind === "stop" ? "Pause and stop" : "Pause"}
@@ -304,7 +303,6 @@ export function SeatControlDialog({
             ]}
           />
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );

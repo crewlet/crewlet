@@ -387,24 +387,22 @@ func TestTheNodesHintIsCarriedIntoTheError(t *testing.T) {
 	}
 }
 
-// THE REKEY KEY ID TRAVELS, so the node can refuse a mismatch. A CLI whose
-// Tier A names a different active key than the node's is rekeying onto a key
-// the fleet will not seal with, and silent success there reports a rotation
-// that did not happen.
-func TestRekeySendsTheKeyIDItExpects(t *testing.T) {
+// WHICH KEY A REKEY MOVES TO IS THE NODE'S TO SAY: the command names none, and
+// tells the one in the answer.
+func TestARekeyIsToTheKeyTheNodeSays(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"moved":["A","B"],"engine_keys_moved":3,` +
+	node.body = `{"key_id":"k2","moved":["A","B"],"engine_keys_moved":3,` +
 		`"identity":{"people":2,"values":5}}`
 
-	moved, err := node.client(t).Rekey(t.Context(), "key-2")
+	moved, err := node.client(t).Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("rekey: %v", err)
 	}
-	if node.last.query != "key_id=key-2" {
-		t.Errorf("query = %q, want the expected key to travel", node.last.query)
+	if node.last.query != "" {
+		t.Errorf("query = %q, want none", node.last.query)
 	}
-	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 3 ||
+	if strings.Join(moved.Moved, ",") != "A,B" || moved.Under != "k2" || moved.EngineKeys != 3 ||
 		moved.Identity == nil || moved.Identity.People != 2 || moved.Identity.Values != 5 {
 		t.Errorf("moved = %+v, want what the node reported, the identity "+
 			"estate's half included", moved)
@@ -460,21 +458,29 @@ func (f *passCountedFleet) SecretValues(ctx context.Context) ([]coord.SecretReco
 // A LISTING AND A REKEY'S DRY RUN READ THE STORE ONCE, through a node and with
 // the engine stopped alike: the names and the counts of what no command names
 // come from one pass, so neither is carried across the link twice and the
-// count a key is retired on describes the same store as the names beside it.
+// counts describe the same store as the names beside them.
 // Mutation: read the rows and the counts with two calls, and each asks twice.
 func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"secrets":[{"name":"TOKEN","key_id":"k1"}],"engine_keys":{"total":1,"by_key":{"k1":1}}}`
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	node.body = `{"secrets":[{"name":"TOKEN","key_id":"k1"}],"active_key_id":"k2",` +
+		`"engine_keys":{"total":1,"by_key":{"k1":1}}}`
 	fleet := &passCountedFleet{Fleet: coordmem.NewFleet()}
-	store := fleetsecrets.New(fleet, cipher)
-	if err := store.Set(t.Context(), "TOKEN", "v", secrets.Author{Name: "sam", Kind: "operator"},
-		secrets.SourceCLI, time.Now().UTC()); err != nil {
-		t.Fatal(err)
+	var store *fleetsecrets.Store
+	for _, active := range []string{"k1", "k2"} {
+		cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: active, Keys: map[string][]byte{
+			"k1": make([]byte, 32), "k2": bytes.Repeat([]byte{2}, 32)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store = fleetsecrets.New(fleet, cipher)
+		if active == "k1" {
+			err = store.Set(t.Context(), "TOKEN", "v", secrets.Author{Name: "sam", Kind: "operator"},
+				secrets.SourceCLI, time.Now().UTC())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, way := range []struct {
 		in     string
@@ -489,7 +495,7 @@ func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	} {
 		for what, read := range map[string]func(io.Writer) error{
 			"a listing": func(out io.Writer) error { return listSecrets(t.Context(), way.target, out) },
-			"a dry run": func(out io.Writer) error { return rekeySecrets(t.Context(), way.target, "k2", true, out) },
+			"a dry run": func(out io.Writer) error { return rekeySecrets(t.Context(), way.target, true, out) },
 		} {
 			way.reset()
 			var out strings.Builder
@@ -503,60 +509,42 @@ func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	}
 }
 
-// A LISTING SAYS HOW MUCH A ROTATION HAS TO MOVE THAT NO COMMAND NAMES, from
-// the counts the node carries beside the names — the engine's keys and the
-// identity estate's values, and names none of it, nor the assistant's values,
-// which a rotation waits out and the wait-out says so. A node that runs no
-// identity or assistant estate says so with a null, which reads back as nil
-// rather than as an estate with nothing in it.
+// A LISTING SAYS HOW MUCH A REKEY MOVES THAT NO COMMAND NAMES, from the counts
+// the node carries beside the names — the engine's keys, the identity estate's
+// values and the access log's commands, naming none of them — and the key that it
+// moves them to. A node that runs no identity estate says so with a null, which
+// reads back as nil rather than as an estate with nothing in it.
 func TestAListingCountsWhatNoCommandNames(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"secrets":[],"engine_keys":{"total":4,"by_key":{"k1":3,"k2":1}},` +
+	node.body = `{"secrets":[],"active_key_id":"k2","engine_keys":{"total":4,"by_key":{"k1":3,"k2":1}},` +
 		`"identity_values":{"people":{"k1":5,"k2":2},"invitations":{"k1":1}},` +
-		`"assistant_values":{"values":{"k1":7,"k2":4}},` +
-		`"executor_values":{"values":{"k1":6,"k2":1}},` +
-		`"waiting_memory_values":{"values":{"k1":3,"k2":8}}}`
+		`"access_values":{"values":{"k1":6,"k2":1}}}`
 	inventory, err := node.client(t).Inventory(t.Context())
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
 	held := inventory.Held
-	if held.Keys.Total != 4 || held.Keys.StaleUnder("k2") != 3 {
-		t.Errorf("the count reads %+v, want 4 with 3 under a key other than k2",
-			held.Keys)
+	if inventory.Active != "k2" || held.Keys.Total != 4 || held.Keys.StaleUnder("k2") != 3 {
+		t.Errorf("the count reads %+v with %q in use, want 4 with 3 under a key other than k2",
+			held.Keys, inventory.Active)
 	}
-	if held.Identity == nil || held.Identity.Outside("k2") != 5 ||
-		held.Identity.InvitationsOutside("k2") != 1 {
-		t.Errorf("the identity estate reads %+v, want 5 values and 1 invitation "+
-			"under a key other than k2", held.Identity)
+	if held.Identity == nil || held.Identity.Outside("k2") != 5 {
+		t.Errorf("the identity estate reads %+v, want 5 values under a key other than k2", held.Identity)
 	}
-
-	if held.Assistant == nil || held.Assistant.Outside("k2") != 7 {
-		t.Errorf("the assistant's values read %+v, want 7 under a key other than k2",
-			held.Assistant)
-	}
-	if held.Executor == nil || held.Executor.Outside("k2") != 6 {
-		t.Errorf("the executor sessions read %+v, want 6 under a key other than k2",
-			held.Executor)
-	}
-	if held.Waiting == nil || held.Waiting.Outside("k2") != 3 {
-		t.Errorf("the harness memory that waits reads %+v, want 3 under a key other than k2", held.Waiting)
+	if held.Access == nil || held.Access.Outside("k2") != 6 {
+		t.Errorf("the access log's commands read %+v, want 6 under a key other than k2", held.Access)
 	}
 	var out strings.Builder
-	waitOut(&out, held, "k2")
-	if !strings.Contains(out.String(), "7 values in Ask Crewlet conversations") ||
-		!strings.Contains(out.String(), "6 executor sessions") ||
-		!strings.Contains(out.String(), "the harness memory of 3 jobs waits") ||
-		!strings.Contains(out.String(), "1 outstanding invitations") {
-		t.Errorf("the rotation's wait-out said %q, want the conversations, the "+
-			"sessions and the invitation still under another key", out.String())
+	target := &secretTarget{secretBackend: node.client(t), throughNode: true, where: "the node"}
+	if err := rekeySecrets(t.Context(), target, true, &out); err != nil || !strings.Contains(out.String(),
+		"0 secrets, 3 engine keys, 5 personal values and 6 SSH commands would be re-sealed under k2") {
+		t.Errorf("a dry run said %q (%v), want each of them counted", out.String(), err)
 	}
 
-	node.body = `{"secrets":[],"engine_keys":{"total":0},"identity_values":null,` +
-		`"assistant_values":null,"executor_values":null}`
+	node.body = `{"secrets":[],"engine_keys":{"total":0},"identity_values":null,"access_values":null}`
 	if inventory, err = node.client(t).Inventory(t.Context()); err != nil ||
-		inventory.Held.Identity != nil || inventory.Held.Assistant != nil || inventory.Held.Executor != nil {
+		inventory.Held.Identity != nil || inventory.Held.Access != nil {
 		t.Errorf("a node with no identity estate read back as %+v (%v)", inventory.Held, err)
 	}
 }
@@ -742,15 +730,12 @@ func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 // A MACHINE THAT IS NOT A NODE RUNS `crewlet secrets` THROUGH -api WITH NO TIER A
 // FILE, and creates nothing there.
 //
-// Through a named node this command seals and opens nothing (the node does both,
-// under its own keyring), so requiring a Tier A file carrying a keyring, in
+// Through a named node this command seals and opens nothing, a rekey included
+// (the node does both), so requiring a Tier A file carrying a keyring, in
 // practice a copy of a node's, sent an operator on a laptop to fetch one to take a
 // listing. With no file nothing names a store on this machine, so nothing is
-// opened or created on it. rekey alone is still refused without the file, before
-// it asks the node anything: it judges the rows against the key it expects to
-// re-seal under, which is Tier A's, and its real pass sends that key so a node
-// sealing under another refuses it. With no -api either there is no store to
-// reach, so the run is refused naming both ways to one (a rekey's only -config).
+// opened or created on it. With no -api either there is no store to reach, so the
+// run is refused naming both ways to one.
 func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
@@ -780,6 +765,10 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 			http.MethodGet, "/secrets/GH_TOKEN", "reveal=true", "tok-new"},
 		{[]string{"unset", "GH_TOKEN"}, `{"removed":true}`,
 			http.MethodDelete, "/secrets/GH_TOKEN", "", "removed GH_TOKEN"},
+		{[]string{"rekey", "-dry-run"}, `{"active_key_id":"k2","secrets":[{"name":"GH_TOKEN","key_id":"k1"}]}`,
+			http.MethodGet, "/secrets", "", "GH_TOKEN (sealed under k1)"},
+		{[]string{"rekey"}, `{"key_id":"k2","moved":["GH_TOKEN"]}`,
+			http.MethodPost, "/secrets/rekey", "", "re-sealed 1 secrets under k2"},
 	} {
 		out, err := secretsVia(step.answer, append(step.args, "-api", node.server.URL)...)
 		if err != nil {
@@ -797,24 +786,12 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 	}
 
 	asked := node.requests
-	_, err := secretsVia(`{}`, "rekey", "-api", node.server.URL)
-	if err == nil || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "secrets.active_key_id") {
-		t.Errorf("a rekey with no Tier A to name its key was not refused naming "+
-			"-config and the key it reads there: %v", err)
-	}
-	_, err = secretsVia(`{}`, "list")
-	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "-api URL") {
-		t.Errorf("a run with neither a Tier A file nor -api was not refused naming "+
-			"both: %v", err)
-	}
-	_, err = secretsVia(`{}`, "rekey", "-dry-run")
-	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "secrets.active_key_id") ||
-		strings.Contains(err.Error(), "-api URL naming") {
-		t.Errorf("a rekey with neither a Tier A file nor -api was not refused naming "+
-			"-config alone, and the key it reads there: %v", err)
+	for _, command := range []string{"list", "rekey"} {
+		_, err := secretsVia(`{}`, command)
+		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
+			!strings.Contains(err.Error(), "-api URL") {
+			t.Errorf("%s with neither a Tier A file nor -api was not refused naming both: %v", command, err)
+		}
 	}
 	if node.requests != asked {
 		t.Errorf("the node was sent %d requests by runs refused before they reach "+
@@ -942,7 +919,7 @@ func TestARekeyOfThousandsOfSecretsIsReadWhole(t *testing.T) {
 		t.Fatalf("the premise: a rekey answer of %d bytes is within a row answer's bound",
 			len(node.body))
 	}
-	moved, err := node.client(t).Rekey(t.Context(), "k2")
+	moved, err := node.client(t).Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("a rekey that moved %d rows was refused: %v", len(names), err)
 	}
@@ -1089,7 +1066,7 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	c *nodeCompany) *secretsClient {
 	t.Helper()
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet,
-		Cipher: cipher, ActiveKeyID: "k1", Config: c})
+		Cipher: cipher, Config: c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1169,15 +1146,15 @@ func TestAValueSetWithTheEngineStoppedAtTheLimitIsReadBackThroughANode(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	cipher, err := boot.Secrets.Cipher()
-	if err != nil {
-		t.Fatal(err)
-	}
 	fs, err := engine.OpenFleetStore(t.Context(), boot)
 	if err != nil {
 		t.Fatalf("open the fleet's store as the engine does: %v", err)
 	}
 	defer fs.Close()
+	cipher, err := secrets.NewCipher(fs.Keys.Sealing())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	client := secretsNodeOver(t, fs.Fleet, cipher)
 	if got, err := client.Get(t.Context(), "BIG"); err != nil || got != value {

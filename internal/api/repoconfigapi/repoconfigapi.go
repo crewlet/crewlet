@@ -26,12 +26,13 @@
 // A trust is replaced at the same address only by the seat trusting the same
 // digest again after a withdrawal, so a version that moved is a decision made
 // since the person read it. `If-Match` carries the version read and is
-// required: `428 bad_if_match` without it, `412 version_moved` with the trust
-// as it stands where it moved, `404 not_found` where it is gone. The delete is
-// the store's compare-and-set at that version (coord.RepoConfigTrusts), so a
-// write landing between the read and the delete loses the delete, not the
-// write. A running run keeps what its harness loaded at its start; the next
-// start on any node reads the store and loads nothing for a trust withdrawn.
+// required: `428 bad_if_match` without it, `400 bad_if_match` where it is no
+// version, `412 version_moved` with the trust as it stands where it moved,
+// `404 not_found` where it is gone. The delete is the store's
+// compare-and-set at that version (coord.RepoConfigTrusts), so a write landing
+// between the read and the delete loses the delete, not the write. A running
+// run keeps what its harness loaded at its start; the next start on any node
+// reads the store and loads nothing for a trust withdrawn.
 //
 // # Every revoke is audited
 //
@@ -252,7 +253,8 @@ func (s *Service) serveRevoke(w http.ResponseWriter, r *http.Request, c *call) {
 	if !s.held(w) {
 		return
 	}
-	version, ok := ifMatch(w, r)
+	version, ok := httpjson.IfMatch(w, r, "If-Match must carry the trust's version as its ETag does (\"7\"): a "+
+		"revoke removes the trust you read, not whatever is there now")
 	if !ok {
 		return
 	}
@@ -375,21 +377,6 @@ func moved(w http.ResponseWriter, read uint64, now *Trust) {
 			strconv.FormatUint(read, 10) + " If-Match names, so it is not the trust you read (its seat " +
 			"trusted it again since). Nothing was revoked; read it again and decide on that.",
 		"trust": now})
-}
-
-// ifMatch is the version If-Match carries, answering the refusal where it
-// carries none.
-func ifMatch(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	raw := strings.TrimSpace(r.Header.Get("If-Match"))
-	version, err := strconv.ParseUint(strings.Trim(raw, `"`), 10, 64)
-	if raw == "" || err != nil || version == 0 {
-		httpjson.FailWithFields(w, http.StatusPreconditionRequired, httpjson.CodeBadIfMatch, httpjson.Detail{
-			"detail": "If-Match must carry the trust's version as its ETag does (\"7\"), and it " +
-				"carries " + strconv.Quote(raw) + ": a revoke removes the trust you read, not whatever " +
-				"is there now"})
-		return 0, false
-	}
-	return version, true
 }
 
 // call is one revoke as its audit records it: unanswered is a delete sent

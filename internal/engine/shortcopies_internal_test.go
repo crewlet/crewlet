@@ -2,9 +2,10 @@ package engine
 
 import (
 	"context"
-	"os"
+	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,7 +90,11 @@ type saysOfCopies struct {
 func (saysOfCopies) ShortCopies() []shortcopy.Short    { return nil }
 func (saysOfCopies) RefillShortCopies(context.Context) {}
 func (s saysOfCopies) CopiesSetAside() []shortcopy.SetAside {
-	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}}
+	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}, {Stream: "S", Dir: "/z"}}
+}
+func (saysOfCopies) LeaveFree(func() (int64, error)) {}
+func (s saysOfCopies) LastWholeCopies() shortcopy.Kept {
+	return shortcopy.Kept{Streams: 2, Bytes: 7, Dirs: []string{"/y"}, Goes: s.at, GivenUp: 1}
 }
 func (s saysOfCopies) UncomparedCopies() []shortcopy.Uncompared {
 	return []shortcopy.Uncompared{{Stream: "T", Beside: "node-b", Since: s.at, Why: "why"}}
@@ -101,33 +106,42 @@ func (s saysOfCopies) UncomparedCopies() []shortcopy.Uncompared {
 func TestTheReportSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	kept, uncompared := (&Engine{backends: &Backends{Queue: saysOfCopies{at: at}}}).brokerCopiesReport()
-	if want := []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: at}}; !slices.Equal(kept, want) {
-		t.Errorf("kept are %+v, want %+v", kept, want)
+	want := statelog.BrokerCopies{
+		SetAside:   []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: &at}, {Stream: "S", Dir: "/z"}},
+		Uncompared: []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}},
+		LastWhole:  &statelog.LastWholeReport{Streams: 2, Bytes: 7, Dirs: []string{"/y"}, KeptUntil: &at, GivenUp: 1},
 	}
-	if want := []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}}; !slices.Equal(uncompared, want) {
-		t.Errorf("uncompared are %+v, want %+v", uncompared, want)
+	if got := (&Engine{backends: &Backends{Queue: saysOfCopies{at: at}}}).brokerCopiesReport(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the report says %+v, want %+v", got, want)
 	}
-	if kept, uncompared := (&Engine{backends: &Backends{}}).brokerCopiesReport(); len(kept)+len(uncompared) > 0 {
-		t.Errorf("a node without a broker of its own says %+v and %+v", kept, uncompared)
+	if got := (&Engine{backends: &Backends{}}).brokerCopiesReport(); !reflect.DeepEqual(got, statelog.BrokerCopies{}) {
+		t.Errorf("a node without a broker of its own says %+v", got)
 	}
 }
 
 // The queue is asked through an interface it might stop satisfying, unnoticed.
 var _ brokerCopies = (*jetstream.Queue)(nil)
 
-// A node refills its short copies, and only past the gate a maintenance node stops at, which adds
-// nothing of its own to the broker.
-func TestShortCopiesAreRefilledPastThePublishGateAlone(t *testing.T) {
+// refilledQueue is a broker's queue that counts how often it is told to refill its short copies.
+type refilledQueue struct {
+	*jetstream.Queue
+	told atomic.Int64
+}
+
+func (q *refilledQueue) RefillShortCopies(context.Context) { q.told.Add(1) }
+
+// A START HAS THE BROKER REFILL ITS SHORT COPIES, once: nothing else does, so that a copy which lost
+// messages would stay short for good.
+//
+// Mutation: leave it out of the start.
+func TestAStartHasTheBrokerRefillItsShortCopies(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("run.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, after, found := strings.Cut(string(src), "if !e.mode.Publishes() {")
-	const start = "e.startCopyRefills(ctx)"
-	if !found || strings.Contains(before, start) || strings.Count(after, start) != 1 {
-		t.Errorf("run.go has the publish gate: %t; %s before it %d times and after it %d times, want 0 and 1", found, start,
-			strings.Count(before, start), strings.Count(after, start))
+	var broker *refilledQueue
+	aRunningNodeBooted(t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+		broker = &refilledQueue{Queue: b.Queue.(*jetstream.Queue)}
+		b.Queue = broker
+	})
+	if told := broker.told.Load(); told != 1 {
+		t.Errorf("a start told the broker %d times to refill its short copies, want once", told)
 	}
 }

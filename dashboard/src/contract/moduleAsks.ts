@@ -8,10 +8,10 @@ export const ASK_LINES = {
   hosts: "Sends requests to",
   links: "Shows links to",
   program: "Runs a program beside Crewlet, which can't read your files or secrets",
-  accounts: "Makes an account at {app} for each agent you turn on",
-  accounts_chosen: "Makes an account at {app} for each agent you give one of its own",
+  accounts: "Gives each agent you turn on access of its own at {app}",
+  accounts_chosen: "Gives access of its own at {app} to each agent you choose",
   as_company:
-    "Has agents work at {app} with your company's account until you give them one of their own",
+    "Has agents work at {app} with your company's account until you give them access of their own",
   box: "Signs each agent's own commands in to {app}",
   git: "Signs each agent's git in to",
   ends: "Cancels an agent's {token} at {app} once you turn the agent off or paste another",

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
+	"github.com/crewlet/crewlet/internal/jsonobject"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -71,7 +73,7 @@ func claudePlugins(dir string) ownPlugins {
 		if err != nil {
 			continue
 		}
-		added := members(settings["extraKnownMarketplaces"])
+		added := claudesettings.Marketplaces(settings)
 		for _, name := range slices.Sorted(maps.Keys(added)) {
 			delete(own.markets, name) // the later file's counts
 			if remoteMarket(added[name]) {
@@ -94,9 +96,9 @@ func claudePlugins(dir string) ownPlugins {
 // the folder whole; or, for the checkout itself, its `.claude-plugin` and each plugin's
 // folder. Else why nothing covers its plugins.
 func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, why string) {
-	source := members(members(entry)["source"])
-	at := settingText(source["path"])
-	if settingText(source["source"]) != "directory" || at == "" {
+	source := claudesettings.Members(claudesettings.Members(entry)["source"])
+	at := claudesettings.Text(source["path"])
+	if claudesettings.Text(source["source"]) != "directory" || at == "" {
 		return market, "is not known to be a repository, an address or a folder of this checkout"
 	}
 	// CLEANED AS TEXT, `x/..` GONE THOUGH x IS A LINK, as Claude Code reads a path (measured
@@ -113,32 +115,31 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 	if err != nil {
 		return market, "has a " + marketList + " that " + err.Error()
 	}
-	list := members(bomless(raw))
+	list := claudesettings.Members(bomless(raw))
 	if !found || list == nil {
 		return market, "has no " + marketList + " that reads as a JSON object"
 	}
-	if is := settingText(list["name"]); is != name {
+	if is := claudesettings.Text(list["name"]); is != name {
 		return market, fmt.Sprintf("calls itself %q in its %s, the name Claude Code would know it by: give both one name", is, marketList)
 	}
 	var plugins []json.RawMessage
 	_ = json.Unmarshal(list["plugins"], &plugins)
 	var below []string
-	base := settingText(members(list["metadata"])["pluginRoot"])
+	base := claudesettings.Text(claudesettings.Members(list["metadata"])["pluginRoot"])
 	market = ownMarket{folder: folder, roots: []string{rel}, plugins: map[string]ownPlugin{}}
 	if rel == "." {
 		market.roots = []string{path.Dir(marketList)}
 	}
 	for _, listed := range plugins {
-		held := members(listed)
-		is := "lists the plugin " + settingText(held["name"])
+		held := claudesettings.Members(listed)
+		is := "lists the plugin " + claudesettings.Text(held["name"])
 		places, why := pluginPlaces(top, folder, base, held["source"])
-		plugin := market.plugins[settingText(held["name"])] // one listed twice may load from either
-		plugin.name, plugin.places = settingText(held["name"]), append(plugin.places, places...)
-		plugin.runsMain(path.Join(rel, marketList), held["settings"])
+		plugin := market.plugins[claudesettings.Text(held["name"])] // one listed twice may load from either
+		plugin.name, plugin.places = claudesettings.Text(held["name"]), append(plugin.places, places...)
 		if why != "" {
 			return market, is + ", " + why
 		}
-		if members(held["source"]) != nil {
+		if claudesettings.Members(held["source"]) != nil {
 			market.remote = append(market.remote, plugin.name)
 		}
 		if dependsBeyond(held["dependencies"], name) {
@@ -148,7 +149,7 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 			if rel == "." && place == "." {
 				return market, is + ", whose folder is the checkout itself, any file of which its manifest may name"
 			}
-			manifest, err := plugin.reads(checkoutFiles(top), place)
+			manifest, err := readManifest(checkoutFiles(top), place)
 			if err != nil {
 				return market, is + ", whose " + err.Error()
 			}
@@ -204,7 +205,7 @@ func folderIn(top, at string) (string, bool) {
 func pluginPlaces(top, folder, base string, source json.RawMessage) (places []string, why string) {
 	var at string
 	if json.Unmarshal(source, &at) != nil {
-		if remotePlugin(members(source)) {
+		if remotePlugin(claudesettings.Members(source)) {
 			return nil, ""
 		}
 		return nil, "from what is not known to be a repository, an address or a folder of the marketplace"
@@ -246,8 +247,8 @@ var (
 // remotePlugin reports whether a plugin's source is on another machine, whose release a
 // checkout's branch does not change.
 func remotePlugin(source map[string]json.RawMessage) bool {
-	url := settingText(source["url"])
-	switch settingText(source["source"]) {
+	url := claudesettings.Text(source["url"])
+	switch claudesettings.Text(source["source"]) {
 	case "github":
 		return true
 	case "git", "url":
@@ -255,7 +256,7 @@ func remotePlugin(source map[string]json.RawMessage) bool {
 	case "git-subdir":
 		return remoteURL.MatchString(url) || ownerRepo.MatchString(url)
 	case "npm":
-		return npmPackage.MatchString(settingText(source["package"]))
+		return npmPackage.MatchString(claudesettings.Text(source["package"]))
 	}
 	return false
 }
@@ -272,8 +273,8 @@ func dependsBeyond(dependencies json.RawMessage, market string) bool {
 			_, from, named := strings.Cut(name, "@")
 			return named && from != market
 		}
-		from, named := members(raw)["marketplace"]
-		return named && settingText(from) != market
+		from, named := claudesettings.Members(raw)["marketplace"]
+		return named && claudesettings.Text(from) != market
 	})
 }
 
@@ -416,22 +417,22 @@ func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]b
 	}
 	var put []addedMarket
 	for _, name := range slices.Sorted(maps.Keys(markets)) {
-		folder, at := markets[name].folder, lastMember(list, name)
-		if at >= 0 && namesFolder(list[at].value, folder) {
+		folder, at := markets[name].folder, jsonobject.Last(list, name)
+		if at >= 0 && namesFolder(list[at].Value, folder) {
 			continue
 		}
 		where, _ := json.Marshal(folder) // text always marshals
 		when, _ := json.Marshal(now.UTC().Format(claudeMarketTime))
-		entry := jsonMember{key: name, value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
+		entry := jsonobject.Member{Key: name, Value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
 		added := addedMarket{Name: name, Folder: folder}
 		if at < 0 {
 			list = append(list, entry)
 		} else {
-			added.Was, list[at] = list[at].value, entry
+			added.Was, list[at] = list[at].Value, entry
 		}
 		put = append(put, added)
 	}
-	return joinMembers(list), put, nil
+	return jsonobject.Join(list), put, nil
 }
 
 // marketUnlisted is the list raw with the entry before m's back in its place, or without
@@ -442,31 +443,31 @@ func marketUnlisted(raw []byte, m addedMarket) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	at := lastMember(list, m.Name)
-	if at < 0 || slices.ContainsFunc(entryFolders(list[at].value), func(in string) bool { return in != m.Folder }) {
+	at := jsonobject.Last(list, m.Name)
+	if at < 0 || slices.ContainsFunc(entryFolders(list[at].Value), func(in string) bool { return in != m.Folder }) {
 		return nil, nil
 	}
 	if m.Was == nil {
 		list = slices.Delete(list, at, at+1)
 	} else {
-		list[at].value = m.Was
+		list[at].Value = m.Was
 	}
-	return joinMembers(list), nil
+	return jsonobject.Join(list), nil
 }
 
 // marketMembers is the entries of a list of marketplaces, none of one that is blank.
-func marketMembers(raw []byte) ([]jsonMember, error) {
+func marketMembers(raw []byte) ([]jsonobject.Member, error) {
 	if raw = bomless(raw); len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
-	return objectMembers(raw)
+	return jsonobject.Members(raw)
 }
 
 // entryFolders is where a marketplace's entry says it lies: where it was put, and what it
 // was added by, "" for one of no folder.
 func entryFolders(entry json.RawMessage) []string {
-	held := members(entry)
-	return []string{settingText(held["installLocation"]), settingText(members(held["source"])["path"])}
+	held := claudesettings.Members(entry)
+	return []string{claudesettings.Text(held["installLocation"]), claudesettings.Text(claudesettings.Members(held["source"])["path"])}
 }
 
 // namesFolder reports whether a marketplace's entry names folder, BY THE FOLDER ITSELF
@@ -498,8 +499,6 @@ type judgedPlugins struct {
 
 // judgedMarket is an [ownMarket] of them.
 type judgedMarket struct {
-	File   string   `json:"file"`
-	Folder string   `json:"folder"`
 	Remote []string `json:"remote,omitempty"`
 }
 
@@ -507,7 +506,7 @@ type judgedMarket struct {
 func (own ownPlugins) judged() judgedPlugins {
 	j := judgedPlugins{Top: own.top, Roots: own.roots, On: own.switchedOn(), Markets: map[string]judgedMarket{}}
 	for name, m := range own.markets {
-		j.Markets[name] = judgedMarket{File: m.file, Folder: m.folder, Remote: m.remote}
+		j.Markets[name] = judgedMarket{Remote: m.remote}
 	}
 	return j
 }
@@ -520,16 +519,15 @@ type startedPlugin struct {
 }
 
 // strayPlugins holds the plugins a run started in own's checkout with, started, to what
-// its digest covers: stray is the first loaded from another place than it should be, ""
-// for none, and missing each one the checkout switches on from a folder of its own that
-// is not among them. BY WHERE IT WAS LOADED FROM, so whatever put another folder in the
-// place of the one that was digested ends the run: a second run in the same home, or a
-// release that takes plugins from elsewhere. A plugin whose place is not stated as a path
-// is no verdict (`builtin`; or all, on a release that states none).
-func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlugin) (stray string, missing []string) {
+// its digest covers: it is the first loaded from another place than it should be, "" for
+// none. BY WHERE IT WAS LOADED FROM, so whatever put another folder in the place of the one
+// that was digested ends the run: a second run in the same home, or a release that takes
+// plugins from elsewhere. A plugin whose place is not stated as a path is no verdict
+// (`builtin`; or all, on a release that states none).
+func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlugin) string {
 	roots, err := repoconfig.AllRoots(rc.Harness, own.Roots...)
 	if err != nil || own.Top == "" {
-		return "the folders of plugins of the checkout it started in cannot be told any more", nil
+		return "the folders of plugins of the checkout it started in cannot be told any more"
 	}
 	installed := func(at string) bool {
 		return slices.ContainsFunc(rc.markets.places(), func(dir string) bool { return within(dir, at) })
@@ -549,31 +547,19 @@ func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlu
 		}
 		return !slices.Contains(own.On, p.Source) || slices.Contains(claudeOwnSources, market) || installed(at)
 	}
-	var seen []string
 	for _, p := range started {
-		seen = append(seen, p.Source)
-		if stray == "" && filepath.IsAbs(p.Path) && !covered(p) {
-			stray = fmt.Sprintf("it loaded the plugin %q from %q, which is no folder the trusted config of the checkout it starts in covers",
+		if filepath.IsAbs(p.Path) && !covered(p) {
+			return fmt.Sprintf("it loaded the plugin %q from %q, which is no folder the trusted config of the checkout it starts in covers",
 				p.Source, p.Path)
 		}
 	}
-	for _, plugin := range own.On {
-		name, market, _ := strings.Cut(plugin, "@")
-		if m, ours := own.Markets[market]; ours && !slices.Contains(seen, plugin) {
-			expected := fmt.Sprintf("it was expected from %q", m.Folder)
-			if slices.Contains(m.Remote, name) {
-				expected = "it is on another machine, and was not installed"
-			}
-			missing = append(missing, fmt.Sprintf("the plugin %q, which the repository's %s switches on, is not among those Claude Code "+
-				"started with: %s", plugin, m.File, expected))
-		}
-	}
-	return stray, missing
+	return ""
 }
 
-// claudeOwnSources are what stands for a marketplace in the source of a plugin of none:
-// one of a `--plugin-dir`, of Claude Code itself or of a skill's folder.
-var claudeOwnSources = []string{"inline", "builtin", "skills-dir"}
+// claudeOwnSources are what stands for a marketplace in the source of a plugin of none: one
+// of a `--plugin-dir`, of Claude Code itself, of a skill's folder or of the account it is
+// signed in to.
+var claudeOwnSources = []string{"inline", "builtin", "skills-dir", "synced"}
 
 // switchedOn is the plugins the checkout's settings switch on, sorted, the later file's
 // word counting.
@@ -581,7 +567,7 @@ func (own ownPlugins) switchedOn() []string {
 	on := map[string]bool{}
 	for _, file := range claudeSettingsFiles {
 		settings, _ := claudeSettings(checkoutFiles(own.top), file)
-		for plugin, value := range members(settings["enabledPlugins"]) {
+		for plugin, value := range claudesettings.Members(settings["enabledPlugins"]) {
 			on[plugin] = string(value) != "false"
 		}
 	}
@@ -599,12 +585,12 @@ const claudePluginsKept = "kept"
 
 // runClaudePlugins judges, for a run that started in a checkout, the init event of the
 // stream at -stream ([launchRepoConfig.strayPlugins]): it prints [claudePluginsKept], or
-// why the run is to end, and says each plugin that is missing, or that the event names none
-// at all, as one of a later release might.
+// why the run is to end. An event that names no plugins at all, as one of a later release
+// might, is no verdict.
 func runClaudePlugins(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	limit := time.AfterFunc(claudePluginsWait, func() { os.Exit(exitError) })
 	defer limit.Stop()
-	stray, err := startedPlugins(f, stderr, getenv)
+	stray, err := startedPlugins(f, getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the plugins the run started with: %v\n", err)
 		return exitError
@@ -614,7 +600,7 @@ func runClaudePlugins(_ context.Context, f flags, _ io.Reader, stdout, stderr io
 }
 
 // startedPlugins is [runClaudePlugins], stray for why the run is to end.
-func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stray string, err error) {
+func startedPlugins(f flags, getenv func(string) string) (stray string, err error) {
 	c, dir, err := startedIn(f.config)
 	if err != nil || dir == "" {
 		return "", err
@@ -639,14 +625,6 @@ func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stra
 			return "", err
 		}
 	}
-	if event.Plugins == nil {
-		fmt.Fprintln(stderr, "crewlet: the run could not tell which plugins Claude Code started with: its stream's init event names none")
-		return "", nil
-	}
 	c.RepoConfig.readRun(getenv)
-	stray, missing := c.RepoConfig.strayPlugins(own, event.Plugins)
-	for _, line := range missing {
-		fmt.Fprintln(stderr, "crewlet: "+line)
-	}
-	return stray, nil
+	return c.RepoConfig.strayPlugins(own, event.Plugins), nil
 }

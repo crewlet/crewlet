@@ -21,6 +21,7 @@
  * then opens the next row.
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
 import { GrowthDecision, isGrowthAct } from "~/components/growth/GrowthDecisionReview.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -155,6 +156,7 @@ import {
   noticeNote,
   noticeText,
   noticeTitle,
+  rowEmails,
   rowItem,
   rowKey,
   rowName,
@@ -257,7 +259,9 @@ export function InboxPane(props: PaneProps) {
   // on the page. What it holds is REMOUNTED PER ROW, so a draft, a pressed
   // option or an outcome drawn for one row never shows under the next.
   return (
-    <div className="inbox-pane">
+    // THE WHOLE PANE where its question can repeat an email: its title, what the
+    // question says beside it and the options it offers.
+    <div className="inbox-pane" {...emailWords(rowEmails(props.row))}>
       <ReadingPane contentKey={props.row.key}>
         <OpenPane key={props.row.key} {...props} row={props.row} />
       </ReadingPane>
@@ -1312,7 +1316,7 @@ function Conversation({
  * question from the start, answers in words (`answer_executor{turn_id, launch_id,
  * answer}`). Several questions at once are one form (`AnswerQuestions`), sent
  * together (`answer_executor{turn_id, launch_id, answers}`). Every answer names the
- * question this pane drew by its launch.
+ * question this pane drew by the launch that asked it.
  */
 function RunPane({
   run,
@@ -1469,7 +1473,7 @@ function RunPane({
     // THE QUESTION THIS PANE DREW rides the answer, so an executor that moved
     // on to another one refuses it rather than taking it as that one's answer.
     const result = await write.run(
-      { turn_id: run.turn_id, launch_id: run.launch_id, ...args },
+      { turn_id: run.turn_id, launch_id: run.asked_in, ...args },
       { done: `Sent your answer to ${frame.name}’s executor` },
     );
     // THE RECORD IS ASKED AGAIN by the refusal itself: already_answered and
@@ -1489,7 +1493,7 @@ function RunPane({
       seenTaken.current = false;
       setGiven({
         answer: said,
-        launchId: typeof receipt.launch_id === "string" ? receipt.launch_id : (run.launch_id ?? ""),
+        launchId: typeof receipt.launch_id === "string" ? receipt.launch_id : (run.asked_in ?? ""),
         answerId: typeof receipt.answer_id === "string" ? receipt.answer_id : "",
       });
       // SENT, NOT ANSWERED: the row stays open, marked as sent, until the
@@ -1829,6 +1833,7 @@ function HeldRunPane({
               fixed={held.fixed}
               approvers={held.approvers}
               act={held.act}
+              emails={run.emails}
               onAnswered={(words, settled) => {
                 setSaid({ words, settled });
                 onSettled("Answered", undefined, !settled);

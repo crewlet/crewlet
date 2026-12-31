@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,10 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -93,6 +96,7 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 		return e.native.Load().writer.UpdateTask(t.Context(), "op-edit-1", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
 	})
+	keepsItsAlarms(t, e)
 	e.Stop(context.Background())
 	back.Close(context.Background())
 
@@ -126,6 +130,33 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 	// THE RESTORE.
 	restoreBroker(t, copyDir, &d.a, &d.b)
 	return d
+}
+
+// keepsItsAlarms waits until e's own file holds every alarm that e raised, which it does once
+// somebody was told of it. A copy of a node stopped before that raises it again as it starts,
+// and has a record of its own on the advisor's log that no case staged.
+func keepsItsAlarms(t *testing.T, e *Engine) {
+	t.Helper()
+	alarms := e.retention.Load().alarms
+	waitUntil(t, 20*time.Second, "the node to keep the alarms it raised", func() bool {
+		if _, evaluated := alarms.Standing(); !evaluated {
+			return false
+		}
+		up, kept := 0, 0
+		for _, a := range alarms.Latest() {
+			logs := 0
+			for _, d := range a.Domains {
+				logs += len(d.Domains)
+			}
+			up += max(1, len(a.Entries), logs)
+		}
+		if err := e.backends.Store.Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM alarm_standing WHERE cleared IS NULL`).Scan(&kept)
+		}); err != nil {
+			t.Fatalf("read the alarms the node keeps: %v", err)
+		}
+		return kept >= up
+	})
 }
 
 // copyStoppedBroker copies the store directory of an embedded broker whose
@@ -403,5 +434,421 @@ func TestADivergedNodeKeepsItsVerdictAfterTheRecordItWasFoundByIsGone(t *testing
 			t.Fatal("node A's own row no longer says the log diverged from its rows — " +
 				"every peer's truncation fence lifts on it")
 		}
+	}
+}
+
+// unreadableAt is a log that answers where it ends, and not what stands on it.
+type unreadableAt struct{ statelog.CheckpointLog }
+
+func (unreadableAt) At(context.Context, uint64) (string, []byte, time.Time, bool, error) {
+	return "", nil, time.Time{}, false, errors.New("the broker didn't answer")
+}
+
+// A WRITE AT ZERO COMPARES THE RECORD AT THE CHECKPOINT, within the call. A log restored and
+// written past this node's rows ends above its checkpoint, so its ends say nothing, and until the
+// next beat a write decided from rows that the log lost would land on it, where the nodes that
+// don't hold those rows can't apply it. The runner here has no loop, which would find it as well.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: leave the comparison out; leave it out where the log ends exactly at the checkpoint; clear a log that couldn't be
+// compared; don't log the finding.
+func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
+	logs := captureLogs(t)
+	e, _ := aRunningNode(t)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	within := mustEvict(t, e, "the record at the checkpoint", "op-evict-x", "node-x").Position
+	last := mustEvict(t, e, "one past it", "op-evict-y", "node-y").Position
+	storedAt := func(at statelog.Position) time.Time {
+		_, _, stored, held, err := running.log.At(t.Context(), at.Seq)
+		if err != nil || !held {
+			t.Fatalf("read the record at %s (held %v): %v", at, held, err)
+		}
+		return stored
+	}
+	stored := storedAt(within)
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	created := running.runner.StreamCreatedAt()
+
+	for name, c := range map[string]struct {
+		at       statelog.Position
+		consumed time.Time
+		log      statelog.CheckpointLog
+		identity error
+		unread   bool
+	}{
+		"the record these rows applied": {at: within, consumed: stored, log: running.log},
+		"another record":                {at: within, consumed: stored.Add(-time.Second), log: running.log, identity: statelog.ErrLogDiverged},
+		"another one, the log's last": {at: last, consumed: storedAt(last).Add(-time.Second), log: running.log,
+			identity: statelog.ErrLogDiverged},
+		"a log that can't be read": {at: within, consumed: stored, log: unreadableAt{running.log}, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := seamsStateLog(t)
+			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Log, deps.Checkpoint, deps.CheckpointStoredAt = c.log, c.at, c.consumed
+			deps.CheckpointKeyedTo, deps.StreamCreatedAt = created, created
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			ends, err := s.logEndsOf(entry.Domain.Name(), running.log, runner)(t.Context())
+			if (err != nil) != c.unread {
+				t.Fatalf("the log's ends = %+v, %v, want an error only where the record can't be read", ends, err)
+			}
+			if err == nil && ends.Last != last.Seq {
+				t.Fatalf("the log ends at %d, want it at %s, where the case with the log's last record has its checkpoint", ends.Last, last)
+			}
+			if got := runner.StreamIdentity(); !errors.Is(got, c.identity) {
+				t.Errorf("the publisher is told %v after it, want %v", got, c.identity)
+			}
+			found := false
+			for _, line := range logs.records(t) {
+				found = found || line["msg"] == "statelog_log_diverged" && line["node"] == s.nodeID
+			}
+			if want := c.identity != nil; found != want {
+				t.Errorf("statelog_log_diverged was logged: %v, want %v", found, want)
+			}
+		})
+	}
+}
+
+// answersAt is a log whose broker gives the next record seq, a copy of an earlier one where duplicate is set.
+type answersAt struct {
+	statelog.Appender
+	seq       uint64
+	duplicate bool
+}
+
+func (a answersAt) Append(context.Context, string, string, *uint64, []byte) (uint64, bool, error) {
+	return a.seq, a.duplicate, nil
+}
+
+// WHERE THE BROKER PUTS THIS NODE'S OWN RECORD SAYS WHERE THE LOG ENDED. At or below what its rows had read, they aren't this
+// log's, and the next write is refused with no heartbeat in between.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Neither are they where it lands at or below the record of this node's own last reanchor, which its rows have still to read.
+//
+// Mutations: ask only for a place below the checkpoint; ask for the checkpoint alone; take a collapsed copy's place for the
+// log's end.
+func TestAnAppendAtOrBelowTheCheckpointStopsTheNextWrite(t *testing.T) {
+	logs := captureLogs(t)
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	const checkpoint, opener = 7, 9
+	for name, c := range map[string]struct {
+		seq       uint64
+		opens     bool
+		duplicate bool
+		refused   bool
+	}{
+		"right past it":                {seq: checkpoint + 1},
+		"exactly at it":                {seq: checkpoint, refused: true},
+		"below it":                     {seq: checkpoint - 3, refused: true},
+		"a copy of an earlier record":  {seq: checkpoint - 3, duplicate: true},
+		"at its own reanchor's record": {seq: opener, opens: true, refused: true},
+		"right past that one":          {seq: opener + 1, opens: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := seamsStateLog(t)
+			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Checkpoint = statelog.Position{Stream: seamsSpec(entry).Name, Generation: 1, Seq: checkpoint}
+			if c.opens {
+				deps.CheckpointOpener = statelog.Opener{Generation: 1, Seq: opener, StoredAt: time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}
+			}
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			watched := s.watchesEnd(answersAt{seq: c.seq, duplicate: c.duplicate}, entry.Domain.Name(), runner)
+			if err := runner.StreamIdentity(); err != nil {
+				t.Fatalf("before the append the runner refuses: %v", err)
+			}
+			if seq, duplicate, err := watched.Append(t.Context(), "subject", "op", nil, nil); seq != c.seq || duplicate != c.duplicate || err != nil {
+				t.Fatalf("the append is answered %d, %v, %v, want the broker's own %d, %v", seq, duplicate, err, c.seq, c.duplicate)
+			}
+			if got := runner.StreamIdentity(); errors.Is(got, statelog.ErrAheadOfLog) != c.refused || (got != nil) != c.refused {
+				t.Errorf("the next write is told %v, want it refused: %v", got, c.refused)
+			}
+			said := false
+			for _, line := range logs.records(t) {
+				said = said || line["msg"] == "statelog_ahead_of_log" && line["node"] == s.nodeID
+			}
+			if said != c.refused {
+				t.Errorf("statelog_ahead_of_log was logged: %v, want %v", said, c.refused)
+			}
+		})
+	}
+}
+
+// appliesMeanwhile is a log on which applied runs between the append and its answer.
+type appliesMeanwhile struct {
+	statelog.Appender
+	applied func()
+}
+
+func (a appliesMeanwhile) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	seq, duplicate, err := a.Appender.Append(ctx, subject, msgID, expect, body)
+	a.applied()
+	return seq, duplicate, err
+}
+
+// THE ROWS ARE READ BEFORE THE APPEND. This node's own applier can have the new record before the broker's answer is here, and
+// a healthy node would take its log for one that went back. What stood before a reanchor says nothing of the rows since.
+//
+// Mutation: read where the rows stand once the answer is here.
+func TestAnAppendAppliedBeforeItsAnswerStopsNothing(t *testing.T) {
+	t.Parallel()
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	at := func(generation uint32, seq uint64) statelog.Position {
+		return statelog.Position{Stream: seamsSpec(entry).Name, Generation: generation, Seq: seq}
+	}
+	for name, c := range map[string]struct{ before, after statelog.Position }{
+		"applied meanwhile":     {before: at(1, 7), after: at(1, 8)},
+		"re-anchored meanwhile": {before: at(1, 9), after: at(2, 8)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := seamsStateLog(t)
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Checkpoint = c.after
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			stands := statelog.Stance{At: c.before}
+			watched := endWatcher{
+				Appender: appliesMeanwhile{Appender: answersAt{seq: 8}, applied: func() { stands = runner.Stance() }},
+				stands:   func() statelog.Stance { return stands },
+				past:     func(_ context.Context, at statelog.Stance, last uint64) { runner.ObserveEnd(at, last) },
+			}
+			if _, _, err := watched.Append(t.Context(), "subject", "op", nil, nil); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+			if err := runner.StreamIdentity(); err != nil {
+				t.Errorf("the next write is refused: %v", err)
+			}
+		})
+	}
+}
+
+// A LOG THAT WAS BUILT AGAIN KEEPS ITS OWN REFUSAL. An eviction is the one write that these rows still make there, and it lands
+// below them by nature: the operator goes on reading that the log was built again, the log line isn't repeated, and the
+// reanchor that follows ends both findings.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: name the log's end before its recreation; keep the end's finding over a reanchor.
+func TestAnEvictionOnALogBuiltAgainLeavesItsRefusal(t *testing.T) {
+	logs := captureLogs(t)
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	s := seamsStateLog(t)
+	s.nodeID = "node-on-a-rebuilt-log"
+	first := time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)
+	again := first.Add(time.Hour)
+	at := statelog.Position{Stream: seamsSpec(entry).Name, Generation: 1, Seq: 7}
+	runner := runnerAt(t, s, entry, at, first)
+	s.observeStream(t.Context(), entry.Domain.Name(), runner, runner.Stance(), jetstream.LogStats{CreatedAt: again, LastSeq: 1})
+	if err := runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) {
+		t.Fatalf("before the eviction the runner says %v, want a log built again", err)
+	}
+
+	watched := s.watchesEnd(answersAt{seq: 2}, entry.Domain.Name(), runner)
+	if _, _, err := watched.Append(t.Context(), "subject", "op", nil, nil); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) || errors.Is(err, statelog.ErrAheadOfLog) {
+		t.Errorf("after the eviction the runner says %v, want a log built again and nothing else", err)
+	}
+	said := 0
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_ahead_of_log" && line["node"] == s.nodeID {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("statelog_ahead_of_log was logged %d times, want the heartbeat's alone", said)
+	}
+
+	at.Generation, at.Seq = 2, 2
+	if err := runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: again}); err != nil {
+		t.Fatalf("re-anchor: %v", err)
+	}
+	if err := runner.StreamIdentity(); err != nil {
+		t.Errorf("after the reanchor the runner still refuses: %v", err)
+	}
+}
+
+// EVERY WRITE OF THE ENGINE'S PUBLISHER IS WATCHED THAT WAY: an eviction that the broker puts at the first place of a log these
+// rows have read past is logged as the log's end going back. By the line, since the next heartbeat reads the real end again.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: hand the publisher the log itself.
+func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
+	logs := captureLogs(t)
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	mustEvict(t, e, "one that these rows have read", "op-evict-x", "node-x")
+	mustEvict(t, e, "and one after it", "op-evict-z", "node-z")
+	if at := running.runner.Committed(); at.Seq < 2 {
+		t.Fatalf("the rows stand at %s, want them past the first record", at)
+	}
+	pub, _, err := s.publisherOver(running.domain, running.spec, answersAt{Appender: running.log, seq: 1}, running.log,
+		running.runner, running.reserve)
+	if err != nil {
+		t.Fatalf("a publisher over a log that went back: %v", err)
+	}
+	gate, err := gateLogFor(s, running, pub)
+	if err != nil {
+		t.Fatalf("the gate's writer: %v", err)
+	}
+	res, err := gate.write(t.Context(), gateOperator, statelog.NewOpID(time.Now(), "evict-y"), "node-y", false)
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_ahead_of_log" && line["domain"] == running.domain.Name() && line["last_seq"] == float64(0) {
+			return
+		}
+	}
+	t.Errorf("a record put at 1 below rows past it was answered %+v, %v, and nothing says that the log went back", res, err)
+}
+
+// NOR DO THE TWO RECORDS THAT NO PUBLISHER WRITES GO UNWATCHED: a linearizable read's barrier and the trim's record land on a
+// log that went back as a write does, and the next write is refused by either's answer.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: hand the read index, or the trim's sweep, the log itself.
+func TestABarrierAndTheTrimsRecordAreWatchedToo(t *testing.T) {
+	logs := captureLogs(t)
+	e, back, running := trimmedTracker(t)
+	s := e.core.Load().log
+	entry, ok := registrationFor(running.domain.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	// A record that every applier takes, for the trim to append once more.
+	subject, payload, _, held, err := running.log.At(t.Context(), barrierOn(t, running))
+	if err != nil || !held {
+		t.Fatalf("read a record of the log (held %v): %v", held, err)
+	}
+	for name, appends := range map[string]func(*runningLog) error{
+		"a linearizable read's barrier": func(ahead *runningLog) error {
+			reader, err := s.readerFor(ahead.domain, ahead.spec, ahead.log, ahead.runner, running)
+			if err != nil {
+				return err
+			}
+			// Whether the read itself is answered isn't asked here.
+			_, err = reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable,
+				Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}}, func(*sql.Tx) error { return nil })
+			t.Logf("the read is answered with %v", err)
+			return nil
+		},
+		"the trim's record": func(ahead *runningLog) error {
+			deps, sweeps := sweepingRetention(e, back.Fleet).sweepDeps(ahead)
+			if !sweeps {
+				return errors.New("the trim hands the tracker's log no anchor sweep")
+			}
+			_, _, err := deps.Log.Append(t.Context(), subject, "", nil, payload)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// ROWS THAT HAD READ FURTHER than the log goes now, on the log as it is.
+			at := running.runner.Committed()
+			at.Seq += 1000
+			ahead := &runningLog{domain: running.domain, spec: running.spec, log: running.log, signer: running.signer,
+				reserve: running.reserve, evicted: running.evicted,
+				runner: runnerAt(t, s, entry, at, running.runner.StreamCreatedAt())}
+			if err := ahead.runner.StreamIdentity(); err != nil {
+				t.Fatalf("before the append the runner refuses: %v", err)
+			}
+			seen := len(logs.records(t))
+			if err := appends(ahead); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+			if err := ahead.runner.StreamIdentity(); !errors.Is(err, statelog.ErrAheadOfLog) {
+				t.Errorf("the next write is told %v, want it refused", err)
+			}
+			said := false
+			for _, line := range logs.records(t)[seen:] {
+				said = said || line["msg"] == "statelog_ahead_of_log" && line["checkpoint"] == float64(at.Seq)
+			}
+			if !said {
+				t.Error("statelog_ahead_of_log wasn't logged")
+			}
+		})
+	}
+}
+
+// EVERY LOG'S FENCE COMPARES THE RECORD AT THE CHECKPOINT, each through its own wiring, but the usage log's: there a node derives
+// only its own days, and joins another's with the log's last record of it before it puts that back. While it is behind, a newer
+// record can have replaced its checkpoint's, and a healthy node would be refused wherever the trim's row can't be read.
+//
+// Mutations: give one domain's fence the bare ends; compare on the usage log too.
+func TestEveryFenceButTheUsageLogsComparesTheRecordAtTheCheckpoint(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	var without []string
+	for _, entry := range register() {
+		name := entry.Domain.Name()
+		running := s.Domain(name)
+		if running == nil {
+			t.Fatalf("the node doesn't run %s's log", name)
+		}
+		var at uint64
+		if entry.Barrier != nil {
+			at = barrierOn(t, running)
+		} else {
+			// Every applier passes a record that isn't a frame, which is all that the log needs here.
+			var err error
+			if at, _, err = running.log.Append(t.Context(), running.spec.SubjectPrefix+".a.record", "", nil, []byte("no frame")); err != nil {
+				t.Fatalf("%s: append: %v", name, err)
+			}
+		}
+		_, _, stored, held, err := running.log.At(t.Context(), at)
+		if err != nil || !held {
+			t.Fatalf("%s: read the record at %d (held %v): %v", name, at, held, err)
+		}
+		created := running.runner.StreamCreatedAt()
+		deps := seamsRunnerDeps(t, s, entry)
+		deps.Log, deps.CheckpointStoredAt = running.log, stored.Add(-time.Second)
+		deps.Checkpoint = statelog.Position{Stream: running.spec.Name, Generation: running.runner.Committed().Generation, Seq: at}
+		deps.CheckpointKeyedTo, deps.StreamCreatedAt = created, created
+		runner, err := statelog.NewRunner(deps)
+		if err != nil {
+			t.Fatalf("%s: build the runner: %v", name, err)
+		}
+		seams, err := entry.NewSeams(s, running.spec, running.log, runner)
+		if err != nil {
+			t.Fatalf("%s: build its write authority: %v", name, err)
+		}
+		cleared := seams.Fence.ClearForZero(t.Context(), deps.Checkpoint)
+		switch got := runner.StreamIdentity(); {
+		case errors.Is(got, statelog.ErrLogDiverged):
+		case got == nil:
+			without = append(without, name)
+		default:
+			t.Errorf("%s: the next write is told %v (its fence: %v), want the log diverged or nothing", name, got, cleared)
+		}
+	}
+	if len(without) != 1 || without[0] != (usage.Domain{}).Name() {
+		t.Errorf("the fences of %v don't compare the record at the checkpoint, want the usage log's alone", without)
 	}
 }

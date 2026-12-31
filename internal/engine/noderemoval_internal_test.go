@@ -27,6 +27,9 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
+// fleetStore is an alias, so that a store which embeds the memory fleet has no field that shadows [coord.Fleet]'s own Fleet method.
+type fleetStore = coordmem.Fleet
+
 // grace is another administrator than ada.
 var grace = iam.Actor{Name: "grace", Kind: iam.ActorHuman, OperatorID: "op-2"}
 
@@ -560,8 +563,9 @@ func TestAMemberWhoseClusterIsOnlyNamedIsAlone(t *testing.T) {
 	}
 	t.Cleanup(srv.Shutdown)
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "company.db"), store.Options{}, 1)
-	e := nodeOn(coordmem.NewFleet(), "node-00", "boot-1", statelog.ModeNormal, dataNode)
-	e.profile.Broker, e.backends.broker, e.backends.Coord, e.backends.Store = placement.BrokerMember, srv, coordmem.New(), db
+	e := &Engine{id: "node-00", incarnation: "node-00:boot-1",
+		profile:  placement.NodeProfile{ID: "node-00", Roles: placement.Roles(placement.RoleData), Broker: placement.BrokerMember},
+		backends: &Backends{Fleet: coordmem.NewFleet(), Coord: coordmem.New(), Store: db, broker: srv}}
 	if seen, err := e.fleetSight(t.Context()); err != nil || seen.servers != nil {
 		t.Errorf("a solo member sees %+v (%v), want nobody else", seen, err)
 	}

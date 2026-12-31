@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -48,6 +49,8 @@ var objectBackendsCases = []fleetCase{{
 		moving.Also[0].Extra = map[string]json.RawMessage{"later": json.RawMessage(`2`)}
 		next.Extra = map[string]json.RawMessage{"later": json.RawMessage(`[3]`)}
 		moving.In.Told, moving.Also[0].Told, next.Told, moving.Also[0].GivenUp = true, true, true, true
+		moving.Emptying = &coord.Emptying{From: fleetAt(h.now()).DeadlineIn(time.Hour), Through: 1<<53 + 1,
+			Extra: map[string]json.RawMessage{"later": json.RawMessage(`"4"`)}}
 		moved := h.filesIn(moving)
 		held, found, err := h.f.ObjectBackends(h.ctx)
 		if err != nil || !found || !reflect.DeepEqual(held, moved) {
@@ -67,6 +70,7 @@ var objectBackendsCases = []fleetCase{{
 		for _, own := range append(moved.Named(), moving.Named()...) {
 			clear(own.Settings)
 		}
+		moved.Emptying.Through, moving.Emptying.Through = 1, 1
 		again, _, err := h.f.ObjectBackends(h.ctx)
 		if err != nil {
 			h.t.Fatal(err)
@@ -92,6 +96,7 @@ var objectBackendsCases = []fleetCase{{
 			"closed with no other": {In: b, Next: &b, Closed: true},
 			"one gone for new":     {In: gone, Also: []coord.ObjectBackend{b}},
 			"a next that is gone":  {In: b, Next: &gone},
+			"no day to empty one":  {In: b, Emptying: &coord.Emptying{Through: 7}},
 		} {
 			if _, ok, err := h.f.SetObjectBackends(h.ctx, bad); !errors.Is(err, coord.ErrInvalidObjectBackends) || ok {
 				h.t.Errorf("with %s: (%v, %v), want ErrInvalidObjectBackends", what, ok, err)

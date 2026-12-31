@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -91,7 +92,7 @@ func skilledRunner(t *testing.T, prov *scriptedProvider, pub *capture, launcher 
 		Task:      "post the summary",
 		Publisher: pub,
 		Turn: runner.Turn{
-			RunID: "t-read", WorkKey: "wk-read", AgentID: "agent-1",
+			RunID: "t-read", WorkKey: "wk-read", AgentID: "agent-1", Emails: executorkeep.EmailOfMany,
 			Context: &turnctx.Turn{RunID: "t-read", WorkKey: "wk-read", Seat: role, Org: company},
 		},
 		Sessions: sessions,
@@ -142,6 +143,37 @@ func TestTheExecutorsSkillCatalogueIsRecordedAsARead(t *testing.T) {
 	if len(loaded) != 1 || loaded[0].Phase != types.PhaseExecute ||
 		len(loaded[0].Pages) != 1 || loaded[0].Pages[0].ID != "pg-chat" {
 		t.Errorf("load reads = %+v; want one skill_loaded of pg-chat in execute", loaded)
+	}
+}
+
+// EVERY RECORD OF A TURN SAYS WHAT IT HOLDS OF ITS AGENT'S EMAILS, whichever phase and whichever tool of it
+// published the record: whoever may not read those emails is shown each without its words.
+//
+// Mutation: publish a record past the emitter, or leave the mark off a tool's.
+func TestEveryRecordOfATurnSaysWhatItHoldsOfEmails(t *testing.T) {
+	t.Parallel()
+	pub, launcher := newCapture(), &playLauncher{}
+	r := skilledRunner(t, &scriptedProvider{review: []llmtest.Response{
+		submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`),
+	}}, pub, launcher)
+	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	play(t, launcher.last(t), run{calls: []llm.ToolCall{
+		call(t, builtin.LoadToolSkillTool, `{"key":"chat-conventions"}`), submitWork(t),
+	}})
+	if _, err := r.Review(context.Background(), 1, workFor("posted"), nil); err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	for _, ev := range pub.events {
+		if ev.Emails != executorkeep.EmailOfMany {
+			t.Errorf("%s says that its turn held %q of its agent's emails", ev.Type, ev.Emails)
+		}
+	}
+	if len(pub.events) < 4 {
+		t.Errorf("only %v were published, so this proves little", pub.events)
 	}
 }
 

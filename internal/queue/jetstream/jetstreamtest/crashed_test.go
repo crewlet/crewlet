@@ -44,9 +44,7 @@ func TestAMemberThatCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 	}
 	crashes := func() { // A crash leaves no list of what the member held.
 		t.Helper()
-		if err := shortcopy.Forget(dir); err != nil {
-			t.Fatal(err)
-		}
+		forgetsItsStop(t, dir)
 		c.restartServer(t, back)
 	}
 
@@ -241,9 +239,7 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 	crashes := func(costs func()) {
 		t.Helper()
 		c.StopMember(back)
-		if err := shortcopy.Forget(dir); err != nil {
-			t.Fatal(err)
-		}
+		forgetsItsStop(t, dir)
 		costs()
 		c.restartServer(t, back)
 	}
@@ -312,9 +308,7 @@ func twoShort(t *testing.T, back, other int) (m *usedMail, leads func(member int
 	for range 5 {
 		c.StopMember(back)
 		if brokertest.HasBlock(t, dir, m.stream, m.lost) {
-			if err := shortcopy.Forget(dir); err != nil {
-				t.Fatal(err)
-			}
+			forgetsItsStop(t, dir)
 			brokertest.LoseBlock(t, dir, m.stream, m.lost)
 		}
 		c.restartServer(t, back)

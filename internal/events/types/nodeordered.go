@@ -34,8 +34,6 @@ type NodeOrdered struct {
 	Action string `json:"action"`
 	// Settings is the path of each setting that a `change` names, or that one which is kept moved, and never a value.
 	Settings []string `json:"settings,omitempty"`
-	// Mode is what the next start was to run as, empty where the order named none.
-	Mode string `json:"mode,omitempty"`
 	// Now is a node told not to wait for the work it ran, and Force one sent although
 	// another was away or the fleet's broker needed it.
 	Now   bool `json:"now"`
@@ -78,9 +76,6 @@ func (e NodeOrdered) SummaryFor(actor string) string {
 			paths[i] = words.Said(path)
 		}
 		said += " " + words.AndMore(paths, settingsSaid)
-	}
-	if e.Mode != "" {
-		said += " in " + e.Mode + " mode"
 	}
 	if e.Now {
 		said += " without waiting for its work"

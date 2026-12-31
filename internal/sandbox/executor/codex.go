@@ -263,6 +263,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
 	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
+	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
 	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
@@ -327,6 +328,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	b.WriteString(codexAskOwnThread(paths))
 	b.WriteString(codexMemoryCounted(paths, times.memory))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
@@ -473,7 +475,7 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		bridges = append(bridges, b)
 	}
 	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges},
+		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges, "missing": paths.mcpMissing()},
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
@@ -576,8 +578,8 @@ func codexAborted(paths Paths) string {
 //
 // `answered` appends the rollout lines the run wrote of the kinds the result
 // reads ([codexRolloutEvent], [codexRolloutKinds]), a rollout that is there and
-// cannot be read said ([unreadRecordShell]), its sub-agents' spend
-// ([codexSpawned]) and the shells that ended with it ([codexShells]).
+// cannot be read said ([unreadRecordShell]), its sub-agents' spend and web searches
+// ([codexSpawned], [codexSpawnedWeb]) and the shells that ended with it ([codexShells]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -597,6 +599,7 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`),
 		codexCompactedOpens, codexCompactedNamed)
 	b.WriteString(codexSpawned(paths))
+	b.WriteString(codexSpawnedWeb(paths))
 	b.WriteString(codexRequestsRead(paths))
 	b.WriteString(codexShells(paths))
 	b.WriteString(lost)
@@ -780,6 +783,24 @@ func codexOtherRollouts(paths Paths) string {
 // read, no other session's; [codexSpawned] says each it cannot tell.
 func codexSpawnedRollouts(paths Paths) string {
 	return codexOtherRollouts(paths) + ` | while IFS= read -r sf; do ! crplain "$sf" || ! codexnamed "$sf" "$sid" || printf '%s\n' "$sf"; done`
+}
+
+// codexSpawnedWebEvent is the type of the line the script writes where a sub-agent of the run
+// searched the web: the stream has an item for each search of the run's own, and none for one
+// of theirs (measured, 0.180.0).
+const codexSpawnedWebEvent = "crewlet.spawned_web_search"
+
+// codexSearched is what a rollout line of a web search holds: by the tool a model's provider hosts
+// `web_search_call`, and by the one most of Codex's models call from their programs the item
+// `web.search` (measured, 0.180.0), or `web_search_end` in a thread of its older history mode (read,
+// rollout/src/policy.rs). A text that quotes one has its quotes escaped.
+const codexSearched = `"type":"web_search_(call|end)"|"kind":"web[.]search"`
+
+// codexSpawnedWeb is the part of `answered` that writes it, for the take of what the run learned
+// ([memoryStore.WebMarks]).
+func codexSpawnedWeb(paths Paths) string {
+	return fmt.Sprintf(`if { %s | while IFS= read -r sf; do codexown "$sf" 2> /dev/null; done; } | grep -q -E -e '%s'; then printf '\n%%s\n' '{"type":"%s"}'; fi`+"\n",
+		codexSpawnedRollouts(paths), codexSearched, codexSpawnedWebEvent)
 }
 
 // codexNamed defines codexnamed, whether the rollout $1 is of the session $2:

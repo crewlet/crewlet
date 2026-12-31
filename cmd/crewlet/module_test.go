@@ -103,7 +103,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		for _, want := range []string{"Made by Acme\n", "Sends requests to\n  api.example.com\n  the address you give as Site address\n", "Shows links to\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
 			"API key, the company's\n", "Token, each agent's own. It can be left out.\n", "TRACKER_TOKEN",
 			"Asks one person to sign in at Acme Tracker for the whole company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
-			"Makes an account at Acme Tracker for each agent you give one of its own\n  The others work there with your company's account.\n  It turns the account off or deletes it with the agent. Where you choose",
+			"Gives access of its own at Acme Tracker to each agent you choose\n  The others work there with your company's account.\n  It turns that access off, or takes it away with the agent. Where you choose",
 			"Signs each agent's git in to", "git.example.com",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
@@ -144,8 +144,8 @@ func TestAnAddressToAddMayEndWithADigest(t *testing.T) {
 // to sign in, each said in other words where the answer is another.
 func TestWhatIsAskedForIsSaidAsItIs(t *testing.T) {
 	t.Parallel()
-	const some, every, moves = "Makes an account at Acme for each agent you give one of its own\n  The others work there with your company's account.",
-		"Makes an account at Acme for each agent you turn on\n  It turns", "Has agents work at Acme with your company's account until you give them one of their own\n  An agent"
+	const some, every, moves = "Gives access of its own at Acme to each agent you choose\n  The others work there with your company's account.",
+		"Gives each agent you turn on access of its own at Acme\n  It turns", "Has agents work at Acme with your company's account until you give them access of their own\n  An agent"
 	const asked, may = "Asks one person to sign in at Acme for the whole company\n  Sign in\n  What",
 		"Lets one person sign in at Acme for the whole company\n  Sign in\n  Nobody has to. It does some of its work without.\n  What"
 	all := []string{some, every, moves, asked, may}

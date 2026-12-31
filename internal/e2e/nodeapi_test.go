@@ -164,7 +164,7 @@ func wireAPI(
 		return fail("secret surface", errors.New("the engine opened no identity estate"))
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: backends.Fleet, Cipher: cipher, ActiveKeyID: boot.Secrets.ActiveKeyID,
+		Fleet: backends.Fleet, Cipher: cipher,
 		Identity: keyring, Config: configSurface, Clock: e.FleetTime(),
 	})
 	if err != nil {
@@ -176,6 +176,8 @@ func wireAPI(
 	if err != nil {
 		return fail("setup surface", err)
 	}
+	// The checks people asked for end before the engine, as cmd/crewlet has them.
+	stops = append(stops, func() { setupSurface.Stop(context.WithoutCancel(ctx)) })
 
 	// THE HUMAN SURFACES ARE NOT COPIED, the exception that shows the cure: the
 	// sign-in surface, the identity directory, the human write surface and the
@@ -258,8 +260,7 @@ func wireAPI(
 			// and every seat's live meter read.
 			Budget: backends.Fleet,
 			// AND WHAT THIS NODE CAN SAY ABOUT THE LOG'S OWN HISTORY,
-			// through the constructor cmd/crewlet wires it with: nil on a
-			// member in a maintenance mode, which arms no trim.
+			// through the constructor cmd/crewlet wires it with.
 			Retention: api.RetentionSource(e),
 			// THE FLEET'S RUNS, whose held calls the MCP answer lists, and
 			// what those calls would send, opened under this node's
@@ -283,9 +284,6 @@ func wireAPI(
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),
 		Backup:      e.Backups(),
-		// THE MOVE OF THE COMPANY'S FILES to an S3 bucket, which only the
-		// engine can make, as cmd/crewlet hands it: api.New requires it.
-		Objects: e,
 		// THE RUNTIME AUDIT, onto this node's own queue as cmd/crewlet
 		// hands it: api.New requires it.
 		Audit: backends.Queue,

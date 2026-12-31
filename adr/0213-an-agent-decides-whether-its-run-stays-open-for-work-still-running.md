@@ -33,6 +33,12 @@
   - `internal/sandbox/executor.TestAHeldHermesRunAsksTheEngineAndEndsOnItsWord`
   - `internal/sandbox/executor.TestATurnOfHermessOwnIsOnTheRunsRecord`
   - `internal/notehelper.TestANoteThatCrossesTheRunsEndIsReadBeforeIt`
+  - `internal/sandbox.TestARunWaitingForAPersonGoesOnInItsMeetAndThenWaitsAgain`
+  - `internal/sandbox.TestAJobAMeetCarriedOnThatFailsWaitsForItsPersonAgain`
+  - `internal/sandbox.TestAnAnswerReachesItsRunWhateverAMeetIsDoingWithIt`
+  - `internal/sandbox.TestAMeetThatCannotCarryARunOnIsGivenUpNotTheRun`
+  - `internal/sandbox.TestAnOlderPeerReadsARunToBeCarriedOnInAMeetAsWaitingForItsPerson`
+  - `internal/engine.TestOnlyTheRunThatPostsWhatAMeetCameToGoesOnWithItsClose`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -144,3 +150,17 @@ held for everything.
   job's prompt into the note's turn and may drop the fires queued behind it
   (measured). The run's report names them; firing such jobs through the seat's
   own follow-ups is #2806's.
+
+## Amendment: a meet carries a run on beside its question
+
+**A run parked on a question to a person is carried on by a meet's message, the question still put** ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-run-that-waits-for-a-person-goes-on-in-a-meet)). The job this opens holds the question as a held run's does: an answer is recorded on the row as the job works and said to its agent, and the job's end parks the run on the question with nothing announced.
+
+**The job ends in the wait it came from.** One that fails or is lost, and a meet that cannot be gone on with at all, leave the run out of its meets and waiting for its person: what a person was asked is no meet's to lose. What withdraws a question is what withdrew it before, and the agent, which may find the meet settled it.
+
+**A question keeps one name for as long as it waits**: the job that asked it, on its announcements, on the run's row (`asked_in`) and in its answer. A person who reads it before the meet and answers after is answering what they read.
+
+**Only a question answered in words is gone on beside.** One that asks leave to do something, a held call or a harness's own prompt, holds the step the run would take next.
+
+**The close of a meet is no reason to go on**, but for the run that posts what the meet came to. Any other would open a job to be told that it may stop.
+
+**Why not the obvious ways.** Closing the question for the meet and asking it again puts it to the person twice, and loses the answer they give between. A turn of its own beside the parked run, or a fork of its session, leaves two sessions that each know half of the work. A wait of its own for the meet on the row, in place of the question, would read to an older build as a run that waits for nobody.

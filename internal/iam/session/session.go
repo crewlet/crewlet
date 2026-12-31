@@ -51,16 +51,15 @@
 // would be signed in on whichever node its request happened to reach. So [New]
 // REFUSES a keyring that cannot sign for the fleet, by name, rather than
 // minting cookies nobody else can read — as [runtoken.New] does for a per-run
-// token, which once took a per-process key and no longer does. Tier A refuses
-// a file without a usable keyring and the engine refuses to start without one,
-// so what reaches here unusable is a caller's mistake rather than a posture.
+// token, which once took a per-process key and no longer does. The engine
+// doesn't start without the fleet's keys, so what reaches here unusable is a
+// caller's mistake rather than a posture.
 //
 // What it does share with [runtoken] is the KEY TAG: a bearer names the key
 // that signed it, a verifier looks that tag up, and a tag it does not hold is
-// refused rather than retried against the active key. That is what makes a
-// keyring rotation zero-downtime — add a key, restart, flip active, restart,
-// drop the old one once the absolute session lifetime has passed — and
-// dropping a key early is what ends live sessions.
+// refused rather than retried against the active key. That is what lets the
+// fleet take a new key into use while people are signed in: what an older one
+// signed goes on for as long as the fleet has that one.
 package session
 
 import (
@@ -73,6 +72,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -331,21 +331,18 @@ func deletions(externalURL string) []*http.Cookie {
 	return out
 }
 
-// ErrNoKeyring reports a deployment whose Tier A keyring cannot sign for the
-// fleet.
+// ErrNoKeyring reports a ring that cannot sign for the fleet.
 //
-// ITS OWN SENTINEL because the caller's move is specific and nothing else
-// produces it: an operator has to set `secrets.keys`, and until they do the
-// honest thing is to refuse rather than to mint cookies each node rejects on
-// the next request that lands somewhere else. A validated Tier A never
-// produces it, so a caller treats it as the fault it is.
+// ITS OWN SENTINEL: the honest thing is to refuse rather than to mint cookies
+// each node rejects on the next request that lands somewhere else. The fleet's
+// keys always have an active one, so a caller treats it as the fault it is.
 var ErrNoKeyring = errors.New("session: no fleet keyring")
 
 // Options configure [New].
 type Options struct {
-	// Material is the fleet's Tier A keyring. One that cannot sign for the
-	// fleet is REFUSED — see the package doc.
-	Material runtoken.Material
+	// Material is the fleet's keys. A ring that cannot sign for the fleet is
+	// REFUSED — see the package doc.
+	Material runtoken.Source
 
 	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
 	// bearer carries was written on another node, so it is stamped at the
@@ -364,50 +361,44 @@ type Options struct {
 
 // Signer mints and validates bearers.
 //
-// SAFE FOR CONCURRENT USE and holding no mutable state: a bearer is a function
-// of the keyring, the session's own facts and the clock. There is nothing here
-// to invalidate, which is the same sentence as "there is no validation cache".
+// SAFE FOR CONCURRENT USE: a bearer is a function of the keyring as it stands,
+// the session's own facts and the clock. There is nothing here to invalidate,
+// which is the same sentence as "there is no validation cache".
 type Signer struct {
-	activeTag string
-	keys      map[string][]byte
-	clock     fleettime.Clock
-	limits    func() Limits
+	keys   *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
+	clock  fleettime.Clock
+	limits func() Limits
 }
 
 // New builds a signer, or refuses the deployment.
 func New(opts Options) (*Signer, error) {
-	if !opts.Material.Usable() {
-		return nil, fmt.Errorf("%w: `secrets.keys` has no usable key for "+
-			"session cookies. Add one and set "+
-			"`secrets.active_key_id` to it: %w",
-			ErrNoKeyring, errNoActiveKey(opts.Material))
+	keys, err := keyring.Derive(opts.Material, func(ring runtoken.Material) (runtoken.DomainKeys, error) {
+		if !ring.Usable() {
+			return runtoken.DomainKeys{}, fmt.Errorf("%w: no usable key for session cookies: %w",
+				ErrNoKeyring, errNoActiveKey(ring))
+		}
+		return runtoken.KeysIn(SigningDomain, ring), nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if opts.Clock.IsZero() {
 		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
 	}
 	// Every deadline a bearer carries is a session's end: its clock is held to
 	// the identity windows' measure (ADR-0203).
-	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr),
-		limits: opts.Limits}
+	s := &Signer{keys: keys, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr), limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()
 			return Limits{Lifetime: p.SessionLifetime, Idle: p.IdleTimeout}
 		}
 	}
-	for _, key := range opts.Material.Keys {
-		tag := runtoken.KeyTag(SigningDomain, key.ID)
-		s.keys[tag] = runtoken.DeriveKey(SigningDomain, key.ID, key.Material)
-		if key.ID == opts.Material.ActiveID {
-			s.activeTag = tag
-		}
-	}
 	return s, nil
 }
 
-// errNoActiveKey says which half of the keyring is missing, because the two
-// need different edits: an empty keyring is a missing `secrets.keys` block,
-// and an active id naming nothing is a typo in one line of one that exists.
+// errNoActiveKey says which half of the ring is missing: every key, or the one
+// that its active id names.
 func errNoActiveKey(m runtoken.Material) error {
 	if len(m.Keys) == 0 {
 		return errors.New("the keyring is empty")
@@ -416,6 +407,6 @@ func errNoActiveKey(m runtoken.Material) error {
 	for _, key := range m.Keys {
 		held = append(held, key.ID)
 	}
-	return fmt.Errorf("`secrets.active_key_id` names %q and the keyring holds %s",
+	return fmt.Errorf("the active key is %q and the ring holds %s",
 		m.ActiveID, words.And(held))
 }

@@ -267,7 +267,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 			Since: at.Add(-3 * time.Hour), Last: at, Recurring: true, Said: "no space left"}},
 		Alarms: &coord.AlarmRuns{Runs: []coord.AlarmRun{{Kind: "mcp_server_failing", Entry: "github", Since: at,
 			Stands: true, Settled: true}}, More: 2},
-		Mail: &coord.MailStatus{Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7",
+		Mail: &coord.MailStatus{Carries: 1, State: coord.MailShut, Since: at, Works: true, Address: "203.0.113.7",
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}}},
 		Files: &coord.FilesStatus{Version: 1<<53 + 1, Unopened: []coord.UnopenedStore{{At: 1, Why: "access denied"}}, Puts: 2,
 			Signed: fleetAt(at).DeadlineIn(time.Hour)},

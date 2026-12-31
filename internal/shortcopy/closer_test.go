@@ -27,8 +27,8 @@ func mail(member string, msgs uint64) streamCopy {
 // atWork is c counted while its member still had drops to apply, so that it meets no other.
 func atWork(c streamCopy) streamCopy { c.place = place{}; return c }
 
-// goesOn has r hear member until at as it does one that it isn't cut off from ([record.apart]): once a minute, saying what it said.
-func goesOn(r *record, member peerID, at time.Time) {
+// staysHeard has r hear member until at as it does one that it isn't cut off from ([record.apart]): once a minute, saying what it said.
+func staysHeard(r *record, member peerID, at time.Time) {
 	for said, heard := r.said[member]; heard && at.Sub(said.at) > lookEvery; said = r.said[member] { //fixedwait:stated the instants its callers have r hear and look at
 		r.hears(member, said.server, said.copies, said.at.Add(lookEvery))
 	}
@@ -36,7 +36,7 @@ func goesOn(r *record, member peerID, at time.Time) {
 
 // looksLong has r look at mine and another's copy for as long as one look at a mailbox's takes, from at on.
 func looksLong(r *record, mine, other streamCopy, at time.Time) {
-	goesOn(r, other.member, at)
+	staysHeard(r, other.member, at)
 	for d := time.Duration(0); d <= closeFor; d += closeEvery {
 		r.before = copies(mine, false)
 		r.hears(other.member, string(other.member)+"1", copies(other, false), at.Add(d))
@@ -150,12 +150,13 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 			continue
 		}
 		at := began.Add(2 * time.Hour)
-		goesOn(r, c.member, at)
+		staysHeard(r, c.member, at)
 		for i, msgs := range []uint64{short, whole} {
 			r.hears(c.member, string(c.member)+"1", copies(mail("c", msgs), false), at)
 			r.look(copies(mail("a", whole), false), copies(mail("c", msgs), false), at)
-			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || len(r.closer) > 0 {
-				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), len(r.closer) > 0, want)
+			_, doubted := r.closer[versus{c, r.self}]
+			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || doubted {
+				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), doubted, want)
 			}
 		}
 	}
@@ -245,7 +246,7 @@ func TestACopyThatNoLookCanTellOfIsNotWaitedForLong(t *testing.T) {
 				}
 				for _, at := range []time.Duration{0, staysFor, settledFor - closeFor, settledFor, time.Hour} {
 					time.Sleep(at - time.Since(began))
-					goesOn(w.record, idOf("b"), time.Now())
+					staysHeard(w.record, idOf("b"), time.Now())
 					for d := time.Duration(0); d <= closeFor; d += closeEvery {
 						theirs := untell
 						if d == 0 {
@@ -396,8 +397,8 @@ func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 				w.record.runs[idOf("c")] = run{crashed: crashed, began: time.Now()}
 				for _, at := range []time.Duration{0, 6 * time.Second, settledFor + time.Second} {
 					time.Sleep(at)
-					goesOn(w.record, idOf("b"), time.Now())
-					goesOn(w.record, idOf("c"), time.Now())
+					staysHeard(w.record, idOf("b"), time.Now())
+					staysHeard(w.record, idOf("c"), time.Now())
 					got, err := w.OthersLack(t.Context())
 					if err != nil {
 						t.Fatal(err)
@@ -737,7 +738,7 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 		r, mine := startedRecord("a"), mail("a", 990)
 		of := versus{pair{"S", r.self}, b}
 		r.own, r.groups["S"], r.met["S"] = copies(mine, false), ids("a", "b"), tc.met
-		r.closer[of] = closeLook{began: noon, latest: noon}
+		r.closer[of] = closeLook{began: noon, latest: noon, asked: 1}
 		if tc.crashed {
 			r.runs[r.self] = run{crashed: true, began: noon.Add(-time.Hour)}
 		}
@@ -763,5 +764,79 @@ func TestARegularLookNotesTheNewestMailbox(t *testing.T) {
 	}
 	if r.settingUp(noon.Add(newFor)) {
 		t.Error("it counts as new for longer than that, though no look saw another one")
+	}
+}
+
+// A LOOK THAT WAITS FOR TWO COPIES TO BE LEVEL COMES TO ITS END ALSO WHILE THIS MEMBER'S OWN IS IN DOUBT, after a clean start or once it was
+// cut off, and none may go on for that: the next one rests, or a mailbox is new. With nobody asking on it would be given up, and the
+// stream's set stay in doubt for nothing. The one that lacks something is known then as well.
+//
+// Mutation: ask on for a copy in no doubt alone; or have the rest or the new mailbox end it.
+func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
+	t.Parallel()
+	for doubt, begins := range map[string]func() *record{
+		"after a clean start": func() *record { return startedRecord("a") },
+		"once it was cut off": func() *record {
+			r := recordOf("a")
+			r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+			r.apart(idOf("b"))
+			return r
+		},
+	} {
+		for waits, wait := range map[string]func(r *record, of versus){
+			"the next look rests": func(r *record, of versus) { r.rest[of] = noon.Add(lookEvery) },
+			"a mailbox is new": func(r *record, _ versus) {
+				r.own["NEW"] = with(mail("a", 1), func(c *streamCopy) { c.group, c.created = "NEW-1", noon })
+			},
+			"nothing": func(*record, versus) {},
+		} {
+			for _, lacks := range []uint64{0, 3} {
+				name := fmt.Sprintf("%s, what it waits for: %s, %d letters lost", doubt, waits, lacks)
+				r, b, mine := begins(), idOf("b"), mail("a", 990)
+				p, of := pair{"S", b}, versus{pair{"S", r.self}, b}
+				r.own = copies(mine, false)
+				r.hears(b, "b1", copies(mail("b", 987), false), noon)
+				wait(r, of)
+				own := maps.Clone(r.own)
+				r.before = own
+				r.look(own, copies(mail("b", 987), false), noon)
+				if _, waiting := r.parted[p]; !waiting {
+					t.Fatalf("%s: two copies that differ by three letters begin no look", name)
+				}
+				w := &Watch{record: r, closer: make(chan struct{}, 1)}
+				for i, theirs := range []streamCopy{atWork(mail("b", 988)), atWork(mail("b", 989)), mail("b", 990-lacks)} {
+					at := noon.Add(time.Duration(i+1) * closeEvery)
+					if !r.looksAt(b, at) || !slices.Equal(r.asksAbout(b, true, at), []string{"S"}) {
+						t.Errorf("%s: before answer %d nobody asks b on about the mailbox", name, i+1)
+					}
+					r.closerAsked[b] = question{own: own, underWay: true}
+					w.answeredCloser(b, own, copies(theirs, false), at)
+				}
+				_, waiting := r.parted[p]
+				if _, strayed := r.strayed["S"]; waiting || strayed != (lacks > 0) {
+					t.Errorf("%s: with both behind one entry it waits still: %t; one is known to lack something: %t", name, waiting, strayed)
+				}
+			}
+		}
+	}
+}
+
+// SUCH A LOOK SAYS NOTHING OF A COPY IN DOUBT: the one that does begins with an asking of its own, and only where none has to rest, for one
+// or two askings at the end of ten seconds would call a whole copy short.
+//
+// Mutation: take one for the other.
+func TestALookThatWaitsForTwoToBeLevelJudgesNone(t *testing.T) {
+	t.Parallel()
+	r := startedRecord("a")
+	of := versus{pair{"S", r.self}, idOf("b")}
+	lost, now := verdict{compared: true, missing: 3}, noon.Add(closeFor)
+	waits := closeLook{began: noon, latest: now}
+	r.closer[of], r.rest[of] = waits, now.Add(time.Second)
+	if v, _, over := r.looksCloser(of, lost, now); over || r.closer[of] != waits {
+		t.Errorf("while the next one rests it says %+v, over: %t, and is %+v", v, over, r.closer[of])
+	}
+	delete(r.rest, of)
+	if v, l, over := r.looksCloser(of, lost, now); over || l.asked != 1 || !l.began.Equal(now) {
+		t.Errorf("the first asking says %+v of a copy in doubt, over: %t, by the look %+v", v, over, l)
 	}
 }

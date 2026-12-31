@@ -196,7 +196,8 @@
 // (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
 // checkout-start prints it if its config loads, copilot-held judges it mid-run,
 // copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
-// claude-distrust, claude-plugins). It keeps what it handed in state/launched.json, for
+// claude-distrust, claude-plugins; claudelaunch.go: claude-launch, every start's).
+// It keeps what it handed in state/launched.json, for
 // copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
@@ -248,8 +249,7 @@
 // history too) to the run's text, every other line byte for byte, its line
 // count kept, by a rename over the file. A rollout recording none, which
 // resumed would hand the model no standing instructions at all, is refused, and
-// the run starts a session of its own, as Kimi Code's, Grok Build's and
-// Hermes's runners renew theirs or start fresh.
+// the run starts a session of its own.
 //
 // # The Codex bridge check
 //
