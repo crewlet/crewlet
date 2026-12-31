@@ -312,8 +312,8 @@ func TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows(t *testing.T) {
 					t.Fatalf("a plain readmission of A answers %v, want it refused for the generation that the log lost", err)
 				}
 				t.Logf("B is told: %s. %s", refused.Tell(), refused.Remedy().Detail)
-				for _, says := range []string{"stop on it and take no work until node-a has gone on", "written on the log since the restore is given up",
-					"evict it again and re-anchor the log here"} {
+				for _, says := range []string{"stop on it and take no work until node-a has gone on", "written on it since the restore is given up",
+					"evict it again and re-anchor the tracker log here"} {
 					if !strings.Contains(refused.Remedy().Detail, says) {
 						t.Errorf("the refusal doesn't say %q", says)
 					}
