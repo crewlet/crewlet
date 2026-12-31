@@ -1171,9 +1171,17 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// The rows say where this node is: the checkpoint commits with them, and
 	// resuming a consumer elsewhere is a hole (at the head) or a million
 	// redeliveries (at the beginning).
-	checkpoint, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), spec.Name)
+	//
+	// A ROW THAT CAN'T BE READ HOLDS UP NO OTHER LOG: this one starts without a place, its copy out
+	// of service ([statelog.Runner.Unplaced]), and its reader at the beginning, which the loop
+	// moves before it reads.
+	place, err := statelog.PlaceOf(ctx, s.estate().Reader(), domain)
 	if err != nil {
 		return nil, err
+	}
+	checkpoint := place.Checkpoint
+	if place.Unread != nil {
+		checkpoint.At = statelog.Position{Stream: spec.Name}
 	}
 	at := checkpoint.At
 	// The consumer ceiling, shared by every domain, so a wedged metadata
@@ -1246,30 +1254,39 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	if err != nil {
 		return nil, fmt.Errorf("engine: build %s's applier: %w", domain.Name(), err)
 	}
+	unread := place.Unread
 	// And the record these rows lack, which the first verdict may ask for before
 	// the loop has loaded it.
 	if err = runner.RefreshDeferred(ctx); err != nil {
-		return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
+		}
+		unread = cmp.Or(unread, err)
 	}
-	// Where the log ends, against the checkpoint the loop will load, at boot
-	// before any write reaches the publisher: a broker restored from an older
-	// copy is met at boot and keeps its stream's creation instant, so the
-	// runner's `created` comparison passes. Read end-first, and sound: nothing
-	// writes the checkpoint row between the two reads, and on a healthy log
-	// the end only grows.
-	s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
-	// Whether this node had read more than both hold. FIRST, under the consumers' ceiling: what verifies the
-	// checkpoint below it can outlast that.
-	if err = s.judgeRead(provisionCtx, domain, runner, appendTo, s.knownReads(domain)); err != nil {
-		return nil, err
+	if unread != nil {
+		// NOTHING IS JUDGED ON NO PLACE: the beat does it once the loop has read the row.
+		runner.Unplaced(ctx, unread)
+	} else {
+		// Where the log ends, against the checkpoint the loop will load, at boot
+		// before any write reaches the publisher: a broker restored from an older
+		// copy is met at boot and keeps its stream's creation instant, so the
+		// runner's `created` comparison passes. Read end-first, and sound: nothing
+		// writes the checkpoint row between the two reads, and on a healthy log
+		// the end only grows.
+		s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
+		// Whether this node had read more than both hold. FIRST, under the consumers' ceiling: what verifies the
+		// checkpoint below it can outlast that.
+		if err = s.judgeRead(provisionCtx, domain, runner, appendTo, s.knownReads(domain)); err != nil {
+			return nil, err
+		}
+		// And whether the log still holds, at that checkpoint, the record the row
+		// names: a restored broker written past this node's rows ends at or past
+		// the checkpoint, so the end reading finds nothing. Through the runner,
+		// which also recalls a divergence recorded before a restart. An unreadable
+		// log or estate is warned of and left to the loop, which will not apply
+		// past the checkpoint before answering it.
+		s.verifyCheckpoint(ctx, domain.Name(), runner)
 	}
-	// And whether the log still holds, at that checkpoint, the record the row
-	// names: a restored broker written past this node's rows ends at or past
-	// the checkpoint, so the end reading finds nothing. Through the runner,
-	// which also recalls a divergence recorded before a restart. An unreadable
-	// log or estate is warned of and left to the loop, which will not apply
-	// past the checkpoint before answering it.
-	s.verifyCheckpoint(ctx, domain.Name(), runner)
 
 	reserve, err := reserveFor(domain, spec, appendTo)
 	if err != nil {
