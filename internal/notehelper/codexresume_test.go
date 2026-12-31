@@ -11,6 +11,12 @@ import (
 	"testing"
 )
 
+// requires is Codex's refusal of a thread over the servers it needs, which failed
+// as why says.
+func requires(why string) *rpcError {
+	return &rpcError{Code: -32603, Message: "error resuming thread: Fatal error: Failed to initialize session: " + codexRequired + why}
+}
+
 // A CONTINUED CODEX THREAD IS LOADED ON THIS LAUNCH'S MODEL. Codex resumes one
 // on the model and effort its last turn recorded, unless thread/resume names a
 // model, an effort or a provider, which has it take them from its configuration
@@ -19,9 +25,12 @@ import (
 // starts nothing, saying why; a question of what it reads that fails, however it
 // does, decides nothing.
 //
+// A refusal over a server the thread needs says which and how it failed, in the
+// helper's words.
+//
 // Mutation: name no provider, name a model, pass a refusal or an empty thread
-// over, or end the run on a question refused, unanswered or answered in a form not
-// known, and this goes red.
+// over, hand on Codex's words on a server, or end the run on a question refused,
+// unanswered or answered in a form not known, and this goes red.
 func TestAContinuedCodexThreadIsLoadedOnTheLaunchsModel(t *testing.T) {
 	t.Parallel()
 	const thread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
@@ -33,6 +42,7 @@ func TestAContinuedCodexThreadIsLoadedOnTheLaunchsModel(t *testing.T) {
 		unasked *rpcError // its refusal of the question
 		silent  bool      // it never answers the question
 		says    []string  // what the refusal holds, none where the thread is loaded
+		unsaid  string    // what it doesn't
 	}{
 		{name: "taken as this launch configures it", inForce: "openai",
 			items: map[string]any{"data": []any{map[string]any{"item": map[string]any{"type": "userMessage"}}}}},
@@ -45,6 +55,12 @@ func TestAContinuedCodexThreadIsLoadedOnTheLaunchsModel(t *testing.T) {
 		{name: "a question never answered", inForce: "openai", silent: true},
 		{name: "a thread Codex refuses", inForce: "openai",
 			refused: &rpcError{Code: -32600, Message: "no rollout found"}, says: []string{thread, "no rollout found"}},
+		{name: "a thread whose own server can't be reached", inForce: "openai",
+			refused: requires("crewlet: " + codexUnreached("http://10.0.0.7:8000/mcp/placeholder-token")),
+			says:    []string{thread, `its MCP server "crewlet" is required, and it could not be reached`}, unsaid: "placeholder"},
+		{name: "a thread whose own server answers 500", inForce: "openai",
+			refused: requires("crewlet: " + codexFailed("unexpected server response: HTTP 500: placeholder-body\n")),
+			says:    []string{thread, `its MCP server "crewlet" is required, and it answered with HTTP 500`}, unsaid: "placeholder"},
 		{name: "no provider in force", says: []string{"no model provider in force"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -89,6 +105,9 @@ func TestAContinuedCodexThreadIsLoadedOnTheLaunchsModel(t *testing.T) {
 				if !strings.Contains(errs.String(), words) {
 					t.Errorf("stderr does not say %q: %s", words, errs.String())
 				}
+			}
+			if c.unsaid != "" && strings.Contains(errs.String(), c.unsaid) {
+				t.Errorf("stderr holds %q: %s", c.unsaid, errs.String())
 			}
 			var asked, loads []string
 			for _, r := range resumes.all() {

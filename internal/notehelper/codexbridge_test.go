@@ -108,7 +108,7 @@ func TestTheBridgeCheckRefusesEveryServerThatWouldRenameTheBridge(t *testing.T) 
 		{name: "a joined name sorting last", others: map[string][]string{"mcp__crewletask": {"_and_wait"}},
 			want: []string{`"mcp__crewletask"`, `"_and_wait"`, `"ask_and_wait"`}},
 		{name: "an unlisted server opening a bridge name", others: map[string][]string{"crewl": nil},
-			want: []string{`"crewl"`, "could not be listed", "connection refused"}},
+			want: []string{`"crewl"`, "could not be listed (it did not start)"}},
 		{name: "an unlisted ordinary server", others: map[string][]string{"docs": nil}},
 		{name: "a turned-off server", others: map[string][]string{"mcp::crewlet": {"submit_work"}},
 			alter: func(r *codexConfigRead, _ *[]codexServerStatus) {
@@ -293,6 +293,70 @@ func TestTheBridgeCheckReadsEveryPageOfCodexsListing(t *testing.T) {
 		}
 		if got := asked.configs.all(); len(got) != 1 || json.Unmarshal(got[0], &p) != nil || !p.IncludeLayers || p.Cwd != cwd {
 			t.Errorf("%s: config/read was asked %s, want once with its layers from %s", c.other, got, cwd)
+		}
+	}
+}
+
+// codexFailed is Codex's error on a server whose handshake ended in what, as
+// 0.180.0 words it: the failure twice, the client's own type in each.
+func codexFailed(what string) string {
+	one := "Send message error Transport [codex_rmcp_client::tool_list_changes::ToolListChanges<rmcp::transport::worker::" +
+		"WorkerTransport<StreamableHttpClientWorker>>] error: Client error: " + what + ", when send initialize request"
+	return "handshaking with MCP server failed: " + one + ": " + one
+}
+
+// codexUnreached is [codexFailed] of a server at address that took no connection.
+func codexUnreached(address string) string {
+	return codexFailed("HTTP request failed: http/request failed: error sending request for url (" + address + ")")
+}
+
+// THE CHECK SAYS WHICH SERVER FAILED AND HOW, IN ITS OWN WORDS: that it gave no
+// answer in time, answered with an HTTP status, or could not be reached, told by
+// how Codex's error opens, with none of the error itself, and a form not known as
+// one that did not start.
+//
+// Mutation: hand Codex's error on, look for a kind past the error's opening, or
+// drop one of the three, and a row goes red.
+func TestTheBridgeCheckSaysAServersFailureInItsOwnWords(t *testing.T) {
+	t.Parallel()
+	const placeholder = "placeholder-key"
+	for name, c := range map[string]struct{ failed, says string }{
+		"refused, a key in its query": {codexUnreached("https://tools.example.com/mcp?key=" + placeholder), "it could not be reached"},
+		"refused, a key in its path":  {codexUnreached("https://tools.example.com/" + placeholder + "/mcp"), "it could not be reached"},
+		"an answer with a body": {codexFailed("unexpected server response: HTTP 403: " + placeholder + "\ntimed out handshaking with MCP server after 9s"),
+			"it answered with HTTP 403"},
+		"silent":                 {"timed out handshaking with MCP server after 60s", "it gave no answer within 60s"},
+		"silent on its listing":  {"tools/list startup timed out after 1.5s", "it gave no answer within 1.5s"},
+		"a form not known":       {"worded anew: " + placeholder + ": unexpected server response: HTTP 500: ", "it did not start"},
+		"a command that is gone": {"No such file or directory (os error 2): " + placeholder, "it did not start"},
+	} {
+		for _, server := range []string{"crewlet", "crewle"} {
+			t.Run(name+", "+server, func(t *testing.T) {
+				t.Parallel()
+				read, listing := bridgeCase(map[string][]string{"crewle": nil})
+				failed := "MCP startup failed: " + c.failed
+				for i := range listing {
+					if listing[i].ToolsError = nil; listing[i].Name == server {
+						listing[i].ToolsError = &failed
+					}
+				}
+				socket, _ := fakeCodexForCheck(t, read, listing, noPlugins)
+				raw, _ := json.Marshal(bridgeConfig{Socket: socket, Wait: 30, ServersWait: 30, Bridges: theBridge()})
+				config := filepath.Join(t.TempDir(), "bridge.json")
+				if err := os.WriteFile(config, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var out, errs bytes.Buffer
+				code, _ := runOnce(context.Background(), []string{"-adapter", "codex-bridge", "-config", config},
+					func(string) string { return "" }, strings.NewReader(""), &out, &errs)
+				want := `the engine's own server "crewlet" (` + c.says + ")\n"
+				if server == "crewle" {
+					want = `the MCP server "crewle" (declared in /etc/codex/config.toml) could not be listed (` + c.says + "), and Codex names"
+				}
+				if said := errs.String(); code != exitError || !strings.Contains(said, want) || strings.Contains(said, placeholder) {
+					t.Errorf("exit %d, saying %q; want %d, %q and nothing of the error", code, said, exitError, want)
+				}
+			})
 		}
 	}
 }

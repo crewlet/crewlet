@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -485,10 +486,58 @@ func layerName(raw json.RawMessage) string {
 	return "a layer Codex does not name"
 }
 
-// listError is s's listing error as " (<error>)", "" for none.
+// listError is why s's tools could not be listed as " (<why>)", "" for none.
 func listError(s codexServerStatus) string {
 	if s.ToolsError == nil {
 		return ""
 	}
-	return " (" + *s.ToolsError + ")"
+	return " (" + codexServerWhy(*s.ToolsError) + ")"
+}
+
+// codexServerSilent, codexServerAnswered and codexServerUnreached open an error
+// of Codex's on a server it could not start: no answer within its limit, one with
+// an HTTP status, and none had at all, whose cause Codex does not give (measured on
+// 0.180.0, a listing's limit read in its rmcp_client.rs).
+var (
+	codexServerSilent = regexp.MustCompile(`^(?:MCP startup failed: )?(?:timed out handshaking with MCP server|` +
+		`tools/list (?:startup|pagination) timed out) after ([0-9.]+m?s)\b`)
+	codexServerAnswered  = regexp.MustCompile(codexHandshakeFailed + `unexpected server response: HTTP ([0-9]{3}): `)
+	codexServerUnreached = regexp.MustCompile(codexHandshakeFailed + `HTTP request failed: `)
+)
+
+const codexHandshakeFailed = `^(?:MCP startup failed: )?handshaking with MCP server failed: ` +
+	`Send message error Transport \[[^\]]*\] error: Client error: `
+
+// codexServerWhy is failed, Codex's error on a server, in the run's own words: the
+// kind of failure, read off the error's opening alone.
+func codexServerWhy(failed string) string {
+	if m := codexServerSilent.FindStringSubmatch(failed); m != nil {
+		return "it gave no answer within " + m[1]
+	}
+	if m := codexServerAnswered.FindStringSubmatch(failed); m != nil {
+		return "it answered with HTTP " + m[1]
+	}
+	if codexServerUnreached.MatchString(failed) {
+		return "it could not be reached"
+	}
+	return "it did not start"
+}
+
+// codexRequired opens what Codex says of the servers a thread needs and could not
+// start, each `<name>: <error>`.
+const codexRequired = "required MCP servers failed to initialize: "
+
+// codexThreadWhy is err, Codex's refusal of a thread, and where it is over a
+// server the thread needs, which one and [codexServerWhy].
+func codexThreadWhy(err error) error {
+	var refused *rpcError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	_, failed, over := strings.Cut(refused.Message, codexRequired)
+	if !over {
+		return err
+	}
+	name, why, _ := strings.Cut(failed, ": ")
+	return fmt.Errorf("its MCP server %q is required, and %s", name, codexServerWhy(why))
 }
