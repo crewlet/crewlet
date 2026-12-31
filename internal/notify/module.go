@@ -648,7 +648,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
 	// event by what it states alone, and one that says "An issue was closed" and not which
 	// is no use to it.
-	facts := []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)},
+	facts := []types.NotificationFact{{Label: "Title", Value: title}, {Label: linkLabel, Value: oneLine(r.Link, types.MaxFactRunes)},
 		{Label: writtenOnLabel, Value: place}}
 	facts = slices.DeleteFunc(facts, func(f types.NotificationFact) bool { return f.Value == "" })
 	for _, f := range r.Facts {
@@ -787,8 +787,12 @@ func actedBy(n Inbound, parties Parties) string {
 	return account + ", somebody the company doesn't know"
 }
 
-// writtenOnLabel is what a comment's place stands under.
-const writtenOnLabel = "Written on"
+// writtenOnLabel is what a comment's place stands under, and linkLabel the link to
+// what the event is about.
+const (
+	writtenOnLabel = "Written on"
+	linkLabel      = "Link"
+)
 
 // placed is on, the part of its thing that a comment is on, with what its source leaves
 // unsaid of it. Empty for one on the whole.
