@@ -6,27 +6,31 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // MaxWakeText is the most a wake's text may weigh in the turn it starts
 // ([wakeWeight]). TWO MIB, all that a parked turn's state may take on its run's
 // record (sandbox.ExecuteStateBytes, which an engine test holds this to): a turn
 // parks at its first run, so one that can't hold its text ends there with nothing
-// done, and no text within this is ever cut. The letter carries two of the three
-// copies that are weighed, so it stays under two MiB as well, a quarter of what the
-// broker takes (queue.MaxPayloadBytes).
+// done, and no text within this is ever cut. The letter carries two of the copies
+// that are weighed, so it stays under two MiB as well, a quarter of what the broker
+// takes (queue.MaxPayloadBytes).
 const MaxWakeText = 2 << 20
 
 // cutWakeText is what a text past [MaxWakeText] is cut to weigh. THREE QUARTERS OF
-// IT, 512 KiB for the text: cut to the edge, it would leave the turn's state no room
+// IT, some 500 KiB for the text: cut to the edge, it would leave the turn's state no room
 // for the rest of its context, and the turn would end as it does on the whole text.
 const cutWakeText = MaxWakeText / 4 * 3
 
 // wakeWeight is what a turn's state holds of the wake that started it, as JSON
-// writes it: its prompt once, and the text by itself twice, as what the turn was
-// asked and as what was said to it. ENCODED, since `<`, `>`, `&` and a control
-// character take six bytes there.
-func wakeWeight(prompt, text string) int { return kept.Len(prompt) + 2*kept.Len(text) }
+// writes it: its prompt once, the text by itself twice, as what the turn is about and
+// as what was said to it, and what it keeps of the text as who asked for what
+// ([types.MaxTurnAsked]). ENCODED, since `<`, `>`, `&` and a control character take six
+// bytes there.
+func wakeWeight(prompt, text string) int {
+	return kept.Len(prompt) + 2*kept.Len(text) + kept.Len(textcut.Middle(text, types.MaxTurnAsked, ""))
+}
 
 // boundText is n's text as its wake carries it, and the prompt that render makes of
 // n with it: n's own text where a turn can hold the two ([MaxWakeText]), and else its

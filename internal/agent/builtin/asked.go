@@ -16,10 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// maxAsked bounds each part of what a turn was asked, which every part of the turn carries: as much as
-// the longest chat message has (chatlet.MaxBody), and the first and the last of what is longer.
-const maxAsked = 32 << 10
-
 // Woke is what woke a turn, by who wrote it: Ours is the company's own words, and Others what somebody
 // else wrote or may have written.
 type Woke struct{ Ours, Others string }
@@ -34,7 +30,7 @@ type Woke struct{ Ours, Others string }
 // [sendEmail.orderIn] reads it.
 func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.FollowUpFire) types.TurnAsked {
 	kept := func(words string) string {
-		return textcut.Middle(redact.Secrets(strings.TrimSpace(words)), maxAsked, "")
+		return textcut.Middle(redact.Secrets(strings.TrimSpace(words)), types.MaxTurnAsked, "")
 	}
 	switch {
 	case fire != nil:
