@@ -300,15 +300,22 @@ func (r *record) lacks(stream string, member peerID) bool {
 	return r.told(pair{stream, member}) == copyLacking
 }
 
-// asksPlaces is the raft groups of the mailboxes for which member's answer is one of the two that a closer look now
-// compares.
-func (r *record) asksPlaces(member peerID, now time.Time) (groups []string) {
+// asksAbout is the mailboxes for which member's answer is one of the two that a closer look now compares.
+func (r *record) asksAbout(member peerID, underWay bool, now time.Time) (streams []string) {
 	for stream, members := range r.groups {
 		if mine := r.own[stream]; !slices.Contains(members, member) || !mine.dropsOnAcks || mine.group == "" {
 			continue
-		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) {
-			groups = append(groups, mine.group)
+		} else if theirs, own := r.opens(stream, member, underWay, now); theirs || own || r.lookedAgainst(stream, member) {
+			streams = append(streams, stream)
 		}
+	}
+	return streams
+}
+
+// groupsOf is the raft groups of this member's copies of streams.
+func (r *record) groupsOf(streams []string) (groups []string) {
+	for _, stream := range streams {
+		groups = append(groups, r.own[stream].group)
 	}
 	slices.Sort(groups)
 	return groups
@@ -327,7 +334,8 @@ func (r *record) reads(member peerID, copies map[string]streamCopy) {
 	}
 }
 
-// ownLogs is what this member's server says of each of groups.
+// ownLogs is what this member's server says of each of groups, read one by one: asked for all, it goes through those of the streams'
+// consumers too, which took 108 ms and more where 200 mailboxes' own took 2 to 48.
 func (w *Watch) ownLogs(groups []string) map[string]raftLog {
 	out := map[string]raftLog{}
 	for _, group := range groups {
@@ -336,7 +344,7 @@ func (w *Watch) ownLogs(groups []string) map[string]raftLog {
 			continue
 		}
 		if g, runs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT][group]; runs {
-			out[group] = raftLog{State: g.State, PTerm: g.PTerm, PIndex: g.PIndex, Committed: g.Committed, Applied: g.Applied}
+			out[group] = raftLog{State: g.State, Leader: g.Leader, Term: g.Term, PTerm: g.PTerm, PIndex: g.PIndex, Committed: g.Committed, Applied: g.Applied}
 		}
 	}
 	return out

@@ -38,6 +38,11 @@ const (
 	fewestAsked = 20
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
+
+	// newFor is how long a stream that was just made is left alone by such looks: while its readers are made and its first letters
+	// come it is never at rest. With 200 mailboxes made one after another some look went on all the time, at every member, and took
+	// as much CPU as all else. A stream of that age was made in one to seven seconds there.
+	newFor = closeFor
 )
 
 // closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
@@ -137,8 +142,12 @@ func (r *record) restsFor(of versus, now time.Time) time.Duration {
 	return lookEvery
 }
 
-// rests is whether the next look at that copy is still to wait.
-func (r *record) rests(of versus, now time.Time) bool { return now.Before(r.rest[of]) }
+// rests is whether the next look at that copy is still to wait. A stream's age goes by the clock of whoever had it made, so one from
+// further ahead than that waits for nothing.
+func (r *record) rests(of versus, now time.Time) bool {
+	age := now.Sub(r.own[of.stream].created)
+	return now.Before(r.rest[of]) || -newFor < age && age < newFor
+}
 
 // looking is whether such a look goes on at now.
 func (r *record) looking(now time.Time) bool {
@@ -165,6 +174,19 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.meetsAll(stream)) && !r.proofs[own.pair][own.against].stands())
 }
 
+// opens is [record.open] for an answer of member's. LOOKS BEGIN TOGETHER, each relookEvery, and by the answers between, asked for those
+// underWay, none does: with a few hundred mailboxes to be met the next one is always due, and the asking would never stop. ONLY AFTER A
+// CRASH each begins at once, for the mail waits for it.
+func (r *record) opens(stream string, member peerID, underWay bool, now time.Time) (theirs, mine bool) {
+	theirs, mine = r.open(stream, member, now)
+	if !underWay || r.settling(member, now) || r.settling(r.self, now) {
+		return theirs, mine
+	}
+	p := pair{stream, member}
+	_, goesOn := r.closer[versus{pair{stream, r.self}, member}]
+	return theirs && slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool { return of.pair == p }), mine && goesOn
+}
+
 // proving is whether member is there to be asked now for such a look, and none goes on that asks it.
 func (r *record) proving(member peerID, now time.Time) bool {
 	if now.Sub(r.said[member].at) > 2*lookEvery || r.looksAt(member, now) {
@@ -180,9 +202,13 @@ func (r *record) proving(member peerID, now time.Time) bool {
 
 // itself takes a look at this member's own copy of stream, mine, beside another member's, where its server
 // started after a crash: what a clean stop leaves goes by those ([record.proven]). And of a mailbox where it was short, and
-// may not be any more.
+// may not be any more. A LOOK ENDS WHERE NOTHING IS IN DOUBT ANY MORE, which what was seen of the other copy may have settled: left as
+// it is, it would have the other member asked on for [closeGap].
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
 	of := versus{pair{stream, r.self}, other.member}
+	if !r.inDoubt(of, mine) {
+		delete(r.closer, of)
+	}
 	if !r.runs[r.self].crashed && !r.mendsBeside(of) && !r.meetsAll(stream) {
 		return
 	}
@@ -254,6 +280,8 @@ type question struct {
 	// whether it was asked who reads its streams.
 	groups  []string
 	readers bool
+	// underWay is whether it is for the looks alone that had begun, so none begins by the answer ([record.opens]).
+	underWay bool
 	// from, theirs and to are what it said so far, in this order: a server answers as it was asked.
 	from, to map[string]raftLog
 	theirs   map[string]streamCopy
@@ -271,8 +299,13 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	r := w.record
 	for member, said := range r.said {
 		if q, asked := r.closerAsked[member]; (!asked || now.Sub(q.at) > closeGap) && !said.off && wants(r, member, now) {
-			is := question{at: now, groups: r.asksPlaces(member, now), from: map[string]raftLog{}, to: map[string]raftLog{}}
-			is.readers = len(is.groups) > 0 && r.asksReaders(member, now)
+			underWay := r.looksAt(member, now) && now.Sub(r.begun[member]) < relookEvery-closeEvery
+			if !underWay {
+				r.begun[member] = now
+			}
+			streams := r.asksAbout(member, underWay, now)
+			is := question{at: now, underWay: underWay, groups: r.groupsOf(streams), from: map[string]raftLog{}, to: map[string]raftLog{}}
+			is.readers = len(is.groups) > 0 && r.asksReaders(member, streams, now)
 			servers[member], questions[member], r.closerAsked[member] = said.server, is, is
 			groups, anew = append(groups, is.groups...), anew || is.readers
 		}
@@ -297,9 +330,32 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	}
 }
 
-// asksReaders is whether it is time to ask again who reads the streams, here and at member: once a look.
-func (r *record) asksReaders(member peerID, now time.Time) bool {
-	return now.Sub(r.readers[member].at) >= closeFor || now.Sub(r.readers[r.self].at) >= closeFor
+// asksReaders is whether it is time to ask again who reads the streams, here and at member: once a look, and AT ONCE WHERE THE TWO SAY
+// ANOTHER THING of one of streams, which are looked at: one of them told before a reader was made, or the stream itself, and the two
+// wouldn't meet before the next time. Where they still differ then, that look asks no more.
+func (r *record) asksReaders(member peerID, streams []string, now time.Time) bool {
+	here, there := r.readers[r.self], r.readers[member]
+	at := here.at
+	if there.at.Before(at) {
+		at = there.at
+	}
+	return now.Sub(at) >= closeFor || slices.ContainsFunc(streams, func(stream string) bool {
+		is := here.of[stream]
+		return (is == "" || is != there.of[stream]) && !r.lookedSince(stream, member, at)
+	})
+}
+
+// lookedSince is whether a look goes on at stream for which member is asked, and each such one began before at.
+func (r *record) lookedSince(stream string, member peerID, at time.Time) (goesOn bool) {
+	for of, l := range r.closer {
+		if of.stream != stream || of.member != member && of.against != member {
+			continue
+		} else if !l.began.Before(at) {
+			return false
+		}
+		goesOn = true
+	}
+	return goesOn
 }
 
 // said is whether the answer is all there: the counts, and where each log stood after them.
@@ -379,7 +435,7 @@ func (w *Watch) judgesCloser(member peerID) {
 // for whole.
 func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy, now time.Time) {
 	r, looked := w.record, map[string]streamCopy{}
-	before := r.closerAsked[member].own
+	before, underWay := r.closerAsked[member].own, r.closerAsked[member].underWay
 	delete(r.closerAsked, member)
 	for stream, c := range theirs {
 		was := r.said[member].copies[stream]
@@ -394,7 +450,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			r.counted[member][stream] = c
 		}
 		p := pair{stream, member}
-		other, mine := r.open(stream, member, now)
+		other, mine := r.opens(stream, member, underWay, now)
 		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {
 			r.meetsCloser(p, c, own[stream], before[stream], now)
 			other = false

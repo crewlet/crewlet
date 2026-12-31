@@ -6,8 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nats-io/nats-server/v2/server"
-
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -262,14 +260,13 @@ func (r *record) leadsPend() bool {
 // ownTerms notes in own, this member's copies as they were just counted, the term of each mailbox's log and who leads it. AFTER THE
 // COUNTS: a leader that came in between is told of then, and one that comes later cuts nothing that was counted.
 func (w *Watch) ownTerms(own map[string]streamCopy) {
-	if !slices.ContainsFunc(slices.Collect(maps.Values(own)), func(c streamCopy) bool { return c.dropsOnAcks }) {
-		return
+	groups := []string{}
+	for _, c := range own {
+		if c.dropsOnAcks {
+			groups = append(groups, c.group)
+		}
 	}
-	said := w.ns.Raftz(&server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT})
-	if said == nil {
-		return
-	}
-	logs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT]
+	logs := w.ownLogs(groups)
 	for stream, c := range own {
 		if log, runs := logs[c.group]; runs && c.dropsOnAcks {
 			c.term, c.ledBy = log.Term, peerID(log.Leader)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -590,5 +591,141 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	defer w.mu.Unlock()
 	if len(w.record.differs) > 0 {
 		t.Errorf("by such an answer this member's copy is short: %+v", w.record.differs)
+	}
+}
+
+// A MAILBOX THAT WAS JUST MADE IS LEFT ALONE by closer looks, for while it is set up it is never at rest: with many made one after
+// another some look would go on all the time. Then it is looked at. A stream whose maker's clock is further ahead waits for nothing.
+//
+// Mutations: look at it at once; wait for a clock that is ahead for as long as that takes.
+func TestAMailboxJustMadeIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		age   time.Duration
+		looks bool
+	}{
+		"made this moment":                 {},
+		"just before it is old enough":     {age: newFor - time.Second},
+		"old enough":                       {age: newFor, looks: true},
+		"by a clock some seconds ahead":    {age: time.Second - newFor},
+		"by a clock that is minutes ahead": {age: -5 * time.Minute, looks: true},
+	} {
+		r, b := startedRecord("a"), idOf("b")
+		mine := with(mail("a", 990), func(c *streamCopy) { c.created = noon.Add(-tc.age) })
+		r.own, r.groups["S"] = copies(mine, false), ids("a", "b")
+		_, asks := r.open("S", b, noon)
+		_, _, over := r.looksCloser(versus{pair{"S", r.self}, b}, verdict{compared: true, level: true, readers: "one"}, noon)
+		_, goesOn := r.closer[versus{pair{"S", r.self}, b}]
+		if asks != tc.looks || (goesOn || over) != tc.looks {
+			t.Errorf("%s: it asks for such a look: %t, and an answer is taken for one: %t; want both %t", name, asks, goesOn || over, tc.looks)
+		}
+	}
+}
+
+// LOOKS BEGIN TOGETHER, every few seconds. In between a member is asked for those under way alone, and none begins by what it answers:
+// else with many mailboxes to be met one is always due, and the asking never ends. After a crash the mail waits, so each begins at once.
+//
+// Mutations: begin one by any answer; ask for those that haven't begun; or hold them back after a crash too.
+func TestLooksBeginTogether(t *testing.T) {
+	t.Parallel()
+	b, elsewhere := idOf("b"), func(c *streamCopy) { c.place.index++ } // So the two never meet, and each look goes on.
+	for name, tc := range map[string]struct {
+		underWay, crashed bool
+		want              []string
+	}{
+		"when all may begin":        {want: []string{"S", "T"}},
+		"in between":                {underWay: true, want: []string{"S"}},
+		"in between, after a crash": {underWay: true, crashed: true, want: []string{"S", "T"}},
+	} {
+		w := &Watch{record: startedRecord("a"), closer: make(chan struct{}, 1), storeDir: t.TempDir()}
+		r, own, theirs := w.record, map[string]streamCopy{}, map[string]streamCopy{}
+		if tc.crashed {
+			r.runs[b] = run{crashed: true, began: noon.Add(-time.Second)}
+		}
+		for _, stream := range []string{"S", "T"} {
+			in := func(c *streamCopy) { c.group = "G-" + stream }
+			own[stream], theirs[stream], r.groups[stream] = with(mail("a", 990), in), with(with(mail("b", 990), in), elsewhere), ids("a", "b")
+		}
+		r.own = own
+		r.hears(b, "1", theirs, noon)
+		r.closer[versus{pair{"S", r.self}, b}] = closeLook{began: noon, latest: noon}
+		asked := r.asksAbout(b, tc.underWay, noon)
+		slices.Sort(asked)
+		r.closerAsked[b] = question{at: noon, own: own, underWay: tc.underWay}
+		w.answeredCloser(b, own, maps.Clone(theirs), noon.Add(closeEvery))
+		goOn := []string{}
+		for of := range r.closer {
+			if of.member == r.self {
+				goOn = append(goOn, of.stream)
+			}
+		}
+		slices.Sort(goOn)
+		if !slices.Equal(asked, tc.want) || !slices.Equal(goOn, tc.want) {
+			t.Errorf("%s: b is asked for %v, and looks go on at %v after its answer; want both %v", name, asked, goOn, tc.want)
+		}
+	}
+}
+
+// AN ASKING LETS LOOKS BEGIN where none is under way, and else once a few seconds have passed since the last one that did.
+//
+// Mutations: let each asking do so; or none while a look goes on.
+func TestAnAskingLetsLooksBeginEveryFewSeconds(t *testing.T) {
+	t.Parallel()
+	c := idOf("c")
+	for name, tc := range map[string]struct {
+		goesOn   bool
+		begun    time.Duration // How long ago looks could begin last.
+		underWay bool
+	}{
+		"none under way":                   {begun: time.Second},
+		"one under way, a moment after":    {goesOn: true, begun: time.Second, underWay: true},
+		"one under way, at the next round": {goesOn: true, begun: relookEvery},
+	} {
+		mine, now := mail("a", 990), time.Now()
+		asks, _ := systemOf(t)
+		w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
+		w.record.hears(c, "C1", nil, now)
+		if tc.goesOn {
+			w.record.closer[versus{pair{"S", c}, idOf("a")}] = closeLook{began: now, latest: now}
+		}
+		last := now.Add(-tc.begun)
+		w.record.begun[c] = last
+		w.asksCloser(func(*record, peerID, time.Time) bool { return true })
+		q, asked := w.record.closerAsked[c]
+		if !asked || q.underWay != tc.underWay || w.record.begun[c].After(last) == tc.underWay {
+			t.Errorf("%s: it is asked: %t, for the looks under way alone: %t, want %t; noted as a round: %t", name, asked, q.underWay, tc.underWay, w.record.begun[c].After(last))
+		}
+	}
+}
+
+// A LOOK AT THE OWN COPY ENDS ONCE NOTHING IS IN DOUBT ANY MORE, though another look settled that: left under way it would have the
+// other member asked four times a second for as long as an answer is waited for.
+//
+// Mutations: leave it; or end one that is still needed, which begins anew then.
+func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
+	t.Parallel()
+	b := idOf("b")
+	for name, tc := range map[string]struct {
+		met, crashed, stands, goesOn bool
+	}{
+		"still to be met":                     {goesOn: true},
+		"it met every other one":              {met: true},
+		"back from a crash and not proven":    {met: true, crashed: true, goesOn: true},
+		"back from a crash and proven beside": {met: true, crashed: true, stands: true},
+	} {
+		r, mine := startedRecord("a"), mail("a", 990)
+		of := versus{pair{"S", r.self}, b}
+		r.own, r.groups["S"], r.met["S"] = copies(mine, false), ids("a", "b"), tc.met
+		r.closer[of] = closeLook{began: noon, latest: noon}
+		if tc.crashed {
+			r.runs[r.self] = run{crashed: true, began: noon.Add(-time.Hour)}
+		}
+		if tc.stands {
+			r.proofs[of.pair] = map[peerID]proof{b: {since: noon.Add(-2 * lookEvery), last: noon}}
+		}
+		r.itself("S", mine, mine, with(mail("b", 990), func(c *streamCopy) { c.place.index++ }), noon.Add(closeEvery))
+		if l, goesOn := r.closer[of]; goesOn != tc.goesOn || goesOn && !l.began.Equal(noon) {
+			t.Errorf("%s: a look goes on: %t, begun at %s, want %t and the same one since %s", name, goesOn, l.began, tc.goesOn, noon)
+		}
 	}
 }

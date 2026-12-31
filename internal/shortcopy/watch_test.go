@@ -45,20 +45,12 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return info, nil
 }
 
-// Raftz has the copy's raft group run for as long as it is written. Asked for every group it says who leads it.
+// Raftz has the copy's raft group run for as long as it is written, and says who leads it.
 func (c ownCopy) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
-	if opts.GroupFilter == "" && c.streamCopy != nil {
-		return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {c.group: {State: server.Follower.String(), Term: c.term, Leader: string(c.ledBy)}}}
-	}
-	return groupsSaid(opts.GroupFilter, c.streamCopy != nil && opts.GroupFilter == c.group && c.writes != writingStopped)
-}
-
-// groupsSaid is a server's answer about group, which it runs or doesn't.
-func groupsSaid(group string, runs bool) *server.RaftzStatus {
-	if !runs {
+	if c.streamCopy == nil || opts.GroupFilter != c.group || c.writes == writingStopped {
 		return &server.RaftzStatus{}
 	}
-	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {State: server.Follower.String()}}}
+	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {c.group: {State: server.Follower.String(), Term: c.term, Leader: string(c.ledBy)}}}
 }
 
 // Only another member's answer is taken, never this one's own. A member whose server switched

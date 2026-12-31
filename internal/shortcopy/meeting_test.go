@@ -760,23 +760,45 @@ func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
 // copies meet only under the same ones. AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And
 // the group of a copy that another one is held against is asked for too.
 //
-// Mutation: ask who reads once for good; judge before the logs' ends are there; or ask only for the copies in doubt.
+// Mutation: ask who reads once for good, only once a look, or at every asking while the two differ; judge before the logs' ends are
+// there; or ask only for the copies in doubt.
 func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
+	of := versus{pair{"S", r.self}, b}
 	for name, tc := range map[string]struct {
-		here, there time.Duration // Since when it is known who reads.
-		asks        bool
+		here, there     time.Duration // Since when it is known who reads.
+		byHere, byThere string        // Who does by that.
+		began, other    time.Duration // Since when the looks at S go on that b is asked for, if any does.
+		asks            bool
 	}{
-		"just asked":          {0, 0, false},
-		"asked at b long ago": {0, closeFor, true},
-		"asked here long ago": {closeFor, 0, true},
+		"just asked":                         {byHere: "x", byThere: "x"},
+		"asked at b long ago":                {there: closeFor, byHere: "x", byThere: "x", asks: true},
+		"asked here long ago":                {here: closeFor, byHere: "x", byThere: "x", asks: true},
+		"b told before a reader was made":    {there: time.Second, byHere: "x y", byThere: "x", asks: true},
+		"both told before the stream was":    {here: time.Second, there: time.Second, asks: true},
+		"a look has just begun that differs": {there: 2 * time.Second, byHere: "x y", byThere: "x", began: time.Second, asks: true},
+		"it still differs since":             {there: time.Second, byHere: "x y", byThere: "x", began: 2 * time.Second},
+		"but another look began later":       {there: 2 * time.Second, byHere: "x y", byThere: "x", began: 3 * time.Second, other: time.Second, asks: true},
 	} {
-		r.readers[r.self], r.readers[b] = readers{at: now.Add(-tc.here)}, readers{at: now.Add(-tc.there)}
-		if r.asksReaders(b, now) != tc.asks {
+		clear(r.closer)
+		if tc.began > 0 {
+			r.closer[of] = closeLook{began: now.Add(-tc.began), latest: now}
+		}
+		if tc.other > 0 {
+			r.closer[versus{pair{"S", b}, r.self}] = closeLook{began: now.Add(-tc.other), latest: now}
+		}
+		r.readers[r.self] = readers{at: now.Add(-tc.here), of: map[string]string{"S": tc.byHere}}
+		r.readers[b] = readers{at: now.Add(-tc.there), of: map[string]string{"S": tc.byThere}}
+		if r.asksReaders(b, []string{"S"}, now) != tc.asks {
 			t.Errorf("%s: it is asked again: %t, want %t", name, !tc.asks, tc.asks)
 		}
 	}
+	r.readers[r.self], r.readers[b] = readers{at: now, of: map[string]string{"S": "x"}}, readers{at: now}
+	if r.asksReaders(b, nil, now) {
+		t.Error("with nothing looked at it is asked again where the two differ")
+	}
+	clear(r.closer)
 	q := question{groups: []string{"g"}, from: map[string]raftLog{"g": {}}, to: map[string]raftLog{}, theirs: map[string]streamCopy{}}
 	if q.said() {
 		t.Error("an answer without where the log stood after the counts is taken for all of it")
@@ -787,11 +809,11 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	mine := mail("a", 990)
 	r.own, r.groups["S"] = copies(mine, false), ids("a", "b", "c")
 	r.said[c] = report{at: now, copies: copies(mail("c", 990), false)}
-	if got := r.asksPlaces(c, now); len(got) != 0 {
+	if got := r.groupsOf(r.asksAbout(c, false, now)); len(got) != 0 {
 		t.Fatalf("with nothing in question c is asked about %v", got)
 	}
 	r.closer[versus{pair{"S", b}, c}] = closeLook{}
-	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
+	if got := r.groupsOf(r.asksAbout(c, false, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
 	}
 }
