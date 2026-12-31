@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -35,10 +36,10 @@ import (
 
 // routeBackstop is how long a router waits for a nudge before it reads the
 // held inbox again. A letter's own nudge comes within seconds
-// ([queue.EventQueue.Hear]), so this is for a seat that can't hear and for a read
-// that failed; each read asks both lanes of the inbox and fetches all that they hold
-// over again, up to [routeReadLimit], so the figure is that cost per busy seat: two
-// minutes keeps a seat's runs of an hour to thirty reads.
+// ([queue.EventQueue.Hear]), so this is for a seat that can't hear; each read asks
+// both lanes of the inbox and fetches all that they hold over again, up to
+// [routeReadLimit], so the figure is that cost per busy seat: two minutes keeps a
+// seat's runs of an hour to thirty reads.
 const routeBackstop = 2 * time.Minute
 
 // routeMeetBackstop is [routeBackstop] while a listed run is in a meet: a
@@ -47,6 +48,22 @@ const routeBackstop = 2 * time.Minute
 // Six reads a minute per busy seat, bounded by the meet's life; a value to
 // measure again from `meet_closed` durations.
 const routeMeetBackstop = 10 * time.Second
+
+// A read that failed is made again after routeRetryBase, then after twice as long each
+// time, up to the backstop: a router is nudged for a letter once, so one whose read a
+// broken link took would wait out the backstop. Five seconds is as often as the node
+// asks a mailbox's leader for what it didn't hear of, and routeRetryJitter spreads the
+// routers of a node whose link broke under all their reads at once.
+const (
+	routeRetryBase   = 5 * time.Second
+	routeRetryJitter = 0.2
+)
+
+// routeRetryIn is how long a router waits after its failing-th failed read in a row,
+// never longer than backstop.
+func routeRetryIn(failing int, backstop time.Duration) time.Duration {
+	return min(backstop, backoff.Jitter(backoff.Doubling(failing, routeRetryBase, backstop), routeRetryJitter))
+}
 
 // routeReadLimit is the most mail one read of a held inbox takes. A job holds at
 // most [sandbox.MaxJobWakes] wake items beside its meets', and a follow-up deeper
@@ -1068,7 +1085,8 @@ const routerHearBudget = 5 * time.Second
 // before it) has ended, it reads the seat's held inbox at once, then on every
 // nudge (a publish to the inbox or its lane, a dispatch of the seat ending)
 // and at least every [routeBackstop] ([routeMeetBackstop] while the last read
-// listed a run in a meet), one read at a time.
+// listed a run in a meet), sooner after one that failed ([routeRetryIn]), one read
+// at a time.
 func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, prev <-chan struct{}) {
 	defer close(r.done)
 	defer r.cancel()
@@ -1096,41 +1114,58 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		}()
 	}
 	route := e.seatRoute(handle)
-	wait := routeBackstop
+	wait, failing := routeBackstop, 0
 	backstop := time.NewTimer(wait)
 	defer backstop.Stop()
 	for {
-		if next := e.routeSeat(ctx, handle, subject, group, route); next > 0 {
-			wait = next // an unread listing keeps what the last read decided
+		read := e.routeSeat(ctx, handle, subject, group, route)
+		if read.next > 0 {
+			wait = read.next // an unread listing keeps what the last read decided
 		}
-		backstop.Reset(wait)
+		if read.failed {
+			failing++
+			backstop.Reset(routeRetryIn(failing, wait))
+		} else {
+			failing = 0
+			backstop.Reset(wait)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.nudge:
+			failing = 0 // what it is nudged for has waited for no read yet
 		case <-backstop.C:
 		}
 	}
+}
+
+// routeRead is what one read of a seat's held inbox came to.
+type routeRead struct {
+	// next is how long the router waits for a nudge before the next read
+	// ([routeBackstopFor]), zero where the seat's runs were not listed.
+	next time.Duration
+	// failed is that something didn't answer, so mail it holds may be undecided: the
+	// seat's runs, its inbox, what a run worked on, or a run's record a wake is for.
+	failed bool
 }
 
 // routeSeat reads handle's held inbox (subject, group) under route's lock, one of
 // [routeReadsAtOnce] such reads of this node at most, and has the seat's boxes asked
 // what the read left open, waiting for no answer ([Engine.askMakers]). Nothing is read
 // before its place is there, so what the inbox holds is weighed against the runs of now.
-// It answers as [Engine.readSeat] does, and zero where ctx ended before its turn.
-func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) time.Duration {
+func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) routeRead {
 	places := e.wakeRouters.readsAtOnce()
 	if !route.lockToRead(ctx, places) {
-		return 0
+		return routeRead{}
 	}
 	leave := sync.OnceFunc(func() { <-places })
-	next, asks := e.readSeat(ctx, handle, subject, group, route.memo, leave)
+	read, asks := e.readSeat(ctx, handle, subject, group, route.memo, leave)
 	leave()
 	route.mu.Unlock()
 	if len(asks) > 0 {
 		e.askMakers(ctx, handle, route, asks)
 	}
-	return next
+	return read
 }
 
 // readSeat is one read of handle's held inbox (subject, group): every wake
@@ -1142,21 +1177,20 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, r
 // nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.workOf]): a
 // wake is decided once per job, so one decided without it is never weighed
 // with it. It calls inboxRead once it has read the inbox: what is left to decide is
-// no read another seat's should wait for. It answers how long the router waits for a
-// nudge before the next read ([routeBackstopFor]), zero where it could not list the
-// seat's runs.
+// no read another seat's should wait for.
 func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	inboxRead func()) (time.Duration, boxAsks) {
+	inboxRead func()) (routeRead, boxAsks) {
 
 	if e.dispatch != nil && e.dispatch.Running(handle) {
-		return 0, nil
+		return routeRead{}, nil
 	}
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
-		return 0, nil
+		return routeRead{failed: true}, nil
 	}
-	return routeBackstopFor(listed), e.routeRuns(ctx, handle, subject, group, memo, listed, inboxRead)
+	asks, ok := e.routeRuns(ctx, handle, subject, group, memo, listed, inboxRead)
+	return routeRead{next: routeBackstopFor(listed), failed: !ok}, asks
 }
 
 // routeBackstopFor is [routeMeetBackstop] where any of runs, parked rows
@@ -1169,16 +1203,16 @@ func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
 }
 
 // routeRuns is [Engine.readSeat]'s read of the inbox for listed, the seat's
-// active listing.
+// active listing; false where it failed ([routeRead]).
 func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	listed []sandbox.PendingRun, inboxRead func()) boxAsks {
+	listed []sandbox.PendingRun, inboxRead func()) (asks boxAsks, ok bool) {
 
 	memo.prune(listed)
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	inboxRead()
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
-		return nil
+		return nil, false
 	}
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
@@ -1189,33 +1223,36 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		})
 	})
 	if len(mail) == 0 {
-		return nil
+		return nil, true
 	}
 	work, ok := e.workOf(ctx, handle, listed)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	if err := e.addHandedOver(ctx, handle, listed, mail, work); err != nil {
 		log.DebugContext(ctx, "seat_router_given_back_unread", "seat", handle, "error", err.Error())
-		return nil
+		return nil, false
 	}
 	memo.addGiven(work)
 	worked := e.workedOf(ctx, handle, mail)
 	// BELOW ITS CAP THE SEAT'S DISPATCHER READS THE SAME INBOX, so both rank the
 	// seat's runs alike, whichever reads a wake first.
-	capped, asks := !e.startsBeside(handle), boxAsks{}
+	capped := !e.startsBeside(handle)
+	asks = boxAsks{}
 	for _, ev := range mail {
 		if e.findMaker(handle, listed, ev, workedOn(ev, worked), capped, memo, work, asks) {
 			continue
 		}
-		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work); parked && capped {
+		answered, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work)
+		ok = ok && answered
+		if parked && capped {
 			// AT THE CAP what a parked run is to get waits for a slot too, hours
 			// perhaps: its writer is told, as for any other mail. Below it the
 			// dispatcher sets the wake aside for the run, and says so.
 			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
 		}
 	}
-	return asks
+	return asks, ok
 }
 
 // workedOn reports whether worked, the completion ledger's answer, has a key of

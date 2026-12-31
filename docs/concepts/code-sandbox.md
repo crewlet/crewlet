@@ -4270,7 +4270,8 @@ otherwise wait on the seat's held inbox for the run to end, as a **wake**: an
 item for that job alone. The node holding the seat runs its **router** while
 a run holds the seat: it reads the held inbox without consuming it, at once, on
 each publish to the inbox or its lane, when the seat's dispatch goes idle and
-at least every two minutes, and files each wake about the run's work, **whoever
+at least every two minutes, sooner after a read that failed, and files each wake
+about the run's work, **whoever
 wrote it**: written in the run's conversation, about its work item, or about a
 record the run created or wrote (below), and [a lead's message to the
 seat](#who-reaches-a-running-run) wherever it was written ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)). A message about other work, a schedule's
