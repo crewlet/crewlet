@@ -600,6 +600,10 @@ come on top. Measured with 5 GB (1.8 million records of 1 KiB to 128 KiB) on one
 with one disk for all three servers: 42 seconds for the backup, two and a half minutes
 until all three copies were whole. The databases and files in a bucket are not in that.
 
+**Slow or stuck:** once started, a server still applies the logs, which takes longer on a
+small or busy machine. [`crewlet retention status`](replication.md#replication-lag-is-two-positions)
+prints how far each server is in each log (`seq`). As long as that grows, wait.
+
 ### Restoring from a bucket
 
 A node whose disk is gone is restored from [its bucket](#off-the-node-to-a-bucket) with its configuration file and its keyring:
