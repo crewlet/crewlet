@@ -1056,6 +1056,7 @@ test("an alarm that has stood is a condition a person decides", () => {
         found("objects_bucket_near_ceiling"),
         found("object_store_shared"),
         found("files_left_behind"),
+        found("fleet_key_waits"),
         found("fleet_setting_not_set"),
         alarmNotice("fleet_setting_waits"),
       ],
@@ -1074,6 +1075,7 @@ test("an alarm that has stood is a condition a person decides", () => {
     view: "settings",
     at: "store.objects.backend",
   });
+  expect(opens("fleet_key_waits")).toEqual(["settings/nodes", "Open Nodes"]);
   expect(opens("fleet_setting_not_set")).toEqual(["settings/nodes", "Open the settings"]);
   expect(opens("fleet_setting_waits")).toEqual(["settings/nodes", "Open Nodes"]);
   for (const kind of ["fleet_setting_not_set", "fleet_setting_waits"]) {

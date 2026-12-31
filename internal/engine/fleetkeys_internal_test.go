@@ -60,6 +60,12 @@ func opened(t *testing.T, b *config.Bootstrap) *Backends {
 // and gives the key.
 func comesIntoUse(t *testing.T, records coord.FleetKeyRecords, b *config.Bootstrap, id string, number int) string {
 	t.Helper()
+	return cameIntoUse(t, records, b, id, number, fleettime.New(nil, nil).Started())
+}
+
+// cameIntoUse is comesIntoUse for a key that has been in use since then.
+func cameIntoUse(t *testing.T, records coord.FleetKeyRecords, b *config.Bootstrap, id string, number int, since fleettime.Started) string {
+	t.Helper()
 	file, err := keysIn(b)
 	if err != nil {
 		t.Fatal(err)
@@ -87,8 +93,7 @@ func comesIntoUse(t *testing.T, records coord.FleetKeyRecords, b *config.Bootstr
 			named = is.Store
 		}
 	}
-	now := fleettime.New(nil, nil).Started()
-	is := coord.FleetKey{ID: id, Rank: number, MadeAt: now, By: "node-z", Use: number, UsedSince: now, Store: named, Sealed: []string{sealed}}
+	is := coord.FleetKey{ID: id, Rank: number, MadeAt: since, By: "node-z", Use: number, UsedSince: since, Store: named, Sealed: []string{sealed}}
 	if _, ok, err := records.CreateFleetKey(t.Context(), is); err != nil || !ok {
 		t.Fatalf("CreateFleetKey(%s) = (%v, %v)", is.Name(), ok, err)
 	}

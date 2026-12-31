@@ -47,6 +47,12 @@ type Standing struct {
 	Next *Key
 }
 
+// Due reports whether there is anything to do for whoever renews them at that age ([Keys.Renew]).
+func (s Standing) Due(clock fleettime.Clock, age time.Duration) bool {
+	since := s.InUse.UsedSince
+	return s.Next != nil || since.IsZero() || since.Older(clock, age) || since.Ahead(clock, wild)
+}
+
 // Said is what a node says of them to the others. Of one that hasn't said anything yet there is its name alone.
 type Said struct {
 	Node string
@@ -94,10 +100,10 @@ func (k *Keys) Renew(ctx context.Context, clock fleettime.Clock, age time.Durati
 			return nil, err
 		}
 		held := here(stored)
-		inUse, next := last(held)
-		if next == nil && used(inUse) && !inUse.UsedSince.Older(clock, age) && !inUse.UsedSince.Ahead(clock, wild) {
+		if !standing(held).Due(clock, age) {
 			return nil, nil
 		}
+		inUse, next := last(held)
 		mine := k.Says()
 		if slices.Contains(mine.Shut, inUse.ID) {
 			return []Waiting{{Node: mine.Node, Needs: sealers(inUse)}}, nil

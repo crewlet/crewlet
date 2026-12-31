@@ -4,7 +4,7 @@
 - **Authority:** `internal/backup`
 - **Enforced-by:**
   - `internal/backup.TestABackupCarriesAnObjectNamedAfterItsCopy`
-  - `internal/backup.TestTheObjectStreamIsSnapshottedAfterEveryOtherStream`
+  - `internal/backup.TestTheObjectsAreSnapshottedAfterEveryLogAndTheKeysLast`
   - `internal/backup.TestABackupRefusesALogRecordItCannotRead`
   - `internal/objstore/references.TestEveryRequiredTableSaysHowItsLogNamesObjects`
   - `internal/engine.TestEveryRequiredTableNamesItsDomainsLog`

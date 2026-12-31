@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -618,10 +619,12 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 		"k1": testKeyring.Keys["k1"], "k2": k2}}
 	onlyNew := secrets.Keyring{ActiveID: "k2", Keys: map[string][]byte{"k2": k2}}
 
-	rotating, err := iamdomain.NewSealer(testCipher(t, both))
+	running := keyring.NewLive(testKeyring)
+	rotating, err := iamdomain.NewSealer(testCipher(t, running))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
 	}
+	running.Replace(both) // The node runs on as the new key comes into use.
 	after, err := iamdomain.NewSealer(testCipher(t, onlyNew))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)

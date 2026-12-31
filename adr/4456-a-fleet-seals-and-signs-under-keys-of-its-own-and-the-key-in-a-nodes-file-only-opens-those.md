@@ -13,6 +13,11 @@
   - `internal/fleetkeys.TestARunningNodeGoesByAKeyOnlyOnceItKeepsIt`
   - `internal/fleetkeys.TestACommandGoesByWhatItsNodeKeeps`
   - `internal/coord/kv.TestFleetContract`
+  - `internal/fleetkeys.TestARenewedKeyComesIntoUseOnceEveryNodeHasIt`
+  - `internal/fleetkeys.TestWhoeverRunsAsTheNextKeyIsMadeIsWaitedFor`
+  - `internal/fleetkeys.TestAKeyComesIntoUseInTheStoreAloneWhoseNodesWereAsked`
+  - `internal/fleetkeys.TestANextKeyThatANodeCantOpenHoldsTheRenewalUp`
+  - `internal/fleetkeys.TestANextKeyThatNobodyCanOpenGivesWay`
   - `internal/config.TestTheKeysInAFileAreReadAtNamedPlacesAlone`
   - `internal/engine.TestANodeGoesByItsFleetsKeysWhicheverPlaceIsLeft`
   - `internal/engine.TestAFleetThatKeptItsLogsAndLostItsKeysIsMadeNone`
@@ -21,6 +26,9 @@
   - `internal/engine.TestANodeDownThatCannotOpenTheKeysTakesNoOrders`
   - `internal/engine.TestWhatStandsInForAnEngineGoesByTheFleetsKeys`
   - `internal/engine.TestAnyKeyOfTheBackupsNodeIsEnough`
+  - `internal/engine.TestTheFleetsKeysAreRenewedByThemselves`
+  - `internal/engine.TestAnEngineRenewsTheKeysAndMovesAllThatIsSealed`
+  - `internal/backup.TestTheObjectsAreSnapshottedAfterEveryLogAndTheKeysLast`
   - `cmd/crewlet.TestAnImportMakesTheFirstKeyAndLaterCommandsGoByIt`
   - `cmd/crewlet.TestAnotherKeyInTheFileMovesNoSecret`
 - **Cost-when-tried:** the keys in the files sealed and signed everything. To renew one, a person wrote the new key into every node's file, started each node again, made it the active one in every file, started each again, ran two commands, and then waited a week and more, going by a list, until nothing under the old key could be left. Whoever took it out too early lost what still was.
@@ -78,5 +86,30 @@ of its own, and where a fleet lost all of its keys and kept its logs, that node 
 
 ## What this does not decide
 
-When the fleet's keys are renewed, and how an old one is refused once somebody else may have it. Where the key in a file comes from,
-which is `internal/config`'s.
+How an old key of the fleet's is refused once somebody else may have it. Where the key in a file comes from, which is
+`internal/config`'s.
+
+## Amendment: the keys renew themselves
+
+**Every ninety days the key in use gives way to the next, without anybody asking.** At most 2^32 values may be sealed under one, since
+each is given a nonce that is drawn
+([NIST SP 800-38D, section 8.3](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf)). In ninety days that
+is more than 550 a second throughout.
+
+**A key is made first and used later.** The next one is in the store, in no use, until every node that runs has said in its status record
+that it has it. Only then does it come into use, under the next number, so no node meets anything that it can't open. Any node may take
+either step at any time, and two at once do no harm, since the store takes one record under a number. The `fleet-keys` duty sees to it
+that somebody does, and then moves what can be moved to the new key.
+
+**Who runs is asked after the keys are read, never before.** A node that starts in between has read the next key by then or is waited for.
+
+**Each use names the store that it was written in.** The first use in a store draws the name, and every later one carries it. A write that
+was held up while the store was lost, and landed in the one that took its place, would bring a key into use there that nobody was asked
+about. Without the name that happened in 2 of about 4,700 simulated fleets, and with it in none of 20,000, through 136,176 renewals.
+Such a use counts for nothing, and its key stays, in no use.
+
+**A node that can't open the next key holds it up for as long as it runs.** To go on without it would shut it out of everything from then
+on, for the sake of a date. The `fleet_key_waits` alarm names it, and what its file lacks. **A next key that nobody who runs can open**, as
+where the keys of the files that it was sealed under are gone, gives way to another once it is as old as a key in use may be.
+
+**A backup takes the keys after all that is sealed under them**, or it could have a record without its key.
