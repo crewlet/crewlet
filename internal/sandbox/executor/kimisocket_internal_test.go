@@ -54,6 +54,7 @@ var kimiDriverCases = []func(*testing.T){
 	TestAKimiRunShortOfRequestsTakesNoTurnOnWorkThatEnded,
 	TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt,
 	TestAKimiRunTheEngineEndedIsHandedNoCheckout,
+	TestAKimiRunWaitsForAServerAsLongAsKimiDoes,
 	TestAKimiRunWithdrawsANoteStillQueuedAtItsCap,
 	TestAKimiRunWorksOnWhereItsEventsCannotBeHeard,
 	TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns,

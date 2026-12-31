@@ -140,11 +140,11 @@ func sinceShell(clock string) string {
 // again from the reading now, so either step costs one wait at most.
 const sinceMostSeconds = 24 * 60 * 60
 
-// openCodeMCPWait bounds the wait for the run's declared MCP servers to
-// connect before the brief is sent. OpenCode gives one server thirty seconds
-// to list its tools by default, and they connect concurrently, so one still
-// pending past twice that is stuck: the run starts without it, as OpenCode
-// would, and says so on stderr.
+// openCodeMCPWait is the least the run waits for its declared MCP servers to
+// connect before the brief is sent, their own limits where longer
+// ([startsWait]). OpenCode gives one server thirty seconds to list its tools by
+// default, and they connect concurrently, so one still pending past twice that
+// is stuck: the run starts without it, as OpenCode would, and says so on stderr.
 const openCodeMCPWait = 60 * time.Second
 
 // openCodeCallWait bounds one call a run's script makes to its own server
@@ -256,7 +256,9 @@ func (OpenCode) NoteInstruction() string { return OpenCodeSteerInstruction }
 // ([openCodeCapture]) and measured ([openCodeContext]), every call bounded
 // ([openCodeBounded]), an end on request honoured (end.go).
 func (OpenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return openCodeScript(req, session, paths, openCodeRunTimes())
+	times := openCodeRunTimes()
+	times.mcp = max(times.mcp, startsWait(req.MCPServers))
+	return openCodeScript(req, session, paths, times)
 }
 
 // openCodeRunTimes is the waits every run's script runs at ([openCodeTimes]).
@@ -661,7 +663,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`fi`)
 
 	if checks := openCodeReadiness(req.MCPServers); checks != "" {
-		line(`wfrom=$(%s)`, times.clock)
+		line(`wfrom=$(%s); om=`, times.clock)
 		line(`while :; do`)
 		// A REQUEST HERE starts no run, leaving the tail to export the session
 		// through the server that is up, and ends a call it finds in flight.
@@ -674,7 +676,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 			int(times.mcp.Seconds()), secs(times.call), secs(times.call))
 		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null; s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
-		line(`  ready=1`)
+		line(`  ready=1; crewlet_since wfrom`) // after the call, which may wait for a server itself
 		b.WriteString(checks)
 		line(`  [ "$ready" = 1 ] && break`)
 		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
@@ -1234,6 +1236,13 @@ func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 		pending := present + `,"status":{"status":"pending"`
 		fmt.Fprintf(&b, "  case \"$s\" in *%s*) case \"$s\" in *%s*) ready=0;; esac;; *) ready=0;; esac\n",
 			shellword.Quote(present), shellword.Quote(pending))
+		if servers[name].AlwaysLoaded {
+			continue
+		}
+		// SAID ONCE, when it is first seen to have failed, with the time it was given.
+		fmt.Fprintf(&b, "  case \"$s\" in *%s*) case \"$om\" in *%s*) ;; *) om=\"$om\"%[2]s; "+
+			"printf 'crewlet: the MCP server %%s did not start in %%ss, so the run went without its tools\\n' %[3]s \"$ce\" >&2;; esac;; esac\n",
+			shellword.Quote(present+`,"status":{"status":"failed"`), shellword.Quote("/"+name+"/"), shellword.Quote(name))
 	}
 	return b.String()
 }
@@ -1748,8 +1757,15 @@ func openCodeMCP(servers map[string]sandbox.MCPServer, values *openCodeValueFile
 		if s.AlwaysLoaded {
 			entry["codemode"] = false
 		}
+		timeout := map[string]any{}
+		if ms := waitMillis(s.StartTimeout); ms > 0 {
+			timeout["startup"], timeout["catalog"] = ms, ms
+		}
 		if ms := waitMillis(s.CallTimeout); ms > 0 {
-			entry["timeout"] = map[string]any{"execution": ms}
+			timeout["execution"] = ms
+		}
+		if len(timeout) > 0 {
+			entry["timeout"] = timeout
 		}
 		if s.Transport == sandbox.TransportHTTP {
 			entry["type"] = "remote"

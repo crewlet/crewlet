@@ -138,9 +138,10 @@ const backoffMostMs = 30_000
 const pollFloorMs = backoffFirstMs
 
 // toolsPollMs paces the look at the session's tools while the run's servers
-// connect, which Kimi itself bounds by each server's startupTimeoutMs
-// (settings.serverStartMs, kimi.go); toolsSlackMs is the time past that bound
-// before the run goes on without them, as Kimi's session would.
+// connect, which Kimi itself bounds by each server's startupTimeoutMs, its
+// handshake and its listing together (settings.serverStartMs, kimi.go);
+// toolsSlackMs is the time past a server's bound before the run goes on without
+// it, where Kimi has not said that it failed.
 const toolsPollMs = 100
 const toolsSlackMs = 1_000
 
@@ -611,11 +612,13 @@ async function run() {
   const config = { permission_mode: "auto", profile: settings.profile }
   if (settings.model) config.model = settings.model
   if (settings.thinking) config.thinking = settings.thinking
+  let recorded = 0 // the bytes of the session's record before this run
   if (mode === "resume") {
     // A CONTINUED SESSION REPORTS NOTHING: its id is the one the run was
     // started on, and the seam refuses any other.
     const renewed = await renew(continued, config)
     if (renewed !== "") return fail("the continued session's standing instructions could not be renewed: " + renewed)
+    recorded = recordSize(continued)
     const opened = await call("GET", `/api/v1/sessions/${continued}`)
     if (!opened.ok) return fail(`Kimi could not open the continued session ${continued}: ` + opened.why)
     sid = continued
@@ -628,7 +631,7 @@ async function run() {
     fs.renameSync(settings.reportStaging, settings.report)
   }
   if (asked) return 143
-  const inactive = await tools()
+  const inactive = await tools(recorded)
   if (inactive !== "") return refusal(inactive)
   if (asked) return 143
 
@@ -736,21 +739,31 @@ async function guard() {
 // whether its tool policy leaves it active, and the run's profile and the
 // session's disabled tools leave every MCP tool so, which leaves the home's
 // config.toml `[tools]` (measured on 2.7.2: `disabled` naming one, `enabled`
-// leaving it out). Asked until every server lists a tool or Kimi's own bound
-// for their start has passed.
-async function tools() {
+// leaving it out). Asked until every server lists a tool, or Kimi has given it
+// up ([failedServers]), or its bound has passed.
+async function tools(before) {
   const servers = settings.servers ?? []
   if (servers.length === 0) return ""
   const own = (name) => typeof name === "string" && servers.some((s) => name.startsWith(`mcp__${s}__`))
-  const until = Date.now() + (settings.serverStartMs ?? 0) + toolsSlackMs
+  const from = Date.now()
+  const due = (s) => Date.now() >= from + (settings.serverStartMs?.[s] ?? 0) + toolsSlackMs
+  const after = new Map() // the seconds each server missing was given
   let mine = []
   for (;;) {
     const listed = await call("GET", "/api/v1/tools?session_id=" + encodeURIComponent(sid))
     if (!listed.ok) return "Kimi could not list the session's tools: " + listed.why
     mine = (listed.data?.tools ?? []).filter((t) => own(t?.name))
-    if (servers.every((s) => mine.some((t) => t.name.startsWith(`mcp__${s}__`))) || Date.now() >= until || asked) break
+    const failed = failedServers(before)
+    for (const s of servers) {
+      if (mine.some((t) => t.name.startsWith(`mcp__${s}__`))) after.delete(s)
+      else if (!after.has(s) && (failed.has(s) || due(s))) after.set(s, Math.round((Date.now() - from) / 1000))
+    }
+    if (asked || servers.every((s) => after.has(s) || mine.some((t) => t.name.startsWith(`mcp__${s}__`)))) break
     await sleep(toolsPollMs, life.signal)
   }
+  try {
+    fs.writeFileSync(settings.missing, [...after].map(([name, s]) => `${name}\t${s}\n`).join(""))
+  } catch {} // no such directory: the run has no server of the company's
   const off = mine.filter((t) => t.active === false).map((t) => t.name)
   if (off.length === 0) return ""
   const config = await call("GET", "/api/v1/config")
@@ -761,6 +774,44 @@ async function tools() {
   if ((policy.enabled ?? []).length > 0) says.push(`its [tools] enabled lists only ${policy.enabled.map((p) => JSON.stringify(p)).join(", ")}`)
   const where = says.length > 0 ? `${path.join(home(), "config.toml")}: ${says.join("; ")}` : "Kimi's tool policy"
   return `Kimi would offer the model none of the run's own tools ${off.join(", ")}: ${where}; it must leave them active`
+}
+
+// mainRecord is the main agent's record in session's directory.
+function mainRecord(session) {
+  return path.join(sessionDir(session), "agents", "main", "wire.jsonl")
+}
+
+// recordSize is how long session's record is, 0 where it has none.
+function recordSize(session) {
+  return fs.statSync(mainRecord(session), { throwIfNoEntry: false })?.size ?? 0
+}
+
+// failedServers is every server the session's record says Kimi gave up, past its
+// first `from` bytes, which an earlier run wrote: the line is there as soon as
+// Kimi goes on without the server (measured on 2.12.0). Only what is new is read,
+// since a long session's record is large.
+function failedServers(from) {
+  const failed = new Set()
+  let added = ""
+  try {
+    const record = fs.openSync(mainRecord(sid), "r")
+    try {
+      const bytes = Buffer.alloc(Math.max(fs.fstatSync(record).size - from, 0))
+      added = bytes.toString("utf8", 0, fs.readSync(record, bytes, 0, bytes.length, from))
+    } finally {
+      fs.closeSync(record)
+    }
+  } catch {
+    return failed // no record yet: nothing is said to have failed
+  }
+  for (const line of added.split("\n").slice(0, -1)) {
+    if (!line.startsWith('{"type":"mcp.server_failed"')) continue
+    try {
+      const said = JSON.parse(line)
+      if (said.agentId === "main") failed.add(said.serverName)
+    } catch {}
+  }
+  return failed
 }
 
 // denial is why a session event ends the run, "" for none: Kimi denying a call

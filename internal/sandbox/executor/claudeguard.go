@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -159,6 +160,41 @@ func claudeMCPName(name string) string {
 		}
 		return '_'
 	}, name)
+}
+
+// claudeServersMissing is the part of a run's script that defines `claudemissing`, which
+// [launchWatched] runs once the harness has started: it reads what became of each of the
+// company's servers from the stream's init event ([claudeInit]), which Claude Code writes
+// once every server is up or its wait for them is over. One reported `failed` is kept with
+// the seconds until then ([Paths.mcpMissing]). ONE THAT MAY STILL COME is said here and in
+// other words, only once Claude Code did wait ([claudeServersWaitLeast]): one `pending`, and
+// one `connected` with no tool of its own listed, as a server slow to list them is (measured
+// on 2.1.358). The clock is read in a subshell, whose names the script has of its own.
+// Nothing for a run with no such server.
+func claudeServersMissing(paths Paths, servers map[string]sandbox.MCPServer) string {
+	names := companyServers(servers)
+	if len(names) == 0 {
+		return ""
+	}
+	q := shellword.Quote
+	var b strings.Builder
+	fmt.Fprintf(&b, `%[1]sclaudelate() { [ "$wsecs" -lt %[4]d ] || printf 'crewlet: the MCP server %%s had %%s after %%ss, so the run began without its tools\n' "$1" "$2" "$wsecs" >&2; }
+claudemissing() {
+wfrom=$(%[2]s); claudeinit || return 0
+wsecs=$(crewlet_since wfrom; echo "$ce"); mkdir -p %[3]s
+`, sinceShell(openCodeClock), openCodeClock, q(paths.MCPServers()), claudeServersWaitLeast/1000)
+	for _, name := range names {
+		entry := claudeServerEntry(name)
+		fmt.Fprintf(&b, `case "$gl" in
+*%s*) printf '%%s\t%%s\n' %[2]s "$wsecs" >> %[3]s ;;
+*%[4]s*) claudelate %[2]s 'not started' ;;
+*%[5]s*) case "$gl" in *%[6]s*) ;; *) claudelate %[2]s 'listed no tools' ;; esac ;;
+esac
+`, q(entry+`"failed"`), q(name), q(paths.mcpMissing()), q(entry+`"pending"`), q(entry+`"connected"`),
+			q(`"`+claudeToolPrefix(name)+`__`))
+	}
+	b.WriteString("}\n")
+	return b.String()
 }
 
 // claudeServerEntry is how a server's entry opens in the init event's

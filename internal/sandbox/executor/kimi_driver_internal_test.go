@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -92,6 +94,13 @@ type kimiProbe struct {
 	servers  []string
 	listed   []map[string]any
 	listCode int
+	// starts is the settings' serverStartMs, missing where the driver keeps the
+	// servers the run went without, and unlisted whether server has no tool at
+	// the nth look at the session's.
+	starts    map[string]int64
+	missing   string
+	unlisted  func(n int, server string) bool
+	toolLooks int
 	// inactive are the run's servers' tools the session lists inactive, of
 	// those the tools route lists (submit_work of each server); config,
 	// plugins and manifests KAP's answers naming hooks and tool lists; turns
@@ -297,8 +306,12 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"id": "session_throwaway", "workspace_id": "wd_throwaway"})
 	case path == "/api/v1/tools" && r.Method == http.MethodGet:
 		p.record("tools")
+		p.toolLooks++
 		var tools []map[string]any
 		for _, s := range p.servers {
+			if p.unlisted != nil && p.unlisted(p.toolLooks, s) {
+				continue
+			}
 			name := "mcp__" + s + "__submit_work"
 			tools = append(tools, map[string]any{"name": name, "source": "mcp", "active": !slices.Contains(p.inactive, name)})
 		}
@@ -570,6 +583,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	probe.report, probe.down = filepath.Join(dir, "session-report"), filepath.Join(dir, "down")
+	probe.missing = filepath.Join(dir, "missing")
 	if probe.home == "" {
 		probe.home, probe.work = filepath.Join(dir, "home"), filepath.Join(dir, "work")
 	}
@@ -603,7 +617,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,
 		"profileFile": filepath.Join(dir, "profile.md"), "sections": filepath.Join(dir, "sections.md"),
 		"servers": probe.servers, "mcpConfig": kimiMCPHome, "disabledTools": append([]string{}, probe.denied...), "checkouts": probe.checkouts,
-		"turnCap": probe.turnCap, "hold": probe.hold})
+		"turnCap": probe.turnCap, "hold": probe.hold, "serverStartMs": probe.starts, "missing": probe.missing})
 	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(source),
 		filepath.Join(dir, holdClientFile):  holdClient,
 		filepath.Join(dir, "settings.json"): settings} {
@@ -1260,6 +1274,62 @@ func TestAKimiRunEndsWhereKimiDeniesItsOwnTool(t *testing.T) {
 	}
 	if !slices.Contains(probe.calls, "cancel") || !slices.Contains(probe.calls, "shutdown") {
 		t.Errorf("calls = %q, want the turn cancelled and the server stopped", probe.calls)
+	}
+}
+
+// A KIMI RUN WAITS FOR A SERVER AS LONG AS KIMI DOES: until it lists its tools,
+// until the main agent's record says Kimi gave it up, or past its limit, and what it
+// goes without is kept, by the server's name alone, for the run to say. What an
+// earlier run of the session recorded, or a sub-agent, is no word on this one.
+//
+// Mutation: wait out every limit, take a sub-agent's word, read a continued
+// session's record from its start, or keep a server that came.
+func TestAKimiRunWaitsForAServerAsLongAsKimiDoes(t *testing.T) {
+	const hour = 3_600_000
+	failed := func(agent, name string) string {
+		return `{"type":"mcp.server_failed","agentId":"` + agent + `","serverName":"` + name + `","transport":"stdio","error":"it printed ` + madeUp + `","time":1}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		starts   map[string]int64
+		record   string
+		resumes  bool
+		unlisted func(n int, server string) bool
+		want     string
+	}{
+		"each on its third look": {starts: map[string]int64{"crewlet": hour, "files": hour}, unlisted: func(n int, _ string) bool { return n < 3 }},
+		"one Kimi gave up": {starts: map[string]int64{"crewlet": hour, "files": hour}, record: failed("main", "files"),
+			unlisted: func(_ int, s string) bool { return s == "files" }, want: "^files\t[0-9]+\n$"},
+		"one past its limit": {starts: map[string]int64{"crewlet": hour, "files": 1}, record: `{"type":"other","serverName":"files"}` + "\n",
+			unlisted: func(_ int, s string) bool { return s == "files" }, want: "^files\t[1-9][0-9]*\n$"},
+		"one a sub-agent lost": {starts: map[string]int64{"crewlet": hour, "files": hour}, record: failed("agent-1", "files"),
+			unlisted: func(n int, s string) bool { return s == "files" && n < 3 }},
+		"one an earlier run lost": {starts: map[string]int64{"files": hour}, record: failed("main", "files"), resumes: true,
+			unlisted: func(n int, s string) bool { return s == "files" && n < 3 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), servers: slices.Sorted(maps.Keys(c.starts)), starts: c.starts, unlisted: c.unlisted}
+			for _, s := range probe.servers {
+				probe.listed = append(probe.listed, map[string]any{"name": s, "origin": kimiMCPHome})
+			}
+			args := []string{}
+			if c.resumes {
+				probe.bind = `{"type":"profile.bind","agentId":"main","profileName":"crewlet-probe","systemPrompt":"RENDERED-NOW"}`
+				kimiFiled(t, probe)
+				args = []string{"resume", "session_probe"}
+			}
+			if c.record != "" {
+				probe.records = map[string]string{"main": c.record}
+			}
+			probe.idle <- struct{}{}
+			cmd, stdout := kimiDriverRun(t, probe, "", args...)
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, &probe.stderr)
+			}
+			kept, err := os.ReadFile(probe.missing)
+			if err != nil || !regexp.MustCompile(cmp.Or(c.want, "^$")).Match(kept) {
+				t.Errorf("the run keeps %q as missing (%v), want %q", kept, err, c.want)
+			}
+		})
 	}
 }
 

@@ -289,7 +289,7 @@ func TestAServersScriptHandsOverTheShellsOwnNames(t *testing.T) {
 // may quote what the server printed.
 //
 // Mutations, each red: print the outcome as it stands; take a server the harness named for
-// none; leave out the look at the command; take the harness's word on a server that was reached.
+// none; leave out the look at the command; pass over the harness's word on a server that answered.
 func TestARunNamesTheServersItWentWithout(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsHere(t) {
@@ -324,10 +324,10 @@ func TestARunNamesTheServersItWentWithout(t *testing.T) {
 			write(outcome("reached"), "answered")
 			write(outcome("odd"), madeUp)
 			write(outcome("both"), "refused the sign-in")
-			write(p.mcpMissing(), "said\nboth\nreached\ncrewlet\n"+madeUp+"\n")
+			write(p.mcpMissing(), "said\t120\nboth\t3\nmute\t9\nodd\nreached\t2\ncrewlet\n"+madeUp+"\t1\n")
 			want := ""
 			for _, line := range []string{"bare could not be started", "both refused the sign-in", "dir could not be started",
-				"down could not be reached", "file could not be started", "mute did not answer", "said did not start"} {
+				"down could not be reached", "file could not be started", "mute did not answer in 9s", "odd did not start", "reached did not start in 2s", "said did not start in 120s"} {
 				want += "crewlet: the MCP server " + line + ", so the run went without its tools\n"
 			}
 			if got := run(serversSaid(p, servers)); got != want {
@@ -415,28 +415,4 @@ func TestMusesWordOnAServerIsItsName(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A SERVER KIMI CODE LOST LATER is none the run went without: only what its main
-// agent recorded before the run's first step is, by its name alone, whatever its
-// reason quotes. Under every awk a box may carry.
-//
-// Mutation: read past the first step, or a subagent's word.
-func TestKimisWordOnAServerIsOfItsStart(t *testing.T) {
-	t.Parallel()
-	failed := func(agent, name, why string) string {
-		return `{"type":"mcp.server_failed","agentId":"` + agent + `","serverName":"` + name + `","transport":"stdio","error":"` + why + `","time":1}` + "\n"
-	}
-	wire := failed("main", "first", `stderr: {\"serverName\":\"`+madeUp+`\"}`) + failed("agent-z", "other", "x") +
-		`{"type":"turn.prompt","text":"mcp.server_failed \"serverName\":\"no\" \"event\":{\"type\":\"step.begin\""}` + "\n" +
-		failed("main", "second", "Timed out after 3000ms") +
-		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s1","turnId":"1","step":1},"time":2}` + "\n" +
-		failed("main", "lost", `MCP server \"lost\" closed unexpectedly`)
-	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
-		read := exec.CommandContext(t.Context(), "sh", "-c", awk.with("awk "+shellword.Quote(kimiServerFailed)))
-		read.Stdin = strings.NewReader(wire)
-		if out, err := read.CombinedOutput(); err != nil || string(out) != "first\nsecond\n" {
-			t.Errorf("it reads %q, %v", out, err)
-		}
-	})
 }

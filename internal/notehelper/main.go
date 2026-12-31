@@ -260,19 +260,18 @@
 // character outside [A-Za-z0-9_] made `_`, no prefix where it then opens with
 // `mcp__`), under each tool's cleaned name. Two servers whose namespaces clean
 // alike BOTH get a hashed namespace; of two tools whose namespace and name
-// joined with no separator spell the same, one keeps its name and the other
-// is hashed (codex-rs/codex-mcp/src/tools.rs). So a server `mcp__crewlet` or
-// `mcp::crewlet` from any layer renames the engine's own `mcp__crewlet`
-// namespace, and a server `crewle` listing `tsubmit_work` renames its
-// `submit_work` to `submit_work_<hash>` (measured), each unseen. The helper
-// reads Codex's effective configuration with its layers (config/read, from
-// the working directory the thread starts in) and every server's tools as the
-// server names them (mcpServerStatus/list, which starts each server once, as
-// the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it, whatever would hide or rename a
-// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
-// ([codexRenamingFeatures]), which the run pins off on its command line where
-// no managed layer turns it on.
+// join to one spelling, one is hashed (codex-rs/codex-mcp/src/tools.rs). So a
+// server `mcp__crewlet` or `mcp::crewlet` from any layer renames the engine's
+// own `mcp__crewlet` namespace, and a server `crewle` listing `tsubmit_work`
+// renames its `submit_work` to `submit_work_<hash>` (measured), each unseen. The
+// helper reads Codex's effective configuration with its layers (config/read, from
+// the thread's working directory), its plugins' servers (plugin/installed,
+// plugin/read), and the tools of the bridge and of each server whose namespace
+// could spell one of them (mcpServerStatus/list by `serverName`, which starts
+// that server alone), names them as Codex does, and refuses whatever would hide
+// or rename a bridge's tool, naming the server and its layer ([bridgeRefusals],
+// [placeRefusals]), and each feature that could ([codexRenamingFeatures]), which
+// the run pins off where no managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //

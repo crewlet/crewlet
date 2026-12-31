@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -596,6 +597,82 @@ func TestAQwenRunWhoseBridgeNeverConnectsIsNotStarted(t *testing.T) {
 		if e["method"] == "session/prompt" {
 			t.Error("the prompt went in with the bridge disconnected")
 		}
+	}
+}
+
+// A QWEN RUN WAITS FOR A SERVER AS LONG AS QWEN CODE DOES, and no longer: to its
+// connecting, its limit, its command's end though nobody collected the process yet,
+// or, for an address, to its being disconnected again. A command Qwen Code is still
+// starting reads disconnected too (measured on 0.35.1), which gives nothing up. Each
+// server the run goes without is said, with the time it was given.
+//
+// Mutation: give up a command by its state, an address at its first look, take an
+// uncollected process for one that runs, or wait out every limit.
+func TestAQwenRunWaitsForAServerAsLongAsQwenCodeDoes(t *testing.T) {
+	t.Parallel()
+	process := func(t *testing.T, name string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), name, args...) //nolint:gosec // the case's own
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		if name == "true" {
+			_, _ = io.Copy(io.Discard, out) // over once its output is, and uncollected until the test ends
+		}
+		at := filepath.Join(t.TempDir(), "pid")
+		if err := os.WriteFile(at, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	const hour = 3_600_000
+	const off, on, trying = "disconnected", "connected", "connecting"
+	for name, c := range map[string]struct {
+		states  []string
+		waitMs  int
+		command []string // nil for an address
+		asks    int      // how often it is asked for at least
+		said    bool
+	}{
+		"a command that starts":                {states: []string{off, off, off, on}, waitMs: hour, command: []string{"sleep", "3600"}, asks: 4},
+		"a command that is over":               {states: []string{off}, waitMs: hour, command: []string{"true"}, asks: 2, said: true},
+		"a command past its limit":             {states: []string{off}, waitMs: 1, command: []string{"sleep", "3600"}, asks: 2, said: true},
+		"an address that starts":               {states: []string{off, trying, trying, on}, waitMs: hour, asks: 4},
+		"an address given up":                  {states: []string{trying, trying, off}, waitMs: hour, asks: 3, said: true},
+		"an address given up before the first": {states: []string{off}, waitMs: hour, asks: 2, said: true},
+		"an address past its limit":            {states: []string{trying}, waitMs: 1, asks: 2, said: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := map[string]any{"waitMs": c.waitMs}
+			if c.command != nil {
+				start["pid"] = process(t, c.command[0], c.command[1:]...)
+			}
+			states, _ := json.Marshal(map[string][]string{"files": c.states})
+			bridge := newQwenBridge(t)
+			run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"servers": []string{"files", "probe"},
+				"starts": map[string]any{"files": start}}, "QWEN_FAKE_SERVERS="+string(states))
+			if lines, code := run.finish(t); code != 0 {
+				t.Fatalf("the helper exited %d: %v", code, lines)
+			}
+			asks, prompted := 0, false
+			for _, e := range run.standinSaw(t) {
+				asks += strings.Count(string(mustJSON(t, e)), "qwen/status/workspace/mcp")
+				prompted = prompted || e["method"] == "session/prompt"
+			}
+			if !prompted {
+				t.Error("the brief never went in")
+			}
+			said := regexp.MustCompile(`(?m)^crewlet: the MCP server files did not start in [0-9]+\.[0-9]s, so the run went without its tools$`).MatchString(run.stderr.String())
+			if said != c.said || asks < c.asks {
+				t.Errorf("after %d looks the run says that it went without the server: %v, want %v after %d:\n%s", asks, said, c.said, c.asks, run.stderr)
+			}
+		})
 	}
 }
 

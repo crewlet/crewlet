@@ -51,6 +51,8 @@ var unexportedPaths = map[string]func(Paths) string{
 	"sessionReportStaging":   Paths.sessionReportStaging,
 	"mcpNetwork":             Paths.mcpNetwork,
 	"mcpMissing":             Paths.mcpMissing,
+	"mcpStart":               Paths.mcpStart,
+	"mcpServerPid":           func(p Paths) string { return p.mcpServerPid("x") },
 	"mcpServerFile":          func(p Paths) string { return p.mcpServerFile("x") },
 }
 

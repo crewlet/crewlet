@@ -77,7 +77,7 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 	}{
 		"a key":                           {key: codexKey, asked: signedIn},
 		"a key beside a ChatGPT login":    {key: codexKey, login: login, asked: signedIn},
-		"a key, with the seat's tools":    {key: codexKey, tools: loadsBridge, asked: append(slices.Clone(signedIn), "config/read", "mcpServerStatus/list")},
+		"a key, with the seat's tools":    {key: codexKey, tools: loadsBridge, asked: append(slices.Clone(signedIn), "config/read", "mcpServerStatus/list", "plugin/installed")},
 		"a key, continuing its session":   {key: codexKey, resume: thread, asked: append(slices.Clone(signedIn), "modelProvider/list", "thread/resume", "thread/items/list")},
 		"a ChatGPT login alone":           {login: login},
 		"a login beside an empty key":     {login: login},
