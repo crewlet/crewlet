@@ -330,7 +330,7 @@ func (w *world) runs(n *member) {
 			w.mu.Unlock()
 			w.doing.Go(func() { w.tells(ctx, n, to.who, keys) })
 			w.doing.Go(func() { w.tends(ctx, n, to.who, keys) })
-			keys.Follow(ctx, to.WatchFleetKeys)
+			keys.Follow(ctx, to.WatchFleetKeys, nil)
 		}
 		stop()
 		_ = w.waits(w.ctx, n.name+" is down")

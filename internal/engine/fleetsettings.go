@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -261,8 +260,7 @@ func (s *seenStream) since(last seenStream, now time.Time) {
 
 // fleetSettingsDuty is this node's part in it: the duty while it holds it, and what it has to say of its own file.
 type fleetSettingsDuty struct {
-	claim   schedule.DutyFunc // nil on a node with no fleet, which always holds it
-	claimed time.Time         // when it last asked, by this machine's clock
+	claimedDuty
 	records coord.FleetSettingsRecords
 	streams streamSettings
 	// ask is what the broker's servers say of their stores ([FleetBroker.members]), rests who of the nodes that run goes by more
@@ -352,8 +350,8 @@ func (e *Engine) startFleetSettings(ctx context.Context) {
 	if !ok {
 		return
 	}
-	f := &fleetSettingsDuty{claim: e.workerDuty(fleetSettingsDutyName, fleetSettingsDutyTTL), records: e.backends.Fleet,
-		streams: streams, ask: e.FleetBroker().members, rests: e.FleetSettings().restsOnCopies,
+	f := &fleetSettingsDuty{claimedDuty: claimedDuty{every: fleetSettingsLook, claim: e.workerDuty(fleetSettingsDutyName, fleetSettingsDutyTTL)},
+		records: e.backends.Fleet, streams: streams, ask: e.FleetBroker().members, rests: e.FleetSettings().restsOnCopies,
 		audit: func(ctx context.Context, change types.FleetSettingsChanged) {
 			operator.Audit(ctx, e.backends.Queue, types.NewFleetSettingsChanged(change))
 		},
@@ -423,15 +421,6 @@ func (f *fleetSettingsDuty) look(ctx context.Context) (time.Duration, error) {
 		return fleetSettingsStep, nil
 	}
 	return fleetSettingsLook, err
-}
-
-// holds reports whether the duty is this node's, by a claim of now or of the last [fleetSettingsLook].
-func (f *fleetSettingsDuty) holds(ctx context.Context) (bool, error) {
-	if f.claim == nil || f.seen != nil && time.Since(f.claimed) < fleetSettingsLook {
-		return true, nil
-	}
-	f.claimed = time.Now()
-	return f.claim(ctx)
 }
 
 // fleetWanted is what the fleet is to have: its record, what that gives, and the same as a file that gives nothing else

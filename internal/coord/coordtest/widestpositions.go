@@ -755,6 +755,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	for range coord.MaxObjectBackends {
 		unopened.Unopened = append(unopened.Unopened, coord.UnopenedStore{At: math.MaxInt64, Why: escaped(coord.MaxAwayUnopenedWhyBytes / 6)})
 	}
+	keys := &coord.KeysStatus{Newest: "0123456789ab", Shut: []string{"0123456789ab", "ba9876543210"}}
 	for i := range away.Nodes {
 		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
@@ -768,7 +769,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	waiting := coord.NodesAway{Nodes: slices.Clone(away.Nodes)}
 	for i := range coord.MaxNodesAway {
 		n := &waiting.Nodes[i]
-		n.State, n.Failed, n.Files = coord.AwayWaiting, nil, unopened
+		n.State, n.Failed, n.Files, n.Keys = coord.AwayWaiting, nil, unopened, keys
 		n.Waits = escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6)
 	}
 	for _, one := range []struct {

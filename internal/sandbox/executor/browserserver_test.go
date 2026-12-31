@@ -193,10 +193,21 @@ func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {
 
 // startedBy is what got comes to: itself, or for a harness handed a script of
 // the run's own, server, where the script's last line is that command in its
-// place and nothing in it sets a variable.
+// place, or the command it is handed after the file for its process id, and
+// nothing in it sets a variable.
 func startedBy(t *testing.T, box *sandbox.FakeSandbox, p executor.Paths, got handedServer, server sandbox.MCPServer) handedServer {
 	t.Helper()
-	if got.command != "/bin/sh" || len(got.args) != 1 || path.Dir(got.args[0]) != p.MCPServers() {
+	if got.command != "/bin/sh" || len(got.args) == 0 || path.Dir(got.args[0]) != p.MCPServers() {
+		return got
+	}
+	if len(got.args) > 2 && path.Dir(got.args[1]) == p.MCPServers() {
+		script := readFile(t, box, got.args[0])
+		if !strings.HasPrefix(script, "{ printf ") || !strings.HasSuffix(script, "\nshift\nexec \"$@\"\n") {
+			t.Fatalf("the script that starts the browser is\n%s\nwant it to take the file's name and end in the command it is handed", script)
+		}
+		return handedServer{command: got.args[2], args: got.args[3:], env: got.env || strings.Contains(script, "export ")}
+	}
+	if len(got.args) != 1 {
 		return got
 	}
 	started := "exec"

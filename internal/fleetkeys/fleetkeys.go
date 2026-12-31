@@ -237,11 +237,14 @@ func (k *Keys) Look(ctx context.Context) error {
 	return err
 }
 
-// Follow has the node go by each change of them until ctx ends, hearing of it from watch ([coord.FleetKeyRecords]). While it
-// can't, it goes on with what it has, and tries again.
-func (k *Keys) Follow(ctx context.Context, watch func(context.Context) (<-chan coord.FleetKeyUpdate, error)) {
+// Follow has the node go by each change of them until ctx ends, hearing of it from watch ([coord.FleetKeyRecords]), and calls moved,
+// nil for nobody, each time it has read them. While it can't hear of any, it goes on with what it has, and tries again.
+func (k *Keys) Follow(ctx context.Context, watch func(context.Context) (<-chan coord.FleetKeyUpdate, error), moved func()) {
+	if moved == nil {
+		moved = func() {}
+	}
 	for tries := 1; ; tries++ {
-		read, err := k.follow(ctx, watch)
+		read, err := k.follow(ctx, watch, moved)
 		if ctx.Err() != nil {
 			return
 		}
@@ -262,7 +265,9 @@ func (k *Keys) Follow(ctx context.Context, watch func(context.Context) (<-chan c
 //
 // THEY ARE READ ANEW FOR EACH THAT IT HEARS OF, since what there is to do about one hangs on all of them. The first time is where
 // the watch has said what there is, so that nothing falls between that and what the node read before.
-func (k *Keys) follow(ctx context.Context, watch func(context.Context) (<-chan coord.FleetKeyUpdate, error)) (read bool, err error) {
+func (k *Keys) follow(ctx context.Context, watch func(context.Context) (<-chan coord.FleetKeyUpdate, error), moved func()) (
+	read bool, err error) {
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	updates, err := watch(ctx)
@@ -279,6 +284,7 @@ func (k *Keys) follow(ctx context.Context, watch func(context.Context) (<-chan c
 			return read, err
 		}
 		read = true
+		moved()
 	}
 	return read, nil
 }

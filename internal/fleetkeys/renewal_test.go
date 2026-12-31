@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -150,6 +151,40 @@ func TestARenewalEndsHoweverSlowTheStoreIs(t *testing.T) {
 		behind, err := k.Renew(ctx, fleettime.New(nil, nil), fleetkeys.Anew, saying())
 		if held := inUse(stands(t, store)); err != nil || behind != nil || len(held) != 2 {
 			t.Errorf("Renew = %+v, %v, and %v came into use; want one new key after the first", behind, err, held)
+		}
+	})
+}
+
+// A KEY IS MADE WHILE NOBODY ELSE READS THEM, since a reading writes down what the node opened of them, as the making of one does. The reading
+// that waited its turn before is over first.
+//
+// Mutation: make it beside a reading.
+func TestAKeyIsMadeWhileNobodyElseReadsThem(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := coordmemory.NewFleet()
+		k := opens(t, node("node-a", &slow{store, func() { time.Sleep(time.Second) }}, nil, "k1"))
+		before := len(stands(t, store))
+		var doing sync.WaitGroup
+		doing.Go(func() {
+			if _, err := k.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, saying()); err != nil {
+				t.Errorf("Renew: %v", err)
+			}
+		})
+		synctest.Wait() // It reads for a second,
+		doing.Go(func() {
+			if err := k.Look(t.Context()); err != nil {
+				t.Errorf("Look: %v", err)
+			}
+		})
+		time.Sleep(3 * time.Second / 2) // and after it the other one.
+		synctest.Wait()
+		if n := len(stands(t, store)); n != before {
+			t.Errorf("while another reads them the store has %d entries, and %d before; want none made", n, before)
+		}
+		doing.Wait()
+		if n := len(stands(t, store)); n == before {
+			t.Error("once that is over none is made either")
 		}
 	})
 }

@@ -45,6 +45,19 @@ var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
 // yet, and the run starts without its tools (measured: 1 and 50).
 const claudeServersWaitLeast = 30_000
 
+// claudeServersWaitVar is Claude Code's one bound on every server's start.
+const claudeServersWaitVar = "MCP_TIMEOUT"
+
+// claudeServersWait is that bound for req's run: the longest start limit of its servers, never
+// under [claudeServersWaitLeast]; "" where none has one, or the entry's environment sets its own.
+func claudeServersWait(req sandbox.RunRequest) string {
+	limit := waitMillis(longestStart(req.MCPServers))
+	if _, set := req.Env[claudeServersWaitVar]; set || limit == 0 {
+		return ""
+	}
+	return strconv.FormatInt(max(limit, claudeServersWaitLeast), 10)
+}
+
 // claudeSettingsFile is a file of such settings: the home's, or one of the directory a run starts in. Of the
 // second Claude Code leaves some of the variables here unread, so refusing them there too costs nothing.
 var claudeSettingsFile = layeredFile{Refuses: claudeSettingRefused, Faults: claudeFaults}
@@ -93,7 +106,7 @@ func claudeDecides(name, value string, in layeredIn) string {
 		return "a place in the box it was written in"
 	case claudesettings.Named(held.Env, name):
 		return "which decides how the run signs in or reaches its model, or where its own files are"
-	case name == "MCP_TIMEOUT" && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
+	case name == claudeServersWaitVar && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
 		return "which may start the run before its own server is there"
 	}
 	for _, route := range held.Routes {

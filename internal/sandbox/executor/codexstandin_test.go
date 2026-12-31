@@ -162,7 +162,13 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 		case "account/login/start":
 			result, refusal = standInSignIn(record, call.Params)
 		case "mcpServerStatus/list":
-			result = map[string]any{"data": standInStatuses(record), "nextCursor": nil}
+			var p struct{ ServerName string }
+			_ = json.Unmarshal(call.Params, &p)
+			result = map[string]any{"data": slices.DeleteFunc(standInStatuses(record), func(s map[string]any) bool {
+				return p.ServerName != "" && s["name"] != p.ServerName
+			}), "nextCursor": nil}
+		case "plugin/installed":
+			result = map[string]any{"marketplaces": []any{}}
 		case "thread/loaded/list":
 			result = map[string]any{"data": slices.Collect(maps.Keys(standInThreads(record)))}
 			standInNote(record, "listed", []byte("thread/loaded/list"))
