@@ -221,9 +221,10 @@ func (r Run) Changed(t Texts) (Change, error) {
 		}
 		if len(t.Since) > 0 {
 			m.want, _ = r.since(nil, entry{h, true}, entry{m.want, true}, t.Since).value.(map[string]any)
-			m.replaced = slices.DeleteFunc(m.replaced, func(name string) bool {
+			since := func(name string) bool {
 				return slices.ContainsFunc(t.Since, func(s Told) bool { return s.Path == name })
-			})
+			}
+			m.spared, m.replaced = slices.DeleteFunc(m.spared, since), slices.DeleteFunc(m.replaced, since)
 		}
 		if same(m.want, h) {
 			m.want = nil

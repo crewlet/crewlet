@@ -1465,7 +1465,8 @@ developer_instructions = "Mine.\n\nRuns."
 c = 1
 developer_instructions = "Mine.\n\nRuns."
 `},
-		"before it, one taken out of the file": {"100 100\n", "200 200\n", "", false, []string{"a = 1", "b = 1"}, "", "a = 1\n", "c", ""},
+		"before it, one taken out that the file was changed in": {"100 100\n", "200 200\n", "", false, []string{"a = 5", "c = 1"}, "c = 1\n", "a = 5\nc = 1\n", "a", ""},
+		"before it, one taken out of the file":                  {"100 100\n", "200 200\n", "", false, []string{"a = 1", "b = 1"}, "", "a = 1\n", "c", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1501,6 +1502,9 @@ developer_instructions = "Mine.\n\nRuns."
 				t.Errorf("it answered %d, giving %q, want %q; it said %q", code, got, tc.want, stderr.String())
 			}
 			said := stderr.String()
+			if strings.Contains(said, "what it lacks") { // was taken out there, the file as it was before beside it, or left there
+				t.Errorf("it says %q, want no word of what the file was changed in since but the one below", said)
+			}
 			if _, kept, named := strings.Cut(said, "or has it otherwise: "+tc.says+". What "); named != (tc.says != "") || !named && strings.Contains(said, "has it otherwise") {
 				t.Errorf("it said %q, want %q named as what was changed since", said, tc.says)
 			} else if named {

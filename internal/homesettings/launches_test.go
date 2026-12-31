@@ -764,3 +764,35 @@ func TestWhatTheFileWasChangedInSinceIsAsTheFileHasIt(t *testing.T) {
 		}
 	}
 }
+
+// WHAT THE FILE WAS CHANGED IN SINCE IS NEITHER LEFT THERE NOR TAKEN THE PLACE OF by an older save over a link, nor is a list there
+// under another of its names.
+//
+// Mutations, each red: name it as left there; name it as replaced; go by one spelling of a list alone.
+func TestAnOlderSaveLeavesAndReplacesNothingChangedSince(t *testing.T) {
+	const docs = "\n[mcp_servers.docs]\ncommand = \"docs\"\n"
+	for name, c := range map[string]struct {
+		harness, first, file, save, want string
+		spared, replaced                 string
+		left                             bool // what it lacks may have been taken out
+	}{
+		"taken out there":               {"codex", "a = 1\nc = 1\n", "a = 5\nc = 1\n", "c = 1\n", "a = 5\nc = 1\n", "", "", false},
+		"taken out there, and one more": {"codex", "a = 1\nb = 1\nc = 1\n", "a = 5\nb = 1\nc = 1\n", "c = 1\n", "a = 5\nc = 1\n", "", "", true},
+		"with nothing of the file":      {"codex", "a = 1\nc = 1\n" + docs, "a = 5\nc = 1\n" + docs, "k = 1\n", "a = 5\nc = 1\nk = 1\n" + docs, "c mcp_servers", "", false},
+		"with another server there":     {"codex", "a = 1\n" + docs, "a = 1\n" + docs + "args = [\"-v\"]\n", "k = 1\n[mcp_servers.docs]\ncommand = \"mine\"\n", "a = 1\nk = 1\n" + docs + "args = [\"-v\"]\n", "a", "", false},
+		"a list by another name":        {"grok", "[hooks]\nPostToolUse = [\"a\"]\n", "[hooks]\nPostToolUse = [\"a\", \"b\"]\n", "[hooks]\npost_tool_use = [\"a\", \"c\"]\n", "[hooks]\nPostToolUse = [\"a\", \"b\"]\n", "", "", false},
+	} {
+		run := known(c.harness)
+		since := run.Tells(Texts{From: text(c.first), Launched: text(c.first), Now: text(c.file)})
+		save, err := run.Changed(Texts{Home: text(c.file), From: text(c.first), Launched: text(c.first), Now: text(c.save), Over: true, Since: since})
+		got, backErr := run.Apply(text(c.file), save)
+		have, haveErr := run.Form.values(got.Bytes)
+		want, wantErr := run.Form.values([]byte(c.want))
+		if err := errors.Join(err, backErr, haveErr, wantErr); err != nil || !same(have, want) {
+			t.Errorf("%s: %q (%v), want %q", name, shown(got.Text), err, c.want)
+		}
+		if spared, replaced := strings.Join(save.Spared, " "), strings.Join(save.Replaced, " "); spared != c.spared || replaced != c.replaced || (save.Left != nil) != c.left {
+			t.Errorf("%s: it names %q as left there and %q as replaced (taken out: %t), want %q, %q and %t", name, spared, replaced, save.Left != nil, c.spared, c.replaced, c.left)
+		}
+	}
+}

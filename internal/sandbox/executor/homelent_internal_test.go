@@ -1435,15 +1435,17 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		"taken out there, the second changed again":               {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 7\nb = 1\n"}, {at: near, was: "b = 1\n"}, {at: far, was: "c = 1", is: "c = 5"}, hold2, launch1}, "a = 7\nb = 1\nc = 5\n", "b, c"},
 		"the same added at both, more at the second":              {[]step{hold1, adds, {at: far, was: "c = 1\n", is: "c = 1\nb = 1\nd = 1\n"}, hold2, launch1}, "a = 1\nb = 1\nc = 1\nd = 1\n", "d"},
 		"one entry changed at both, each its way":                 {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, launch1}, "a = 7\nc = 1\n", "a"},
-		"so, a look cut short as it noted when":                   {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {run: "cut two"}, launch1}, "a = 7\nc = 1\n", "a"},
 		"so, and once more at the second since":                   {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {at: far, was: "a = 7", is: "a = 8"}, launch1}, "a = 8\nc = 1\n", "a"},
 		"so, and at the second as at the first since":             {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {at: far, was: "a = 7", is: "a = 5"}, launch1}, "a = 5\nc = 1\n", ""},
 		"the second alone saved":                                  {[]step{hold1, sets, hold2, launch1}, "a = 7\nc = 1\n", ""},
 		"set back there, a third's hold after the second changed": {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, launch1}, "a = 7\nc = 5\n", "a, c"},
-		"so where those times did not read at first":              {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, {run: "unread one"}, launch1}, "a = 7\nc = 5\n", "a, c"},
-		"set back there, a third's launch since":                  {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, hold0, launch0, launch1}, "a = 1\nc = 1\n", ""},
-		"the second saved as it was":                              {[]step{hold1, again, hold2, launch1}, "a = 1\nc = 1\n", ""},
-		"so after one that changed something":                     {[]step{hold1, adds, again, hold2, launch1}, "a = 1\nb = 1\nc = 1\n", ""},
+		// Not d, which no look had taken up as the run launched: the look that would have was cut short.
+		"so, a look cut short at a save since":       {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, {at: far, was: "c = 5\n", is: "c = 5\nd = 1\n"}, {run: "cut three"}, launch1}, "a = 7\nc = 5\nd = 1\n", "a, c"},
+		"a look cut short at a save set back since":  {[]step{hold1, sets, hold2, {at: far, was: "c = 1", is: "c = 5"}, hold0, {at: far, was: "c = 5", is: "c = 6"}, {run: "cut three"}, {at: far, was: "c = 6", is: "c = 5"}}, "a = 7\nc = 5\n", ""},
+		"so where those times did not read at first": {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, {run: "unread one"}, launch1}, "a = 7\nc = 5\n", "a, c"},
+		"set back there, a third's launch since":     {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, hold0, launch0, launch1}, "a = 1\nc = 1\n", ""},
+		"the second saved as it was":                 {[]step{hold1, again, hold2, launch1}, "a = 1\nc = 1\n", ""},
+		"so after one that changed something":        {[]step{hold1, adds, again, hold2, launch1}, "a = 1\nb = 1\nc = 1\n", ""},
 	} {
 		for _, ends := range [][]string{{"zero", "one", "two"}, {"two", "one", "zero"}} {
 			t.Run(name+"/"+ends[0]+" ends first", func(t *testing.T) {
@@ -1459,7 +1461,7 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 					program := t.TempDir() + "/helper"
 					writeHostProgram(t, program, helper, 0o700)
 					runs := map[string]homeSettings{}
-					for _, box := range []string{"zero", "one", "two"} {
+					for _, box := range []string{"zero", "one", "two", "three"} {
 						s := h.settingsOf(box, root+"/holds/"+box+"/config.toml")
 						s.harness, s.helper, s.live = "codex", program, root+"/"+box+"/config.toml"
 						linkTo(t, far(h), s.live)
@@ -1488,8 +1490,14 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 							if info, err := os.Lstat(far(h)); err == nil && info.Mode().IsRegular() {
 								putAt(t, far(h)+".times", "9000 9000\n") // our own write moves them
 							}
-						case "cut": // a look killed between making its note and writing it
-							putAt(t, far(h)+heldShared+heldWhen, "")
+						case "cut": // a look that ends as it notes when: the note before it stands
+							when := far(h) + heldShared + heldWhen
+							before := readAt(when)
+							const ends = `stat() { case "$*" in "-c %%Y %%Z -- %[1]s") exit 1;; "-c %%Y %%Z -- "*) [ -s "$4.times" ] && cat "$4.times";; "-f %%m %%c -- "*) return 1;; *) command stat "$@";; esac; }; `
+							code, words := h.runs(fmt.Sprintf(ends, far(h)) + holdHomeShell(s.live, s.held, s.box, s.settle()))
+							if _, err := os.Lstat(when + ".new"); code == 0 || err != nil || before == "" || readAt(when) != before {
+								t.Errorf("a look cut short exited %d saying %q, its note beside the place: %v; there stands %q, want %q", code, words, err, readAt(when), before)
+							}
 						case "unread": // a launch that can't read when the second was saved last changes nothing
 							when := far(h) + heldShared + heldWhen
 							had := []string{readAt(far(h)), readAt(h.live), readAt(h.target), readAt(when)}
@@ -1521,8 +1529,8 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 							putAt(t, path+".times", fmt.Sprintf("%[1]d %[1]d\n", 100*(i+1)))
 						}
 					}
-					for _, box := range ends {
-						if !slices.ContainsFunc(c.steps, func(s step) bool { return s.run == "hold "+box }) {
+					for _, box := range append(slices.Clone(ends), "three") {
+						if !slices.ContainsFunc(c.steps, func(s step) bool { return s.run == "hold "+box || s.run == "cut "+box }) {
 							continue
 						}
 						does(runs[box].putBack())
