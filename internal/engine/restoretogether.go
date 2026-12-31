@@ -672,8 +672,8 @@ func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Prog
 	broker, restore, err := serveRestore(ctx, is, servingBrokers{
 		waits: func(ctx context.Context) (servingBroker, error) { return openRestoreWait(ctx, b) },
 		runs: func(ctx context.Context, restore string) (servingBroker, error) {
-			if err := writeMarker(b, onAnotherServer, restore); err != nil {
-				return (*jetstream.Coordination)(nil), err
+			if unmarked := writeMarker(b, onAnotherServer, restore); unmarked != nil {
+				return (*jetstream.Coordination)(nil), unmarked
 			}
 			return startEmpty(ctx, b)
 		},

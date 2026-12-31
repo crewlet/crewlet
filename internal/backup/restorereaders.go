@@ -82,18 +82,18 @@ func readersIn(ctx context.Context, dir string, a StreamArtifact, keeps server.R
 // archivedReaders reads them where they stand first, behind the stream's state, which has their number.
 func archivedReaders(from io.Reader, keeps server.RetentionPolicy) (is snapshotted, err error) {
 	entries := archive.NewReader(from)
-	if _, err := entries.Next(); err != nil {
+	if _, err = entries.Next(); err != nil {
 		return is, err
 	}
 	var state server.StreamState
-	if err := json.NewDecoder(entries).Decode(&state); err != nil {
+	if err = json.NewDecoder(entries).Decode(&state); err != nil {
 		return is, fmt.Errorf("the stream's state: %w", err)
 	}
 	readers := map[string]reader{}
 	for range state.Consumers {
-		entry, err := entries.Next()
-		if err != nil {
-			return is, err
+		entry, failed := entries.Next()
+		if failed != nil {
+			return is, failed
 		}
 		var was server.SnapshotConsumerState
 		if err = json.NewDecoder(entries).Decode(&was); err != nil {

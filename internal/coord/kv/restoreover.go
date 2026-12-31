@@ -57,8 +57,8 @@ func (f *FleetStore) SetRestoreOver(ctx context.Context, r coord.RestoreOver) er
 		case err != nil:
 			return false, err
 		case !found:
-			_, ok, err := restoreOverClass.create(ctx, f, restoreOverEntry(), r)
-			return ok, err
+			_, made, failed := restoreOverClass.create(ctx, f, restoreOverEntry(), r)
+			return made, failed
 		case held.Restore == r.Restore:
 			return true, nil
 		}
