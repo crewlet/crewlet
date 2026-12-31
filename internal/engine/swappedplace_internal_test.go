@@ -349,6 +349,24 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		halt, stands := pages.runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopUnplaced && strings.Contains(halt.Why, pages.spec.Name)
 	})
+	// WHAT `crewlet retention status` AND A NODE'S PAGE SHOW: the log, what it costs the agents and the way on.
+	report, _ := e.RetentionReport(t.Context())
+	for _, on := range report.Domains {
+		switch unready := on.NotReady; {
+		case on.Domain != pages.domain.Name():
+			if unready != nil && unready.Code == string(statelog.RefuseStoreUnreadable) {
+				t.Errorf("the report says %s of %s too: %s", unready.Code, on.Domain, unready.Detail)
+			}
+		case unready == nil || unready.Code != string(statelog.RefuseStoreUnreadable):
+			t.Errorf("the report says %+v of the damaged log, want %s", unready, statelog.RefuseStoreUnreadable)
+		default:
+			for _, want := range []string{pages.spec.Name, "takes on no more agents", "put the database"} {
+				if !strings.Contains(unready.Detail, want) {
+					t.Errorf("the report says %q of the damaged log, want %q in it", unready.Detail, want)
+				}
+			}
+		}
+	}
 	var unwritten *statelog.Unavailable
 	if _, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: "Refused", Body: "a"}); !errors.As(err, &unwritten) || unwritten.Reason != statelog.ReasonStoreUnreadable {
 		t.Errorf("a write to the damaged log = %v, want %s", err, statelog.ReasonStoreUnreadable)

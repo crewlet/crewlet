@@ -238,8 +238,8 @@ var stopWords = map[StopCause][2]string{
 		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
 			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
 	StopUnplaced: {"its replicated database can't say how far this node's rows have the log ({why})",
-		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. Don't just " +
-			"restart the node: it doesn't start on such a database. With another data node, or where the logs still " +
+		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. A restart " +
+			"doesn't repair it. With another data node, or where the logs still " +
 			"begin at their first record: stop this node, put the database (`store.replicated_path`, with its `-wal`) " +
 			"aside and start it, and it takes a peer's snapshot or reads the logs again. A node alone with trimmed " +
 			"logs is restored from its backup instead. Keep the database that was put aside until the node serves again"},
@@ -300,7 +300,14 @@ type Halt struct {
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
 	EachOwn bool
+
+	// Gates is a log that a node needs before it takes on a seat ([Domain.GatesSeatAdmission]).
+	Gates bool
 }
+
+// noMoreAgents is what a log without a place costs beside its own answers, where it gates seats: those
+// the node holds stay, so it is said of new ones alone.
+const noMoreAgents = "This node takes on no more agents until this log is back. "
 
 // said is the halt as the alarm says it on its log's line: where the rows stay,
 // what stopped them and what ends it.
@@ -319,6 +326,9 @@ func (h Halt) said() string {
 	where := fmt.Sprintf("this node applies nothing past %s", h.At)
 	if h.Cause == StopReadBefore || h.Cause == StopUnplaced {
 		where = "this node answers nothing from " + h.At.Stream
+	}
+	if h.Cause == StopUnplaced && h.Gates {
+		remedy = noMoreAgents + remedy
 	}
 	return fmt.Sprintf("%s: %s. %s", where,
 		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides, "{why}", h.Why).Replace(words[0]),
@@ -342,7 +352,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	at := r.cursor
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
 	halt := func(cause StopCause) Halt {
-		return Halt{Cause: cause, At: at, EachOwn: !r.domain.ClaimsIdentity()}
+		return Halt{Cause: cause, At: at, EachOwn: !r.domain.ClaimsIdentity(), Gates: r.domain.GatesSeatAdmission()}
 	}
 	if r.lost != nil {
 		closed := halt(StopNotOpen)
@@ -410,6 +420,15 @@ func (r *Runner) Lost() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return cmp.Or(r.lost, r.unplaced)
+}
+
+// LostSaid is what `log_stopped` says of [Runner.Lost], and "" while nothing is lost. FROM ITS FIRST
+// MOMENT, which that alarm gives a log without a place a second try to pass.
+func (r *Runner) LostSaid(now time.Time) string {
+	if halt, _ := r.Halted(now); halt.Cause == StopNotOpen || halt.Cause == StopUnplaced {
+		return halt.said()
+	}
+	return ""
 }
 
 // NamedBy is the alarm that judges what this log refuses a read with code over,
