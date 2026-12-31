@@ -356,3 +356,33 @@ func TestAQuestionThatIsOwedAnAnswerIsKept(t *testing.T) {
 		t.Errorf("after as many that nobody answers it keeps the old ones: %t and %t, and %d in all", kept(everybody), kept(both), len(r.questions))
 	}
 }
+
+// LOOKS THAT CAN'T TELL KEEP NO DIFFERENCE OF A LOG ALIVE: two looks a minute apart, with nothing but such in between, are two first
+// ones, and nobody is told. A mailbox's is another matter ([record.leavesNoted]).
+//
+// Mutation: keep it at each look that is open.
+func TestOpenLooksKeepNoDifferenceAlive(t *testing.T) {
+	t.Parallel()
+	r, p := recordOf("a"), pair{"S", idOf("b")}
+	look := func(after time.Duration, mine streamCopy) {
+		theirs := held("b", 100, 1, 100)
+		r.before = copies(mine, false)
+		r.hears(p.member, "B1", copies(theirs, false), noon.Add(after))
+		r.look(copies(mine, false), copies(theirs, false), noon.Add(after))
+	}
+	short, behind := held("a", 98, 1, 100), held("a", 98, 1, 98)
+	if v := judge(behind, held("b", 100, 1, 100)); !v.open {
+		t.Fatalf("a copy that is behind by all that it holds fewer is judged %+v, want open", v)
+	}
+	look(0, short)
+	if r.differs[p].missing != 2 {
+		t.Fatalf("the first look finds %+v, want 2 missing", r.differs[p])
+	}
+	for after := relookEvery; after < lookEvery; after += relookEvery {
+		look(after, behind)
+	}
+	look(lookEvery, short)
+	if d := r.differs[p]; !d.since.Equal(noon.Add(lookEvery)) {
+		t.Errorf("the look a minute later goes on with the difference of %v before it", lookEvery-d.since.Sub(noon))
+	}
+}

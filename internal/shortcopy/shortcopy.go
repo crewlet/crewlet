@@ -1094,7 +1094,6 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			r.wonders(p, now)
 			continue
 		case v.open:
-			r.leavesNoted(p, now)
 			if mine.leads && r.asks[stream] > 0 {
 				r.asks[stream]--
 				r.lagged[stream] = r.lagged[stream] || v.lags
