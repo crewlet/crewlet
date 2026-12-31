@@ -241,7 +241,7 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 // first has two that are. Nothing is said where its rows needn't be readmitted, or where the rest says how.
 //
 // Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
-// followed; of one that only gives up what its own database asks about; send to an empty node that
+// followed, or that another node serves to it; of one that only gives up what its own database asks about; send to an empty node that
 // can't read on; to one that is evicted as well; to the force flag where that is refused; call its rows lost where a new node may take
 // them.
 func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
@@ -281,8 +281,13 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		"a new node may take its rows": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.LastSeq, in.Abandoned, in.Elsewhere = 4, 20, 2, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
 		}, "The register shows no such node. If there's none, start a data node under another id with an empty database for it, once that has taken this node's snapshot"},
-		"it isn't evicted":                      {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
-		"it follows the log":                    {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
+		"it isn't evicted":   {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
+		"it follows the log": {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
+		"another node serves the log": {func(in *ReanchorInputs) {
+			in.Generation, in.Position, in.ReadBefore = 0, 3, &HeldRecord{StreamCreatedAt: live, Seq: 12, StoredAt: live}
+			in.Peers = []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: live}, Live: true, Created: live, Runs: true,
+				AsksNothing: true, Serves: true, Evicts: true, Reads: true, onLog: true}}
+		}, ""},
 		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
 	} {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
