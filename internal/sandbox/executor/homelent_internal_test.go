@@ -1384,7 +1384,7 @@ func TestOfSavesOnOneWayTheLaterCounts(t *testing.T) {
 						}
 					}
 					judge("in the end", 0, said)
-					if strings.Contains(said, "take that out there") || !strings.Contains(said, c.said) || c.said == "" && said != "" && !strings.Contains(said, " yet: another run still uses it, and makes it the link as it ends if a plain file is there then\n") {
+					if strings.Contains(said, "take that out there") || !strings.Contains(said, c.said) || c.said == "" && said != "" && !strings.Contains(said, " yet: another run still uses it, and makes it the link as it ends if a plain file or nothing is there then\n") {
 						t.Errorf("it said %q, want %q", said, c.said)
 					}
 					if kept := h.kept(); c.kept == "" && len(kept) != 0 {
