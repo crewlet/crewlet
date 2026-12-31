@@ -468,7 +468,7 @@ func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	budgets, err := s.Email.EmailBudgets(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_email_budgets_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_email_budgets_unread", "error", err.Error())
 		return nil, false
 	}
 	var spent []notice.SpentEmail
