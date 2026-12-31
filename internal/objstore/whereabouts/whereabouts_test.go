@@ -22,12 +22,13 @@ import (
 
 // fleet is the record that a case writes, and the object stores that it names.
 type fleet struct {
-	*coordmemory.Fleet
 	t *testing.T
 
 	stores map[string]*memobj.Backend
 
 	mu     sync.Mutex
+	broker *coordmemory.Fleet       // what keeps the record
+	wrote  []coord.ObjectBackends   // each that this was told since it was new, in turn
 	fails  map[string]error         // why a store doesn't open
 	takes  map[string]time.Duration // how long one takes to, which it gives up after a minute
 	keys   map[string]string        // what one is reached with that the record only names
@@ -39,6 +40,7 @@ type fleet struct {
 	ended  chan struct{}            // closed as a watch is to end
 	cut    error                    // why nobody answers
 	read   func()                   // runs once the record was read, before that is answered
+	asks   func()                   // runs once a watch was asked for and took what it says first, before that is answered
 	behind bool                     // it is read as it was first written
 }
 
@@ -49,7 +51,7 @@ type client struct {
 }
 
 func newFleet(t *testing.T) *fleet {
-	return &fleet{Fleet: coordmemory.NewFleet(), t: t, stores: map[string]*memobj.Backend{"a": memobj.New(), "b": memobj.New(), "c": memobj.New()},
+	return &fleet{broker: coordmemory.NewFleet(), t: t, stores: map[string]*memobj.Backend{"a": memobj.New(), "b": memobj.New(), "c": memobj.New()},
 		fails: map[string]error{}, takes: map[string]time.Duration{}, keys: map[string]string{}, ended: make(chan struct{})}
 }
 
@@ -81,11 +83,7 @@ func (f *fleet) closes(in string, also ...string) coord.ObjectBackends {
 // writes has it say so. Of also, one that is said as ">b" is the one that they go into next.
 func (f *fleet) writes(closed bool, in string, also []string) coord.ObjectBackends {
 	f.t.Helper()
-	was, _, err := f.Fleet.ObjectBackends(f.t.Context())
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	next := coord.ObjectBackends{In: entry(in), Closed: closed, Version: was.Version}
+	next := coord.ObjectBackends{In: entry(in), Closed: closed}
 	for _, name := range also {
 		if ahead, ok := strings.CutPrefix(name, ">"); ok {
 			to := entry(ahead)
@@ -94,22 +92,45 @@ func (f *fleet) writes(closed bool, in string, also []string) coord.ObjectBacken
 		}
 		next.Also = append(next.Also, entry(name))
 	}
-	is, ok, err := f.SetObjectBackends(f.t.Context(), next)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.keeps(next)
+}
+
+// keeps has the broker keep record, each at the version after the one before. It is called with the lock held.
+func (f *fleet) keeps(record coord.ObjectBackends) coord.ObjectBackends {
+	f.t.Helper()
+	record.Version = uint64(len(f.wrote))
+	is, ok, err := f.broker.SetObjectBackends(f.t.Context(), record)
 	if err != nil || !ok {
-		f.t.Fatalf("SetObjectBackends(%+v) = %v, %v", next, ok, err)
+		f.t.Fatalf("SetObjectBackends(%+v) = %v, %v", record, ok, err)
 	}
+	f.wrote = append(f.wrote, is)
 	return is
+}
+
+// goesBack has the broker put back from a copy of its store as that was at version, 0 for before there was a record. A watch of before that hears
+// nothing more, and doesn't end by itself.
+func (f *fleet) goesBack(version int) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	had := f.wrote[:version]
+	f.broker, f.wrote = coordmemory.NewFleet(), nil
+	for _, record := range had {
+		f.keeps(record)
+	}
 }
 
 func (f *fleet) ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool, error) {
 	f.mu.Lock()
-	cut, read, behind := f.cut, f.read, f.behind
+	broker, cut, read, behind := f.broker, f.cut, f.read, f.behind
 	f.read = nil
 	f.mu.Unlock()
 	if cut != nil {
 		return coord.ObjectBackends{}, false, cut
 	}
-	is, found, err := f.Fleet.ObjectBackends(ctx)
+	is, found, err := broker.ObjectBackends(ctx)
 	if behind {
 		is.Version = 1
 	}
@@ -121,26 +142,30 @@ func (f *fleet) ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool,
 
 func (f *fleet) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
 	f.mu.Lock()
-	cut := f.cut
+	broker, cut := f.broker, f.cut
 	f.mu.Unlock()
 	if cut != nil {
 		return false, cut
 	}
-	return f.Fleet.ObjectBackendsStand(ctx, version)
+	return broker.ObjectBackendsStand(ctx, version)
 }
 
 func (f *fleet) WatchObjectBackends(ctx context.Context) (<-chan coord.ObjectBackendsUpdate, error) {
 	f.mu.Lock()
-	deaf, late, ended, cut := f.deaf, f.late, f.ended, f.cut
+	broker, deaf, late, asks, ended, cut := f.broker, f.deaf, f.late, f.asks, f.ended, f.cut
+	f.asks = nil
 	f.mu.Unlock()
 	if cut != nil {
 		return nil, cut
 	}
 	ctx, stop := context.WithCancel(ctx)
-	updates, err := f.Fleet.WatchObjectBackends(ctx)
+	updates, err := broker.WatchObjectBackends(ctx)
 	if err != nil {
 		stop()
 		return nil, err
+	}
+	if asks != nil {
+		asks()
 	}
 	out := make(chan coord.ObjectBackendsUpdate)
 	go func() {
@@ -163,6 +188,8 @@ func (f *fleet) WatchObjectBackends(ctx context.Context) (<-chan coord.ObjectBac
 				if late != nil && current {
 					select {
 					case <-late:
+					case <-ended:
+						return
 					case <-ctx.Done():
 						return
 					}
@@ -362,15 +389,16 @@ func TestAPutGoesByTheRecordOnceItIsThere(t *testing.T) {
 }
 
 // THE RECORD MAY CHANGE ONCE MORE AS IT IS READ, and what was read has to stand before anybody goes by it. Where it can't be asked, or is read
-// as it was before, nobody can say: the object isn't stored then, and it isn't said to be in a store that was left.
+// as it was before, nobody can say: the object isn't stored then, it isn't said to be in a store that was left, and the node goes by what it did.
 //
-// Mutations: go by the record that was read; answer yes, or that the store was left, where nobody can say.
+// Mutations: go by the record that was read; answer yes, or that the store was left, where nobody can say; have the node go by what was read.
 func TestAPutGoesByARecordThatStands(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
 		f.silence()
 		w := f.node(f.says("a"))
+		synctest.Wait()
 		f.says("b", "a")
 		f.read = func() { f.closes("b", "a") }
 		if err := w.Landed(t.Context(), "a"); !errors.Is(err, whereabouts.ErrLeft) {
@@ -378,8 +406,11 @@ func TestAPutGoesByARecordThatStands(t *testing.T) {
 		}
 		f.says("a", "b")
 		f.behind = true
-		if err := w.Landed(t.Context(), "a"); err == nil || errors.Is(err, whereabouts.ErrLeft) {
-			t.Errorf("read as it was before: %v", err)
+		if err := w.Landed(t.Context(), "a"); err == nil || errors.Is(err, whereabouts.ErrLeft) || goesBy(w) != "b, a (3)" {
+			t.Errorf("read as it was before: %v, and the node goes by %s", err, goesBy(w))
+		}
+		if again, err := w.Moved(t.Context(), w.Kept()); again || err == nil || goesBy(w) != "b, a (3)" {
+			t.Errorf("read as it was before: %v, %v, and the node goes by %s", again, err, goesBy(w))
 		}
 		f.behind = false
 		f.loses(errCut)
@@ -646,30 +677,255 @@ func TestANodeGoesByTheNewestRecord(t *testing.T) {
 	})
 }
 
-// WHAT A WATCH TELLS LATE IS NO NEWS to a node that found out more by itself, as one that put an object does.
+// WHAT A WATCH TELLS LATE IS NO NEWS to a node that found out more by itself, as one that put an object does. So it is where the store went back and
+// that is at the version which the node went by as it began to watch.
 //
-// Mutation: go by a watch's older answer.
+// Mutations: go by a watch's older answer; hold it against what the node goes by as it comes; hold each against what the node went by as it began to
+// watch.
 func TestANodeNeverGoesBackToAnEarlierRecord(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"of a store that goes on": false, "of a store that went back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet(t)
+				f.late = make(chan struct{})
+				w := f.node(f.says("a"))
+				synctest.Wait()
+				if back {
+					for _, in := range []string{"b", "a", "b"} {
+						f.says(in)
+					}
+					if err := w.Landed(t.Context(), "b"); err != nil || w.Kept().Version != 4 {
+						t.Fatalf("the premise: %v, and the node goes by %s", err, goesBy(w))
+					}
+					f.goesBack(1)
+					f.ends()
+					time.Sleep(time.Second)
+					synctest.Wait()
+					if goesBy(w) != "a (1)" {
+						t.Fatalf("the premise: the node goes by %s", goesBy(w))
+					}
+				}
+				f.says("b", "a")
+				f.closes("b", "a")
+				f.says("c", "b")
+				if err := w.Landed(t.Context(), "b"); err != nil {
+					t.Errorf("one in b: %v", err)
+				}
+				synctest.Wait()
+				for _, heard := range []string{"nothing", "of the second record", "of the third", "of the fourth"} {
+					if goesBy(w) != "c, b (4)" {
+						t.Errorf("the node goes by %s where the watch has told it %s", goesBy(w), heard)
+					}
+					if heard != "of the fourth" {
+						f.late <- struct{}{}
+						synctest.Wait()
+					}
+				}
+			})
+		})
+	}
+}
+
+// WHERE THE BROKER WAS PUT BACK FROM AN OLDER COPY OF ITS STORE THE NODE GOES BY THE RECORD THAT THIS HAS, as soon as it watches anew, and by each that
+// is written after that, though all of them are at versions that it had gone past. So it puts where the others look and says of nothing that it is
+// nowhere before it looked there. That holds as well where the version is the one that the node went by, of another record then, and where the copy is
+// from before there was one.
+//
+// Mutations: go by a higher version alone; by the first that a watch says and by nothing lower after it; take a record at the same version for
+// the same one.
+func TestANodeGoesByTheRecordOfAStoreThatWentBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		to    int          // the version that the copy has
+		since func(*fleet) // what is written before the node watches anew
+		is    string       // what it goes by then
+		puts  string       // the store that new objects go into, which a put is told of
+	}{
+		"to what it began with":            {to: 1, is: "a (1)", puts: "a"},
+		"and was changed since":            {to: 1, since: func(f *fleet) { f.says("c", "a") }, is: "c, a (2)", puts: "c"},
+		"and came to the same version":     {to: 1, since: func(f *fleet) { f.says("c", "a"); f.says("c") }, is: "c (3)", puts: "c"},
+		"and went past it":                 {to: 1, since: func(f *fleet) { f.says("c", "a"); f.closes("c", "a"); f.says("c") }, is: "c (4)", puts: "c"},
+		"to before there was one":          {to: 0, since: func(f *fleet) { f.says("c") }, is: "c (1)", puts: "c"},
+		"to where the node was, unchanged": {to: 3, is: "b, a (3)", puts: "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet(t)
+				w := f.node(f.says("a"))
+				f.says("a", "b")
+				f.says("b", "a")
+				synctest.Wait()
+				if goesBy(w) != "b, a (3)" {
+					t.Fatalf("the premise: the node goes by %s", goesBy(w))
+				}
+				f.goesBack(tc.to)
+				if tc.since != nil {
+					tc.since(f)
+				}
+				f.ends()
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if goesBy(w) != tc.is {
+					t.Errorf("once it watches anew the node goes by %s, want %s", goesBy(w), tc.is)
+				}
+				if into, done := w.Putting(); into.Name != tc.puts {
+					t.Errorf("a put goes into %s", into.Name)
+				} else {
+					done()
+				}
+				if err := w.Landed(t.Context(), tc.puts); err != nil {
+					t.Errorf("one that is there: %v", err)
+				}
+				if again, err := w.Moved(t.Context(), w.Kept()); again || err != nil {
+					t.Errorf("whether the files were moved since: %v, %v", again, err)
+				}
+				next := f.says("c", "b", "a")
+				synctest.Wait()
+				if w.Kept().Version != next.Version || goesBy(w) != fmt.Sprintf("c, b, a (%d)", next.Version) {
+					t.Errorf("the node goes by %s, and the record was written at %d since", goesBy(w), next.Version)
+				}
+			})
+		})
+	}
+}
+
+// A WATCH THAT BEGINS WITH NO RECORD IS AS GOOD AS ONE THAT BEGINS WITH ONE: what is written after it takes the place of what the node went by, however
+// low that is. Until then the node says that there is none, and goes by what it had.
+//
+// Mutation: go by a higher version alone once a watch has said what it says first.
+func TestTheRecordThatIsWrittenAnewIsGoneBy(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
-		f.late = make(chan struct{})
+		w := f.node(f.says("a"))
+		f.says("a", "b")
+		synctest.Wait()
+		f.goesBack(0)
+		f.ends()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if err := w.Landed(t.Context(), "a"); err == nil || errors.Is(err, whereabouts.ErrLeft) || goesBy(w) != "a, b (2)" {
+			t.Errorf("with no record there: %v, and the node goes by %s", err, goesBy(w))
+		}
+		f.says("c")
+		synctest.Wait()
+		if goesBy(w) != "c (1)" {
+			t.Errorf("once it is written anew the node goes by %s", goesBy(w))
+		}
+	})
+}
+
+// A PUT AND A LOOK FOR WHAT IS NOWHERE FIND OUT BY THEMSELVES THAT THE STORE WENT BACK, before any watch says so: the record that stands is the one
+// to go by, at whatever version, and nobody is told to try again.
+//
+// Mutations: refuse a lower version; leave the node with what it had.
+func TestAPutFindsTheRecordOfAStoreThatWentBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		f.silence()
 		w := f.node(f.says("a"))
 		synctest.Wait()
+		f.says("a", "b")
 		f.says("b", "a")
-		f.says("c", "b", "a")
-		if err := w.Landed(t.Context(), "a"); err != nil {
-			t.Errorf("one in a: %v", err)
+		f.says("b")
+		if err := w.Landed(t.Context(), "a"); !errors.Is(err, whereabouts.ErrLeft) || w.Kept().Version != 4 {
+			t.Fatalf("the premise: %v, and the node goes by %s", err, goesBy(w))
+		}
+		f.goesBack(3)
+		if err := w.Landed(t.Context(), "a"); err != nil || w.Kept().Version != 3 {
+			t.Errorf("one in a, which is looked into by the copy: %v, and the node goes by %s", err, goesBy(w))
+		}
+		f.goesBack(1)
+		if again, err := w.Moved(t.Context(), w.Kept()); !again || err != nil || w.Kept().Version != 1 {
+			t.Errorf("what neither had: %v, %v, and the node goes by %s", again, err, goesBy(w))
+		}
+		if again, err := w.Moved(t.Context(), w.Kept()); again || err != nil {
+			t.Errorf("what that hasn't either: %v, %v", again, err)
+		}
+		if err := w.Landed(t.Context(), "b"); !errors.Is(err, whereabouts.ErrLeft) {
+			t.Errorf("one in b, which isn't by the copy: %v", err)
 		}
 		synctest.Wait()
-		for _, heard := range []string{"nothing", "of the second record", "of the third"} {
-			if goesBy(w) != "c, b, a (3)" {
-				t.Errorf("the node goes by %s where the watch has told it %s", goesBy(w), heard)
-			}
-			if heard != "of the third" {
-				f.late <- struct{}{}
+		if goesBy(w) != "a (1)" || lacks(w) != "" {
+			t.Errorf("the node goes by %s and lacks %q", goesBy(w), lacks(w))
+		}
+	})
+}
+
+// A PUT MAY FIND A NEWER RECORD WHILE THE FIRST ANSWER OF A WATCH IS ON ITS WAY, and the node doesn't go back for that one. So it is as well where the
+// store went back, and both are at lower versions than the node had come to.
+//
+// Mutations: go by a watch's first answer always; hold it against what the node goes by once the watch is there, or as it comes.
+func TestAFirstAnswerThatWasOvertakenIsNoNews(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		to          int
+		found, next string // what the node goes by once the put found that, and once the watch told it of the one after
+	}{
+		"of a store that goes on":   {to: 3, found: "c, b, a (4)", next: "c, b (5)"},
+		"of a store that went back": {to: 1, found: "c, b, a (2)", next: "c, b (3)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet(t)
+				w := f.node(f.says("a"))
+				f.says("a", "b")
+				f.says("b", "a")
 				synctest.Wait()
-			}
+				f.goesBack(tc.to)
+				f.mu.Lock()
+				f.asks = func() {
+					f.says("c", "b", "a")
+					if err := w.Landed(t.Context(), "a"); err != nil || goesBy(w) != tc.found {
+						t.Errorf("one in a: %v, and the node goes by %s, want %s", err, goesBy(w), tc.found)
+					}
+				}
+				f.late = make(chan struct{})
+				f.mu.Unlock()
+				f.ends()
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if goesBy(w) != tc.found {
+					t.Errorf("once the watch says what was before that, the node goes by %s, want %s", goesBy(w), tc.found)
+				}
+				f.says("c", "b")
+				for _, want := range []string{tc.found, tc.next} {
+					f.late <- struct{}{}
+					synctest.Wait()
+					if goesBy(w) != want {
+						t.Errorf("the node goes by %s, and the watch told it of %s", goesBy(w), want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A WATCH THAT BEGINS ANEW AND SAYS THE SAME TELLS THE NODE NOTHING: a store that didn't open is tried when it would have been.
+//
+// Mutation: take each first answer for another record.
+func TestAWatchThatSaysTheSameChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		f.fail("b", errDenied)
+		w := f.node(f.says("a", "b"))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		for tried := f.tried(); f.tried() == tried; synctest.Wait() {
+			time.Sleep(time.Second) // Up to right after a try, with a minute until the next.
+		}
+		tried := f.tried()
+		f.ends()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if f.tried() != tried || lacks(w) != "b" {
+			t.Errorf("with a watch begun anew %d stores were tried, and the node lacks %q", f.tried()-tried, lacks(w))
 		}
 	})
 }

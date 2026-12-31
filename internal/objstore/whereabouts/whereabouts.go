@@ -21,10 +21,9 @@
 // # A node goes by a newer record at once, and opens each store by itself
 //
 // It hears of one from the watch, or from one of the two answers above, which may find that the files moved before the
-// watch says so. It goes by that one from then on, and never again by an older. What the record names and the node hasn't
-// open is opened meanwhile, each store by a goroutine of its own that tries until it opens ([Whereabouts.Run]): ONE THAT
-// DOESN'T ANSWER TAKES A MINUTE AND MORE TO GIVE UP, and holds up neither another store nor the next record, which may be
-// the one that takes it back.
+// watch says so. What the record names and the node hasn't open is opened meanwhile, each store by a goroutine of its own
+// that tries until it opens ([Whereabouts.Run]): ONE THAT DOESN'T ANSWER TAKES A MINUTE AND MORE TO GIVE UP, and holds up
+// neither another store nor the next record, which may be the one that takes it back.
 //
 // A STORE THAT ISN'T OPEN HOLDS UP NOTHING THAT ANOTHER HAS: what is in the others is found, and new objects are put if
 // theirs is open. Of an object that none of the others has nobody is told that it is nowhere, for the one that isn't open
@@ -41,12 +40,27 @@
 // A STORE IS REACHED AS IT WAS UNTIL IT OPENS ANEW. How it is reached changes with what the record says of it, or with what
 // this only names, as a credential in the company's secret store, which is asked for each minute ([Opened.Renewed]). So one
 // that is mistyped, or of which only the half was changed yet, takes no file from anybody, and [State] says why it doesn't open.
+//
+// # Which of two records is the newer
+//
+// A VERSION ORDERS WHAT ONE WATCH SAYS, AND NOTHING BEYOND THAT. The broker may be put back from an older copy of its store while
+// the nodes run on. Each watch ends then (internal/coord/kv), and the record goes on from the version that the copy has. So
+// what counts is when a record was asked for:
+//
+//   - IT TAKES THE PLACE OF THE ONE THAT THE NODE WENT BY WHEN IT ASKED, whatever the two versions.
+//   - OF ONE THAT THE NODE CAME TO GO BY SINCE ONLY IF ITS VERSION IS HIGHER: a put may have found that one while a watch was
+//     yet to say what came before it, and the node doesn't go back.
+//
+// What a watch says first is the record as the leader had it once the watch was asked for, and what it says after that came
+// later. WHAT WAS ONLY READ IS NOTHING TO GO BY: a member that is behind gives an older one, at a lower version too. The node
+// asks whether it stands first, which such a member can't say.
 package whereabouts
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -372,6 +386,7 @@ func (w *Whereabouts) tried(entry coord.ObjectBackend, opened Opened, why error)
 // watch hears of each record, and again once a watch has ended.
 func (w *Whereabouts) watch(ctx context.Context) {
 	for tries := 1; ; tries++ {
+		asked := w.Record().Version
 		updates, err := w.cfg.Records.WatchObjectBackends(ctx)
 		if err == nil {
 			for u := range updates {
@@ -379,7 +394,8 @@ func (w *Whereabouts) watch(ctx context.Context) {
 					tries = 1
 				}
 				if u.Backends != nil {
-					w.hear(ctx, *u.Backends)
+					w.hear(ctx, *u.Backends, asked)
+					asked = u.Backends.Version // What it says next takes the place of this one.
 				}
 			}
 		}
@@ -394,10 +410,13 @@ func (w *Whereabouts) watch(ctx context.Context) {
 	}
 }
 
-// hear has the node go by record, unless it goes by a newer one.
-func (w *Whereabouts) hear(ctx context.Context, record coord.ObjectBackends) {
+// hear has the node go by record, which it asked for while it went by the one at asked, unless it goes by another by now whose
+// version is no lower.
+func (w *Whereabouts) hear(ctx context.Context, record coord.ObjectBackends, asked uint64) {
 	w.mu.Lock()
-	if record.Version <= w.at.record.Version {
+	held := w.at.record
+	// THE SAME BY ALL THAT IT SAYS, or it is news: once the store went back another record may come to have the version.
+	if reflect.DeepEqual(record, held) || held.Version != asked && record.Version <= held.Version {
 		w.mu.Unlock()
 		return
 	}
@@ -597,18 +616,9 @@ func (w *Whereabouts) changed() {
 
 // Landed goes by the record as it stands once the object is in the store called at, whichever one the node goes by.
 func (w *Whereabouts) Landed(ctx context.Context, at string) error {
-	record := w.Record()
-	for {
-		stands, err := w.cfg.Records.ObjectBackendsStand(ctx, record.Version)
-		if err != nil {
-			return fmt.Errorf("ask whether the company's files are still looked for where this one is: %w", err)
-		}
-		if stands {
-			break
-		}
-		if record, err = w.next(ctx, record.Version); err != nil {
-			return err
-		}
+	record, err := w.standing(ctx)
+	if err != nil {
+		return fmt.Errorf("ask whether the company's files are still looked for where this one is: %w", err)
 	}
 	is := func(entry coord.ObjectBackend) bool { name, _ := w.name(entry); return name == at }
 	if is(record.In) || !record.Closed && slices.ContainsFunc(record.Also, is) {
@@ -620,34 +630,36 @@ func (w *Whereabouts) Landed(ctx context.Context, at string) error {
 // Moved goes by the record as it stands once every store of kept was asked. Where it is another one by now, so does the node
 // before this answers.
 func (w *Whereabouts) Moved(ctx context.Context, kept objstore.Kept) (bool, error) {
-	version := w.Record().Version
-	if version != kept.Version {
+	if w.Record().Version != kept.Version {
 		return true, nil
 	}
-	stands, err := w.cfg.Records.ObjectBackendsStand(ctx, version)
-	switch {
-	case err != nil:
+	record, err := w.standing(ctx)
+	if err != nil {
 		return false, fmt.Errorf("ask whether the company's files are still where this node looks for them: %w", err)
-	case stands:
-		return false, nil
 	}
-	if _, err = w.next(ctx, version); err != nil {
-		return false, err
-	}
-	return true, nil
+	return record.Version != kept.Version, nil
 }
 
-// next reads the record, which isn't at version any more, and has the node go by it.
-func (w *Whereabouts) next(ctx context.Context, version uint64) (coord.ObjectBackends, error) {
-	record, found, err := w.cfg.Records.ObjectBackends(ctx)
-	switch {
-	case err != nil:
-		return record, fmt.Errorf("read where the company's files are: %w", err)
-	case !found:
-		return record, errors.New("the fleet has no record of where the company's files are any more")
-	case record.Version <= version:
-		return record, errors.New("the fleet's record of where the company's files are was changed just now, and can't be read yet: try again")
+// standing is the record as it stands. The node goes by that one before this answers, or by one that it heard of since.
+func (w *Whereabouts) standing(ctx context.Context) (coord.ObjectBackends, error) {
+	record := w.Record()
+	stands, err := w.cfg.Records.ObjectBackendsStand(ctx, record.Version)
+	for err == nil && !stands {
+		refused := record.Version
+		var found bool
+		switch record, found, err = w.cfg.Records.ObjectBackends(ctx); {
+		case err != nil:
+			return record, fmt.Errorf("read where they are: %w", err)
+		case !found:
+			return record, errors.New("the fleet has no record of where they are any more")
+		}
+		asked := w.Record().Version
+		switch stands, err = w.cfg.Records.ObjectBackendsStand(ctx, record.Version); {
+		case stands:
+			w.hear(ctx, record, asked)
+		case err == nil && record.Version <= refused:
+			return record, errors.New("the fleet's record of that was changed just now, and can't be read yet: try again")
+		}
 	}
-	w.hear(ctx, record)
-	return record, nil
+	return record, err
 }
