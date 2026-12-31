@@ -495,8 +495,8 @@ func foldWrittenKeys(have []string, records []types.WrittenRecord) ([]string, bo
 // something did, else a stranger where nobody knows who woke it, which its ceiling's
 // kind alone tells from its seat's own work, else its requester's seat, else its
 // requesting credential at the apps its writes carried, else its own seat's work; nil
-// for none of these. THE ONE READING, for what the run hands on, for what its work may
-// have and for whom it shares a requester with ([runPrincipal]).
+// for none of these. What the run hands on goes by it, whom it may join, and whom it
+// shares a requester with ([runPrincipal]).
 func CarrierOf(run PendingRun) *types.WorkingFor {
 	switch {
 	case run.WorkingFor != nil:
