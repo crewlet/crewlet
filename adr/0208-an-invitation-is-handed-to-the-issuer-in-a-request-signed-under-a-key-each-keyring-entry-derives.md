@@ -110,3 +110,9 @@ The issuer's pages, its throttles and what it records, which are its own. The
 dashboard's words for each outcome. Whether a machine-issued invitation could
 name an inviter: that needs an issuer to take an invitation with no inviter
 address first.
+
+## Amendment: the newest four are published, and a file may hold any number
+
+The keys that a request's signing key is derived from are the fleet's own (ADR-4456), and their number only grows. So the engine
+publishes the newest four, the one that signs always among them, and no node is refused for how many keys its file holds. A key
+drops out of the four only once four others have come after it, and a request lives five minutes.

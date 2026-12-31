@@ -43,6 +43,8 @@
 // It writes its copy before it goes by them, so whatever it sealed opens for as long as the store or its own disk is there. What
 // the store turns out to lack it puts back, as it starts and as it runs. A command that is run while the engine is stopped goes by
 // the copy alone ([Kept]).
+//
+// ADR-4456 records what the rest of the engine is held to by it.
 package fleetkeys
 
 import (
