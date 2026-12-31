@@ -42,10 +42,10 @@ const (
 
 	// emailTrialAtWork is the same while emails may wait for it. For the first model that is wherever this
 	// server works on emails: what agents write waits for its next trial ([Engine.emailModelHeld]). THE SECOND
-	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is behind an open door. An email that comes in there is
-	// checked whatever the last trial found, and an operator hears of a no after five minutes (the alarm
-	// `email_not_taken`): one that is over within three raises none. A question is some 3,000 tokens at most,
-	// and none for a model that breaks off at once.
+	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is wherever nothing else keeps the door shut. An email that
+	// comes in at an open one is checked whatever the last trial found, and an operator hears of a no after five
+	// minutes (the alarm `email_not_taken`): one that is over within three raises none. A question is some 3,000
+	// tokens at most, and none for a model that breaks off at once.
 	emailTrialAtWork = 3 * time.Minute
 )
 
@@ -130,7 +130,7 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 		return m.told(err)
 	}
 	of, now, every := m.identity(), e.now(), emailTrialEvery
-	if e.emailDoorOpen() || !second && e.emailWorks() {
+	if e.emailWaitsOnModels() || !second && e.emailWorks() {
 		every = emailTrialAtWork
 	}
 	// WHAT EMAILS HAVE SHOWN of this very model since the last test: an answer is as good as a trial's, and
