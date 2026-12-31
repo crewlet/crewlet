@@ -160,6 +160,7 @@ const size = `(\d+ bytes|\d+ KiB|\d+\.\d MiB)`
 const (
 	kinds = `(a text|a picture|an archive|a program|a script|an office file with macros|an archive with a password|` +
 		`an encrypted document|a message|a file of an unknown kind)`
+	holds = `((an archive with|a file with) (a document|` + kinds + `) in it|` + kinds + `)`
 	shown = `(, by its content [a-z0-9.+/-]+)?(, which could not be looked through)?`
 )
 
@@ -172,8 +173,7 @@ var remarks = []struct{ begins, follows string }{
 		`a document` + shown + `, (whose (text|1 (page|sheet|slide)) stands below|whose \d+ (page|sheet|slide)s stand below|` +
 		`the first \d+ of whose \d+ pages stand below|the beginning of which stands below)(, as far as (it|they) could be read)?|` +
 		`(a|an encrypted) document` + shown + `, not read because (` + allUnreads() + `)|` +
-		`((an archive with|a file with) (a document|` + kinds + `) in it|` + kinds + `)` + shown +
-		`, (not read|which is shown as text))(, in the message in file \d+)?`},
+		holds + shown + `, not read|(a document|` + holds + `)` + shown + `, which is shown as text)(, in the message in file \d+)?`},
 	{"text", `( of file \d+)?(, which is empty)?`},
 	{"message in file", ` \d+, whose header lines are only its own claim(, which is empty)?`},
 	{"quoted", `(, which the writer says are earlier messages| in the message in file \d+| between the lines above)`},
