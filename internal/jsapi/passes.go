@@ -85,8 +85,9 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// A STREAM KEPT BY INTEREST IS REFUSED ([ErrOtherCopy]): what everybody else is done with meanwhile is
-// then removed from the leader's copy alone ([Leader.Newest]'s file says why).
+// ONLY OVER A STREAM KEPT BY AGE OR LIMITS, any other is refused ([ErrOtherCopy]): one kept by interest
+// and a work queue remove what their readers are done with, a pass counts as a reader on the leader
+// alone, and what is acknowledged meanwhile would go from the leader's copy alone.
 func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
 	return l.messages(ctx, server.DeliverAll, p)
 }
@@ -154,8 +155,8 @@ func (l *Leader) holds(ctx context.Context, filters []string) (index Index, held
 		if err != nil {
 			return Index{}, false, err
 		}
-		if info.Config.Retention == server.InterestPolicy {
-			return Index{}, false, fmt.Errorf("%w: %s is kept by interest, which a pass would count as", ErrOtherCopy, l.stream)
+		if kept := info.Config.Retention; kept != server.LimitsPolicy {
+			return Index{}, false, fmt.Errorf("%w: %s is kept by %v, and a pass would count as a reader of it", ErrOtherCopy, l.stream, kept)
 		}
 		if index = indexOf(info); info.Total > 0 {
 			return index, true, nil

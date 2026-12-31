@@ -25,7 +25,8 @@ import (
 // and by the check a message read passes (JetStreamIsStreamLeader). It proposes and stores nothing,
 // so nobody removes it: the leader drops it once unheard for [passStays].
 //
-// NEVER OVER A STREAM KEPT BY INTEREST. The leader alone counts it as a reader that wants the rest:
+// NEVER OVER A STREAM KEPT BY INTEREST: [Leader.Messages] and [Leader.Next] refuse it, [Leader.Newest] is
+// for a bucket or a state log and doesn't ask. The leader alone counts it as a reader that wants the rest:
 // a message acknowledged while it stands goes from the leader's copy when it goes, and stays on
 // every other member's (measured on v2.15.4).
 
@@ -40,7 +41,7 @@ var ErrPassLost = errors.New("jsapi: a pass of the leader's copy did not come to
 var ErrLedBefore = errors.New("a server that led before answers too")
 
 // ErrOtherCopy is a server that made a pass's consumer an ordinary one, which any member's copy may
-// serve, or a stream kept by interest, over which none is asked for ([Leader.Messages]). Another pass
+// serve, or a stream not kept by age or limits, over which none is asked for ([Leader.Messages]). Another pass
 // would be no better.
 var ErrOtherCopy = errors.New("jsapi: no pass is to be had over the stream leader's own copy")
 

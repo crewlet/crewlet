@@ -497,7 +497,7 @@ func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message
 // first from there on is looked for on one that shows it reaches the stream's end
 // ([Leader.Messages]), by its headers alone.
 //
-// A MAILBOX IS TAKEN AT ITS LEADER'S WORD, since no pass is made over a stream kept by interest, and
+// A MAILBOX IS TAKEN AT ITS LEADER'S WORD, since no pass is made over a stream that its readers empty, and
 // so is a broker of somebody else's that makes none.
 func (l *Leader) none(ctx context.Context, subject string, from uint64) (Message, error) {
 	for {

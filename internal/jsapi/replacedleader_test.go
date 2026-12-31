@@ -18,7 +18,8 @@ import (
 // nothing costs more, and a pass only where the stream goes on past there.
 //
 // Mutations: take the nothing as it comes; ask before a message is taken too; look for it past the
-// end; hold the pass to no end; make one over a stream kept by interest, whose leader's copy it leaves short.
+// end; hold the pass to no end; make one over a stream that its readers
+// empty, whose leader's copy it leaves short.
 func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 	t.Parallel()
 	t.Run("a leader that was replaced", func(t *testing.T) {
@@ -36,7 +37,9 @@ func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 		}
 	})
 	past := states(func(info *server.StreamInfo) { info.State.LastSeq = 1000 })
-	mailbox := states(func(info *server.StreamInfo) { info.Config.Retention = server.InterestPolicy })
+	keptBy := func(kept server.RetentionPolicy) answer {
+		return states(func(info *server.StreamInfo) { info.Config.Retention = kept })
+	}
 	for name, tc := range map[string]struct {
 		info, get, pass answer
 		seq             uint64
@@ -50,7 +53,8 @@ func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 		"nothing of it there":       {info: truly, get: truly, pass: truly, seq: 3, infos: 1, passes: 1},
 		"past the end":              {info: truly, get: truly, pass: truly, seq: 9, infos: 1},
 		"a broker that makes none":  {info: truly, get: truly, pass: noPass, seq: 3, infos: 1, passes: 1},
-		"a stream kept by interest": {info: mailbox, get: truly, pass: truly, seq: 3, infos: 1},
+		"a stream kept by interest": {info: keptBy(server.InterestPolicy), get: truly, pass: truly, seq: 3, infos: 1},
+		"a work queue":              {info: keptBy(server.WorkQueuePolicy), get: truly, pass: truly, seq: 3, infos: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
