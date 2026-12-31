@@ -77,10 +77,10 @@ type Local struct {
 	supported bool
 
 	// Test seams, nil in the engine: library readies the library, locate
-	// the model directory, and command starts a worker.
+	// the model directory, and command is what starts a worker.
 	library func(ctx context.Context, progress func(float64)) (string, error)
 	locate  func(ctx context.Context, progress func(float64)) (string, error)
-	command func(library, modelDir string) (*exec.Cmd, error)
+	command func(library, modelDir string) []string
 
 	unloadAfter time.Duration
 	stopping    chan struct{}
@@ -427,10 +427,17 @@ func besideBinary() (string, error) {
 // spawn starts a worker and waits for its first frame: ready, or the cause it
 // could not load.
 func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error) {
-	cmd, err := l.workerCommand(library, dir)
+	argv, err := l.workerCommand(library, dir)
 	if err != nil {
 		return nil, err
 	}
+	// NO CONTEXT: the worker outlives the dictation that starts it, and ends
+	// when its input is closed ([worker.stop]).
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec,noctx // this binary, with paths it prepared
+	// NOTHING OF THE ENGINE'S ENVIRONMENT, which holds its secrets: a worker opens
+	// the library and the model by path, and it is the engine that fetches them.
+	// Empty, never nil, which os/exec takes for this process's own.
+	cmd.Env = []string{}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -477,9 +484,10 @@ func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error)
 	return w, nil
 }
 
-func (l *Local) workerCommand(library, dir string) (*exec.Cmd, error) {
+// workerCommand is what a worker is started as: this binary, told what to load.
+func (l *Local) workerCommand(library, dir string) ([]string, error) {
 	if l.command != nil {
-		return l.command(library, dir)
+		return l.command(library, dir), nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -488,10 +496,7 @@ func (l *Local) workerCommand(library, dir string) (*exec.Cmd, error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return nil, fmt.Errorf("the speech worker is this binary, and its path could not be resolved: %w", err)
 	}
-	// NO CONTEXT: the worker outlives the dictation that starts it, and ends
-	// when its input is closed ([worker.stop]).
-	return exec.Command(exe, WorkerCommand, "-library", library, "-model", l.model.Name, //nolint:gosec,noctx // this binary, with paths it prepared
-		"-model-dir", dir), nil
+	return []string{exe, WorkerCommand, "-library", library, "-model", l.model.Name, "-model-dir", dir}, nil
 }
 
 // workerExited is told by a worker's reader that its process ended.

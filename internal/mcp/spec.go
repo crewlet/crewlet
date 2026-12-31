@@ -54,7 +54,7 @@ type Spec struct {
 	Args    []string
 
 	// Env is the stdio child's declared environment, layered over the
-	// allowlisted host environment every child gets — NEVER over the engine's
+	// allowlisted host environment every stdio child gets — NEVER over the engine's
 	// own, which holds its keyring and its Tier A tokens (see mergedEnv). A
 	// variable the server reads that is not on the allowlist is declared
 	// here. Values must already have their ${VAR} references resolved: this
