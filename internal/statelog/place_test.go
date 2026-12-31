@@ -360,3 +360,87 @@ func TestAPlaceNeverKnownIsNotTheBeginning(t *testing.T) {
 		t.Errorf("it had got to %s of the log made at %s, want unknown", at, keyed)
 	}
 }
+
+// unidentified is the other log as one whose rows name no record.
+type unidentified struct{ otherLog }
+
+func (unidentified) ClaimsIdentity() bool { return false }
+
+// A ROW THAT CAN'T BE READ IS NO EMPTY ONE: the guard says why, claims no place by it, and gives the
+// newest record that the rows still name beside it. Only what could ask nothing is an error.
+//
+// Mutation: answer the damaged row as not found, or as an error; or ask a log for names it never keeps.
+func TestARowThatCannotBeReadIsToldFromNone(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, otherLog{})
+	read := func(ctx context.Context, d statelog.Domain) (statelog.RowsPlace, error) {
+		return statelog.PlaceOf(ctx, h.estate.Reader(), d)
+	}
+	none, err := read(t.Context(), otherLog{})
+	if err != nil || none.Found || none.Unread != nil || !none.Checkpoint.At.IsZero() {
+		t.Fatalf("a log with no row = %+v, %v, want nothing found and nothing wrong", none, err)
+	}
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", "a", "op-"+string(rune('0'+seq)), nil))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatal(err)
+	}
+	sound, err := read(t.Context(), otherLog{})
+	if err != nil || !sound.Found || sound.Unread != nil || sound.Checkpoint.At != h.runner.Committed() {
+		t.Fatalf("a sound row = %+v, %v, want %s", sound, err, h.runner.Committed())
+	}
+
+	placeOther(t, h, "unreadable")
+	damaged, err := read(t.Context(), otherLog{})
+	if err != nil || damaged.Unread == nil || damaged.Found || damaged.Checkpoint != (statelog.Checkpoint{}) {
+		t.Fatalf("a damaged row = %+v, %v, want why, and no place", damaged, err)
+	}
+	if !strings.Contains(damaged.Unread.Error(), "OTHER_LOG") {
+		t.Errorf("it is told as %q, which names no log", damaged.Unread)
+	}
+	want, found, err := statelog.NewestConsumed(t.Context(), h.estate.Reader(), otherLog{})
+	if err != nil || !found {
+		t.Fatalf("the rows name no newest record: %v, %v", found, err)
+	}
+	if !damaged.Named || damaged.Newest != want {
+		t.Errorf("beside it the rows name %+v (%v), want %+v", damaged.Newest, damaged.Named, want)
+	}
+	if nameless, err := read(t.Context(), unidentified{}); err != nil || nameless.Unread == nil || nameless.Named {
+		t.Errorf("a log whose rows name no record = %+v, %v, want why alone", nameless, err)
+	}
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, d := range []statelog.Domain{otherLog{}, unidentified{}} {
+		if got, err := read(ended, d); err == nil || got.Unread != nil {
+			t.Errorf("a context that ended = %+v, %v, want an error and no damage", got, err)
+		}
+	}
+}
+
+// A LOG THAT STARTS WITHOUT A PLACE ANSWERS NOTHING UNTIL ITS ROW READS, AND THEN GOES ON FROM THERE.
+//
+// Mutation: leave the runner standing at the log's beginning as though its rows were empty.
+func TestARunnerStartedWithoutAPlaceTakesItOnceTheRowReads(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, otherLog{})
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", "a", "op-"+string(rune('0'+seq)), nil))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatal(err)
+	}
+	stood := h.runner.Committed()
+	why := errors.New("damaged")
+	h.runner.Unplaced(t.Context(), why)
+	if stance := h.runner.Stance(); !errors.Is(h.runner.Lost(), why) || !errors.Is(stance.Unread, why) ||
+		!stance.At.IsZero() || h.runner.StreamIdentity() == nil {
+		t.Errorf("without a place it stands at %s, lost %v, identity %v; want nowhere, and why",
+			stance.At, h.runner.Lost(), h.runner.StreamIdentity())
+	}
+	h.fetch.offer(4, env(4, "edit", "a", "op-4", nil))
+	if err := h.run(4); err != nil || h.runner.Lost() != nil || h.runner.Committed().Seq != stood.Seq+1 {
+		t.Errorf("once its row reads = %v, lost %v, at %s, want one past %s", err, h.runner.Lost(), h.runner.Committed(), stood)
+	}
+}
