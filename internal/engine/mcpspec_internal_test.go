@@ -389,6 +389,53 @@ roles:
 	}
 }
 
+// A SERVER IN A BOX IS HELD TO THE LIMIT ITS ENTRY SETS ON A CALL, whatever its
+// transport, and one whose entry sets none to the engine's own: the same two
+// limits the engine's own child of the server has.
+//
+// Mutations, each red: hand the box no limit; hand it the entry's alone.
+func TestAServerInABoxHasItsEntrysCallLimit(t *testing.T) {
+	t.Parallel()
+	company := specCompany(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+mcp_servers:
+  - name: files
+    tools: {default: allow}
+    command: "files-server"
+    request_timeout_seconds: 1800
+  - name: docs
+    tools: {default: allow}
+    transport: http
+    url: "https://docs.example.com/mcp"
+    request_timeout_seconds: 2.5
+  - name: tracker
+    tools: {default: allow}
+    command: "tracker-server"
+roles:
+  - name: CEO
+    handle: ceo
+    llm: zulu
+`)
+	seat := company.Org.AgentSeatByHandle("ceo")
+	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"files", "docs", "tracker"}}}
+	got, withheld := sandboxMCP(t.Context(), config.NewResolver(nil), company, seat, gate, nil)
+	if len(withheld) != 0 || len(got) != 3 {
+		t.Fatalf("the box was given %+v and %+v withheld: want the three servers", got, withheld)
+	}
+	for name, want := range map[string]time.Duration{
+		"files": 30 * time.Minute, "docs": 2500 * time.Millisecond, "tracker": mcp.DefaultRequestTimeout,
+	} {
+		if limit := got[name].CallTimeout; limit != want {
+			t.Errorf("a call to the box's %s server is limited to %s, want %s", name, limit, want)
+		}
+	}
+}
+
 // A SERVER THE BRIDGE SERVES CARRIES NO WORDS FOR THE RUN'S BRIEF, though the
 // company says what it is for: the bridge's endpoint for it says that as the
 // server's MCP instructions, which the harness hands its model, so a
