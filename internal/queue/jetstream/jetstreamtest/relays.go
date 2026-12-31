@@ -212,6 +212,13 @@ func (r *Relays) Heal(t *testing.T, i int) {
 	r.c.Heal(t, i)
 }
 
+// Misdirect is [Cluster.Misdirect], which a Partition and a Heal of either member end.
+func (r *Relays) Misdirect(t *testing.T, from, to int, text string) (strayed func() int) {
+	t.Helper()
+	r.requireRelays(t)
+	return r.c.Misdirect(t, from, to, text)
+}
+
 func (r *Relays) requireRelays(t *testing.T) {
 	t.Helper()
 	if r.direct || r.c == nil {
