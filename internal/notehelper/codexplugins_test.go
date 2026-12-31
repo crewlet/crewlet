@@ -104,6 +104,10 @@ func pluginCodex(dir string) int {
 		if !whole {
 			return refuse("Error: plugin requires --marketplace unless passed as <plugin>@<marketplace>")
 		}
+		if stands(dir, "hangs", market) {
+			_ = exec.Command("sleep", "600").Run()
+			return 1
+		}
 		root := filepath.Join(home, ".tmp", "marketplaces", market)
 		switch kind := set.Marketplaces[market].Kind; {
 		case kind == "local":
@@ -173,6 +177,7 @@ func pluginCodexServer(dir, home string) int {
 		}
 	} else {
 		copied := filepath.Join(home, ".tmp", "plugins")
+		_ = os.RemoveAll(copied)
 		_ = os.MkdirAll(copied, 0o700)
 		for plugin, version := range versionsIn(filepath.Join(dir, "served", codexOwnMarket)) {
 			_ = os.WriteFile(filepath.Join(copied, plugin), []byte(version), 0o600)
@@ -452,28 +457,66 @@ func TestACodexMarketplaceIsBroughtUpToDateInAKeptBox(t *testing.T) {
 }
 
 // A PLUGIN OF A FOLDER IS THE RUN'S AS IT STANDS THERE NOW, in a box that has it too: Codex goes by the
-// copy it made of one, whatever has changed in the folder since (measured, 0.180.0). One whose folder
-// has it no more leaves the run that copy, unsaid.
+// copy it made of one, whatever has become of the folder since (measured, 0.180.0). So one whose folder
+// has it no more is missing, as in a new box, and the run goes without that copy and what it brings. Not
+// so one that Codex took too long over: nobody knows then what its folder has.
 //
-// Mutations, each red: install it only where it is missing; name what the folder lacks though there is
-// a copy.
+// Mutations, each red: install it only where it is missing; leave the run the copy of one its folder
+// lacks, or have a server of it tried; take the one Codex took too long over for gone.
 func TestACodexPluginOfAFolderIsThereAsItStandsNow(t *testing.T) {
 	t.Parallel()
-	near, b := t.TempDir(), newPluginBox(t, nil)
+	const (
+		needs = `{"mcpServers":{"%s":{"command":"x","required":true}}}`
+		add   = "plugin add --json -- tool@near"
+		serve = "app-server -c x=1"
+		off   = `plugins={"tool@near"={enabled=false}}`
+	)
+	near, b := t.TempDir(), newPluginBox(t, map[string]string{"holds/tool": fmt.Sprintf(needs, "t"), "holds/p": fmt.Sprintf(needs, "s"),
+		"served/far/p": "1.0"})
 	tool := filepath.Join(near, "tool")
-	for _, step := range []struct{ holds, has string }{{"0.1", "near/tool/0.1"}, {"0.2", "near/tool/0.2"}, {"", "near/tool/0.2"}} {
+	gone := []string{"tool@near: plugin `tool` was not found in marketplace `near`"}
+	for _, step := range []struct {
+		name, holds, has, setting string
+		said, asked               []string
+		alone, unmade, late       bool // with no other plugin, no home to ask Codex in, and too little time
+	}{
+		{name: "it", holds: "0.1", has: "near/tool/0.1", asked: []string{serve, add}},
+		{name: "a newer one", holds: "0.2", has: "near/tool/0.2", asked: []string{serve, add}},
+		{name: "nothing", has: "near/tool/0.2", setting: off, asked: []string{serve + " -c " + off, add}, said: gone},
+		{name: "nothing, of all plugins", alone: true, has: "near/tool/0.2", setting: off, asked: []string{add}, said: gone},
+		{name: "one nobody can ask for", unmade: true, holds: "0.3", has: "near/tool/0.2", asked: []string{serve}},
+		{name: "what takes too long", late: true, holds: "0.3", has: "near/tool/0.2"}, // it may not have come to ask
+	} {
+		by := pluginsConfig{Fetch: 600, Refresh: 600, Spare: 600,
+			Markets: []pluginMarket{aMarket("near", near, "tool"), aMarket("far", "https://example.com/far.git", "p")}}
 		err := os.WriteFile(tool, []byte(step.holds), 0o600)
 		if step.holds == "" {
-			err = os.Remove(tool)
+			err = os.RemoveAll(tool)
+		}
+		if step.alone {
+			by.Markets = by.Markets[:1]
+		}
+		if homes := filepath.Join(b.run, "homes"); step.unmade && err == nil {
+			err = errors.Join(os.MkdirAll(homes, 0o700), os.WriteFile(filepath.Join(homes, "0"), nil, 0o600))
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := b.bring(t.Context(), t, 600, "", aMarket("near", near, "tool")).said(); len(got) > 0 {
-			t.Errorf("where the folder holds %q it says %q", step.holds, got)
+		if step.late {
+			b.serve(t, map[string]string{"hangs/near": "x"})
+			by.Refresh = 1
 		}
-		if got := b.has(t); !slices.Equal(got, []string{step.has}) {
-			t.Errorf("where the folder holds %q the box has %q, want %s", step.holds, got, step.has)
+		line, setting := b.step(t.Context(), t, "", by)
+		if got := slices.DeleteFunc(line.said(), func(s string) bool { return s == "fetched far" }); !slices.Equal(got, step.said) ||
+			setting != step.setting {
+			t.Errorf("where the folder holds %s it says %q, and has the run started with %q", step.name, got, setting)
+		}
+		if got := b.has(t); !slices.Equal(got, []string{"far/p/1.0", step.has}) {
+			t.Errorf("where the folder holds %s the box has %q, want %s", step.name, got, step.has)
+		}
+		asked := slices.DeleteFunc(b.asked(t), func(s string) bool { return s == "plugin marketplace upgrade --json -- far" })
+		if slices.Sort(asked); step.asked != nil && !slices.Equal(asked, step.asked) {
+			t.Errorf("where the folder holds %s Codex was asked %q, want %q", step.name, asked, step.asked)
 		}
 	}
 }
@@ -562,6 +605,11 @@ func TestCodexsOwnMarketplaceComesByAServerThatIsWaitedFor(t *testing.T) {
 	}
 	if got := b.has(t); !slices.Equal(got, []string{"far/lint/1.0", "openai-api-curated/gh/fedcba98"}) {
 		t.Errorf("after the marketplace changed the box has %q", got)
+	}
+	b.serve(t, map[string]string{"sha": "89abcdef01234567", "served/openai-api-curated/gh": ""})
+	said := b.bring(t.Context(), t, 600, "", own).said()
+	if got := b.has(t); len(said) > 0 || !slices.Contains(got, "openai-api-curated/gh/fedcba98") {
+		t.Errorf("once the marketplace has it no more it says %q and the box has %q, want the older one kept", said, got)
 	}
 
 	lone := newPluginBox(t, map[string]string{"faults/openai-api-curated": "git sync failed for curated plugin sync: git " +
@@ -738,7 +786,8 @@ func TestARequiredServerHasTheLimitCodexGivesIt(t *testing.T) {
 // WHY A PLUGIN IS NOT THERE IS SAID IN THE WORDS THAT NAME THE FAULT, git's own before Codex's account
 // of its command: as 0.180.0 printed each (measured).
 //
-// Mutations, each red: say the whole of it; keep the count of failures; keep Codex's account of git.
+// Mutations, each red: say the whole of it; keep the count of failures; keep Codex's account of git;
+// say again what is its own cause.
 func TestWhyACodexPluginIsMissingIsSaidInTheWordsThatNameTheFault(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ said, market, want string }{
@@ -760,6 +809,8 @@ func TestWhyACodexPluginIsMissingIsSaidInTheWordsThatNameTheFault(t *testing.T) 
 			want: "plugin `gone` was not found in marketplace `far`"},
 		"with what caused it": {said: "Error: missing plugin.json\n\nCaused by:\n    no such file\n",
 			want: "missing plugin.json Caused by: no such file"},
+		"no folder": {said: "Error: plugin source path is not a directory: /h/nest\n\nCaused by:\n    plugin source path is not a " +
+			"directory: /h/nest\n", want: "plugin source path is not a directory: /h/nest"},
 		"words of no form Codex has": {said: "Segmentation fault\n", want: "Segmentation fault"},
 		"no words":                   {want: "exit status 9"},
 		"more than a note shows": {said: "Error: " + strings.Repeat("word ", 400),

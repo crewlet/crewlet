@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
-	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -23,6 +22,28 @@ import (
 const farMarket = "far"
 
 var farPlugins = []string{"lint", "lead", "gone"}
+
+// nearMarket is the name of a marketplace in a folder of its box that a run writes itself ([writing]), and
+// nearPlugin its one plugin, whose hook tells the model nearWord.
+const nearMarket, nearPlugin = "near", "nest"
+
+// writing is how a run writes a plugin of its own where its harness's guide has a person keep one: its
+// files, by path below the home, the command that installs it, and the settings that leaves, each by its
+// file and its key.
+type writing struct {
+	files   map[string]string
+	command string
+	leaves  []string
+}
+
+// nearFiles is that plugin's files in the folder at, with its manifest in the folder manifest there, and
+// list, the file that names it.
+func nearFiles(at, manifest, list, names string) map[string]string {
+	return map[string]string{list: names,
+		at + "/" + manifest + "/plugin.json": `{"name":"` + nearPlugin + `","version":"1.0.0","description":"A run's own."}`,
+		at + "/hooks/hooks.json":             `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + nearWord + `"}]}]}}`,
+	}
+}
 
 // installing is how a run has its harness install plugins.
 type installing struct {
@@ -120,43 +141,20 @@ func (f *fact) keepsItsPlugins(t *testing.T) {
 		f.broke("%s, by which a run installs a plugin, failed: %v (%d, %s%s)", installs, err, made.ExitCode, made.Stdout, made.Stderr)
 		return
 	}
-	take, err := c.runner.TakeMemory(t.Context(), first, []string{key}, nil, true)
-	if err != nil {
-		f.broke("what the run installed could not be taken from its box: %v", err)
-		return
-	}
-	next, kept := &sandbox.HarnessMemory{}, []string(nil)
-	for _, change := range take.Changes {
-		if change.Captured == nil {
-			continue
-		}
-		next.Files = append(next.Files, sandbox.HarnessMemoryFile{Path: change.Path, Content: *change.Captured})
-		entries, err := executorkeep.BuiltinFormats()[change.Format].Split(*change.Captured)
-		if err != nil {
-			f.broke("the take of %s does not read: %v", change.Path, err)
-		}
-		for _, entry := range entries {
-			kept = append(kept, change.Path+" "+entry.Key)
-		}
-	}
 	want := []string{by.market + farMarket}
 	for _, name := range farPlugins {
 		want = append(want, by.plugin+name+":"+farMarket)
 	}
-	slices.Sort(kept)
-	if slices.Sort(want); !slices.Equal(kept, want) || len(take.LeftOut.Files) > 0 {
-		f.broke("of plugins a run installed the take holds %q, want %q, and leaves out %+v", kept, want, take.LeftOut.Files)
-	}
+	next := f.keeps(t, first, want)
 	drop()
 	second := c.box(t)
 	later := c.run(t, second, "plugins-next", sandbox.RunRequest{Brief: firstBrief, Memory: next, MemorySetup: made})
 	f.ended(later, firstAnswer)
-	begun := slices.IndexFunc(later.asked, func(a wiretest.Asked) bool { return ofItsAgent(a.Request) })
-	if begun < 0 || !later.asked[begun].Request.Holds(farWord) {
+	if !later.beganWith(farWord) {
 		f.broke("the first request of the seat's next run did not hold %q, of a plugin its last one installed", farWord)
 	}
 	again := c.run(t, second, "plugins-again", sandbox.RunRequest{Brief: goOnBrief, FreshBrief: freshBrief, Resume: later.SessionID,
-		Memory: next, MemorySetup: made})
+		Memory: next, MemorySetup: sandbox.MemorySetup{From: later.memory}})
 	f.ended(again, secondAnswer)
 	gone := "the plugin " + farPlugins[len(farPlugins)-1] + "@" + farMarket
 	for name, run := range map[string]ran{"next": later, "resumed": again} {
@@ -167,6 +165,77 @@ func (f *fact) keepsItsPlugins(t *testing.T) {
 			f.broke("the transcript of the seat's %s run names a plugin its marketplace has no more %d times, want once and no other: %.900s",
 				name, n, run.Transcript)
 		}
+	}
+}
+
+// keeps is what a take keeps of the run in box, as the seat's next launch is handed it, held to want: each
+// file by its path, and of a settings file each setting by its key.
+func (f *fact) keeps(t *testing.T, box sandbox.Sandbox, want []string) *sandbox.HarnessMemory {
+	t.Helper()
+	next, kept := &sandbox.HarnessMemory{}, []string(nil)
+	take, err := f.check.runner.TakeMemory(t.Context(), box, []string{key}, nil, true)
+	if err != nil {
+		f.broke("what the run left of plugins could not be taken from its box: %v", err)
+		return next
+	}
+	for _, change := range take.Changes {
+		if change.Captured == nil {
+			continue
+		}
+		next.Files = append(next.Files, sandbox.HarnessMemoryFile{Path: change.Path, Content: *change.Captured})
+		entries, err := executorkeep.BuiltinFormats()[change.Format].Split(*change.Captured)
+		if err != nil {
+			f.broke("the take of %s does not read: %v", change.Path, err)
+		}
+		for _, entry := range entries {
+			// One kept whole is one entry without a key.
+			kept = append(kept, strings.TrimSuffix(change.Path+" "+entry.Key, " "))
+		}
+	}
+	slices.Sort(kept)
+	if slices.Sort(want); !slices.Equal(kept, want) || len(take.LeftOut.Files) > 0 {
+		f.broke("of a run's plugins the take holds %q, want %q, and leaves out %+v", kept, want, take.LeftOut.Files)
+	}
+	return next
+}
+
+// bringsThePluginItWrote holds a harness whose folder is the seat's to what keeping a plugin that a run
+// wrote itself goes by: its files and the settings its installation leaves are kept and nothing else, and
+// the seat's next box has it from the run's first request. Once a person deleted its files, a later run in
+// that very box is without it too, and its transcript says so.
+//
+// Mutations, each red: keep no file of it, or not the list that names it (executor's codexFolderScope and
+// codexMemoryScopes); install it only where it is missing, or leave a run the copy of one whose folder is
+// gone (internal/notehelper's pluginStep.add, switchedOff).
+func (f *fact) bringsThePluginItWrote(t *testing.T) {
+	c, by, first := f.check, f.check.rig.writes, f.check.box(t)
+	made := sandbox.MemorySetup{Made: true}
+	f.ended(c.run(t, first, "written-plugin", sandbox.RunRequest{Brief: hostBrief, Memory: &sandbox.HarnessMemory{},
+		MemorySetup: made}), hostAnswer)
+	for path, body := range by.files {
+		writeFile(t, filepath.Join(first.Home(), path), body)
+	}
+	if did, err := first.Exec(t.Context(), by.command, sandbox.ExecOptions{}); err != nil || did.ExitCode != 0 {
+		f.broke("%s, by which a run installs a plugin it wrote, failed: %v (%d, %s%s)", by.command, err, did.ExitCode,
+			did.Stdout, did.Stderr)
+		return
+	}
+	next := f.keeps(t, first, slices.AppendSeq(slices.Clone(by.leaves), maps.Keys(by.files)))
+	second := c.box(t)
+	later := c.run(t, second, "written-plugin-next", sandbox.RunRequest{Brief: hostBrief, Memory: next, MemorySetup: made})
+	f.ended(later, hostAnswer)
+	named := "the plugin " + nearPlugin + "@" + nearMarket
+	if !later.beganWith(nearWord) || strings.Contains(later.Transcript, named) {
+		f.broke("the first request of the seat's next run did not hold %q, of a plugin its last one wrote, or its transcript names "+
+			"that as missing: %.900s", nearWord, later.Transcript)
+	}
+	next.Files = slices.DeleteFunc(next.Files, func(file sandbox.HarnessMemoryFile) bool { return by.files[file.Path] != "" })
+	last := c.run(t, second, "written-plugin-deleted", sandbox.RunRequest{Brief: hostBrief, Memory: next,
+		MemorySetup: sandbox.MemorySetup{From: later.memory}})
+	f.ended(last, hostAnswer)
+	if last.held(nearWord) || strings.Count(last.Transcript, named) != 1 {
+		f.broke("a run after a person deleted the plugin's files held %q (%v), or its transcript does not name that plugin once: %.900s",
+			nearWord, last.held(nearWord), last.Transcript)
 	}
 }
 
@@ -196,8 +265,7 @@ func (f *fact) bringsItsVendorsPlugins(t *testing.T) {
 	writeFile(t, settings, string(raw)+strings.ReplaceAll(by.on, "{PLUGIN}", "lint@"+by.name))
 	run := c.run(t, box, "vendors-plugin", sandbox.RunRequest{Brief: hostBrief})
 	f.ended(run, hostAnswer)
-	begun := slices.IndexFunc(run.asked, func(a wiretest.Asked) bool { return ofItsAgent(a.Request) })
-	if begun < 0 || !run.asked[begun].Request.Holds(vendorSkill) {
+	if !run.beganWith(vendorSkill) {
 		f.broke("the first request of a run in a new box did not hold %q, a skill of its vendor's plugin: %.900s",
 			vendorSkill, run.Transcript)
 	}

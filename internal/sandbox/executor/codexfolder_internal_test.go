@@ -83,12 +83,13 @@ func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 	codexs, persons := codexHomeNames(t)
 	seats := map[string]executorkeep.FileKind{}
-	for _, p := range append([]string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", "workspace/AGENTS.md",
+	for _, p := range append([]string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md",
+		".agents/plugins/marketplace.json", ".agents/plugins/near/skills/a/SKILL.md", "workspace/AGENTS.md",
 		"workspace/AGENTS.override.md", "workspace/.codex/skills/here/SKILL.md", "workspace/.agents/skills/there/SKILL.md",
 		"workspace/.codex/agents/a.toml", "workspace/.codex/hooks.json", "workspace/.codex/rules/mine.rules",
 		"workspace/.codex/prompts/deep/x.md", "workspace/.codex/.gitignore"}, under(codexFolder, persons)...) {
 		switch {
-		case strings.Contains(p, "/skills/"):
+		case strings.Contains(p, "/skills/") && !strings.Contains(p, "/plugins/"):
 			seats[p] = executorkeep.FileSkill
 		case strings.HasPrefix(path.Base(p), "AGENTS."):
 			seats[p] = executorkeep.FileInstructions
@@ -102,7 +103,7 @@ func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 		".codex/skills" + heldShared + ".d/0a1b", "workspace/notes.txt", ".codex/config.toml" + heldAside + "-4e5f6a7b",
 		".codex/config.toml" + heldAside, ".codex/shared/mine.toml" + heldAside + "-8c9d0e1f",
 		"workspace/repo/AGENTS.md", "workspace/repo/.codex/skills/lint/SKILL.md", "workspace/repo/.codex/agents/a.toml",
-		"workspace/.codex/hooks/__pycache__/format.pyc", ".agents/plugins/marketplace.json"}) {
+		"workspace/.codex/hooks/__pycache__/format.pyc", ".agents/plugins/near/hooks/__pycache__/x.pyc"}) {
 		put(t, home, p, "{}\n")
 	}
 	put(t, home, ".codex/skills"+copyLists+"/repo:lint", copyListOf("f SKILL.md", "{}\n"))
