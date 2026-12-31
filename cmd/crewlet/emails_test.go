@@ -150,6 +150,37 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 	}
 }
 
+// WHETHER AN EMAIL LEFT ENCRYPTED IS TOLD in a list and of one by itself: that one went in the clear, and of a relay
+// that nobody here sees what came behind it. Of one that waits to leave there is nothing to tell.
+//
+// Mutation: tell nothing of one in the clear, or of a relay what is told of the receiver's own server.
+func TestEmailListAndShowSayWhetherAnEmailLeftEncrypted(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	told := map[email.Encryption]string{
+		email.EncryptionToServer: "encrypted to the other mail server",
+		email.EncryptionToRelay:  "encrypted to your relay. Nobody here sees how it went on",
+		email.EncryptionNone:     "in the clear: the other mail server offered no encryption that worked",
+	}
+	for _, how := range email.Encryptions {
+		came := n.shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+		sent := n.shelf.Checked(n.shelf.Reply(came, "It left on Monday."), email.WordSend)
+		if out := show(t, n, sent.ID); strings.Contains(out, "\n  left ") {
+			t.Errorf("an email that waits to leave is shown as\n%s", out)
+		}
+		sent = n.shelf.Tried(sent, email.Outcome{State: email.StateDelivered, Encryption: how})
+		listed, err := n.run(t, "", "list", "-thread", sent.Thread.String(), "-state", "delivered")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, out := range []string{listed, show(t, n, sent.ID)} {
+			if told[how] == "" || !strings.Contains(out, "\n  left     "+told[how]+"\n") {
+				t.Errorf("an email that left with %q is told as\n%s", how, out)
+			}
+		}
+	}
+}
+
 // show is what the command says of one email.
 func show(t *testing.T, n *emailNode, id uuid.UUID) string {
 	t.Helper()

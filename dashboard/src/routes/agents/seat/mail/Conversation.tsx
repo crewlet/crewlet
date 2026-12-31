@@ -33,6 +33,7 @@ import {
   conversationsOf,
   hasWords,
   headlineOf,
+  leftOf,
   mayHaveTurn,
   noteOf,
   proofOf,
@@ -251,6 +252,7 @@ function Email({
   const came = cameTo(row, now);
   const why = whyOf(row);
   const proof = proofOf(row);
+  const left = leftOf(row);
   const instead = wordless(row);
   return (
     <li className="mail-email">
@@ -266,9 +268,9 @@ function Email({
         </time>
       </div>
       {why && <p className="t-body measure">{why}</p>}
-      {(proof || row.ref) && (
+      {(proof || left || row.ref) && (
         <p className="t-caption">
-          {proof} {row.ref && `Its sender was given the reference ${row.ref}.`}
+          {proof || left} {row.ref && `Its sender was given the reference ${row.ref}.`}
         </p>
       )}
       {!hasWords(row) ? (

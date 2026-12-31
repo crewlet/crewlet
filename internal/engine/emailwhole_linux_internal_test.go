@@ -178,7 +178,8 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 	}
 	waitFor(t, "the answer to be delivered", func() bool { _, out := book(); return out.State == email.StateDelivered })
 	in, out := book()
-	if in.State != email.StateAnswered || out.Answers != in.ID || out.Party.Address.String() != "ada@client.example" {
+	if in.State != email.StateAnswered || out.Answers != in.ID || out.Party.Address.String() != "ada@client.example" ||
+		out.Encryption != email.EncryptionToServer {
 		t.Errorf("the book says of her email %+v, and of the answer %+v", in, out)
 	}
 	if len(briefs) != 1 || !strings.Contains(<-briefs, "Is the offer from last week still good?") {

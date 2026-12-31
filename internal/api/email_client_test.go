@@ -51,7 +51,7 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 func TestTheDashboardReadsExactlyWhatEmailsAre(t *testing.T) {
 	t.Parallel()
 	heldBothWays(t, "EmailsAnswer", reflect.TypeFor[queries.EmailsAnswer](), 3)
-	heldBothWays(t, "EmailRow", reflect.TypeFor[queries.EmailRow](), 19)
+	heldBothWays(t, "EmailRow", reflect.TypeFor[queries.EmailRow](), 20)
 	heldBothWays(t, "EmailParty", reflect.TypeFor[queries.EmailParty](), 6)
 	heldBothWays(t, "EmailMessageAnswer", reflect.TypeFor[queries.EmailAnswer](), 7)
 	heldBothWays(t, "EmailEraseCheck", reflect.TypeFor[emailapi.EraseCheck](), 6)
@@ -60,6 +60,7 @@ func TestTheDashboardReadsExactlyWhatEmailsAre(t *testing.T) {
 	sameUnion(t, "EmailWho", namesOf(email.Whos))
 	sameUnion(t, "EmailKind", namesOf(email.Kinds))
 	sameUnion(t, "EmailRowState", namesOf(email.States))
+	sameUnion(t, "EmailEncryption", namesOf(email.Encryptions))
 }
 
 // sameUnion holds a union of the dashboard's to the engine's closed set of the same.

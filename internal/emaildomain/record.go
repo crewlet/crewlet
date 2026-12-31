@@ -20,6 +20,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Row.WorkingFor.WordsOf", Op: string(OpChange), Path: []string{"mutation", "rows", "working_for", "words_of"}},
 	{Name: "Row.WorkingForAccount", Op: string(OpChange), Path: []string{"mutation", "rows", "working_for_account"}},
 	{Name: "Row.Stray", Op: string(OpChange), Path: []string{"mutation", "rows", "stray"}},
+	{Name: "Row.Encryption", Op: string(OpChange), Path: []string{"mutation", "rows", "encryption"}},
+	{Name: "Step.Encryption", Op: string(OpChange), Path: []string{"mutation", "steps", "encryption"}},
 }
 
 // OpKind is what a record does.
