@@ -420,26 +420,32 @@ func (e *Engine) PeopleWriter(own *iamdomain.Writer, p iam.Principal,
 // [auth.LineageSettings.Enrolling].
 //
 // THEIR REQUEST WAS LET IN ON EARLIER ONES, before it had come in whole, which its
-// sender may draw out: signed out meanwhile, they would be given a token or a
-// permission that outlasts their end.
+// sender may draw out, and rows of this node's that may be a minute old: signed out
+// meanwhile, they would be given a token or a permission that outlasts their end. Ask
+// Crewlet's was as well: whom it asks for may have approved it after their end.
 func (e *Engine) whileSignedIn(own *iamdomain.Writer, p iam.Principal, settings func(context.Context) auth.LineageSettings,
 	enrolling bool) *iamdomain.Writer {
 
 	name, ends := endedByRows(p)
-	if !ends {
+	if !ends && !iam.ValidAssistName(name) {
 		return own
 	}
 	return own.Judged(e.IAM(), func(ctx context.Context, rows *iamdomain.Reader) error {
+		by := name
+		if claims, assisted := auth.AssistOf(ctx); assisted {
+			by = claims.Credential
+		}
 		mine := settings(ctx)
 		mine.Enrolling = enrolling
-		_, err := standsFor(ctx, rows, name, mine, e.FleetTime())
+		_, err := standsFor(ctx, rows, by, mine, e.FleetTime())
 		return err
 	})
 }
 
 // endedByRows is the credential p asks through where identity rows say whether it
-// stands. They say nothing of a grant of the Dashboard Assistant's, which only this
-// process presents and with its request whole, of a development principal, or of none.
+// stands. They say nothing of a grant of the Dashboard Assistant's, whose request names
+// the session that it asks through ([auth.AssistOf]), of a development principal, or of
+// none.
 func endedByRows(p iam.Principal) (name string, ends bool) {
 	name, err := auth.LineageOf(p)
 	return name, err == nil && !iam.ValidAssistName(name) && !strings.HasPrefix(name, auth.DevPrincipalLoginPrefix)

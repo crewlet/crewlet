@@ -12,22 +12,19 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
-// A WAKE REACHES A MAILBOX OR IS REFUSED, never dropped on the way.
+// A WAKE REACHES A MAILBOX THAT IS THERE, OR IS REFUSED.
 //
-// A seat's inbox is on an interest-retention stream: an event published to a
-// subject no consumer covers is discarded and the publisher told it succeeded.
 // A mailbox is two consumers, the inbox's and the priority lane's
-// ([queue.HasLane]), and until both exist a wake is lost silently.
+// ([queue.HasLane]), and a wake published before them waits in the stream for
+// whoever makes them.
 //
 // The boot makes every mailbox before it starts a producer and an apply makes a
-// revision's before it routes to them, but a feed replaying at boot, a create
-// the broker refused or a mailbox not yet reached would still race. So the
-// guarantee is held where a wake is sent too ([Node.Wakes]).
+// revision's before it routes to them. Where the broker refused a create, a
+// producer hears of it here and sends the wake again ([Node.Wakes]).
 
 // Wakes is the node's queue for publishing a seat's wakes: every verb is the
 // queue's own, and Publish to a seat's inbox reaches a complete mailbox or is
-// refused with [queue.ErrUnavailable] rather than handed to a broker that would
-// discard it. Producers retry, not drop: the inbound router and a park NAK; the
+// refused with [queue.ErrUnavailable]. Producers retry, not drop: the inbound router and a park NAK; the
 // scheduler calls [Node.ConfirmMailbox] BEFORE spending a claim, so a refusal
 // leaves nothing half done.
 //

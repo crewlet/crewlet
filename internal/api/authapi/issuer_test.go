@@ -912,6 +912,62 @@ func TestAPersonLinksTheirOwnAccountThroughTheSessionThatAsked(t *testing.T) {
 	})
 }
 
+// THE RETURN OF A LINK ASKS WHAT ITS START ASKED, since whoever has the key that a flight is
+// sealed under writes one that no start let out: a session that proved nobody lately, that may
+// only enrol or that an issuer proved links nothing. The time somebody took at the issuer is
+// theirs, so a step-up that lapsed meanwhile counts.
+//
+// Mutations: ask for none of it; for each of the three alone; count the step-up as it stands on
+// the return.
+func TestTheReturnOfALinkAsksWhatItsStartAsked(t *testing.T) {
+	t.Parallel()
+	barely := clock.Add(time.Minute - config.DefaultStepUp)
+	for name, tc := range map[string]struct {
+		amend  func(row *iamdomain.SessionStart)
+		issuer bool // the bearer says that an issuer proved it
+		want   string
+	}{
+		"their step-up lapsed on the way": {},
+		"it had lapsed before": {amend: func(row *iamdomain.SessionStart) {
+			row.ProvedAt = fleettime.New(func() time.Time { return barely.Add(-2 * time.Minute) }, nil).Proved()
+		}, want: "issuer_flight_lost"},
+		"it may only enrol":   {amend: func(row *iamdomain.SessionStart) { row.EnrolmentOnly = true }, want: "issuer_flight_lost"},
+		"an issuer proved it": {issuer: true, want: "issuer_flight_lost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, nil)
+			cookie := r.issuerSession(t, false, false, barely)
+			where, flight := r.start(t, authapi.PathAuthOIDCLink, "", cookie)
+			r.estate.mu.Lock()
+			row := &r.estate.starts[len(r.estate.starts)-1]
+			if tc.amend != nil {
+				tc.amend(row)
+			}
+			lineage, person := uuid.MustParse(row.Lineage), row.Person
+			r.estate.mu.Unlock()
+			if tc.issuer {
+				var err error
+				if cookie, err = fixtureSigner(t).Mint(session.Mint{Lineage: lineage, Person: person, StartPosition: 1, Issuer: true,
+					SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour))}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.advance(2 * time.Minute)
+			back, err := r.issuer.Authorize(where, dana)
+			if err != nil {
+				t.Fatalf("authorize: %v", err)
+			}
+			_, outcome := landedOn(t, r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, cookie))
+			r.estate.mu.Lock()
+			defer r.estate.mu.Unlock()
+			if linked := len(r.estate.linkEdits); outcome != tc.want || (linked == 1) != (tc.want == "") {
+				t.Errorf("they land naming %q with %d links made, want %q", outcome, linked, tc.want)
+			}
+		})
+	}
+}
+
 // A NODE WITH NO ISSUER OFFERS NONE: its posture says so, and every route of
 // the issuer's is 404, so every other way in is exactly what it was.
 func TestANodeWithNoIssuerOffersNone(t *testing.T) {

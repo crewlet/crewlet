@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -223,8 +224,8 @@ func (d *fakeDirectory) Resolve(ctx context.Context, _, _ string) (
 
 	_, open := iam.OpenConnection(ctx)
 	d.shares = append(d.shares, open)
-	if d.err != nil {
-		return session.Identity{}, d.err
+	if err := cmp.Or(d.err, ctx.Err()); err != nil {
+		return session.Identity{}, err
 	}
 	return d.identity, nil
 }

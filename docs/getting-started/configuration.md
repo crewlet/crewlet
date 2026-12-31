@@ -1905,7 +1905,7 @@ units:
 |-------|------|----------|-------------|
 | `name` | string | yes | Unique within the role/unit; part of the idempotency key and of the [conversation](../concepts/scheduling.md#each-fire-continues-the-last-fires-session) every fire is on its runner seat, so a rename starts the schedule's sessions afresh. At most 400 bytes escaped as a URL path segment (a space or slash takes three bytes, a non-ASCII letter six or more) |
 | `cron` | string | yes | Standard 5-field cron (`min hour dom month dow`), evaluated in `timezone` |
-| `task` | string | yes | Task prompt handed to the runner agent |
+| `task` | string | yes | Task prompt handed to the runner agent, at most 32 KiB |
 | `timezone` | string | no | IANA timezone this schedule fires in (default: the company's [`timezone`](#the-companys-clock)). Not `Local` or `localtime` |
 | `target` | string | no | **Unit schedules only**: `each` (default; every direct member) or `lead` (the effective unit lead). Ignored for role schedules; for a per-person task, use a role schedule |
 | `enabled` | bool | no | `false` keeps the schedule in config without firing (default `true`) |

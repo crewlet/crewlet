@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -144,43 +145,108 @@ func TestWhatAskCrewletDoesIsDecidedOnce(t *testing.T) {
 	})
 }
 
-// A PUSH IS TOLD AS IT LANDS WHETHER WHOEVER SENT IT IS STILL LET IN, and why not in a sentence
-// that git prints. Whatever else asks is told nothing: its body does that.
+// WHATEVER TOOK ITS TIME ASKS ONCE MORE BEFORE IT KEEPS WHAT A REQUEST BROUGHT, and answers
+// with the refusal that the request would get now. For one of Ask Crewlet's the question is
+// whom it asks for: its grant was used up as it was let in.
 //
-// Mutations: a seat that is gone is none; what nobody can tell has ended.
+// Mutations: let everybody in; answer nothing; ask by the grant again; ask nothing for it; go
+// by the grant's person whoever the session is now.
+func TestARequestIsAskedAboutAgainBeforeWhatItBroughtIsKept(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		browser   func(s *signedIn)
+		assistant func(s *standings)
+		want      int
+		code      httpjson.Code
+	}{
+		"nothing has changed": {func(*signedIn) {}, func(*standings) {}, http.StatusOK, ""},
+		"signed out": {func(s *signedIn) { s.dir.identity.Session.Ended = true }, func(s *standings) { s.live = false },
+			http.StatusUnauthorized, httpjson.CodeInvalidToken},
+		"nobody can tell": {func(s *signedIn) { s.dir.err = errors.New("the rows can't be read") },
+			func(s *standings) { s.err = errors.New("the rows can't be read") }, http.StatusServiceUnavailable, httpjson.CodeIdentityUnavailable},
+		"their seat is gone": {func(s *signedIn) { s.chart.seats = map[string]session.Seat{} }, nil, http.StatusForbidden,
+			httpjson.CodeSeatUnavailable},
+		"another person's now": {nil, func(s *standings) { s.owner = "018f3a9c-0000-7000-8000-0000000000bb" },
+			http.StatusUnauthorized, httpjson.CodeInvalidToken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newAssistRig(t)
+			kept := false
+			rig.answerOf = func(w http.ResponseWriter, r *http.Request) {
+				rig.st.mu.Lock()
+				if _, assisted := auth.AssistOf(r.Context()); assisted {
+					tc.assistant(rig.st)
+				} else {
+					tc.browser(rig.signedIn)
+				}
+				rig.st.mu.Unlock()
+				kept = auth.StillIn(w, r)
+			}
+			check := func(who string, status int, body []byte) {
+				t.Helper()
+				if kept != (tc.want == http.StatusOK) || status != tc.want || !strings.Contains(string(body), string(tc.code)) {
+					t.Errorf("%s: kept = %v and answered %d %s, want %d %s", who, kept, status, body, tc.want, tc.code)
+				}
+			}
+			if tc.assistant != nil {
+				call := exec.Request{Method: http.MethodPost, Path: "/operator/act/update_work_item",
+					Body: []byte(`{"args":{"key":"ENG-1"}}`), IdempotencyKey: "op-1"}
+				resp := rig.do(rig.mustDerive(execRequest(call)), call)
+				check("Ask Crewlet", resp.Status, resp.Body)
+			}
+			if tc.browser != nil {
+				r := httptest.NewRequest(http.MethodPost, "/config", nil)
+				r.Header.Set("Origin", "http://127.0.0.1:8000")
+				rig.withCookie(r)
+				rec := httptest.NewRecorder()
+				rig.handler.ServeHTTP(rec, r)
+				check("a browser", rec.Code, rec.Body.Bytes())
+			}
+		})
+	}
+}
+
+// WHAT ANSWERS IN WORDS OF ITS OWN, AS A PUSH DOES, IS TOLD WHETHER WHOEVER SENT IT IS STILL LET
+// IN, and why not in a sentence that git prints. IT ASKS IN TIME OF ITS OWN: what goes on once
+// its client has left is theirs all the same.
+//
+// Mutations: a seat that is gone is none; what nobody can tell has ended; ask in the request's time.
 func TestAPushIsToldWhetherItsPusherIsStillLetIn(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		path      string
+	for name, tc := range map[string]struct {
 		meanwhile func(s *signedIn)
 		says      string
 		unsure    bool
 	}{
-		{"nothing has changed", "/git/api.git/git-receive-pack", func(*signedIn) {}, "", false},
-		{"signed out", "/git/api.git/git-receive-pack", func(s *signedIn) { s.dir.identity.Session.Ended = true },
-			"has ended meanwhile", false},
-		{"their seat is gone", "/git/api.git/git-receive-pack", func(s *signedIn) { s.chart.seats = map[string]session.Seat{} },
-			sessionSeat, false},
-		{"nobody can tell", "/git/api.git/git-receive-pack", func(s *signedIn) { s.dir.err = errors.New("the rows can't be read") },
-			"", true},
-		{"no push", "/config", func(s *signedIn) { s.dir.identity.Session.Ended = true }, "", false},
+		"nothing has changed": {func(*signedIn) {}, "", false},
+		"signed out":          {func(s *signedIn) { s.dir.identity.Session.Ended = true }, "has ended meanwhile", false},
+		"their seat is gone":  {func(s *signedIn) { s.chart.seats = map[string]session.Seat{} }, sessionSeat, false},
+		"nobody can tell":     {func(s *signedIn) { s.dir.err = errors.New("the rows can't be read") }, "", true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newSignedIn(t)
-			var said string
-			err := errors.New("nobody was let in")
-			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		for _, left := range []bool{false, true} {
+			s, said, unsure, asked := newSignedIn(t), "", false, false
+			sent, leave := context.WithCancel(t.Context())
+			r := httptest.NewRequestWithContext(sent, http.MethodPost, "/git/api.git/git-receive-pack", nil)
 			r.Header.Set("Origin", "http://127.0.0.1:8000")
 			s.withCookie(r)
 			s.guard().Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				tc.meanwhile(s)
-				said, err = auth.StillLetIn(r.Context())
+				if left {
+					leave()
+				}
+				asked = true
+				if ended := auth.StillLetIn(context.WithoutCancel(r.Context())); ended != nil {
+					unsure = ended.Refusal == nil
+					if !unsure {
+						said = ended.Refusal.Detail
+					}
+				}
 			})).ServeHTTP(httptest.NewRecorder(), r)
-			if !strings.Contains(said, tc.says) || (said == "") != (tc.says == "") || (err != nil) != tc.unsure {
-				t.Errorf("a push is told %q (%v), want %q, unsure %v", said, err, tc.says, tc.unsure)
+			leave()
+			if !asked || !strings.Contains(said, tc.says) || (said == "") != (tc.says == "") || unsure != tc.unsure {
+				t.Errorf("%s, its client gone %t: a push is told %q, unsure %t, want %q, unsure %t", name, left, said, unsure, tc.says, tc.unsure)
 			}
-		})
+		}
 	}
 }

@@ -3068,7 +3068,10 @@ left is not one of those, so your sign-in still lands over it. A `status` or a
 vendor's own logout that cannot carry the kept login out is refused, naming the way
 out: `crewlet llm login` itself replaces a kept login it cannot carry out and says
 so on your terminal (`harness_login_discarded`), and `crewlet llm logout` discards
-it before anything else.
+it before anything else. A sign-in from the dashboard is another matter while nobody
+has said that its login [may be kept](identity-and-access.md#what-is-begun-in-a-session-ends-with-it):
+if the engine stops there, the next command drops that login, with the same log line,
+and you sign in again.
 
 Two seats refreshing at the same instant still race for the vendor's next token, as
 two terminals running the vendor's harness would; the one that wrote first is kept.

@@ -79,40 +79,32 @@ func wake(label string) *events.Event {
 	return &events.Event{Type: label}
 }
 
-// A WAKE PUBLISHED BEFORE THE FIRST PASS REACHES ITS SEAT.
+// A WAKE PUBLISHED BEFORE THE FIRST PASS HAS ITS SEAT'S MAILBOX MADE FIRST: a node
+// starts its scheduler, its change feeds and its inbound router before the pass has
+// run, and no turn takes a wake from an inbox without one.
 //
-// The boot order this guards: a node starts its scheduler, its change feeds
-// and its inbound router before the mailbox pass has run, and the stream drops
-// what is published to a subject no consumer covers. A wake sent through the
-// node's wake queue makes the mailbox first; one sent straight to the queue,
-// which is what every producer did, is gone.
-func TestAWakeBeforeTheFirstPassReachesItsSeat(t *testing.T) {
-	q, _ := wakeBroker(t)
-	n := wakesNode(t, q)
+// Mutation: publish without confirming the mailbox.
+func TestAWakeBeforeTheFirstPassHasItsMailboxMadeFirst(t *testing.T) {
+	q, log := wakeBroker(t)
+	n := wakesNode(t, &publishingQueue{recordingQueue: q})
 
-	if err := q.Queue.Publish(t.Context(), inbox("swe"), wake("straight")); err != nil {
-		t.Fatalf("publish straight to the queue: %v", err)
-	}
-	if err := n.Wakes().Publish(t.Context(), inbox("ceo"), wake("through-the-node")); err != nil {
+	if err := n.Wakes().Publish(t.Context(), inbox("ceo"), wake("early")); err != nil {
 		t.Fatalf("publish through the node's wake queue: %v", err)
 	}
 
-	if got := labelsOf(mailOf(t, q.Queue, inbox("ceo"), inboxGroup("ceo"))); !slices.Equal(got,
-		[]string{"through-the-node"}) {
-		t.Fatalf("the seat's mailbox holds %v, want the wake published through the node: "+
-			"a wake sent before the first mailbox pass was dropped by the stream", got)
+	calls := log.snapshot()
+	made, sent := slices.Index(calls, "ensure "+inbox("ceo")), slices.Index(calls, "publish "+inbox("ceo"))
+	if made < 0 || sent < made {
+		t.Fatalf("the node made %v, want the seat's mailbox before its wake", calls)
 	}
-	// The failure mode itself, so the case cannot pass on a twin that kept
-	// mail nobody subscribed to.
-	if got := mailOf(t, q.Queue, inbox("swe"), inboxGroup("swe")); len(got) != 0 {
-		t.Fatalf("a wake published to a seat with no mailbox was kept (%v); this twin no "+
-			"longer drops what no consumer covers, so it certifies nothing here", labelsOf(got))
+	if got := labelsOf(mailOf(t, q.Queue, inbox("ceo"), inboxGroup("ceo"))); !slices.Equal(got, []string{"early"}) {
+		t.Fatalf("the seat's mailbox holds %v, want the wake", got)
 	}
 }
 
 // A MAILBOX MISSING ITS LANE IS COMPLETED BEFORE A WAKE IS SENT TO IT. A
-// person's message rides the lane, and a lane with no consumer drops it while
-// the inbox beside it looks healthy.
+// person's message rides the lane, and a lane with no consumer hands it to no
+// turn while the inbox beside it looks healthy.
 func TestAWakeToAMailboxMissingItsLaneCompletesItFirst(t *testing.T) {
 	q, log := wakeBroker(t)
 	pq := &partialQueue{publishingQueue: &publishingQueue{recordingQueue: q}, partial: inbox("ceo")}
@@ -137,9 +129,8 @@ func TestAWakeToAMailboxMissingItsLaneCompletesItFirst(t *testing.T) {
 	}
 }
 
-// A WAKE THE NODE CANNOT GIVE A MAILBOX IS REFUSED, NOT DROPPED. The refusal is
-// the broker-unavailable condition every producer already retries; a publish
-// that went ahead would be discarded by the stream and reported as sent.
+// A WAKE THE NODE CANNOT GIVE A MAILBOX IS REFUSED: the broker-unavailable
+// condition every producer already retries.
 func TestAWakeToASeatWithNoMailboxIsRefused(t *testing.T) {
 	q, _ := wakeBroker(t)
 	n := wakesNode(t, &failingQueue{recordingQueue: q, refuse: map[string]int{inbox("ceo"): 1000}})

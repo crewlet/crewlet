@@ -520,7 +520,7 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	stream := func(name, group string) server.StreamDetail {
 		return server.StreamDetail{Name: name, RaftGroup: group, Created: noon.Add(-time.Hour),
 			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "a", LeaderSince: &noon, Replicas: peers("b", "c")},
-			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy, MaxMsgsPer: 1, Metadata: map[string]string{jsprovision.EmptiedThrough: "1"}},
+			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.WorkQueuePolicy, MaxMsgsPer: 1, Metadata: map[string]string{jsprovision.EmptiedThrough: "1"}},
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
 	}
 	info := &server.JSInfo{ID: "started once", Now: noon.Add(time.Second), AccountDetails: []*server.AccountDetail{

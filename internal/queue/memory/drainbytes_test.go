@@ -27,17 +27,18 @@ func TestAFailedBatchIsNotSplitByADrainsBytes(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
-	publish := func(label string, mib int) {
+	publish := func(label string) {
 		if err := q.Publish(ctx, "topic", &events.Event{ID: uuid.New(), Type: label, Timestamp: time.Now().UTC(),
-			Payload: map[string]any{"text": strings.Repeat("x", mib<<20)}}); err != nil {
+			Payload: map[string]any{"text": strings.Repeat("x", 7<<18)}}); err != nil {
 			t.Errorf("Publish(%s): %v", label, err)
 		}
 	}
 	if _, err := q.EnsureSubscription(ctx, "topic", "g"); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}
-	for _, label := range []string{"a", "b", "c"} {
-		publish(label, 2)
+	// 1.75 MIB EACH: four fit one drain, and a fifth does not.
+	for _, label := range []string{"a", "b", "c", "d"} {
+		publish(label)
 	}
 	turns := make(chan string, 8)
 	failed := false // one consume loop runs the handler
@@ -49,7 +50,7 @@ func TestAFailedBatchIsNotSplitByADrainsBytes(t *testing.T) {
 		turns <- turn
 		if !failed {
 			failed = true
-			publish("newer", 3)
+			publish("newer")
 			return queue.Nak(errors.New("fails once"))
 		}
 		return queue.Ack()
@@ -70,7 +71,7 @@ func TestAFailedBatchIsNotSplitByADrainsBytes(t *testing.T) {
 			t.Fatalf("only the turns %q ran, want three", got)
 		}
 	}
-	if want := []string{"abc", "newer", "abc"}; !slices.Equal(got, want) {
+	if want := []string{"abcd", "newer", "abcd"}; !slices.Equal(got, want) {
 		t.Errorf("the turns held %q, want %q", got, want)
 	}
 }

@@ -301,3 +301,34 @@ func TestAMiddleLeftOutIsSaidAndNoKeptLineIsAFragment(t *testing.T) {
 		t.Errorf("a line was cut inside a word: %q", got)
 	}
 }
+
+// A LINE TOO LONG FOR ITS SHARE IS CUT INSIDE, not left out whole: a file pasted in one
+// line under a question is what the reader is asked about, and cut at the line's end the
+// question is all there would be. The note then stands inside the line, so neither part of
+// it reads as a line of its own.
+//
+// Mutations: keep whole lines however little of the budget they fill, and none of the paste
+// is left; set the note on a line of its own there, and what follows it reads as a line.
+func TestALineTooLongForItsShareIsCutInside(t *testing.T) {
+	t.Parallel()
+	for name, paste := range map[string]string{
+		"with words": strings.Repeat("some words ", 1000), "with no space": strings.Repeat(`{"id":1},`, 1000),
+		"of three bytes a letter": strings.Repeat("\u8f93\u5165", 1000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := textcut.Middle("What is wrong here?\n"+paste+"\nThat was all.", 2000, "open the turn")
+			head, rest, _ := strings.Cut(got, " (")
+			_, tail, noted := strings.Cut(rest, "left out here: open the turn) ")
+			if !noted || !utf8.ValidString(got) {
+				t.Fatalf("the note does not stand inside the line: %q", got)
+			}
+			if !strings.HasPrefix(head, "What is wrong here?\n"+paste[:12]) ||
+				!strings.HasSuffix(tail, paste[len(paste)-12:]+"\nThat was all.") {
+				t.Errorf("the ends of the text are not kept: %q and %q", head, tail)
+			}
+			if kept := len(head) + len(tail); kept < 1900 || kept > 2000 {
+				t.Errorf("%d bytes are kept, want nearly all of the 2000 there is room for", kept)
+			}
+		})
+	}
+}

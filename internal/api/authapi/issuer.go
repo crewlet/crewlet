@@ -821,6 +821,10 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 // linkThroughIssuer links the subject to the person who began the flight,
 // through the session they began it from: a session that changed hands or
 // ended since is no authority to link anybody.
+//
+// WHAT THE START ASKED OF THEM IS ASKED AGAIN ([Service.mayChangeProof]): a flight says who
+// set out, and whoever has the key that it is sealed under can write one that nobody began.
+// Their step-up counts as it stood then, since the time they took at the issuer is theirs.
 func (s *Service) linkThroughIssuer(nav *navigation, r *http.Request, f flight,
 	blind string) {
 
@@ -839,7 +843,13 @@ func (s *Service) linkThroughIssuer(nav *navigation, r *http.Request, f flight,
 	// link is only ever begun by a person ([Service.mayChangeProof]).
 	who := madeBy(iamdomain.Sighting{ID: f.Person, Kind: iam.KindPerson, Login: v.Person.Login,
 		Seat: v.Person.Seat}, f.Lineage)
-	who.AsOf = v.AsOf
+	who.Stage, who.AsOf = v.Person.Stage, v.AsOf
+	who.ReauthAt = v.Session.ProvedAt.Lapse(s.policy().StepUp + f.Began.Age(s.flightClock()))
+	if v.Bearer.Issuer || v.EnrolmentOnly() || !s.mayProve(r.Context(), who).Allowed {
+		log.InfoContext(r.Context(), "api_issuer_link_refused", "reason", "the session that asked could not have set out")
+		nav.refuse(outcomeFlightLost)
+		return
+	}
 	opID := statelog.NewOpID(s.now(), "issuer-link")
 	result, err := s.account(s.outOfService(r.Context()), who).SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
 		PersonID: f.Person, Issuer: blind, Began: f.Began, OpID: opID,

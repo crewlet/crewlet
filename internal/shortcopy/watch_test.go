@@ -33,7 +33,7 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 		Config: &server.StreamConfig{Name: "S", Replicas: c.copies, Storage: server.FileStorage, MaxAge: c.keepsFor, MaxBytes: c.ceiling},
 		State:  server.StreamState{Msgs: c.msgs, Bytes: c.bytes, FirstSeq: c.first, LastSeq: c.last, FirstTime: c.firstAt}}
 	if c.dropsOnAcks {
-		s.Config.Retention = server.InterestPolicy
+		s.Config.Retention = server.WorkQueuePolicy
 	}
 	for _, member := range c.members {
 		if member != idOf("a") && member != c.leader {

@@ -512,6 +512,16 @@ func (f *Fleet) ClaimSpend(_ context.Context, key string, ttl time.Duration) (bo
 	return claimOn(f.spends, key, ttl, f.storedNow()), nil
 }
 
+// SpendClaimed reports whether a spend claim of key stands.
+func (f *Fleet) SpendClaimed(_ context.Context, key string) (bool, error) {
+	if key == "" {
+		return false, errors.New("coord/memory: a spend claim needs a key")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return claimedOn(f.spends, key, f.storedNow()), nil
+}
+
 // ReleaseSpend drops a spend claim.
 func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
 	f.mu.Lock()
@@ -530,11 +540,19 @@ func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
 func claimOn[B coord.StoreBucket](claims map[string]claimEntry[B], key string, ttl time.Duration,
 	now time.Time) bool {
 
-	if held, ok := claims[key]; ok && !held.at.StoodFor(coord.StoreNowOn[B](now), held.ttl) {
+	if claimedOn(claims, key, now) {
 		return false
 	}
 	claims[key] = claimEntry[B]{at: coord.StoredOn[B](now), ttl: ttl}
 	return true
+}
+
+// claimedOn is whether a claim of key holds in claims at the twin's instant now.
+//
+//coord:storeclock
+func claimedOn[B coord.StoreBucket](claims map[string]claimEntry[B], key string, now time.Time) bool {
+	held, ok := claims[key]
+	return ok && !held.at.StoodFor(coord.StoreNowOn[B](now), held.ttl)
 }
 
 // claimEntry is one claim as the twin holds it: when it was stamped, and how

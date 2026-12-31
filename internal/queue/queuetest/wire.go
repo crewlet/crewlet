@@ -174,7 +174,7 @@ func (s *suite) runWire(t *testing.T) {
 		var first, second *carried
 		done := make(chan struct{}, 2)
 
-		subscribe(ctx, t, q, "wire.shared", "g1", func(_ context.Context, ev *events.Event) queue.Result {
+		subscribe(ctx, t, q, "crewlet.events.wire.shared", "g1", func(_ context.Context, ev *events.Event) queue.Result {
 			if p, ok := events.DataAs[*carried](ev); ok {
 				p.Work = "mutated-by-g1"
 				ev.Source = "mutated-by-g1"
@@ -185,7 +185,7 @@ func (s *suite) runWire(t *testing.T) {
 			done <- struct{}{}
 			return queue.Ack()
 		})
-		subscribe(ctx, t, q, "wire.shared", "g2", func(_ context.Context, ev *events.Event) queue.Result {
+		subscribe(ctx, t, q, "crewlet.events.wire.shared", "g2", func(_ context.Context, ev *events.Event) queue.Result {
 			if p, ok := events.DataAs[*carried](ev); ok {
 				mu.Lock()
 				second = p
@@ -200,7 +200,7 @@ func (s *suite) runWire(t *testing.T) {
 
 		ev := events.New(carried{Work: "original"}, events.TraceContext{})
 		ev.Source = "publisher"
-		publish(ctx, t, q, "wire.shared", ev)
+		publish(ctx, t, q, "crewlet.events.wire.shared", ev)
 
 		for range 2 {
 			select {
