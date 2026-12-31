@@ -37,14 +37,14 @@ func TestADerivedSecretNameIsAlwaysReferenceable(t *testing.T) {
 			"DESK_WEBHOOK_TOKEN",
 		},
 		"a per-seat requirement carries its handle": {
-			integration.KindSlack,
+			desk,
 			setup.Requirement{Field: "bot_token", Seat: "sre-lead"},
-			"SLACK_BOT_TOKEN_SRE_LEAD",
+			"DESK_BOT_TOKEN_SRE_LEAD",
 		},
 		"a handle the grammar refuses becomes one it accepts": {
-			integration.KindSlack,
+			desk,
 			setup.Requirement{Field: "bot_token", Seat: "nova.1-eu"},
-			"SLACK_BOT_TOKEN_NOVA_1_EU",
+			"DESK_BOT_TOKEN_NOVA_1_EU",
 		},
 		"the third-party app's own declaration wins": {
 			desk,
@@ -88,9 +88,9 @@ func TestEveryVendorKindDerivesAReferenceableName(t *testing.T) {
 // other's name.
 func TestTwoSeatsNeverCollideOnOneName(t *testing.T) {
 	t.Parallel()
-	a := setup.SecretNameFor(integration.KindSlack,
+	a := setup.SecretNameFor(desk,
 		setup.Requirement{Field: "bot_token", Seat: "nova-1"})
-	b := setup.SecretNameFor(integration.KindSlack,
+	b := setup.SecretNameFor(desk,
 		setup.Requirement{Field: "bot_token", Seat: "nova1"})
 	if a == b {
 		t.Fatalf("nova-1 and nova1 both derive %q", a)
@@ -243,24 +243,35 @@ type recorder struct {
 	failApp      error
 	active       string
 	seat         []byte
-	// writers, when set, are the only CREDENTIALS Authorize admits — a
+	// writers, when set, are the only CREDENTIALS a check admits — a
 	// managed document, the way the config surface answers one: it judges
 	// the credential a write came through, never the author's name.
 	writers []string
-	// asked is every credential Authorize was asked about, kept apart from
-	// events so the write order the other cases pin is unchanged.
-	asked []string
+	// refuses is what every check of a document answers, as one that the
+	// change leaves invalid does.
+	refuses error
+	// checked is every write that was asked about, as events has it once it is
+	// made, and kept apart from them so the order the other cases pin is unchanged.
+	checked []string
 }
 
 // errManaged is the recorder's refusal of a credential it does not admit.
 var errManaged = errors.New("the company document is managed")
 
-func (r *recorder) Authorize(by iam.Actor) error {
-	r.asked = append(r.asked, by.OperatorID)
+func (r *recorder) check(write string, by iam.Actor) error {
+	r.checked = append(r.checked, write)
 	if len(r.writers) > 0 && !slices.Contains(r.writers, by.OperatorID) {
 		return errManaged
 	}
-	return nil
+	return r.refuses
+}
+
+func (r *recorder) Check(_ context.Context, patch []byte, by iam.Actor, expect string) error {
+	return r.check(string(patch)+" expect="+expect, by)
+}
+
+func (r *recorder) CheckSeat(_ context.Context, handle string, body []byte, by iam.Actor, expect string) error {
+	return r.check(handle+" body="+string(body)+" expect="+expect, by)
 }
 
 func (r *recorder) Set(_ context.Context, name, value string, by secrets.Author,
@@ -562,13 +573,13 @@ func TestAFailedPatchLeavesTheSealedValueAndNamesIt(t *testing.T) {
 var seatReqs = []setup.Requirement{
 	{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	},
 	{
 		Field: "app_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.app_token", Seat: "sre-lead",
-		SecretName: "SLACK_APP_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.app_token", Seat: "sre-lead",
+		SecretName: "DESK_APP_TOKEN_SRE_LEAD",
 	},
 }
 
@@ -597,7 +608,7 @@ func TestAFailedSealNamesItselfAndWhatWasSealedBeforeIt(t *testing.T) {
 			SecretName: "DESK_API_KEY",
 		}}, setup.Submission{Kind: desk,
 			Values: map[string]string{"webhook_token": "tok", "api_key": "key"}}},
-		{"per seat", seatReqs, setup.Submission{Kind: integration.KindSlack,
+		{"per seat", seatReqs, setup.Submission{Kind: desk,
 			Seat:   "sre-lead",
 			Values: map[string]string{"bot_token": "xoxb", "app_token": "xapp"}}},
 	} {
@@ -652,10 +663,10 @@ func TestARotationReloadsTheRevisionItReadAndNamesWhatItSealed(t *testing.T) {
 			setup.Submission{Kind: desk,
 				Values: map[string]string{"webhook_token": "fresh"}},
 			"DESK_WEBHOOK_TOKEN"},
-		{"per seat", withStored(seatReqs[:1], "bot_token", "${SLACK_BOT_TOKEN_SRE_LEAD}"),
-			setup.Submission{Kind: integration.KindSlack, Seat: "sre-lead",
+		{"per seat", withStored(seatReqs[:1], "bot_token", "${DESK_BOT_TOKEN_SRE_LEAD}"),
+			setup.Submission{Kind: desk, Seat: "sre-lead",
 				Values: map[string]string{"bot_token": "xoxb-fresh"}},
-			"SLACK_BOT_TOKEN_SRE_LEAD"},
+			"DESK_BOT_TOKEN_SRE_LEAD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -727,42 +738,6 @@ func TestAToggleIsWrittenAsABoolean(t *testing.T) {
 	}
 }
 
-// A PASTED PLAY CONSOLE APP WRITES ONE KEY, the package and the two numbers
-// of its address, so a merge patch adds one app and keeps the others; an
-// address that is not one is refused at its field. Mutation: write the paste
-// as it came, or accept any host.
-func TestAPastedConsoleAppWritesOnlyItsTwoNumbers(t *testing.T) {
-	t.Parallel()
-	reqs := []setup.Requirement{{Field: "console_app", Kind: setup.KindText, Shape: setup.ShapePlayConsoleApp,
-		ConfigPath: "integrations.google_play.console_apps"}}
-	rec := &recorder{}
-	if _, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindGooglePlay, Values: map[string]string{"console_app": " com.acme.mobile " +
-			"https://play.google.com/console/u/0/developers/5678901234567890123/app/4975123456789012345/app-dashboard?x=1 "},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	want := `"console_apps":{"com.acme.mobile":"5678901234567890123/4975123456789012345"}`
-	if !strings.Contains(rec.events[0], want) || strings.Contains(rec.events[0], "play.google.com") {
-		t.Fatalf("the patch carries %s, want %s", rec.events[0], want)
-	}
-	for _, pasted := range []string{
-		"https://play.google.com/console/u/0/developers/1/app/2/app-dashboard",
-		"com.acme.mobile https://play.google.com.evil.example/console/developers/1/app/2",
-		"com.acme.mobile http://play.google.com/console/developers/1/app/2",
-		"com.acme.mobile https://play.google.com/console/developers/1/app-list",
-		"Acme https://play.google.com/console/developers/1/app/2",
-	} {
-		rec := &recorder{}
-		_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-			Kind: integration.KindGooglePlay, Values: map[string]string{"console_app": pasted}})
-		var value *setup.ValueError
-		if !errors.As(err, &value) || !strings.Contains(value.Problem, "Play Console") || len(rec.events) != 0 {
-			t.Errorf("%q wrote %v (%v), want it refused at its field", pasted, rec.events, err)
-		}
-	}
-}
-
 // A PER-SEAT SUBMISSION WRITES THROUGH THE SEAT, and the path it sets is
 // relative to it. A merge patch replaces an array wholesale, so patching the
 // roster to change one seat would delete every other one.
@@ -771,11 +746,11 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 	rec := &recorder{seat: []byte(`{"name":"SRE Lead","handle":"sre-lead"}`)}
 	reqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	}}
 	result, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindSlack, Seat: "sre-lead",
+		Kind: desk, Seat: "sre-lead",
 		Values: map[string]string{"bot_token": "xoxb-value"}, By: founder,
 	})
 	if err != nil {
@@ -785,7 +760,7 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 		t.Fatalf("events = %v", rec.events)
 	}
 	// The secret first, then the seat, exactly as the company-wide path.
-	if !strings.HasPrefix(rec.events[0], "secret:SLACK_BOT_TOKEN_SRE_LEAD") {
+	if !strings.HasPrefix(rec.events[0], "secret:DESK_BOT_TOKEN_SRE_LEAD") {
 		t.Fatalf("the first write was %q", rec.events[0])
 	}
 	if !strings.HasPrefix(rec.events[1], "seat:sre-lead") {
@@ -796,7 +771,7 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 	if strings.Contains(rec.events[1], "xoxb-value") {
 		t.Fatalf("the seat carries the credential: %s", rec.events[1])
 	}
-	if !strings.Contains(rec.events[1], `"bot_token":"${SLACK_BOT_TOKEN_SRE_LEAD}"`) {
+	if !strings.Contains(rec.events[1], `"bot_token":"${DESK_BOT_TOKEN_SRE_LEAD}"`) {
 		t.Fatalf("the seat does not point at the secret: %s", rec.events[1])
 	}
 	if !strings.Contains(rec.events[1], `"handle":"sre-lead"`) {
@@ -820,10 +795,10 @@ func TestAListPositionIsRefused(t *testing.T) {
 	rec := &recorder{}
 	reqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindText,
-		ConfigPath: "roles[2].integrations.slack.channel",
+		ConfigPath: "roles[2].integrations.desk.channel",
 	}}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindSlack, Values: map[string]string{"bot_token": "x"},
+		Kind: desk, Values: map[string]string{"bot_token": "x"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "list position") {
 		t.Fatalf("err = %v, want a refusal naming the list position", err)
@@ -900,8 +875,8 @@ func TestACompositeIsSealedRatherThanPointedAt(t *testing.T) {
 func TestOnlyAReferenceLeavesOnTheWire(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ stored, want string }{
-		"a reference": {stored: "${JIRA_TOKEN}", want: "${JIRA_TOKEN}"},
-		"padded":      {stored: "  ${JIRA_TOKEN}  ", want: "${JIRA_TOKEN}"},
+		"a reference": {stored: "${DESK_TOKEN}", want: "${DESK_TOKEN}"},
+		"padded":      {stored: "  ${DESK_TOKEN}  ", want: "${DESK_TOKEN}"},
 		"a literal":   {stored: "ATATT-real-credential", want: ""},
 		"a composite": {stored: "https://${HOST}/x", want: ""},
 		"nothing yet": {stored: "", want: ""},
@@ -910,7 +885,7 @@ func TestOnlyAReferenceLeavesOnTheWire(t *testing.T) {
 			t.Parallel()
 			body, err := json.Marshal(setup.Requirement{
 				Field: "token", Kind: setup.KindSecret,
-				ConfigPath: "integrations.jira.token", Stored: tc.stored,
+				ConfigPath: "integrations.desk.token", Stored: tc.stored,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -985,27 +960,27 @@ func TestOnlyANonCredentialSaysWhatItsReferenceReads(t *testing.T) {
 func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "url", Kind: setup.KindURL, ConfigPath: "integrations.jira.url"},
-		{Field: "email", Kind: setup.KindEmail, ConfigPath: "integrations.jira.email"},
+		{Field: "url", Kind: setup.KindURL, ConfigPath: "integrations.desk.url"},
+		{Field: "email", Kind: setup.KindEmail, ConfigPath: "integrations.desk.email"},
 		{Field: "role", Kind: setup.KindText, ConfigPath: "integrations.desk.provisioning.role"},
 	}
 
 	rec := &recorder{}
 	if _, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindJira,
+		Kind: "desk",
 		Values: map[string]string{
-			"url":   "  https://acme.atlassian.net  ",
+			"url":   "  https://acme.example.com  ",
 			"email": "\tops@acme.example.com\n",
 			// FREE TEXT KEEPS ITS SPACES. A role is several words.
 			"role": "  Read only role  ",
 		},
-		Summary: "connect jira", By: founder,
+		Summary: "connect the desk", By: founder,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	patch := rec.events[0]
 	for _, want := range []string{
-		`"url":"https://acme.atlassian.net"`,
+		`"url":"https://acme.example.com"`,
 		`"email":"ops@acme.example.com"`,
 		`"role":"Read only role"`,
 	} {
@@ -1015,14 +990,14 @@ func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	}
 
 	_, err := writer(&recorder{}).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindJira,
+		Kind:    "desk",
 		Values:  map[string]string{"email": "ops@acme example.com"},
-		Summary: "connect jira", By: founder,
+		Summary: "connect the desk", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a space inside an email was accepted")
 	}
-	if !strings.Contains(err.Error(), "integrations.jira.email") {
+	if !strings.Contains(err.Error(), "integrations.desk.email") {
 		t.Errorf("the refusal does not name the field: %v", err)
 	}
 }
@@ -1039,18 +1014,18 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{{
 		Field: "url", Kind: setup.KindURL, Required: true,
-		ConfigPath: "integrations.jira.url",
+		ConfigPath: "integrations.desk.url",
 	}}
 	rec := &recorder{}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindJira,
-		Values:  map[string]string{"url": "https://jira example.com"},
-		Summary: "connect jira", By: founder,
+		Kind:    "desk",
+		Values:  map[string]string{"url": "https://desk example.com"},
+		Summary: "connect the desk", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a url with a space in the middle was accepted")
 	}
-	if !strings.Contains(err.Error(), "https://jira example.com") {
+	if !strings.Contains(err.Error(), "https://desk example.com") {
 		t.Errorf("the refusal is %q; it does not show the value that has the "+
 			"space in it, which is the only thing an operator can act on",
 			err.Error())
@@ -1149,8 +1124,8 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 	t.Parallel()
 	seatReqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	}}
 	for name, tc := range map[string]struct {
 		reqs []setup.Requirement
@@ -1161,7 +1136,7 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 			Values: map[string]string{"webhook_token": "s3cr3t-value", "route_to": "sre-lead"},
 		}},
 		"per seat": {seatReqs, setup.Submission{
-			Kind: integration.KindSlack, Seat: "sre-lead",
+			Kind: desk, Seat: "sre-lead",
 			Values: map[string]string{"bot_token": "xoxb-value"},
 		}},
 	} {
@@ -1204,8 +1179,68 @@ func TestARotationOfAManagedDocumentIsNotAsked(t *testing.T) {
 	if err != nil || !result.Reloaded {
 		t.Fatalf("a rotation by a non-writer = %+v, %v; want sealed and reloaded", result, err)
 	}
-	if len(rec.asked) != 0 {
-		t.Errorf("a rotation asked Authorize about %v; it changes nothing in the document", rec.asked)
+	if len(rec.checked) != 0 {
+		t.Errorf("a rotation asked about %v; it changes nothing in the document", rec.checked)
+	}
+}
+
+// NOTHING IS SEALED, OR SET ASIDE, FOR A DOCUMENT THAT IS REFUSED. What is asked about is what
+// is written then, on the revision that the submission read, and what has to be kept is kept
+// after it and before the first value is sealed.
+//
+// Mutations: check after the seals; run Before ahead of the check, or after the seals; check
+// another document, or on no revision.
+func TestARefusedDocumentLeavesTheStoreAsItWas(t *testing.T) {
+	t.Parallel()
+	refusal, unkept := errors.New("the document is invalid"), errors.New("it could not be kept")
+	for name, tc := range map[string]struct {
+		reqs    []setup.Requirement
+		in      setup.Submission
+		written string
+	}{
+		"company-wide": {deskReqs, setup.Submission{Kind: desk,
+			Values: map[string]string{"webhook_token": "tok", "route_to": "sre-lead"}}, "patch:"},
+		"per seat": {seatReqs[:1], setup.Submission{Kind: desk, Seat: "sre-lead",
+			Values: map[string]string{"bot_token": "xoxb"}}, "seat:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			save := func(rec *recorder, kept error) (setup.Result, error) {
+				in := tc.in
+				in.By, in.Expect = founder, "rev-0"
+				in.Before = func(context.Context) error {
+					rec.events = append(rec.events, "kept")
+					return kept
+				}
+				return writer(rec).Write(t.Context(), tc.reqs, in)
+			}
+
+			rec := &recorder{refuses: refusal}
+			result, err := save(rec, nil)
+			if !errors.Is(err, refusal) || len(rec.checked) != 1 {
+				t.Fatalf("the save answered %v, having asked about %v", err, rec.checked)
+			}
+			if len(rec.events) != 0 || len(result.Secrets) != 0 {
+				t.Errorf("a refused save wrote %v, and names %v", rec.events, result.Secrets)
+			}
+
+			rec = &recorder{}
+			if _, err := save(rec, unkept); !errors.Is(err, unkept) || !slices.Equal(rec.events, []string{"kept"}) {
+				t.Errorf("a save that could not keep what it replaces answered %v, and wrote %v", err, rec.events)
+			}
+
+			rec = &recorder{}
+			if _, err := save(rec, nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.events) != 3 || rec.events[0] != "kept" || !strings.HasPrefix(rec.events[1], "secret:") {
+				t.Fatalf("a save wrote %v, want what it keeps, the secret and the document", rec.events)
+			}
+			body, expect, _ := strings.Cut(rec.checked[0], " expect=")
+			if wrote := rec.events[2]; expect != "rev-0" || !strings.HasPrefix(wrote, tc.written+body+" ") {
+				t.Errorf("it asked about %s, and wrote %s", rec.checked[0], wrote)
+			}
+		})
 	}
 }
 
@@ -1280,8 +1315,8 @@ func TestASecretTheDocumentNamesNowhereIsOnlySealed(t *testing.T) {
 // Mutation: drop the consent arm of ValueProblem, and the value is taken.
 func TestAConsentRequirementTakesNoValue(t *testing.T) {
 	t.Parallel()
-	r := setup.Requirement{Field: "google_sign_in", Label: "Google sign-in", Kind: setup.KindConsent}
-	for _, value := range []string{"anything", "${GOOGLE_REFRESH_TOKEN}"} {
+	r := setup.Requirement{Field: "sign_in", Label: "The shop's sign-in", Kind: setup.KindConsent}
+	for _, value := range []string{"anything", "${SHOP_REFRESH_TOKEN}"} {
 		if refused := r.Refusal(value); refused == nil || !strings.Contains(refused.Problem, "Sign in") {
 			t.Errorf("a consent requirement took %q (%v)", value, refused)
 		}
@@ -1302,8 +1337,7 @@ func TestAStepAtTheVendorTakesNoValueAndHoldsUpNothing(t *testing.T) {
 		t.Errorf("a redirect requirement took a value (%v)", refused)
 	}
 	reqs := []setup.Requirement{redirect,
-		{Field: "google_sign_in", Label: "Sign in with Google", Kind: setup.KindConsent, Required: true},
-		{Field: "reader", Label: "Company reader", Kind: setup.KindAddIdentity, Required: true}}
+		{Field: "sign_in", Label: "Sign in to the shop", Kind: setup.KindConsent, Required: true}}
 	if out := setup.Outstanding(reqs); len(out) != 0 {
 		t.Errorf("steps at the vendor are outstanding: %+v", out)
 	}
@@ -1349,7 +1383,7 @@ func TestTheStepAPersonIsOnIsTheFirstNotDone(t *testing.T) {
 			}
 		}
 	}
-	needs := []setup.Step{{Needs: "google_cloud", Connected: &yes}, {Yields: "id"}}
+	needs := []setup.Step{{Needs: "suite", Connected: &yes}, {Yields: "id"}}
 	setup.MarkDone(needs, nil)
 	if !needs[0].Done || needs[1].Done {
 		t.Errorf("a step connecting what is connected = %+v", needs)

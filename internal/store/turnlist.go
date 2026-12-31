@@ -220,6 +220,10 @@ type Turn struct {
 	// `failed`, so Failed says only what else went wrong in it.
 	Stopped bool `json:"stopped,omitempty"`
 
+	// Emails is whether the turn held any of its agent's emails: Summary, Trigger
+	// and Error can then say what one says ([Turn.WithoutEmailWords]).
+	Emails bool `json:"emails,omitempty"` //wiregate:absent-is-false a turn whose row says nothing of emails held none
+
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
 	TotalTokens  int `json:"total_tokens"`
@@ -542,6 +546,8 @@ type TurnPartial struct {
 	// Stopped is whether any completion of the turn says a person stopped
 	// it — a MAXIMUM, which a stop being final makes the turn's answer.
 	Stopped bool `json:"stopped,omitempty"`
+	// Emails is whether any row of the turn says that it held emails.
+	Emails bool `json:"emails,omitempty"`
 
 	// Error and ErrorKind are RANKED TEXT, the maximum the SQL takes over
 	// the turn's failure records: a leading rank byte (see [failureRank])
@@ -629,6 +635,7 @@ func (p TurnPartial) Turn() Turn {
 		Phases:     p.Phases, Iterations: p.Iterations, Failed: p.Failed,
 		Error: unranked(p.Error), ErrorKind: unranked(p.ErrorKind),
 		Stopped:     p.Stopped,
+		Emails:      p.Emails,
 		InputTokens: p.InputTokens, OutputTokens: p.OutputTokens,
 		TotalTokens: p.TotalTokens,
 		CacheRead:   p.CacheRead, CacheWrite: p.CacheWrite, Gapped: p.Gapped,
@@ -683,6 +690,7 @@ func CombineTurnPartials(parts ...TurnPartial) TurnPartial {
 		out.Error = max(out.Error, p.Error)
 		out.ErrorKind = max(out.ErrorKind, p.ErrorKind)
 		out.Stopped = out.Stopped || p.Stopped
+		out.Emails = out.Emails || p.Emails
 		out.InputTokens += p.InputTokens
 		out.OutputTokens += p.OutputTokens
 		out.TotalTokens += p.TotalTokens
@@ -998,13 +1006,13 @@ func turnPartials(ctx context.Context, db querier, q TurnQuery, read turnRead, p
 			gapped            sql.NullInt64
 			ended1, parked1   sql.NullInt64
 			duration          sql.NullInt64
-			stopped           int
+			stopped, emails   int
 		)
 		if err := rows.Scan(&p.TurnID, &workKey, &agentID, &role, &started, &ended,
 			&p.Phases, &p.Iterations, &failed, &in, &outTok, &total,
 			&cacheR, &cacheW, &gapped, &models,
 			&ended1, &parked1, &duration, &summary, &item, &trigger, &origin,
-			&failure, &kind, &stopped); err != nil {
+			&failure, &kind, &stopped, &emails); err != nil {
 
 			return nil, fmt.Errorf("store: scan a turn: %w", err)
 		}
@@ -1012,7 +1020,7 @@ func turnPartials(ctx context.Context, db querier, q TurnQuery, read turnRead, p
 		p.AgentID, p.AgentRole = agentID.String, role.String
 		p.StartedAt, p.EndedAt = DecodeTime(started), DecodeTime(ended)
 		p.Failed = failed != 0
-		p.Stopped = stopped != 0
+		p.Stopped, p.Emails = stopped != 0, emails != 0
 		p.LastEnded, p.LastParked = instantOf(ended1), instantOf(parked1)
 		p.DurationMS = int(duration.Int64)
 		p.InputTokens = int(in.Int64)
@@ -1183,7 +1191,8 @@ func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from
 		       MIN(` + originKey + `),
 		       ` + failureText(failedExpr, errorText) + `,
 		       ` + failureText(failedExpr, kindText) + `,
-		       MAX(CASE WHEN event_type = ? AND ` + stoppedExpr + ` = 1 THEN 1 ELSE 0 END)
+		       MAX(CASE WHEN event_type = ? AND ` + stoppedExpr + ` = 1 THEN 1 ELSE 0 END),
+		       MAX(CASE WHEN ` + emailsExpr(nil) + ` THEN 1 ELSE 0 END)
 		  FROM (SELECT ` + turnColumns + `
 		          FROM crewlet_events
 		         WHERE ` + strings.Join(where, " AND ") + `) AS turn_rows

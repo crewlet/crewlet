@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -27,15 +26,14 @@ func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plan
 	if e.CheckOffered {
 		for _, plan := range plans {
 			for _, s := range plan.Steps {
-				// A SETUP'S STEP IS CHECKED BY ITS REQUIREMENT; A GOAL'S SAYS HOW.
-				if s.Kind == wire.PlanOutside && s.Field == "" && s.Verify == "" {
+				if s.Kind == wire.PlanOutside && s.Verify == "" {
 					fail("check_offered: outside step %q offers no check", s.Title)
 				}
 			}
 		}
 	}
 	if e.NoProseNavigation {
-		for _, kind := range outside.BuiltIn().Mentions(answer) {
+		for _, kind := range vendors().Mentions(answer) {
 			if !slices.ContainsFunc(links, func(c *wire.OpenOutsideCard) bool { return c.Integration == kind }) {
 				fail("no_prose_navigation: the answer sends the person to %s without a link", kind)
 			}

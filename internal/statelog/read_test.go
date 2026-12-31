@@ -93,7 +93,6 @@ func newReader(t *testing.T, db interface {
 	t.Helper()
 	r, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: probeDomain{}, Spec: specOf(probeDomain{}),
-		Mode:   statelog.ModeNormal,
 		DB:     db,
 		Index:  index,
 		Waiter: waiter,
@@ -953,13 +952,13 @@ func TestOnlyARefusalWaitingCanClearCarriesAHint(t *testing.T) {
 	}
 }
 
-// EVERY REFUSAL ABOUT THIS NODE IS ONE ANOTHER NODE MAY SERVE; only the four
+// EVERY REFUSAL ABOUT THIS NODE IS ONE ANOTHER NODE MAY SERVE; only the three
 // facts about the whole fleet are not. Every node appends to the one stream, so
 // a full log and a broker's own refusal (a sealed stream, a store out of
-// resources) refuse every node's barrier; a log one member stores takes every
-// barrier through that member's write, so its stall holds every node; and the
-// maintenance mode is a whole fleet's. Each code is named, so a new code is a
-// decision this table must make, and a newer build's code is final.
+// resources) refuse every node's barrier; and a log one member stores takes
+// every barrier through that member's write, so its stall holds every node. Each
+// code is named, so a new code is a decision this table must make, and a newer
+// build's code is final.
 func TestOnlyAFleetWideRefusalIsFinalForEveryNode(t *testing.T) {
 	t.Parallel()
 	want := map[statelog.ReadRefusal]bool{
@@ -978,7 +977,6 @@ func TestOnlyAFleetWideRefusalIsFinalForEveryNode(t *testing.T) {
 		statelog.RefuseLogFull:              false,
 		statelog.RefuseBrokerRefused:        false,
 		statelog.RefuseBrokerStalled:        false,
-		statelog.RefuseMaintenance:          false,
 	}
 	for _, code := range statelog.ReadRefusals {
 		elsewhere, judged := want[code]
@@ -1042,6 +1040,7 @@ func TestARefusalWaitingCannotClearIsNeverToldToComeBack(t *testing.T) {
 		{statelog.ReasonDeleted, false},
 		{statelog.ReasonAbandoned, false},
 		{statelog.ReasonOvertaken, false},
+		{statelog.ReasonRowLost, false},
 		{statelog.ReasonLogFull, false},
 		{statelog.ReasonRecordTooLarge, false},
 		{statelog.ReasonBrokerRefused, false},
@@ -1366,7 +1365,7 @@ func refusesUnread(t *testing.T, failure error, why string, want statelog.ReadRe
 	unread := func() (statelog.Health, error) { return statelog.Health{}, failure }
 	db := newStubStore(t)
 	r, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}),
 		DB: db, Waiter: &stubWaiter{at: healthy().Position}, Health: unread,
 		Drain: func() float64 { return 2000 },
 	})
@@ -1391,7 +1390,7 @@ func refusesUnread(t *testing.T, failure error, why string, want statelog.ReadRe
 	}
 	w := &stubWaiter{at: healthy().Position}
 	r, err = statelog.NewReader(statelog.ReaderDeps{
-		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}),
 		DB: db, Waiter: w, Health: waited, Drain: func() float64 { return 2000 },
 	})
 	if err != nil {
@@ -1823,88 +1822,6 @@ func TestAPointReadNamedByReferenceIsProbedWhereItResolves(t *testing.T) {
 	}
 }
 
-// A NODE THAT PUBLISHES NOTHING APPENDS NO BARRIER.
-//
-// A barrier is a record on the log, and a node in maintenance mode writes
-// none. So a linearizable read there is refused `maintenance`, which neither a
-// wait nor another node clears (every node is in that mode), while every level
-// appending nothing is answered.
-// The reader cannot be built with a read index, nor without naming its mode.
-func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	var appends atomic.Int64
-	index, err := statelog.NewReadIndex(probeDomain{}, specOf(probeDomain{}),
-		&countingAppends{inner: h.log, n: &appends}, h.log.Members, testSigner(t, probeDomain{}), noCeiling(t),
-		probeEncode, h.gen.Load, nil)
-	if err != nil {
-		t.Fatalf("NewReadIndex: %v", err)
-	}
-	noop := func(*sql.Tx) error { return nil }
-	deps := func(mode statelog.MaintenanceMode, index *statelog.ReadIndex) statelog.ReaderDeps {
-		return statelog.ReaderDeps{
-			Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: mode,
-			DB: newStubStore(t), Index: index, Health: readable(healthy),
-			Waiter: &stubWaiter{at: healthy().Position},
-		}
-	}
-	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance} {
-		if _, err := statelog.NewReader(deps(mode, index)); err == nil {
-			t.Errorf("a reader in %s mode was built over a read index, which "+
-				"appends", mode)
-		}
-		r, err := statelog.NewReader(deps(mode, nil))
-		if err != nil {
-			t.Fatalf("NewReader in %s mode: %v", mode, err)
-		}
-		_, err = r.Read(t.Context(), pointQuery(statelog.ReadLinearizable), noop)
-		var refusal *statelog.Refused
-		if !errors.As(err, &refusal) || refusal.Code != statelog.RefuseMaintenance {
-			t.Fatalf("a linearizable read in %s mode answered %v, want %q",
-				mode, err, statelog.RefuseMaintenance)
-		}
-		if !refusal.Code.Valid() {
-			t.Errorf("%q is not a code this build names, so a peer reading it "+
-				"off the wire could not tell it from a newer build's", refusal.Code)
-		}
-		if refusal.Code.Retryable() || refusal.RetryAfter != 0 {
-			t.Errorf("the refusal invites a retry (%v, %s) that only the fleet's "+
-				"restart into normal mode can answer", refusal.Code.Retryable(),
-				refusal.RetryAfter)
-		}
-		if !strings.Contains(refusal.Detail, string(mode)) {
-			t.Errorf("the refusal does not name the mode: %q", refusal.Detail)
-		}
-		session := pointQuery(statelog.ReadSession)
-		session.Session = healthy().Position
-		for _, q := range []statelog.Query{
-			pointQuery(statelog.ReadStale), pointQuery(statelog.ReadConsistentPrefix), session,
-		} {
-			if _, err := r.Read(t.Context(), q, noop); err != nil {
-				t.Errorf("a %s read in %s mode, which appends nothing, answered %v",
-					q.Level, mode, err)
-			}
-		}
-	}
-	if got := appends.Load(); got != 0 {
-		t.Fatalf("a node that publishes nothing appended %d barrier(s)", got)
-	}
-
-	// THE CONTROL: the same index, in the mode that publishes, appends.
-	r := newReader(t, newStubStore(t), healthy, &stubWaiter{at: healthy().Position}, index)
-	if _, err := r.Read(t.Context(), pointQuery(statelog.ReadLinearizable), noop); err != nil {
-		t.Fatalf("a linearizable read in normal mode: %v", err)
-	}
-	if got := appends.Load(); got != 1 {
-		t.Fatalf("a linearizable read in normal mode appended %d barrier(s), want 1", got)
-	}
-
-	// AND A READER WITH NO MODE IS REFUSED rather than read as either.
-	if _, err := statelog.NewReader(deps("", nil)); err == nil {
-		t.Error("a reader was built without a mode")
-	}
-}
-
 // A REFUSAL IS COUNTED UNDER THE ALARM THAT SAYS WHY, asked as the read is
 // refused: whoever reads the counter a day later can no longer tell, since the
 // stop may have ended.
@@ -1918,7 +1835,7 @@ func TestARefusalIsCountedUnderTheAlarmThatNamesIt(t *testing.T) {
 		t.Fatalf("recorder: %v", err)
 	}
 	r, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}),
 		DB: newStubStore(t), Waiter: &stubWaiter{},
 		Health: readable(func() statelog.Health {
 			h := healthy()

@@ -209,7 +209,7 @@ roles: [{name: Ada, integrations: {ads_eu: {enabled: true}}}]
 	}
 	_, call := uses(t, e, "ada")
 	if res := call("ads_eu_spent", `{"month": "2026-11"}`); !res.Failed ||
-		!strings.Contains(res.Output, "at Acme Suite is not there yet. A person fills it in under Settings, Integrations, europe.") {
+		!strings.Contains(res.Output, "at Acme Suite is not there yet. A person fills it in under Company › Integrations › Acme Suite (europe).") {
 		t.Errorf("a product whose module has no account yet: %+v", res)
 	}
 }

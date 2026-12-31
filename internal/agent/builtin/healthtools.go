@@ -384,8 +384,6 @@ type awayNode struct {
 	ID     string           `json:"id"`
 	Reason coord.AwayReason `json:"reason"`
 	State  coord.AwayState  `json:"state"`
-	// Mode is what a restart's next start runs as, where that isn't as its command line says.
-	Mode string `json:"mode,omitempty"`
 	// By is who told it, absent where nobody did.
 	By    string    `json:"by,omitempty"`
 	Since time.Time `json:"since"`
@@ -411,7 +409,7 @@ type awayFailure struct {
 func awayNodes(away coord.NodesAway, now fleettime.Clock) []awayNode {
 	out := []awayNode{}
 	for _, n := range away.Now(now) {
-		row := awayNode{ID: n.Node, Reason: n.Reason, State: n.State, Mode: n.Mode, By: n.By, Since: n.Since.UTC(),
+		row := awayNode{ID: n.Node, Reason: n.Reason, State: n.State, By: n.By, Since: n.Since.UTC(),
 			InFlight: n.InFlight, Waits: n.Waits, Overdue: n.State != coord.AwayStopped && !n.Standing(now)}
 		if f := n.Failed; f != nil {
 			row.Failed = &awayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since.UTC(),

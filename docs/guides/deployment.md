@@ -6,9 +6,10 @@ binary: its event stream is a NATS JetStream server it embeds, and its store
 is two local files it creates and owns exclusively. A single host runs a whole
 company with nothing else installed.
 
-One slot changes when a deployment outgrows one node: the stream, which
-becomes either a cluster of the members the nodes already embed or a NATS
-cluster somebody else runs. This page is mostly about that path. The
+One slot is different on a fleet: the stream, which is either a cluster of the
+members the nodes embed or a NATS cluster somebody else runs. This page is mostly
+about that; [From one node to several](fleet.md#from-one-node-to-several) is about
+a company that already runs on one. The
 coordination KV lives on the stream's own broker, so reaching the leases is
 reaching the mail. A node's holds ride a connection of their own, and on an
 embedded broker the coordination store holds another beside the queue's; every
@@ -369,9 +370,8 @@ expiry, a password reset link and a first password link, an invitation (in every
 is still open, so it holds its seat as long), an artifact's ticket and preview (and how long a
 browser keeps a file it opened, and the [ready report](../reference/service-objectives.md#the-ready-report)
 about its frame), an MCP server's
-OAuth sign-in (its state and its record), a seat's
-[Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
-its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
+OAuth sign-in (its state and its record), a person's
+[trip to an app](../reference/api-endpoints.md#get-tripsconnection) (its state and the claim that spends it), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
 [check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
 minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time), a scheduled
 turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the poll or a
@@ -389,13 +389,13 @@ proof goes the other way: the node that took it stamps the instant at the earlie
 the fleet's time can be and every node judges its window at the latest, so the
 proof is honoured at most until its window ends, never late, and refused early by
 at most twice the sum of the two bounds. An agent's
-[grant beside its level](../integrations/google-cloud.md#granting-one-more-role)
+[grant beside its level](../getting-started/configuration.md#modules)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
 clock (never late), and leaves the credential a minute before it. So does a
 spend, public or admin
 act held for an administrator, whose ask
-[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
+[lapses after a day](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md): no node lets an allow through past it, and so does
 an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,
 or shows it waiting, past its expiry. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
@@ -423,8 +423,7 @@ the fleet's time within 20 seconds. The reasoning is
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
 beats after a node boots, while it cannot reach the register, or while its
-measure errs by more than an hour (a Slack install link: by more than 3
-minutes 45 seconds; a session, an assistant grant, a machine token, a password
+measure errs by more than an hour (a session, an assistant grant, a machine token, a trip to an app, a password
 link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
 turn's cap, a save's count, a token budget's windows and the Advisor's effect checks and cadence: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
@@ -637,7 +636,8 @@ use, and no company config mentions it.
 A single host needs neither shape below. A fleet needs exactly one of them,
 because two nodes each embedding a *solo* server are two companies that
 cannot see each other: the solo server binds no socket at all, which is a
-security property as much as a convenience.
+security property as much as a convenience. A node that already ran alone
+[can't join a cluster with what it holds](fleet.md#from-one-node-to-several).
 ### Every node embeds a member of one cluster
 
 One binary, no broker to deploy. Three nodes, each naming itself, its route port and the other two:
@@ -702,13 +702,14 @@ stream:
 
 **One node or three, never two.** Two embedded-KV members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
 
-**A fresh cluster takes seconds to form, and the engine waits rather than hanging.** A member accepts connections once listening, but the metadata group takes seconds to elect a leader (about eight on a quiet three-member cluster), and until then creating a replicated stream *blocks* instead of failing. Three waits at boot, in order, fail for different reasons:
+**A fresh cluster takes seconds to form, and the engine waits rather than hanging.** A member accepts connections once listening, but the metadata group takes seconds to elect a leader (about eight on a quiet three-member cluster), and until then creating a replicated stream *blocks* instead of failing. Four waits at boot, in order, fail for different reasons:
 
 | Wait | Budget | What is happening |
 |---|---|---|
 | **Starting** | none — reported every 10s | The broker recovers its file store: as long as the store is large, milliseconds on a fresh one |
 | **Listeners** | 30s | The broker opens its listeners (its route listener, in a cluster) once started. The same budget bounds the handshake of every connection the engine opens to its own member (the queue's, the coordination store's, a snapshot donor's) |
 | **JetStream current** | 60s | The metadata group elects a leader and this member catches up with it, then the streams it holds elect theirs. A stream with none when the time is up is named in the log (`jetstream_streams_unled`), and the start goes on |
+| **Counted by the group** | 10s | The metadata group's leader takes this member in, so that it is one of those a majority is made of ([why](fleet.md#a-new-member-counts-once-the-group-has-taken-it-in)). Where it hasn't in that time, or no leader answers, the log says so (`jetstream_member_uncounted`, `jetstream_member_count_unread`), and the start goes on |
 
 Then placement retries while the cluster answers "no suitable peers", inside the per-create provisioning budget: **30 seconds** on a solo node, **2 minutes** on a member with peers (the two creates differ underneath). See [A clustered node is given longer to create them](#a-clustered-node-is-given-longer-to-create-them).
 
@@ -726,7 +727,7 @@ Every wait is cancellable: Ctrl-C ends it at once, unless the member is still re
 
 **`store_dir` is required on every member, and the engine refuses to boot one without it.** Empty selects an in-memory member: a restart loses its replicas and the KV buckets carrying the fleet's shared records (token counters, completion ledger, open meets, claimed scheduled fires, records of executors out in their boxes). Every **member** (every `data` node on the embedded broker, a single node included) sets `store_dir`, because an in-memory member creates every stream it provisions in memory. A leaf and a client of an external cluster hold no streams, so both are refused a `store_dir`; see [Satellite nodes](satellite-nodes.md).
 
-**The company's own records live there whatever backends it names.** Every data node keeps its **identity estate** (people, credentials, sessions) on a state log, and a domain's log is a stream. With `tracker.backend: worklet`, `knowledge.backend: doclet` or a chat that resolves to `chatlet` (all three defaults), work items, pages and messages are there too, as are the pushes of a company hosting its repositories in the engine (`code.backend: gitlet`). An unset `store_dir` recreates those logs empty on restart, and a node whose rows are ahead of a log that restarted from nothing stops serving for good. So the engine refuses to boot without one, and `crewlet validate` refuses it, naming `stream.store_dir`. This holds for a company on Jira and Confluence too: it still has people who sign in.
+**The company's own records live there whatever backends it names.** Every data node keeps its **identity estate** (people, credentials, sessions) on a state log, and a domain's log is a stream. With `tracker.backend: worklet`, `knowledge.backend: doclet` or a chat that resolves to `chatlet` (all three defaults), work items, pages and messages are there too, as are the pushes of a company hosting its repositories in the engine (`code.backend: gitlet`). An unset `store_dir` recreates those logs empty on restart, and a node whose rows are ahead of a log that restarted from nothing stops serving for good. So the engine refuses to boot without one, and `crewlet validate` refuses it, naming `stream.store_dir`. This holds for a company whose tracker and wiki are connected apps too: it still has people who sign in.
 
 **One broker per `store_dir`.** An embedded member takes a lock file, `crewlet-broker.lock`, inside its `store_dir` before building its broker and releases it once the broker has stopped; a second broker on the directory is refused before it reads anything, naming the holder (`pid N on HOST since T`). nats-server takes no lock and **accepts** a second server on one directory, which corrupts it silently. Whatever starts the broker holds the lock: the engine, or a `crewlet` command that reaches the fleet's secrets itself while this node's engine is stopped ([Secret Store § Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes)). So a second engine is refused, so is an engine started while such a command holds the lock, and so is a command that meets an engine part way through starting (once the engine holds its database, a command goes through its API). Two engines on one host each name their own `store_dir`. The file is inside the directory because a volume-root `store_dir` has a parent a non-root engine on a read-only root filesystem cannot write. The kernel releases it when its holder exits however it exits, so there is no stale lock to clear.
 
@@ -774,8 +775,9 @@ So every member of an embedded cluster compares its number of messages with the 
 
 - **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
 - **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`.
-- **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the members that hold it whole. The alarm stands until the copy holds as much again, also while it is refilled. After a crash of the node that has to last for half a minute, since its broker may still drop messages for some seconds.
-- **Of a mailbox no look is sure.** Its members drop what was read at different moments, so one look in five finds a whole copy short where mail is read all the time, up to one in three where an answer takes 20 to 60 ms, and one in three finds a short copy whole. After a crash, or once a copy was found short, the others therefore look at it for ten seconds at a time, four times a second, and call it short where fewer than one in four of the looks that could tell found it whole. Where only a handful could tell they call no copy whole, and look again. A copy that stays short is looked at like that once a minute. Where no look can tell for ten minutes after a crash, because mail is read too fast, a disk or the network is slow, or the other member is away, [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on the crashed node lists the stream under `NOT COMPARED` with the reason. That is no alarm, for the copy may be whole. Both can still be wrong: a copy that lacks very few messages may pass, so a node that is refused for a mailbox alone is offered `-force`.
+- **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the members that hold it whole. After a power cut no other copy of a mailbox is proven whole while this one is short, so there it names the members whose copies are alike, which means that they were found equal twice. The alarm stands until the copy holds as much again, also while it is refilled. After a crash of the node that has to last for half a minute, since its broker may still drop messages for some seconds. A copy whose alarm stood when the node stopped or crashed, or that lost files after a clean stop, raises it at once. One short for half a minute does when the other member stops writing its own copy.
+- **Of a mailbox the count alone proves nothing.** Its members drop what was read at different moments, so whole copies differ for a moment, and a short copy can show as many messages as a whole one while the mailbox is read empty. After a crash, or once a copy was found short, it counts as whole only when it was found equal to another copy twice, at least half a minute apart: both behind the same entry of the stream's log, with nothing left to apply, the same consumers and the same messages. The other copy must not be in doubt itself. After a power cut, where every node with a copy came back from a crash, a copy counts as whole once it was found equal like that to every other one. So while one of them is short, none counts as whole until that one is refilled.
+- **Until then the copy is not proven yet.** The others look at it for up to ten seconds at a time, four times a second, and once a minute after the first two minutes. They call it short where fewer than one in four of the looks that could tell found nothing missing. The proof takes half a minute at least, and longer under heavy mail, where two members seldom rest at the same entry. It comes by itself and needs nothing from you. There are two exceptions after a power cut, and the reason names the node in both. A short copy has to be refilled first: one by itself is refilled with nothing restarted, and of [two](#two-short-copies) you restart the one that both alarms name. Until then a clean stop of another node counts as a crash at its next start. And a node with a copy that is away keeps the others waiting, since it may hold what they lost. Start that node. If it never comes back, [remove it](fleet.md#removing-a-node) with `-without-copies`, and the others prove each other. The removal asks for that flag, since nobody can tell whether the node held more. So keep its store if there still is one. In a fleet of three where `stream.sync` is a duration, add another node first: such a fleet needs three copies. Where it is still missing ten minutes after a crash, [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on the crashed node lists the stream under `NOT COMPARED` with the reason. That is no alarm, for the copy may be whole. A copy that is called short may be whole too, so a node that is refused for a mailbox alone is offered `-force`. Such a find also ends once every node with a copy is there and nobody holds a message of that time any more. So the alarms stay where every copy of a mailbox was called short, or the node with the copy they were short beside was removed before they were proven, and one message in it is never read. They end once that message is read, or a day after the seat that it waits for [was removed](../concepts/seat-ownership.md#the-removed-seat). One loss stays unseen: a power cut that costs all three nodes messages, one of them the most and the two others a different block with equally many each. That happens more easily where all messages have one size, for then their blocks hold equally many. It also goes for a stream with two copies that each lost equally many. And a whole copy that was called short by mistake can be refilled from a short one where the others hold messages that nobody waits for, for more than two minutes after the crash. The two then refill the third, which may have held what they lost, and all three count as whole. Its [old blocks](#the-old-blocks) are kept as after any refill.
 - **Then the node refills the copy, with nothing restarted.** It sets the old blocks aside, has the stream's group let it go, and joins it again with an empty copy, which the leader fills. It logs `stream_copy_set_aside` at the start and `stream_copy_refilled` at the end, and refills one stream at a time. If the cluster has more members than the stream has copies, a member that holds none gets the new copy instead.
 - **A node that starts with a short copy starts it empty**, where the other members hold everything it lacks and it holds nothing the leader lacks, and the leader fills it. The node knows its short copies from its last run, and at a clean stop it leaves itself a list of its stream files, so it notices one that goes missing while it is stopped. With such a copy it asks the other members before its broker starts, for five seconds at most. If the member that leads the stream started after a crash less than two minutes ago, the copy stays as it is, and is refilled while the node runs. The node logs `stream_copy_set_aside`, or `stream_copy_left_short` with the reason and starts with what it has. The alarm stands from the first moment either way. A node with no short copy asks nobody.
 
@@ -785,7 +787,7 @@ So every member of an embedded cluster compares its number of messages with the 
 - Restart a member that raises [`stream_writes_stopped`](#a-stream-that-is-no-longer-written), once its volume is well, whether a refill is under way or not. It writes nothing until then, so its copy never catches up.
 - Restart one of [two members with short copies](#two-short-copies), the one that both alarms name.
 
-Least of all touch a member that the alarm says holds the stream whole. If a member is stopped or has to be restarted, and it may be the only one that holds the stream whole, copy its `store_dir` before it starts: the alarm says so wherever that can't be ruled out. What only it holds can be lost as soon as it starts. The copy can't be put back, but it [can be read](#the-old-blocks). The alarm gives a member's peer id where nobody knows the name, because every member that is up started while that one was down. That is the one of the stream's members that isn't running. The reasons:
+Least of all touch a member that the alarm says holds the stream whole. If a member is stopped or has to be restarted, and it may be the only one that holds the stream whole, copy its `store_dir` before it starts: the alarm says so wherever that can't be ruled out, as after a power cut for as long as a mailbox's copy is short. What only it holds can be lost as soon as it starts. The copy can't be put back, but it [can be read](#the-old-blocks). The alarm gives a member's peer id where nobody knows the name, because every member that is up started while that one was down. That is the one of the stream's members that isn't running. The reasons:
 
 - **Before the refill**, a whole copy that was away can come back as short as the short one, however briefly it was away. That happens when the short member leads meanwhile, and what the whole one alone still held is then gone for good.
 - **During the refill**, from the moment the short copy has left until the new one is filled, the stream has two copies, which confirm every write together. If either member stops, the stream stops too, and stays so until that member is back: with three members nothing else is left to confirm a write. A bucket is filled within seconds, a large object stream takes longer. The alarm stands all that time and says since when the copy is being refilled. If the stream takes no writes meanwhile, it says so first, with the member to start. If every member is there and the stream still has no leader after half a minute, the broker of one of them can no longer write its files, which may show only when the short copy leaves. The alarm then says to restart that member, by name if its broker answers that it has stopped, otherwise as the one that raises `stream_writes_stopped`, and the refill goes on by itself after that.
@@ -802,7 +804,7 @@ Such a stream doesn't heal by itself: while one copy is made anew the other two 
 
 Don't stop or restart the member that both alarms say holds the stream whole: nobody else has what the two lost. If it stops while the copy is filled, the stream takes no writes until it is back, or the other short member leads it, and what both lack reads as never written. Then copy its `store_dir` before you start it, to be able to [read](#the-old-blocks) what only it holds.
 
-If the restarted node still raises the alarm with `not refilled at this node's start`, it says why, for example that a member can't be reached or that the volume has no room. Deal with that and restart the node once more.
+If the restarted node still raises the alarm with `not refilled at this node's start`, it says why, for example that a member can't be reached or that the volume has no room. Deal with that and restart the node once more. One reason leaves you nothing to deal with: `the leader's copy lacked messages when it was last compared with this node's`. After a power cut the copy that leads a mailbox may have been called short too, even by mistake. Each of the two may then hold what the other lost, so this node's start doesn't empty its copy, and another restart of it changes nothing. The alarms end once every node with a copy is there and the mailbox's messages of that time are read.
 
 ##### The old blocks
 
@@ -937,7 +939,7 @@ crewlet fleet broker credential -o ./operator.nk
 nats --server nats://127.0.0.1:41234 --nkey ./operator.nk stream ls
 ```
 
-The command derives the key from this host's own Tier A (the seed goes to a file created `0600`, never printed, never over an existing file) and asks this host's node, over `GET /fleet/broker` (which takes `admin`), for its client listener, whose port the OS chooses at every start and which only that host can reach. It refuses an answer from any other node (a `-api` naming a balancer or a peer), and a node with no client listener (a solo member, a member with only a leaf listener, a leaf) says so. A member that serves no API (`api.port: 0`) is asked nothing: the invocation is printed with the address left for you, and the node's `broker_keys` line names it. The key reaches every stream and bucket and never the system account (removing a member goes through [`crewlet fleet broker remove`](../reference/cli.md#crewlet-fleet-broker)), and grants nothing its holder lacks: whoever reads this node's Tier A holds the keyring, which already decrypts the company's document and secrets. It is admitted until its key leaves `secrets.keys`; write it again after a rotation drops it. A member serves the plain JetStream API beside the fleet's domain, so the tool needs no `--js-domain`.
+The command derives the key from this host's own Tier A (the seed goes to a file created `0600`, never printed, never over an existing file) and asks this host's node, over `GET /fleet/broker` (which takes `admin`), for its client listener, whose port the OS chooses at every start and which only that host can reach. It refuses an answer from any other node (a `-api` naming a balancer or a peer), and a node with no client listener (a solo member, a member with only a leaf listener, a leaf) says so. A member that serves no API (`api.port: 0`) is asked nothing: the invocation is printed with the address left for you, and the node's `broker_keys` line names it. The key reaches every stream and bucket and never the system account (a member is taken out with [its node](fleet.md#removing-a-node)), and grants nothing its holder lacks: whoever reads this node's Tier A holds the keyring, which already decrypts the company's document and secrets. It is admitted until its key leaves `secrets.keys`; write it again after a rotation drops it. A member serves the plain JetStream API beside the fleet's domain, so the tool needs no `--js-domain`.
 
 ### An external NATS server
 
@@ -1021,7 +1023,7 @@ connection, rather than that step's bare `nats: connection closed`. Either way t
 
 A pass alone cannot tell that it is complete: a key rewritten under it can land behind the count that ends it, and every renew is such a rewrite. So a key the index names that the pass missed is read by itself from the **stream leader** (`$JS.API.STREAM.MSG.GET`), never through the bucket's own direct get, which any replica, a lagging one included, may answer: a member that had not yet applied an acknowledged write answered from before it (see [Coordination § Every read is the leader's](../concepts/coordination.md#every-read-is-the-leaders)). A single key is read the same way. While a member is away, both ask any member by a direct get (`$JS.API.DIRECT.GET`) whose answer says how far its copy reaches, and take one that reaches the leader's index. A quiet bucket's certification costs the index read, and under writes one leader read more per key the pass lost. The maintenance duty keeps removals from adding up: it sweeps removal markers older than three hours out of every shared bucket with no age, each with a leader-side `$JS.API.STREAM.PURGE` bounded at the marker's own revision so a key written again since is untouched (see [Coordination](../concepts/coordination.md#removal-markers-are-swept)).
 
-A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers, one more request every two seconds, or while a member answers that the stream has no leader, one every second, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. Only what a stream is **set to** may a member say that names no leader, so a node also starts while streams have none, as with two members of five down. If it keeps a copy of one, it first waits a minute for its leader. While a bucket's stream is **electing a leader**, every member answers the index from its own store and names no leader, which is asked again the same way: a listing whose election outlasts that wait answers unavailable rather than a short list, and callers treat it as a store that did not answer, never as "no records". Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
+A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers, one more request every two seconds, or while a member answers that the stream has no leader, one every second, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. Only what a stream is **set to** may a member say that names no leader, so a node opens one that has none, as can be with two members of five down. To come up it still needs a leader of [what it reads and writes as it starts](../concepts/coordination.md#every-read-is-the-leaders). If it keeps a copy of one, it first waits a minute for its leader. While a bucket's stream is **electing a leader**, every member answers the index from its own store and names no leader, which is asked again the same way: a listing whose election outlasts that wait answers unavailable rather than a short list, and callers treat it as a store that did not answer, never as "no records". Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
 
 No listing uses the batched direct get that would avoid the consumer: any replica serves it, and this estate has reads whose answer is acted on with nothing to arbitrate them. So the account needs the consumer API, `$JS.API.STREAM.INFO`, `$JS.API.STREAM.MSG.GET`, `$JS.API.DIRECT.GET` and `$JS.API.STREAM.PURGE` alongside the rest of `$JS.API`. An account that is refused `$JS.API.DIRECT.GET` works as long as every member is up: while one is away each read of a key waits two seconds for an answer that never comes, and then makes a pass. If the broker's debug logging is on, that consumer churn produces a steady stream of `JetStream connection closed: Client Closed` lines; see `stream.debug`, off by default for exactly this reason.
 
@@ -1181,7 +1183,7 @@ secrets:
 crewlet run -config crewlet.yaml    # engine + embedded API on :80
 ```
 
-(`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/jira`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
+(`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/github`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
 
 A company with no inbound webhook at all (chat on the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
 
@@ -1193,7 +1195,7 @@ While seats are being claimed, `/health` lists the seats held so far, and nothin
 
 ### Exposing webhooks without the admin API
 
-By default every route an outside party calls shares `api.port` with everything else: the vendor webhooks, the admin API (`/config`, `/secrets`, `/setup`, `/operator`, the fleet and retention gestures), the read surface, the dashboard, and the sign-in routes under `/auth`. A deployment that must accept Jira or Slack deliveries from the internet but keep the rest private would have to publish that one port and filter it **by path** in a proxy, an allow-list kept outside the engine, where one forgotten route or too-wide prefix puts `/config` on the internet unseen.
+By default every route an outside party calls shares `api.port` with everything else: the vendor webhooks, the admin API (`/config`, `/secrets`, `/setup`, `/operator`, the fleet and retention gestures), the read surface, the dashboard, and the sign-in routes under `/auth`. A deployment that must accept a module's deliveries from the internet but keep the rest private would have to publish that one port and filter it **by path** in a proxy, an allow-list kept outside the engine, where one forgotten route or too-wide prefix puts `/config` on the internet unseen.
 
 `api.public` splits the two onto separate sockets instead:
 
@@ -1211,7 +1213,7 @@ api:
 
 | Route | Served on |
 |---|---|
-| `/webhooks/*` — every vendor delivery, the Slack OAuth landing | `api.public` only |
+| `/webhooks/*` — every vendor delivery | `api.public` only |
 | `/otlp/{token}/v1/{signal}` — sandbox telemetry | `api.public` only |
 | `/mcp/{token}` — the executors' tool bridge | `api.public` only |
 | `/box/git/*` — a box's git, a coding box's or a check's, on a node whose roles name `gitlet` | `api.public` only |
@@ -1286,9 +1288,9 @@ Both take the **Tier A** bootstrap file (`crewlet.yaml`); the founder-owned comp
 A solo node's fleet cannot move while it is stopped, so there the two differ only in timing. The one exception is a node stopped between an API write landing and its own reconciler recording it: its offline change is built on the revision before that write and withheld, with the warning naming both.
 - **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress`, `mail` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
-- **`ingress`** serves the REST API — receives webhooks (Slack, Jira, Confluence, installed modules) and publishes them to the event queue
+- **`ingress`** serves the REST API — receives webhooks (those of installed modules) and publishes them to the event queue
 - **`mail`** makes the node a [mail server](#a-mail-server): it takes the agents' email from others and sends what they write, where the company has email on
-- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
+- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
 
@@ -1585,12 +1587,9 @@ filled, each with what its put holds, and sixteen awaiting the broker, 903 KiB
 for each of the 32 downloads (its hand of four messages and the API's own
 buffers) and the same two compressors. The heap's room and the limit's tenth are
 kept with either. Both are engine constants, not settings, and the `s3` ones are
-several times the larger. A node moving from `nats` to `s3` needs that room once
-it restarts
-on the bucket, where one short of its floors with it is refused, and
-`crewlet objects migrate` refuses a pass on such a node before it copies
-anything
-([Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket)).
+several times the larger. While [the files move](../concepts/object-store.md#moving-the-files-to-a-bucket)
+from one to the other a node holds both. One that couldn't keep its floors with them says so,
+and no file goes to the new store until it can.
 
 ### The boxes' line
 
@@ -1876,7 +1875,7 @@ fleet of more than one) the join it may have to make, plus the rest of the
 node's own bring-up.
 
 - **The recovery** was measured at about a second and a half per GiB after a
-  crash on a fast local disk (see the boot's three waits under
+  crash on a fast local disk (see the boot's four waits under
   [Every node embeds a member of one cluster](#every-node-embeds-a-member-of-one-cluster)).
   A slower disk is slower in proportion.
 - **The join**, on a data node of a fleet. A data node whose rows the logs can
@@ -1900,8 +1899,9 @@ node's own bring-up.
   without `data`, which holds no copy to replace, so neither needs this
   term.
 - **The rest of the node's own bring-up** takes seconds on a healthy fleet.
-  Allow two minutes: that covers the broker's two bounded
-  waits (30 seconds for the listeners and 60 for JetStream to catch up) and
+  Allow two minutes: that covers the broker's three bounded
+  waits (30 seconds for the listeners, 60 for JetStream to catch up and 10 for
+  the group to count the member) and
   provisioning on a cluster that can place what it creates.
   Provisioning on a cluster that cannot is held to budgets of its own, up to
   five minutes for the coordination bring-up on a member (see
@@ -2078,11 +2078,11 @@ ahead of time when you would rather not do it on the startup path.
 
 What a fleet gets right, each of which was a real defect before:
 
-- *Duplicate Slack posts, duplicate Jira comments, two contradictory plans for one webhook.* A seat's inbox is attached only by the node holding its lease, admission is gated on a renew fresh enough to prove exclusivity, and the turn's tool loop re-checks the seat fence as each harness run opens and again before and after each of its tool calls, as the tool bridge does around each call of the seat's executor run — so a node that loses the seat mid-turn stops before its next call rather than running out the turn beside the seat's new owner. A turn that finished but whose delivery was never acked is not re-run, because the [completion ledger](../concepts/seat-ownership.md#the-completion-ledger) records what shipped.
+- *Duplicate chat posts, duplicate issue comments, two contradictory plans for one webhook.* A seat's inbox is attached only by the node holding its lease, admission is gated on a renew fresh enough to prove exclusivity, and the turn's tool loop re-checks the seat fence as each harness run opens and again before and after each of its tool calls, as the tool bridge does around each call of the seat's executor run — so a node that loses the seat mid-turn stops before its next call rather than running out the turn beside the seat's new owner. A turn that finished but whose delivery was never acked is not re-run, because the [completion ledger](../concepts/seat-ownership.md#the-completion-ledger) records what shipped.
 - *Live coding sandboxes torn down mid-run.* Recovery is a per-seat step inside the acquire hook, fenced on the claiming node's epoch, instead of a fleet-wide scan that treated every in-flight run as abandoned.
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
 - *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and a seat's intake alike.
-- *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
+- *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
 - *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. The chat read state of a human seat the company no longer has is the exception and *is* swept by the duty, because no age could tell it from a person who simply has not opened chat for a while: it is forgotten 24 hours after a sweep first finds the seat gone. So are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
 Two things are still per-process. `max_concurrent`: Tier A's
@@ -2141,10 +2141,13 @@ holder ends, and clears and re-extracts an entry that will not verify.
   first dictation into `<cache>/sherpa-onnx/` beside `turso-go/` (31 to
   40 MB) when no prepared copy is found, so one variable moves both. See
   [Voice Dictation](dictation.md#where-the-recognizer-comes-from).
+- **So do the programs of the [modules](../getting-started/configuration.md#a-modules-program) you installed**, as
+  each node compiled them, in `<cache>/crewlet-modules/`.
 - **Point `TURSO_GO_CACHE_DIR` at a writable, persistent path** in an ephemeral
-  container. A read-only or per-restart cache costs a 20 MB extraction on every
-  start; a cache root that cannot be created fails the store open with an error
-  naming the directory.
+  container, such as a folder of the data volume. A read-only or per-restart cache costs a 20 MB
+  extraction on every start, and some seconds of up to four processors for each installed module's
+  program, during which its connection waits; a cache root that cannot be created fails the
+  store open with an error naming the directory.
 - **A cache that cannot be repaired names the way out** (there is no second
   driver to fall back to): delete that directory by hand, or point
   `TURSO_GO_CACHE_DIR` at a writable directory of its own.
@@ -2247,7 +2250,7 @@ Everything else is either:
 
 - **YAML config**: the org structure and every seat's definition
 - **In-memory**: agent runtime state, the execution tracker
-- **An external tool**: task state (Jira, a code host's issues)
+- **An external tool**: task state (a connected tracker, a code host's issues)
 - **The event stream**: routing, with a durable per-subscription backlog
 
 ## Gitlet
@@ -2614,7 +2617,7 @@ gitlet:
 
 ## A mail server
 
-A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it.
+A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it. [Setting Up Agents' Email](email.md) is the whole way, in its order.
 
 A mail server takes [longer to stop](../concepts/agent-runtime.md#graceful-shutdown), up to a minute for what it has in hand: a systemd unit's `TimeoutStopSec` of 210 s covers it where turns finish in seconds, and 120 s where it runs no seats.
 
@@ -2641,9 +2644,23 @@ It lasts until the machine starts again. Write it into the file that your system
 
 A right given to the file itself, `setcap` on the binary, is gone with the next upgrade, and a unit with `NoNewPrivileges=yes` never gets it.
 
-**Nothing in front of the port may hide who connects**, such as a load balancer with an address of its own: [an email is judged by it](../concepts/email.md#port-25).
-
 If the port is taken, that is often a mail program that came with the system and listens at `127.0.0.1:25` for the machine's own notices. Name the machine's public address as [`mail.host`](../concepts/configuration.md#mail), and both have their place.
+
+### A load balancer in front of it
+
+[An email is judged by the address](../concepts/email.md#port-25) of the mail server that brings it. A load balancer that passes that address on needs no setting. One that is a proxy connects with an address of its own, so it has to put a [PROXY line](https://www.haproxy.org/download/3.1/doc/proxy-protocol.txt) in front of each connection, of version 1 or 2, and the node's file has to name the addresses it connects from:
+
+```yaml
+mail:
+  port: 2525
+  trusted_proxies: [10.0.9.0/24]
+```
+
+- **Name the load balancer's own addresses and nothing wider.** Whoever connects from one of them says whom he brings, and is believed. The line of anybody else is no mail, and ends the connection.
+- **Turn on both or neither.** A load balancer that is named and sends no line within five seconds brings no email, and neither does one that sends it unnamed. The alarm [`email_not_taken`](../reference/alarms.md) says which of the two is missing, once three connections or more were turned away for it over five minutes and none came through.
+- **Its own checks of the port need nothing**: a connection that says nothing, or whose line names nobody, counts for nothing.
+
+With HAProxy it is `send-proxy-v2` on the `server` line. On Kubernetes most clouds take an annotation of the `Service` ([On Kubernetes](../concepts/email.md#on-kubernetes)).
 
 ## Observability
 
@@ -2717,13 +2734,13 @@ from that map — a guard test fails if the two drift.
 |---|---|
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_device_added`, `iam_device_removed`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
-| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `code_repair_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `fleet_settings_changed`, `mcp_server_acted`, `model_acted`, `node_changed`, `node_ordered`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
+| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `code_repair_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `fleet_settings_changed`, `mcp_server_acted`, `model_acted`, `node_changed`, `node_ordered`, `object_store_given_up`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
 | `meet` | `meet_called`, `meet_closed`, `meet_declined`, `meet_done`, `meet_joined`, `meet_left`, `meet_message_sent`, `meet_outcome_posted` — one row per change to a meet's record, its words redacted |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_passes_over`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
 | `turn` | `knowledge_read`, `prefetch_summary`, `skill_used`, `turn_completed` |
-| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
+| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<connection>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
 
 **The map is also the admission list.** A type that is not in it is not written
 and does not reach the activity feed — so the exclusions below are
@@ -2794,7 +2811,8 @@ category.
 | `code_imported` | **An audit, not activity**: where a repository's contents came from — the source it was imported from, the chunks, refs and bytes that landed, and the error where it ended short of its source — published once an import, by the home Gitlet node that ended it ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A person's import is already in the feed as that person's `operator_acted`, and a declared one is the company document's. The repository's row keeps only its latest import, so the event log is where every one is kept. |
 | `code_mirror_pushed` | **An audit, not activity**: what a repository's home Gitlet node pushed to its push mirror at another forge — the refs it set and onto what, those it deleted and the protected branches it held back with no green commit, each list its first 16 refs beside the count of all of them — published once a push that moved something ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A busy repository's mirror pushes as often as once a minute, each where the repository's settings told it to, and nobody acts on one. A push that failed is no event: it is its home's state, which the mirror alarm ([Alarms](../reference/alarms.md)) raises once it outlasts the mirror's refresh. |
 | `executor_browser_watched` | **An audit, not activity**: one start and one end per person's [watch of an agent's browser](../reference/api-endpoints.md#get-executorsturn_idbrowserframes), opened and closed as fast as a person scrolls past a run's panel, faster than a feed is read. The audit keeps every one, read with every other runtime audit record ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
-| `fleet_settings_changed` | **An audit, not activity**: a person's change of [what the whole fleet has one value of](node-settings.md#settings-of-the-whole-fleet), with what it was and is to be. The feed reaches every member, and how the deployment is set up is for whoever runs it. The company's administrators read it where they read `node_changed`. |
+| `object_store_given_up` | **An audit, not activity**: an object store that [the company's files go on without](../concepts/object-store.md#moving-the-files-to-a-bucket), because somebody said that it is gone for good. It is for whoever runs the deployment, as a change of where the files are is. |
+| `fleet_settings_changed` | **An audit, not activity**: a change of [what the whole fleet has one value of](node-settings.md#settings-of-the-whole-fleet), by a person or by Crewlet itself, with what it was and is to be. The feed reaches every member, and how the deployment is set up is for whoever runs it. The company's administrators read it where they read `node_changed`. |
 | `node_changed` | **An audit, not activity**: one thing a node runs on that is not what it was: its release or a setting of its own file, said by the start that finds it, or a harness's release, by the first run that reports it. The feed reaches every member, and what a node's file says is for whoever runs the deployment. The company's administrators read them beside the revisions of its configuration, on the page of an [Advisor finding](advisor.md#what-it-lists) and from `GET /diagnostics/changes`. |
 | `own_record_marked` | **Bookkeeping, not activity**: the runtime audit's record of a call that kept the caller's own bookkeeping, a chat room's read cursor, an inbox's read and snooze marks or their pins (the chat, inbox and pin tools that take no name), which nobody else's work reads. It is the same record as `operator_acted`, field for field, under a type of its own: a person reading their rooms writes one a room, and in the feed they pushed the company's turns, failures and deliveries out of Live's Activity card and the event log. The audit keeps every one ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
 | `scheduled_backup_ended` | **An audit, not activity**: a node's own scheduled backup, finished, or the first of a row that failed or had no room ([Backup § Every data node backs itself up](backup.md#every-data-node-backs-itself-up)). Every data node takes several a day with nobody asking. What a person acts on is a backup that is overdue, which an alarm says ([Alarms](../reference/alarms.md)). |
@@ -3354,6 +3372,6 @@ engine loads no plugins.
 - **Scope isolation** — agents can only access knowledge within their permitted scopes
 - **Tool availability** — all registered tools available; per-role MCP tools carry role-specific credentials
 - **Communication permissions** — agents can only post to channels they're members of
-- **Manager handoffs**: agents identify their manager from their identity prompt and reach them through the colleague-surface tools (Slack/Jira/Confluence) or a [meet](../concepts/meets.md); engine-detected failures surface to the operator dashboard as the seat's `last_error`, and a model at its usage limit as the seat state `stopped`/`provider`
+- **Manager handoffs**: agents identify their manager from their identity prompt and reach them through the colleague-surface tools (the company's chat, a work item, a page) or a [meet](../concepts/meets.md); engine-detected failures surface to the operator dashboard as the seat's `last_error`, and a model at its usage limit as the seat state `stopped`/`provider`
 - **LLM sandboxing** — tool execution results are validated before returning to the agent
 - **Executor runs** — every agent seat's executor is its harness's own fully permissioned run; `direct` runs it on the engine host as the engine's own user, which keeps each box's state apart and not the host, so it is for a dedicated host you are willing to hand to an autonomous agent, the entry that needs the host itself, or a first run on your own machine while its seats take work from you alone, and any other deployment places its seats' runs in `container`, through each `providers.llm` entry's `run_in` or `providers.sandbox.default_run_in` (see [Code Sandbox § Choosing a cell](../concepts/code-sandbox.md#choosing-a-cell))

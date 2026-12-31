@@ -84,6 +84,12 @@ type DomainPosition struct {
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
 	LogDiverged bool `json:"log_diverged,omitempty"` //wiregate:absent-is-false a node on the log it reads
+
+	// Asks reports that this node had read more of the log than its rows and the log hold, or can't say whether, and
+	// serves nothing of it until somebody decides ([statelog.LostRead]). Stood shows the first alone, and a node that
+	// asks what was lost must not be taken for one that goes on without it ([statelog.ServedBy]). NIL IS A ROW THAT DOESN'T
+	// SAY, as an older build's, and never one that asks nothing.
+	Asks *bool `json:"asks,omitempty"`
 }
 
 // Judged is the position by the record that says whether the log holds this node's
@@ -146,7 +152,7 @@ type NodePositions struct {
 
 	// StoredAt is the instant the store took the row this one was read from,
 	// by the STORE's clock (on the KV backend the stream leader's), filled by
-	// every [PositionRegister.Positions] and never written, so no writer can
+	// every [PositionRegister.ReadablePositions] and never written, so no writer can
 	// claim what the broker's clock read. Beside At (the writer's clock at the
 	// same write) every row says how far its writer's clock stands from the
 	// broker's, and since one broker clock stores every row, how far nodes'
@@ -230,7 +236,7 @@ func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
 // than the fence window), and its row is what a READMISSION is judged by
 // ([statelog.PermitReadmission]), so a removal verb would invite wiring it into
 // the eviction. The register is bounded by the node ids a deployment has ever
-// configured: each node replaces its own row, so only a retired id leaves one.
+// configured: each node replaces its own row, so only one that is gone leaves one.
 // A restore alone writes others' rows, before any node runs on what it restored.
 type PositionRegister interface {
 	// PutPositions writes this node's row, replacing it wholesale. Last writer
@@ -238,19 +244,16 @@ type PositionRegister interface {
 	// would only fail a heartbeat on a value no other process changes.
 	PutPositions(ctx context.Context, p NodePositions) error
 
-	// Positions reads every node's row, each with the instant the store took
-	// it ([NodePositions.StoredAt]). The whole register, because most callers
-	// want it (the trim's minimum, the fleet view, a donor search); per-node
-	// reads would be N round trips for one answer.
-	Positions(ctx context.Context) ([]NodePositions, error)
-
-	// ReadablePositions is Positions with the nodes whose row doesn't decode named in unread,
-	// in order: for a backup, which one damaged row may not keep from being taken.
+	// ReadablePositions reads every node's row, each with the instant the store took
+	// it ([NodePositions.StoredAt]), and names the nodes whose row doesn't decode in unread,
+	// in order: NO ROW ENDS THE READ OF THE OTHERS, and what an unread one means is the
+	// caller's to say. The whole register, because most callers want it (the fleet view, a
+	// donor search); per-node reads would be N round trips for one answer.
 	ReadablePositions(ctx context.Context) (rows []NodePositions, unread []string, err error)
 
 	// PositionsOf reads one node's row, false where the register has none: what a write
 	// that names one node asks, which may not wait on a listing. A row that doesn't decode
-	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].
+	// matches [ErrPositionsUnreadable]; a silent store, [ErrUnavailable].
 	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
 
@@ -258,6 +261,19 @@ type PositionRegister interface {
 // OF THE ROW, NEVER OF THE STORE: asking again answers the same, and only its own node's next write,
 // which replaces it whole, ends it.
 var ErrPositionsUnreadable = errors.New("coord: the positions row does not decode")
+
+// UnreadableRow is [ErrPositionsUnreadable] naming whose row it is.
+type UnreadableRow struct {
+	Node string
+	Err  error // what decoding it says
+}
+
+func (u *UnreadableRow) Error() string {
+	return fmt.Sprintf("%v: %s: the trim takes a minimum across these rows, so a row skipped here raises that minimum "+
+		"and deletes records a node still needs: %v", ErrPositionsUnreadable, PositionKey(u.Node), u.Err)
+}
+
+func (u *UnreadableRow) Unwrap() []error { return []error{ErrPositionsUnreadable, u.Err} }
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's
 // tag or a pseudo-version (internal/version), a few dozen bytes.
@@ -275,9 +291,8 @@ const WidestFleet = 16
 // PositionKey is a node's key in the register.
 //
 // The register holds every key class whose retention is NONE, and only those:
-// the trim's inputs and answer, the nodes' admissions, and records a
-// decision or their own stamp ends (each class's doc says what an age would
-// break). They share one bucket
+// the trim's inputs and answer, and records a decision or their own stamp ends
+// (each class's doc says what an age would break). They share one bucket
 // because each bucket costs a replica count, a sweep and a retention decision.
 // A listing over any class MUST filter on the first segment: a hold decoded as
 // a positions row is a node id of "" with zero domains, pinning the trim's

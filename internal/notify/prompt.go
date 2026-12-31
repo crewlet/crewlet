@@ -17,7 +17,7 @@ import (
 //
 // Eight questions, each asked by a different part of the spine (Build,
 // Provenance, SubjectIsLabel, Addressed, PartitionKey, ConversationIdentity,
-// WakesActor, DigestBody), so one interface rather than eight registries that
+// WakesActor, DigestNote), so one interface rather than eight registries that
 // could drift about what a source is. Each method's doc
 // names who asks and why its conservative answer is what it is.
 //
@@ -33,7 +33,9 @@ type Prompt interface {
 	// n.Body ARRIVES FENCED: [Render], the one caller, has already put it
 	// inside a fence of the wake's token labelled by [Prompt.Provenance]
 	// (ADR-0040), so a prompt renders it where it likes and cannot hand a
-	// seat somebody's words bare. A blank body arrives as it is.
+	// seat somebody's words bare. A blank body arrives as it is. What a prompt
+	// fences of its own AHEAD of the body is what the conversation began with,
+	// which a merged trigger tells once ([Coalesce]).
 	//
 	// Parties resolves external ids to colleagues; a nil one is valid and
 	// means the raw ids are rendered, which is what a node with no org
@@ -56,8 +58,8 @@ type Prompt interface {
 	// event (the same words on every event) rather than part of what was sent.
 	//
 	// The turn's ask leads with the subject, content on most sources. A chat
-	// backend's is "Slack message" on every message: leading with it would open
-	// every chat turn's ask with the same words, which say nothing of what was
+	// backend's is the room, the same on every message there: leading with it
+	// would open every chat turn's ask with words that say nothing of what was
 	// asked. Only the source knows which kind it writes.
 	//
 	// The conservative answer is FALSE: a label read as content costs a few
@@ -117,18 +119,6 @@ type Prompt interface {
 	// type-only answer is no for every copy.
 	WakesActor(n Inbound) bool
 
-	// DigestBody is the per-source supersede rule for one constituent of a
-	// merged trigger.
-	//
-	// Some third-party apps re-emit their whole current state on every
-	// event (a tracker sending the full issue description each time a
-	// field changes), so rendering N copies of it buries the one line
-	// that actually changed. Such a source returns "" for those event
-	// types and the digest line collapses to its lead; only the latest
-	// state, rendered in full below the digest, matters. A source whose
-	// every event IS a message keeps them all.
-	DigestBody(eventType, body string) string
-
 	// DigestNote is what the ENGINE says of one earlier constituent of a merged
 	// trigger beside its sender, on one line: what holds for that one alone, so
 	// that the latest one's own lines can't say it, such as until when whoever
@@ -160,11 +150,19 @@ type Inbound struct {
 	// [types.NotificationWriter].
 	Writer *types.NotificationWriter
 
+	// SentFor is [types.ExternalNotification.SentFor], which the service finds out as it
+	// delivers ([Options.WordsBetween]). A parser never sets it: its payload doesn't say.
+	SentFor *types.WorkingFor
+
 	Subject string
 
 	// SubjectRefs is what Subject names, set by a first-party parser that
 	// built the subject as a [named.Line] (package named).
 	SubjectRefs []named.Ref
+
+	// SubjectFromOutside is [types.ExternalNotification.SubjectFromOutside], set by a
+	// first-party parser off the record, which its writer read it into.
+	SubjectFromOutside bool
 
 	// Body is the message as it arrived, raw. The prompt turns it into the
 	// enriched trigger and is handed it fenced ([Render]); every other
@@ -191,6 +189,11 @@ type Inbound struct {
 	// ([types.ExternalNotification.Happened]): SET BY THE PARSER PER RECIPIENT,
 	// and what the source's prompt opens on. Never beside Comment.
 	Happened *types.NotificationEvent
+
+	// Beside is what the source states beside a Comment, such as its link, for the
+	// turn it begins: its prompt shows it, and the notification does not keep it, as
+	// a run at work is told of a comment by its item, its place and its words.
+	Beside *types.NotificationEvent
 
 	// Fence is the token a prompt fences the foreign text it weaves into the
 	// trigger under ([provenance.Fence]): minted by the delivery for this
@@ -272,7 +275,7 @@ type Parties interface {
 	// rather than through a namespace.
 	//
 	// A vendor parser must NOT reach for this to shortcut a lookup its
-	// payload cannot support — a Slack id is not a handle, and treating
+	// payload cannot support — an app's id is not a handle, and treating
 	// one as the other resolves to nobody in the ordinary case and to the
 	// WRONG seat in the case where a handle happens to collide.
 	ByHandle(handle string) (Party, bool)

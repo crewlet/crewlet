@@ -245,6 +245,9 @@ type ChangeRouting struct {
 	// the record leaves them.
 	RepoName string `json:"repo_name"`
 	Title    string `json:"title" untrusted:"name"`
+	// TitleFromOutside is the change's own ([ChangeOpen.TitleFromOutside]),
+	// whoever makes this record.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 	// Actor is who made the change the record records ([concerning]'s actor),
 	// "" for the home's records no principal's act made. Nobody hears of a
 	// change they made, save under [Reason.WakesActor].
@@ -817,7 +820,7 @@ func routingFor(ctx context.Context, tx *sql.Tx, c concerning) (*ChangeRouting, 
 	r := &ChangeRouting{ChangeID: row.id, ChangeRef: ChangeRef(c.repoName, row.number), RepoName: c.repoName,
 		Title: row.title, Actor: c.actor, Owner: row.owner, OwnerKind: row.ownerKind, Verdict: c.verdict,
 		Conflicted: c.conflicted, Merged: c.merged, ChecksFailed: c.checksFailed, Broken: c.broken,
-		Dequeued: c.dequeued, NotClosed: c.notClosed}
+		Dequeued: c.dequeued, NotClosed: c.notClosed, TitleFromOutside: row.titleFromOutside}
 	if row.work != (types.WorkItem{}) {
 		work := row.work
 		r.WorkItem = &work

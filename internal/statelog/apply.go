@@ -315,6 +315,10 @@ type Runner struct {
 	// finding is about a copy this runner no longer holds
 	// ([Runner.VerifyCheckpoint]).
 	rows uint64
+
+	// shortEnds counts the readings that found the log's end below the checkpoint, so that an older one can't end the verdict
+	// ([Runner.ObserveEnd]).
+	shortEnds uint64
 	// verify is a verification of the checkpoint's record the loop owes before
 	// applying past it, set by [Runner.doubtLocked] and cleared only by the loop
 	// ([Runner.verifyBeforeApplying]).
@@ -332,6 +336,8 @@ type Runner struct {
 	// [Runner.loadCursor]: a record one of them made void is consumed into no row
 	// ([reanchorRows.voids]).
 	reanchors reanchorRows
+	// leftOut is what these rows left out, by the generation it was written in ([tables.readLeftOut]).
+	leftOut   map[uint32]LeftOut
 	deferred  Deferral
 	hasDefer  bool
 	appliedAt time.Time
@@ -414,6 +420,12 @@ type Runner struct {
 	// whether it is recorded.
 	diverged       *divergedLog
 	divergedStored bool
+
+	// lostRead is what this node had read that neither its rows nor the log hold
+	// ([ErrReadBefore]), nil for nothing. The loop goes on under it: reads, writes and
+	// snapshots refuse. JUDGED AGAIN BY EACH BEAT while it holds, off witnesses that
+	// outlive a restart ([Runner.ObserveRead]).
+	lostRead *LostRead
 
 	// truncated is the verdict that the log lost records a PEER's rows hold
 	// ([ErrLogTruncated]), nil while no reading of the positions register finds
@@ -681,19 +693,20 @@ func (r *Runner) reachedThrough(run []Record) bool {
 //
 // Opener is the checkpoint's [Checkpoint.Opener], zero once the rows consumed it.
 type Stance struct {
-	At       Position
-	StoredAt time.Time
-	KeyedTo  time.Time
-	Opener   Opener
-	rows     uint64
-	reached  Position
+	At        Position
+	StoredAt  time.Time
+	KeyedTo   time.Time
+	Opener    Opener
+	rows      uint64
+	shortEnds uint64
+	reached   Position
 }
 
 // Stance reads where this runner stands — see [Stance].
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, reached: r.reached}
+	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, shortEnds: r.shortEnds, reached: r.reached}
 	if r.opener.Seq > r.cursor.Seq {
 		s.Opener = r.opener
 	}
@@ -768,6 +781,8 @@ func (r *Runner) Reanchored(cp Checkpoint) error {
 	// The divergence's node-estate record is about the checkpoint this left;
 	// [Runner.recallDiverged] removes it on its next read.
 	r.foreign, r.ahead, r.diverged, r.divergedStored = nil, nil, nil, false
+	// What the replaced database had read was asked about by the reanchor.
+	r.lostRead = nil
 	// A peer's truncation was about the generation this left.
 	r.truncated = nil
 	if r.passed != nil && at.Generation >= r.passed.fleet {
@@ -868,21 +883,27 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 		// a number the node never stands at again.
 		return false, false
 	}
-	opener := s.Opener.Seq
-	if pastEnd(max(s.reached.Seq, opener), last) {
+	// NOR ONE ABOUT ROWS THAT WERE REPLACED SINCE, within one generation too: a verdict on it would name a checkpoint that this node
+	// no longer has, and stand until the log reached that. ONLY WHERE THE CHECKPOINT MOVED WITH THEM: a loop that starts counts its
+	// rows anew, and the reading is as true of what it loaded. It can still end one, since the end is the log's own.
+	current, opener := s.rows == r.rows || at == r.cursor, s.Opener.Seq
+	if current && pastEnd(max(s.reached.Seq, opener), last) {
 		// Reached is never below the checkpoint, so this covers a checkpoint
 		// past the end too.
 		r.doubtLocked()
 	}
-	if pastEnd(max(at.Seq, opener), last) {
+	if current && pastEnd(max(at.Seq, opener), last) {
 		since := r.now()
 		if established = r.ahead == nil; !established {
 			since = r.ahead.since
 		}
+		r.shortEnds++
 		r.ahead = &aheadOfLog{at: at, opener: opener, last: last, since: since}
 		return established, false
 	}
-	if r.ahead == nil {
+	// ONE ASKED BEFORE THE LOG WAS LAST FOUND SHORT ENDS NOTHING. A write reads the end beside the heartbeat, so its reading from
+	// before a restore can come in after the heartbeat's from since.
+	if r.ahead == nil || s.shortEnds != r.shortEnds {
 		return false, false
 	}
 	if pastEnd(r.ahead.reach(), last) {
@@ -928,25 +949,43 @@ type IdentityReading struct {
 // Identity reads [Runner.StreamIdentity] and what stands behind it together.
 func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
-	foreign, passed, diverged, ahead := r.foreign, r.passed, r.diverged, r.ahead
+	foreign, passed, diverged, lost, ahead := r.foreign, r.passed, r.diverged, r.lostRead, r.ahead
 	r.mu.Unlock()
 	return IdentityReading{
-		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, ahead),
+		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead),
 		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
 	}
 }
 
+// KnownHealth is what this process found about how the rows stand on their log, the last time
+// anybody looked, and asks nobody: EVERY finding by itself, where [Runner.StreamIdentity] names
+// the first. No verdict at all on rows a swap has just put in place, which only the next
+// heartbeat holds to the log.
+func (r *Runner) KnownHealth() Health {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := Health{Position: r.cursor, StreamRecreated: r.foreign != nil, GenerationPassed: r.passed != nil,
+		LogDiverged: r.diverged != nil, ReadBefore: r.lostRead != nil}
+	if r.ahead != nil {
+		last := r.ahead.last
+		h.Position, h.LastSeq, h.OpenerLost = r.ahead.at, &last, r.ahead.opener > r.ahead.at.Seq
+	}
+	return h
+}
+
 // identityOf is [Runner.StreamIdentity]'s order over one reading.
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
-	diverged *divergedLog, ahead *aheadOfLog) error {
+	diverged *divergedLog, lost *LostRead, ahead *aheadOfLog) error {
 
-	switch findingOf(foreign, passed, diverged) {
+	switch findingOf(foreign, passed, diverged, lost, ahead) {
 	case foundRecreated:
 		return foreign.err(domain, stream)
 	case foundPassed:
 		return passed.err(domain, stream, foreign != nil)
 	case foundDiverged:
 		return diverged.err(stream)
+	case foundLostRead:
+		return lost.err(stream)
 	}
 	// Last: a divergence is definitive, a checkpoint past the end may be one
 	// member's stale answer, and both can hold at once.
@@ -1049,16 +1088,34 @@ const (
 // On one stream a sequence names one record for ever, so a different record
 // means a broker restored from an older copy and written past these rows. Two
 // broker instants are compared for EQUALITY, so no clocks are ordered; where a
-// compacted log holds none there, [writtenSince] decides. Asked by
-// the loop after a doubt ([Runner.verifyBeforeApplying]) and by the heartbeat
-// every [PositionHeartbeat]. A verdict recorded before a restart is recalled
-// first ([Runner.recallDiverged]), so a log that lost the record cannot lift it.
+// compacted log holds none there, [writtenSince] decides. Asked by the loop
+// after a doubt ([Runner.verifyBeforeApplying]), by every heartbeat and by a first
+// write to an object ([Runner.VerifyCheckpointWithin]). A verdict recorded before a
+// restart is recalled first ([Runner.recallDiverged]): a lost record can't lift it.
 func (r *Runner) VerifyCheckpoint(ctx context.Context) (established, err error) {
+	return r.verifyCheckpoint(ctx, nil)
+}
+
+// VerifyCheckpointWithin is [Runner.VerifyCheckpoint] for a write that has just read the log's ends, so it costs the record alone.
+//
+// NOTHING IS COMPARED WHERE A DOMAIN CLAIMS NO IDENTITY, as the usage log's alone does: a node derives only its own days there, and
+// joins another node's with the log's own last record of it before it puts that back. That log is compacted, too: while a node is
+// behind, a newer record of the same subject can have replaced its checkpoint's, and telling that from a restore can take the
+// trim's row, which that domain's fence asks for on no write.
+func (r *Runner) VerifyCheckpointWithin(ctx context.Context, ends LogEnds) (established, err error) {
+	if !r.domain.ClaimsIdentity() {
+		return nil, nil
+	}
+	return r.verifyCheckpoint(ctx, &ends)
+}
+
+// verifyCheckpoint is both, over ends where the caller has them.
+func (r *Runner) verifyCheckpoint(ctx context.Context, ends *LogEnds) (established, err error) {
 	recalled, err := r.recallDiverged(ctx)
 	if err != nil {
 		return nil, err
 	}
-	_, found, err := r.checkCheckpoint(ctx)
+	_, found, err := r.checkCheckpoint(ctx, ends)
 	// At most one is set: an adopted verdict leaves none to establish.
 	if verdict := cmp.Or(recalled, found); verdict != nil {
 		established = verdict.err(r.spec.Name)
@@ -1114,8 +1171,9 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 }
 
 // checkCheckpoint is [Runner.VerifyCheckpoint], reporting which of the three
-// outcomes it reached and the verdict it established, if it did.
-func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *divergedLog, error) {
+// outcomes it reached and the verdict it established, if it did. ends is read here where it's nil. AN OLDER ONE IS SAFE: a
+// checkpoint that has moved past it since is unreached, which is no verdict.
+func (r *Runner) checkCheckpoint(ctx context.Context, ends *LogEnds) (checkpointCheck, *divergedLog, error) {
 	// The pair under one lock, read together or not at all.
 	r.mu.Lock()
 	stands, rows := r.checkpointLocked(), r.rows
@@ -1125,17 +1183,24 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 	if at.Seq > 0 && cp.StoredAt.IsZero() {
 		// A checkpoint naming no record (a reanchor placed it where the log held
 		// none) is compared with nothing; past the end it is unreached.
-		_, last, err := r.log.Bounds(ctx)
-		if err != nil {
-			return 0, nil, fmt.Errorf("statelog: read %s's ends to verify the "+
-				"checkpoint %s: %w", r.spec.Name, at, err)
+		if ends == nil {
+			first, last, err := r.log.Bounds(ctx)
+			if err != nil {
+				return 0, nil, fmt.Errorf("statelog: read %s's ends to verify the "+
+					"checkpoint %s: %w", r.spec.Name, at, err)
+			}
+			ends = &LogEnds{First: first, Last: last}
 		}
-		if pastEnd(at.Seq, last) {
+		if pastEnd(at.Seq, ends.Last) {
 			return checkpointUnreached, nil, nil
 		}
 		return checkpointSettled, nil, nil
 	}
-	check, held, err := compareCheckpoint(ctx, r.log, cp, r.trim)
+	compare := func() (checkpointCheck, time.Time, error) { return compareCheckpoint(ctx, r.log, cp, r.trim) }
+	if ends != nil {
+		compare = func() (checkpointCheck, time.Time, error) { return compareRecord(ctx, r.log, cp, *ends, r.trim) }
+	}
+	check, held, err := compare()
 	if err == nil && check == checkpointUntold {
 		r.sayUntold(ctx, at)
 		return checkpointSettled, nil, nil
@@ -1180,7 +1245,7 @@ func (r *Runner) sayUntold(ctx context.Context, at Position) {
 			"restored from an older copy while this node was away, its rows may lack records that were "+
 			"written and trimmed since. It goes on. If another data node was up throughout, take its "+
 			"snapshot to be sure: stop this node, "+MoveAside+" and start it again, which gives up what "+
-			"only its rows hold")
+			"only its rows hold. "+AsksOnce)
 }
 
 // CheckpointDiverged reports whether log is, at checkpoint cp, ANOTHER history than
@@ -1317,7 +1382,7 @@ func (r *Runner) verifyBeforeApplying(ctx context.Context, run []Record) error {
 	check := checkpointDiverged
 	if diverged == nil {
 		var err error
-		if check, _, err = r.checkCheckpoint(ctx); err != nil {
+		if check, _, err = r.checkCheckpoint(ctx, nil); err != nil {
 			return err
 		}
 	}
@@ -1420,6 +1485,9 @@ type GenerationHolders struct {
 	Fleet   uint32
 	Evicted uint32
 
+	// Said is who shows Fleet by a row that can't be read now, where nobody's that reads does.
+	Said PeerSaid
+
 	// Runs is whether a node runs, and Openers who wrote the records that opened
 	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
@@ -1449,7 +1517,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		return false, false, nil
 	}
 	next := *held
-	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
+	next.holder, next.vanished, next.unread, next.said = passedByEvicted, false, failures{}, PeerSaid{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
 		openers, err := now.Openers(ctx, own)
@@ -1491,7 +1559,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	}
 	switch {
 	case now.Fleet >= next.fleet:
-		next.holder = passedByPeer
+		next.holder, next.said = passedByPeer, now.Said
 	case next.writer == r.nodeID && next.writer != "":
 		next.holder = passedByOwnAttempt
 	case next.writer != "" && r.evicted == nil:
@@ -1530,6 +1598,17 @@ func (r *Runner) StopLifted() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)
+}
+
+// GoesOnIn is the newest generation that this node knows the fleet to go on in on this log: its rows', or one that a peer
+// opened past them ([ErrGenerationPassed]).
+func (r *Runner) GoesOnIn() uint32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed != nil {
+		return max(r.cursor.Generation, r.passed.fleet)
+	}
+	return r.cursor.Generation
 }
 
 // PassedUnread records a heartbeat that could not read who holds the generation a
@@ -2130,7 +2209,7 @@ func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
 	if _, err := r.recallDiverged(ctx); err != nil {
 		return err
 	}
-	check, _, err := r.checkCheckpoint(ctx)
+	check, _, err := r.checkCheckpoint(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -2309,6 +2388,10 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			return err
 		}
 		at, created := row.at, row.created
+		leftOut, err := r.tables.readLeftOut(ctx, tx)
+		if err != nil {
+			return err
+		}
 		d, hasDefer, err := r.tables.oldestDeferred(ctx, tx)
 		if err != nil {
 			return err
@@ -2317,7 +2400,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		defer r.mu.Unlock()
 		// The abandoned generations travel with the checkpoint: this loop may be
 		// resuming part-way through them, after a restart or over a peer's snapshot.
-		r.reanchors = row.reanchors
+		r.reanchors, r.leftOut = row.reanchors, leftOut
 		if found {
 			if at.Packed() != r.cursor.Packed() {
 				r.stopped = nil // another file's rows: the stop was over the last one's
@@ -3057,6 +3140,13 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
+	lacks, err := r.lacks(ctx, tx, rec)
+	if err != nil {
+		return applyResult{}, err
+	}
+	if lacks {
+		return applyResult{gated: true, reason: ReasonRowLost}, r.tables.nameLeftOut(ctx, tx, rec)
+	}
 	var out applyResult
 	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
@@ -3181,6 +3271,9 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 	r.countWith(metrics.StatelogRecordsGated, metrics.Attrs{
 		"gate": string(reason), "subject_kind": rec.Subject.Kind,
 	})
+	if reason == ReasonRowLost {
+		r.noteLeftOut(rec)
+	}
 }
 
 // malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.

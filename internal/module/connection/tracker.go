@@ -70,7 +70,7 @@ func (c *Connection) lackingOf(ctx context.Context, s scopes) ([]integration.Fin
 	if run, ok := errors.AsType[*host.RunError](err); ok {
 		return []integration.Finding{{
 			Kind: integration.FindingIngressPending, Subject: c.subject(""), Title: what + " not checked",
-			Detail: "The " + c.Module.Title + " module could not say which of the company's " + s.what + "s are there: " + unstopped(run.Why),
+			Detail: "The " + c.Module.Title + " module could not say which of the company's " + s.what + "s are there: " + unstopped(c.why(err, run)),
 			Remedy: "Wait for the next try, or check again",
 		}}, nil
 	}

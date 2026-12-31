@@ -155,6 +155,11 @@ func TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried(t *testi
 		{dir: home + "/.claude/skills", left: executorkeep.LeftHoldsHarnessFiles},
 		{dir: home + "/.claude/agents/notes", left: executorkeep.LeftHoldsHarnessFiles},
 		{dir: home + "/.claude/notes", place: ".claude/notes"},
+		{dir: home + "/workspace/.claude", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/rules/notes", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/skills", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/AGENTS.md", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/notes", place: "workspace/.claude/notes"},
 		{dir: home + "/workspace", left: executorkeep.LeftInCheckout},
 		{dir: home + "/workspace/repo/notes", gitRoot: home + "/workspace/repo", left: executorkeep.LeftInCheckout},
 		{dir: home + "/notes", gitRoot: home, place: "notes"},
@@ -530,6 +535,62 @@ func TestALaunchReadsWhatItPlacesMemoryByAsTheHarnessStarts(t *testing.T) {
 	for p, raw := range want {
 		if string(f.Settings[p]) != string(raw) {
 			t.Errorf("settings %s read as %q, want %q", p, f.Settings[p], raw)
+		}
+	}
+}
+
+// A SETTINGS FILE LARGER THAN A COMMAND'S OUTPUT HOLDS IS READ WHOLE, and costs the launch none of what it
+// reads beside it: a run may leave one of a thousand rules, and the next launch in its box reads it before
+// anything there is cleared.
+//
+// Mutation: print the files with the launch's other facts, and no start directory is read.
+func TestALaunchReadsSettingsPastACommandsOutput(t *testing.T) {
+	t.Parallel()
+	r, box, dir := folderBox(t)
+	paths := PathsFor(box)
+	const start = sandbox.WorkspaceSubdir + "/.claude/settings.json"
+	rules := `{"permissions":{"allow":["Bash(` + strings.Repeat("a", 600<<10) + `)"]}}`
+	put(t, dir, "settings.json", rules)
+	put(t, paths.Home, start, rules)
+	row, _ := memoryOf(ClaudeCodeName)
+	f, err := r.memoryFacts(t.Context(), box, paths, row, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{paths.ClaudeConfigDir() + "/settings.json", f.Realpath + "/.claude/settings.json"} {
+		if string(f.Settings[p]) != rules {
+			t.Errorf("%s is read as %d bytes, want its %d", p, len(f.Settings[p]), len(rules))
+		}
+	}
+}
+
+// A COPY OF THE SETTINGS FILES THAT IS GONE OR CUT SHORT IS NO BOX WITHOUT SETTINGS: a launch that took it
+// for one would place its notes, and judge the seat's settings, by files it never read.
+//
+// Mutations, each red: read a copy that ends without its mark as whole, an empty one alone or any.
+func TestACopyOfTheSettingsCutShortIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, staged string
+		want         map[string]string // nil where the copy is refused
+	}{
+		{"no file stands", ".", map[string]string{}},
+		{"two files, one empty", "/a.json\x00{}\x00/b.json\x00\x00.", map[string]string{"/a.json": "{}", "/b.json": ""}},
+		{"one that says a full stop", "/a.json\x00.\x00.", map[string]string{"/a.json": "."}},
+		{"gone", "", nil},
+		{"cut after a file", "/a.json\x00{}\x00", nil},
+		{"cut in a file", "/a.json\x00{", nil},
+		{"cut in a name", "/a.js", nil},
+	} {
+		files, err := parseMemorySettings([]byte(tc.staged))
+		if (err != nil) != (tc.want == nil) || len(files) != len(tc.want) {
+			t.Errorf("%s: read as %q, %v; want %q", tc.name, files, err, tc.want)
+			continue
+		}
+		for p, want := range tc.want {
+			if string(files[p]) != want {
+				t.Errorf("%s: %s is read as %q, want %q", tc.name, p, files[p], want)
+			}
 		}
 	}
 }

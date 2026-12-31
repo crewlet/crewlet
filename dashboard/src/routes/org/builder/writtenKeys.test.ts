@@ -36,8 +36,7 @@ import { keyedState, run } from "./testState.ts";
 const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
-    slack: {},
-    google_cloud: { provisioning: {} },
+    ssh: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
 });
@@ -70,7 +69,7 @@ const start = (): BuilderState => {
 
 /** What a save of `state` sends, held against the schema. */
 const refusedOf = (state: BuilderState): string[] =>
-  keysRefused(buildPatch(base(), toDocument(state.draft).document));
+  keysRefused(buildPatch(base(), toDocument(state.draft)));
 
 const COMPANY: CompanyForm = { name: "Acme Labs" };
 
@@ -98,10 +97,6 @@ const CHANGED_SEAT: SeatForm = {
   responsibilities: ["Build"],
   guidelines: ["Be kind"],
   manages: ["unit"],
-  contact: {
-    slack_user_id: "U0FOUNDER",
-    atlassian_account_id: "account",
-  },
   accounts: { desk: "d-1" },
   availability: "Weekdays",
   avatar: { character: "octlet", color: "blue" },
@@ -159,13 +154,13 @@ describe("every key the builder writes is in the company schema", () => {
     const state = recorded(start(), {
       type: "remove",
       target: SEAT,
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "none" }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "seat", handle: "none" }],
     });
-    expect(buildPatch(base(), toDocument(state.draft).document).integrations).toBeDefined();
+    expect(buildPatch(base(), toDocument(state.draft)).integrations).toBeDefined();
     expect(refusedOf(state)).toEqual([]);
   });
 
-  const founder = { name: "Ada", identity: "slack_user_id", value: "ada" } as const;
+  const founder = { name: "Ada", account: "ada" } as const;
   const templates: TemplateOptions[] = [
     { template: "empty", name: "Acme", founder },
     { template: "new_company", name: "Acme", founder },
@@ -191,10 +186,10 @@ test("the check names a key the engine does not take, at any depth", () => {
   expect(
     keysRefused({
       nope: 1,
-      integrations: { google_cloud: { provisioning: { levels: { dev: "operator" } } } },
+      integrations: { ssh: { provisioning: { levels: { dev: "operator" } } } },
       units: [
         { name: "U", roles: [{ name: "S", nope: true, placement: { labels: { any: "x" } } }] },
       ],
     }),
-  ).toEqual(["nope", "integrations.google_cloud.provisioning.levels", "units.0.roles.0.nope"]);
+  ).toEqual(["nope", "integrations.ssh.provisioning.levels", "units.0.roles.0.nope"]);
 });

@@ -353,24 +353,30 @@ succeeded as a problem.
 One address for every agent, at the company's own mail domain. This version of
 Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
 written. [Agents' Email](../concepts/email.md) has an example, what each setting
-is for, and what turning email on asks for.
+is for, and what turning email on asks for;
+[Setting Up Agents' Email](../guides/email.md) is the way there, step by step.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | The one switch. An administrator's [stop](../concepts/email.md#stopping-it-at-once) wins over it. |
-| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
+| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. Capitals become small letters, here as in each server's name and the domain of each system and site below. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
-| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
+| `outgoing_name` | `server_name` | The name the mail server says when it sends, where its connections leave from another address than email comes in at, as [on most clusters](../concepts/email.md#on-kubernetes). The reverse name of that address has to be this one. A name as `domain` is one, and neither `domain` nor `server_name`. |
+| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at none of `domain`, `server_name` and `outgoing_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
 | `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
-| `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
+| `checks.model` | none | The model that reads every email that an agent is to read or has written: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
-| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
-| `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
+| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Outsiders may have [three quarters of it](../concepts/email.md#who-goes-first), and writers no agent has answered yet half. |
+| `checks.never_send` | none | What no email to somebody outside may say, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
 | `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |
+| `relay` | none | Another company's mail server that takes what agents write and hands it on, for a host that keeps port 25 shut ([Through a relay](../concepts/email.md#through-a-relay)). Written with `host`, `username` and `password`, or not at all. |
+| `relay.host` | none | The relay's name, such as `smtp.example.net`, which its certificate has to be for. A name on your own network may be one. |
+| `relay.port` | `587` | Where the relay takes email from its customers. At 465 the connection is encrypted from its first byte, at every other port by STARTTLS. |
+| `relay.username`, `relay.password` | none | Your account at the relay. Write the password as a reference, such as `${RELAY_PASSWORD}`, and keep its value in the [secret store](../concepts/secret-store.md). |
 
 An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
@@ -1292,14 +1298,18 @@ store:
                                     #   dashboard's query timeout; see
                                     #   guides/replication.md
   # objects:                        # where the company's FILES are kept — see
-                                    #   concepts/object-store.md. EVERY node
-                                    #   carries the same block, a node without
-                                    #   `data` included: an upload or a download
-                                    #   goes to the store from the node serving
-                                    #   it. The first node to boot records the
-                                    #   store in the coordination store, and a
-                                    #   node configured with another refuses to
-                                    #   boot, naming both
+                                    #   concepts/object-store.md. What a new
+                                    #   company begins with: the first node to
+                                    #   boot records it for all of them. Later,
+                                    #   move the files for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
+                                    #   store.objects.backend=s3 …`): once they
+                                    #   are all there this block says nothing
+                                    #   any more. Until then EVERY node carries
+                                    #   the same one, a node without `data`
+                                    #   included, and where the files are in a
+                                    #   bucket a node that names another refuses
+                                    #   to boot, naming both
   #   backend: nats                 #   nats (the default, and what an absent
                                     #   block means): a JetStream object store
                                     #   bucket, `crewlet_files`, on the fleet's
@@ -1657,7 +1667,7 @@ platform_mail:            # optional: the mail hook an invitation's link is
                           #   mailed through. See the Platform Mail guide
   url: http://mail-hook.example.internal/v1/mail
                           # the hook's mail route, http or https. Unset, the
-                          #   engine sends no mail
+                          #   engine mails no such link
   key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
                           # the id the hook knows key by (16..64 of a-z 0-9)
   key: "${CREWLET_MAIL_HOOK_KEY}"
@@ -1690,7 +1700,7 @@ Most deployments never run `validate` (an image, chart or operator renders the d
 password link). Every person holds a human seat, so a company must declare one before anybody can join. An invitation or create confers only what its issuer holds, so the token must hold `admin` — `grants:
 [admin]` — on a node that serves it. On a running deployment it is the way back in when an administrator is locked out. Each entry states its own
 `grants` — required and non-empty, because a credential's blast radius belongs where it is pinned, naming only `admin`, `worklet`, `doclet`, `artifacts`,
-`chatlet` and `gitlet` (an unknown name is refused naming the set, and `admin`
+`chatlet`, `gitlet` and `atlas` (an unknown name is refused naming the set, and `admin`
 on a `refuse` node is refused too; a CI runner that fetches the company's code
 is `[gitlet]`) — and its value must be at least 26 characters,
 checked on what the `${VAR}` resolves to. A value may not start with `cwl_ast_`, the prefix the
@@ -1794,17 +1804,14 @@ units:
                                         #   `backend`, not `#backend` and not
                                         #   `C_BACKEND`. On Chatlet the engine
                                         #   opens this room and hands the name to
-                                        #   agents to type into their own tools; on
-                                        #   Slack the same grammar is what it
-                                        #   accepts as a channel name
+                                        #   agents to type into their own tools
         project: "BACK"                 # optional — the unit's tracker "home": routing +
         space: "BACK"                   #   write target. NOT read scope, NOT a credential,
                                         #   and NOT vendor-specific — the same keys name a
-                                        #   Worklet/Doclet project/space or a Jira/Confluence one
+                                        #   Worklet/Doclet project/space or another app's
         mcp_env:                        # optional: MCP creds shared by the unit's direct agent roles
-          atlassian:                     #   (real tool credentials only; the chat transport
-            JIRA_USERNAME: "${BACK_JIRA_USER}"    #   identity is per-agent; mcp-atlassian takes a
-            JIRA_API_TOKEN: "${BACK_JIRA_TOKEN}"  #   token only beside its account's address)
+          postgres:                     #   (tool credentials only)
+            DATABASE_URI: "${BACK_DATABASE_URI}"
         roles:
           - name: Tech Lead             # required — unique agent identity
             title: Engineering Lead     # optional — what the seat does, beside its name
@@ -1816,22 +1823,21 @@ units:
             llm: default                # optional — named LLM provider
             token_budget: {day: 200000} # optional — this seat's own ceilings per window
             handle: tl                   # optional — custom handle (default: auto-slugified)
-            email: tl@company.com       # optional — agent email
+            email: tl@company.com       # optional — the address its commits name
             manages: [eng-a, eng-b]     # optional — hierarchy links, by seat
                                         #   HANDLE or unit key
             responsibilities:           # optional
               - "Review all PRs"
             behavioral_guidelines:      # optional
               - "Be thorough in code reviews"
-            integrations:               # optional — per-agent transport identity
-              slack:
-                enabled: true           # the engine names and binds its app's credentials
+            integrations:               # optional — what the agent is on at
+              acme_tracker:             #   by the connection's name
+                enabled: true
             mcp_env:                    # optional — per-agent MCP server credentials
-              atlassian:
-                JIRA_USERNAME: "${TL_JIRA_USER}"
-                JIRA_API_TOKEN: "${TL_JIRA_TOKEN}"
-              github:
-                Authorization: "Bearer ${GITHUB_TOKEN_TL}"
+              postgres:
+                DATABASE_URI: "${TL_DATABASE_URI}"
+              linear:
+                Authorization: "Bearer ${TL_LINEAR_KEY}"
 ```
 
 ### Role Fields Summary
@@ -1841,7 +1847,7 @@ units:
 | `name` | string | yes | The seat's display name, for people. Nothing refers to the seat by it: `manages:` and a unit's `lead:` take the `handle` below |
 | `title` | string | no | What the seat does, in words (`Software Engineer`, `Founder`), on an agent or a human seat, so the `name` can be anything. It stands beside the name wherever a prompt introduces the seat (its own identity, its manager, a lead's reports and roster), on the dashboard's seat header, chart card and finders, and in `GET /org`. `lookup_colleague`, a question's named audience and the dashboard's colleague search find a seat by it as by its name; a title several seats share answers with all of them, never one. One line of at most 100 characters; a blank one or one holding a line break is refused at `roles[i].title` |
 | `kind` | `agent` \| `human` | no | Who holds the seat (default `agent`). `human` marks a [human seat](../concepts/humans-in-the-org.md), addressable, never spawned; rejects every runtime-only field below. It is also where a person joins: every person holds exactly one human seat, invited onto it or created on it in **Company › Structure** (or `crewlet iam invite -seat`). A company with no `kind: human` seat can admit nobody (legitimate when its agents run alone through Tier A tokens) and gets an `advisory` warning at `roles` from `crewlet validate` and every `/config` write, logged by every node that applies the company. `contact` identities are optional: a seat with none is legitimate, and the same three name it in an `advisory` warning at the seat's `contact` |
-| `contact` | dict | no | A human seat's external identities, optional; refused on an agent seat: `slack_user_id`, `atlassian_account_id` (Jira+Confluence), and under `accounts` one at each [connected module](#connecting-an-installed-module) that asks people for theirs, by the connection's name. Each takes a literal ID or exactly one whole-value `${VAR}`, resolved at use time through the [secret store](../concepts/secret-store.md) then the environment, by every consumer alike. Values are whitespace-stripped; an account at an app that ignores case is lowercased, Slack and Atlassian ids keep theirs; a `${VAR}` inside a longer string is rejected at validation (see [Humans in the Org Chart](../concepts/humans-in-the-org.md)). **No two seats may declare the same identity**: an account belongs to one person, and a duplicate is refused rather than sending one person another's mail. Each is a place a message can be sent; who a person is on the engine's own surface (dashboard, API, operator tool server) lives in the identity directory, which binds each person to the seat they were invited or created on (`crewlet iam bind` moves them; see [Acting as your seat](../concepts/humans-in-the-org.md#acting-as-your-seat-on-the-dashboard-and-the-api)). **A seat known by its contacts alone has agents use no app for it:** a permission is a person's, so a message from a seat no person holds wakes an agent that uses no Worklet, Doclet, Chatlet or artifacts verb for it. Create the person on the seat with their apps (`crewlet iam create -email … -seat … -grants …`); they are active at once and need never sign in ([An agent uses only the apps of the person it works for](../concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for)) |
+| `contact` | dict | no | A human seat's external identities, optional; refused on an agent seat: under `accounts`, one at each [connected module](#connecting-an-installed-module) that asks people for theirs, by the connection's name. Each takes a literal ID or exactly one whole-value `${VAR}`, resolved at use time through the [secret store](../concepts/secret-store.md) then the environment, by every consumer alike. Values are whitespace-stripped; an account at an app that ignores case is lowercased; a `${VAR}` inside a longer string is rejected at validation (see [Humans in the Org Chart](../concepts/humans-in-the-org.md)). **No two seats may declare the same identity**: an account belongs to one person, and a duplicate is refused rather than sending one person another's mail. Each is a place a message can be sent; who a person is on the engine's own surface (dashboard, API, operator tool server) lives in the identity directory, which binds each person to the seat they were invited or created on (`crewlet iam bind` moves them; see [Acting as your seat](../concepts/humans-in-the-org.md#acting-as-your-seat-on-the-dashboard-and-the-api)). **A seat known by its contacts alone has agents use no app for it:** a permission is a person's, so a message from a seat no person holds wakes an agent that uses no Worklet, Doclet, Chatlet or artifacts verb for it. Create the person on the seat with their apps (`crewlet iam create -email … -seat … -grants …`); they are active at once and need never sign in ([An agent uses only the apps of the person it works for](../concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for)) |
 | `availability` | string | no | Human seats only: free-text availability rendered into rosters and `lookup_colleague` results |
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
@@ -1852,17 +1858,16 @@ units:
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `email_budget` | dict | no | **Agent seats only.** How many emails this seat may receive and send (`received`, `sent`), instead of `email.seat_budget`. See [Agents' email](#agents-email) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
-| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
+| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. The seat's commits name it as their author, and an agent's box has it as `CREWLET_AGENT_EMAIL`. Several seats may share one. Unset, or a `${VAR}` reference, a commit names the seat's handle at `code.identity_domain` |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |
 | `behavioral_guidelines` | list[string] | no | Behavioral rules |
-| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `atlassian.JIRA_USERNAME` / `atlassian.JIRA_API_TOKEN`, `confluence.CONFLUENCE_USERNAME` / `confluence.CONFLUENCE_API_TOKEN`, `slack.SLACK_MCP_XOXB_TOKEN`, `github.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter (`JIRA_PROJECTS_FILTER` / `CONFLUENCE_SPACES_FILTER`). The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. Three names are the exception and need no server, because the engine reads those blocks itself: Atlassian's `atlassian`, `jira` and `confluence` |
+| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `postgres.DATABASE_URI`, `linear.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter, where it has one. The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. |
 | `code.access` | string | no | **Agent seats only.** How much of a repository this seat may do on [Gitlet](../concepts/gitlet.md): `read_only` (default when unset), `review` or `full_access`, spelled exactly (no hyphen, capital or space). It caps what the chart grants the seat ([who may read and push](../concepts/gitlet.md#who-may-read-and-push)). A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person acts as their own identity on Gitlet, so a tier would cap nothing; what keeps a person off the company's code is the Gitlet permission (`gitlet`). On an agent seat of a company hosting no code of its own (`code.backend` is not `gitlet`) it caps nothing, and `crewlet validate` **warns**, never fails, at the seat's `code.access`. |
 | `health_tools` | bool | no | **Agent seats only.** Offer this seat the two [health tools](../guides/fleet.md#the-health-tools), `fleet_health` and `code_status` (the administrator's reads of the deployment's health), and wake it each time an alarm fires or clears on a node ([alarm wakes](../concepts/event-system.md#alarm-wakes)). `false` (default) offers neither and wakes it for none: the authority table refuses the seat both tools and leaves them off its surfaces. Setting or clearing it **takes `admin`**, even inside a team the writer leads, because a lead who could set it would read the fleet's health through that seat's trail. It never widens what the seat may read of a repository: `code_status` holds it to its own repository grant. A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person reads health through their own permissions |
 | `mcp_limits` | dict | no | **Agent seats, and units.** Narrows the MCP servers granted to this seat, or to every agent seat beneath the unit at any depth, keyed by server name, or by a [connected module's](#connecting-an-installed-module) connection for its tools: `enabled: false` turns a server off for them (grant and values stay; `true` is refused), and `tools` holds a tool, by the server's own name, at `approve` (each call waits for a person) or `blocked` (never offered). It never widens: a seat is held to the strictest of its own block, every enclosing unit's and the server's entry. A unit's lead writes it for their own teams; lifting or loosening a limit is an administrator's. See [Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) |
-| `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
-| `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
+| `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a project of Worklet or of a connected tracker, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
 | `space` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Space` / `org.Role.Space`). The team's knowledge container as identity: a page change naming nobody routes to the unit lead, and it is where the team writes. Vendor-neutral and shaped like `project`. It does **not** scope reads (read scope is the org-wide `knowledge.scope` only). The reserved containers (`knowledge.skills_container`, default `TS`, and `knowledge.root_space`, default `HOME`) are refused here |
 | `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Ten keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `hold_check_seconds`, how often the seat's agent is asked again whether to keep a run open for work its finished turn left running (unset inherits `providers.sandbox.default_hold_check_seconds`, 7200 when that is unset too; below 60 refused; see [who decides when a run ends](../concepts/code-sandbox.md#who-decides-when-a-run-ends)); `max_concurrent_runs`, the most of the seat's runs that hold it at once, at most one per conversation (unset is 2, or no number where `concurrency` is `auto`; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); `concurrency`, how the seat takes on work beside its runs, up to that number: `fixed` (the default) starts another run whenever there is room, `auto` has the seat decide, while one of its runs works, whether to take new work on now, finish first, or give it to a run whose work it is part of, one `llm_intake` call a decision (see [a seat can decide what it takes on](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
 | `placement` | dict | no | Which nodes may run this seat; absent means any node that runs seats (see [Placement](../guides/fleet.md#placement)). Agent seats only: a human seat carrying one is refused. `node` pins it to one node id and `labels` names pairs a node must **all** carry under [`node.labels`](../concepts/configuration.md#nodelabels); give both and both must hold. Compared exactly against what a node advertises, so each part takes the shape a node's own is held to. A **label key**: not empty, at most 63 bytes, no whitespace or unprintable character (`zone`, `topology.example.com/rack`). A **label value**: at most 64 bytes of printable characters; may hold inner spaces or be empty, but none around it (a node's values are trimmed). A selector names **at most 16 labels**, as many as a node can carry. **`node`** is a node id: starts with a letter or digit, holds only letters, digits, `.`, `_` or `-`, at most 64 characters, compared as written, so a `${VAR}` is not resolved here. A selector outside these shapes could never match a node, so it is refused at validation naming the field, not left for the fleet to report as `seats_unplaceable` |
@@ -1913,44 +1918,27 @@ units:
 
 ## Integrations
 
-Inbound and notification integrations live under one `integrations:` block: admin credentials, webhook secrets and outbound `transports`. It carries only **non-tool** config; MCP **tool** servers are declared in [`mcp_servers`](#mcp-servers), and each agent's per-server credentials in `role.mcp_env`.
+Integrations live under one `integrations:` block: SSH, the engine's own, and a [connection](#connecting-an-installed-module) to each installed module. It carries only **non-tool** config; MCP **tool** servers are declared in [`mcp_servers`](#mcp-servers), and each agent's per-server credentials in `role.mcp_env`.
 
 ```yaml
 integrations:
-  forge_app_id: "ari:cloud:ecosystem::app/your-forge-app-id"   # Jira Cloud's delivery path
+  check_interval_seconds: 600             # how often a converged integration is read back
 
-  jira:
-    url: "${JIRA_URL}"                    # a Data Center instance, or a Cloud site
-    # cloud_id: "${JIRA_CLOUD_ID}"        # an Atlassian Cloud id — give this OR url
-    # site_url: "https://acme.atlassian.net"  # with cloud_id: the base for links people open
-    token: "${JIRA_API_TOKEN}"            # API token (org read account)
-    email: "${JIRA_EMAIL}"                # Cloud only — the account's email, for Basic auth
-    webhook_secret: "${JIRA_WEBHOOK_SECRET}"  # HMAC-SHA256 secret — required on Data Center
+  ssh:                                    # the company's servers
+    enabled: true
+    provisioning:
+      certificate_authority: "${SSH_CERTIFICATE_AUTHORITY}"
 
-  confluence:                            # the knowledge base
-    url: "${CONFLUENCE_URL}"              # a Data Center instance, or a Cloud site
-    # cloud_id: "${CONFLUENCE_CLOUD_ID}"  # an Atlassian Cloud id — give this OR url
-    # site_url: "https://acme.atlassian.net"  # with cloud_id: the base for links people open
-    token: "${CONFLUENCE_API_TOKEN}"      # API token (org read account)
-    email: "${CONFLUENCE_EMAIL}"          # Cloud only — the account's email, for Basic auth
-    webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"  # Data Center only — HMAC-SHA256 secret
-
-  slack:                                 # per-seat apps live on each role
-    app_config_token: "${SLACK_APP_CONFIG_TOKEN}"  # optional: the engine creates and keeps every agent's app with it
+  acme_tracker:                           # a connection to an installed module
+    settings:
+      site: "https://acme.example.com"
+      token: "${ACME_TRACKER_TOKEN}"
 ```
 
 > **There is no address in this block.** Where people reach this deployment is [`api.external_url`](#tier-a); where vendors and sandboxes reach it, when it publishes a listener for them alone, is `api.public.external_url`. Both are in the operator's Tier A file, because the session cookie and origin check are decided *before* a company document loads. `api.external_url` is also what [tool-skill](../concepts/tool-skills.md#skill-variables) prose reaches as the reserved variable `${crewlet_base_url}`, so a company may not declare a `skill_variables` entry of that name.
 
-- **`forge_app_id`**: verifies the Forge Invocation Token (FIT) on Cloud webhooks against Atlassian's JWKS; the `aud` claim must match. Required when Jira or Confluence Cloud delivers through the Forge app. The app id is shared by every site that installs the app, so a token must also name the Cloud site that `jira` or `confluence` names for the event's product, by cloud id: its `cloud_id`, or the id the engine reads once from a `url`-named site's `/_edge/tenant_info`. While that id cannot be read, or a block names no address yet, that product's relayed events are refused and lost: Forge retries each for about four minutes, then drops it (see [`/webhooks/forge`](../reference/api-endpoints.md#webhooksforge)).
-- **`atlassian`**: the Atlassian organization one service account per agent seat is created in, and which Atlassian the company runs. `deployment` is `cloud` or `data_center` (the dashboard form opens on `cloud`); a value here also decides the deployment of a `jira` or `confluence` `url` whose host is not Atlassian's own, which is how an Atlassian Isolated Cloud site on its own base domain is configured. `org_id` and `api_key` (an **unscoped** organization API key) are Cloud only. See [Jira](../integrations/jira.md#configuration).
-- **`jira`**: the Atlassian tracker. Give `url` **or** `cloud_id`, never both; `crewlet validate` refuses the ambiguity. `token` is the org read account (an issue's watchers are the one routing input a webhook never carries). `email` switches authentication to Cloud's Basic scheme. `site_url` is the human base for links when the instance is named by a cloud id, and names the Cloud whose gateway that id is read through (Government Cloud's for a `…atlassian-us-gov-mod.net` site). The deployment `url` names is derived from its host and, for a non-Atlassian host, from `atlassian.deployment`. `webhook_secret` is **required for Data Center**; on Cloud it signs the admin webhook the engine registers and is not required, since a company on the Forge relay has no HMAC in its path. Each seat's own credential lives in `mcp_env.atlassian` (or `mcp_env.jira`), and the engine resolves its account id from it. See [Jira](../integrations/jira.md).
-- **`confluence`**: the knowledge base, and the **query-time search** behind the `search_knowledge` tool. Same address rule as `jira`: `url` **or** `cloud_id`. `token` is the org read account a seat with no Confluence credential searches under; a seat WITH one searches as itself and Confluence enforces its page permissions. `webhook_secret` is required for Data Center and unused on Cloud. The knowledge backend is **single-homed**: the engine wires exactly one `knowledge.Searcher`, so an answer never depends on which one was asked. Scope reads with `knowledge.scope`; publish with [`crewlet knowledge import`](../reference/cli.md#crewlet-knowledge-import). See [Confluence](../integrations/confluence.md).
-- **`slack`**: the hosted chat backend. The org-level block carries **no credentials**: each agent has its OWN Slack app, so the token and signing secret live on each role's `integrations.slack`, and declaring this block, even as `slack: {}`, is what connects Slack. When an agent shows that it is working, and in what words, is [the chat's setting](#the-working-indicator), the same on Slack as on Chatlet. Inbound events arrive per seat at `/webhooks/slack/{handle}`, verified against that seat's own signing secret. With `app_config_token` (a whole `${VAR}`, entered on the connect form), the engine creates and keeps every agent's app itself. See [Slack Integration](../integrations/slack.md).
 - **`check_interval_seconds`**: how often a **converged** integration is read back, hence how long access revoked by hand at a vendor goes unnoticed; it is the only thing that finds a revoked credential. Unset takes **600**; the floor is **60**, and a shorter value is refused naming the field, not clamped. Zero means unset, never "off". A converged pass costs one vendor read per seat and per project, per surface, per interval, so a small company can afford `60` and a large one should lengthen it. See [Integration Reconcile](../concepts/integration-reconcile.md#the-cadence-follows-who-has-to-act).
-- **`google_cloud`**: one service account per agent seat, which the engine creates in an identity project kept for Crewlet's accounts, grants the seat's level on its projects, disables and deletes, through a provisioner service account it reaches by Workload Identity Federation with its own ES256 key; no service account key is made. `provisioning` holds `identity_project` (the identity project's ID; the provisioner is `crewlet-provisioner` there), `provider` (the workload identity provider's full name, as the dashboard's Cloud Shell block prints it), `federation_key` (the engine's key, as a `${VAR}`; the dashboard makes it and seals it as `GOOGLE_CLOUD_FEDERATION_KEY`) and `atlas_read` (off by default; lets the [atlas](../concepts/atlas.md#what-integrations-read) search what each project runs as a service account of its own, which the Cloud Shell block makes). There is no project list: the engine reads the prepared projects from the provisioner's grants. Each seat's access is `roles[].integrations.google_cloud`, with `enabled`, `level` (`viewer`, the default, `operator` or `administer`) and `projects` (at least one when enabled). The seat's token, `GOOGLE_CLOUD_ACCESS_TOKEN_<HANDLE>`, is issued at use for an hour and never sealed. See [Google Cloud Integration](../integrations/google-cloud.md).
 - **`ssh`**: the company's servers, reached with short-lived OpenSSH user certificates the engine signs with its own certificate authority. `provisioning` holds `certificate_authority` (the unencrypted Ed25519 OpenSSH private key, as a `${VAR}`; the dashboard makes it and seals it as `SSH_CERTIFICATE_AUTHORITY`; servers trust only its public line), `next_certificate_authority` (a staged authority during rotation, never signed with until promoted) and `source_addresses` (up to 16 ranges written into every certificate). `approvers` names the people who may approve an operate command beside administrators. `always_escalate` adds the company's own patterns (up to 64 RE2 expressions) to the engine's list of commands no [delegate](../guides/delegated-decisions.md) may allow. `commands` bounds a command's run time and returned output. `hosts` lists up to 200 servers, each with an `id`, an `address`, an optional `port`, one to eight pinned `host_keys`, `users.read`, an optional `users.operate`, a `description`, and `inventory` (off by default), which lets the engine read the server's listening ports and containers for the atlas ([let the atlas read a server](../integrations/ssh.md#let-the-atlas-read-a-server)). Each seat's access is `roles[].integrations.ssh`, with `enabled`, `level` (`read`, the default, or `operate`) and `hosts` (at least one when enabled). The seat's certificate is issued at use for minutes and never sealed. See [SSH Integration](../integrations/ssh.md).
-- **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
-- **`transports`**: outbound delivery transports (e.g. `email`). Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine. Slack's transport is per seat, derived from each role's own app credentials, so it is not listed here either.
 
 ## Modules
 
@@ -1966,10 +1954,10 @@ modules:
 
 Two ways write an entry for you, each after showing what the module asks for:
 
-- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
+- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. The question has a line for each kind of thing the module asks for, and each opens to all of it. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. Where the store has a newer version, its tile and the pages of the apps it connects say so. An update asks again only for something the module can newly do or reach.
 - **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
 
-What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
+What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it, or the page of an app a module connects, and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
 
 - **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
 - **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
@@ -1982,7 +1970,8 @@ What there is to install comes from a signed list, the store, which each node re
 
 What a module's file can't say, a program in its package can do, such as a tool that takes several requests, each resting on the last. Before you install one you are told that it brings a program.
 
-- **It runs on your nodes, shut in.** Each node compiles it once and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
+- **It runs on your nodes, shut in.** Each node compiles it once, which takes some seconds, and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
+- **A node that starts without what it compiled does that again**, first for whoever waits. Until then a form's **Test** or **Save** says that the integration is still getting ready on this server, and goes on by itself. Keep [the folder it compiles into](../guides/deployment.md#the-store) on a disk that outlives the node's container.
 - **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret of the company or of an agent it is asked about.
 - **It plans a change that an administrator has to allow**, and the engine makes it once they did ([a connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools)).
 - **It can set up the app's webhooks**, the company's and each agent's own, so that nobody pastes an address or a secret there. They are kept in line with your public address. The company's is taken away when you disconnect. So is an agent's, and when the agent is turned off or leaves the company. One that came with an account Crewlet made lasts as long as that account.
@@ -1990,14 +1979,14 @@ What a module's file can't say, a program in its package can do, such as a tool 
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read, with the company's credentials or, where its file says so, with the accounts of the agents that are on there.
 - **It can read a thread** of [the company's chat](#a-chat-from-a-module), as the agent that was woken in it.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
-- **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
+- **One that fails is said where it was asked**: on the connection's row in **Company → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
 - **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
 
 ### Connecting an installed module
 
 In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. A module whose [program](#a-modules-program) sets up its webhook leaves you no address or secret to paste. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
 
-The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The row then says who the agent signs in as, and what is left for it at the app.
+The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The form says with what: the module's first level, unless you chose another on the **Agents** tab. The row then says who the agent signs in as, and what is left for it at the app.
 
 The company's settings hold the same: a module is connected under `integrations`, beside the engine's own, with the answers to its form:
 
@@ -2030,31 +2019,34 @@ roles:
 - **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
 - **`level` is what the agent may do there**, for a module that has levels. They stand in the module's file, least first, and an agent whose `level` you leave out has the first. You give the account that level at the app, unless the module makes the accounts. The engine reads back which one it holds, and says on the agent's row when that is more or less than you chose, or none it knows. A higher level takes an administrator, and one that administers the account at the app asks them to sign in again. A unit's lead may lower it. Where the module's program lists the app's own levels, the engine can't order them, so every change of level takes an administrator. At an app where agents have no account of their own, everything goes out as the company, whichever agent acts. The engine alone then holds an agent to its level, by the tools it has there.
 - **`permissions` are what the agent holds one by one**, for a module that has them in place of levels: `permissions: {contents: write, issues: read}`, each under the name the app's API has for it. One you leave out is No access. A new or a higher one takes an administrator, and one whose writing administers the app asks them to sign in again. Some apps give one only for writing, and some do nothing without another; the settings then say which, and why. Where the app itself has to be given more first, the agent's row says who does that and where. Until then the agent works with what it had. An agent asks for one it lacks with [`request_access`](../guides/tools-and-mcp.md).
-- **`scope` is what the agent is narrowed to**, for a module that has one, such as the projects it may work on. The module says what an agent without one reaches, or that each has to name one. A wider scope takes an administrator. Where agents have no account of their own, the module's program holds each to its scope.
+- **`scope` is what the agent is narrowed to**, for a module that has one, such as the projects it may work on. The module says what an agent without one reaches, or that each has to name one, and then none can be turned on before it does. A wider scope takes an administrator. Where agents have no account of their own, the module's program holds each to its scope.
 - **`approvers` are asked first** about a call the module holds for [an administrator's yes](../guides/tools-and-mcp.md#a-connected-modules-tools): handles of people with a seat. Any administrator may answer it, named here or not, and nobody else.
 - **`spend` caps what agents may ask to spend**, for a module that can, account by account. `account` is written as the vendor writes it, `currency` is the account's own, `per_change` is the most one change may add to what the account can spend in a day, and `daily` the most it may spend in a day at all, both in quotes. An account without both spends nothing: every call that would is [refused before anybody is asked](../guides/tools-and-mcp.md#a-connected-modules-tools). Pausing and lowering need no cap. The **Settings** tab lists the accounts there are, where the module's program can.
-- **`grants` are single permissions beside the level**, for a module that has any to give. Add one on the **Agents** tab, for some hours or for good, or let the agent ask for it with [`request_access`](../guides/tools-and-mcp.md).
+- **`grants` are single permissions beside the level**, for a module that has any to give. Add one on the **Agents** tab, for some hours or for good, or let the agent ask for it with [`request_access`](../guides/tools-and-mcp.md). An agent names the permission, why, and the hours a change needs, 1 to 168, or 4 where it names none. The grant ends with its hours, whether or not the work is done. Your Inbox has the question, and you see the exact grant before you approve it: **Grant for this change**, **Add to this agent permanently** or **Not now**. A grant that lets the agent change something asks you to sign in again. It leaves the agent's credential a minute before it ends, and the level stays.
 - **A module's program can make the agents' accounts.** Turning an agent on then has the engine make its account at the app and seal what it signs in with, and nobody pastes anything. The engine holds the account to the settings from then on: it undoes a change made by hand at the app, renews a credential that is about to end, and turns the account off with the agent. What the agent signed in with is deleted then, except what the app gives out only once, such as an app's private key, which stays sealed until the account is gone. The account of an agent that is off or left is deleted when you choose **Remove account**. Disconnecting [turns every account off](../concepts/integration-reconcile.md#what-the-loop-does-and-what-it-leaves-alone), and stays unfinished until each one is. The change's steps, in the module's own words, are in the review before you save.
 - **`identity` is whose account an agent works with**, where a program makes the accounts and the module leaves you the choice: `own` or `company`. Left out, it is what the module says, which another version of it may say differently, so write the one you rely on. As the company, an agent keeps its level and scope: the engine and the program hold it to them, and the app sees the company. An account it had of its own is turned off and kept, and going back turns it on again. Until its own is ready, an agent set to `own` has every call refused, with what the account waits for, and never works as the company meanwhile. A change either way takes an administrator.
 - **Where only a person can go on at the app**, the agent's row says so and has the button, such as **Create app** or **Install**. It opens the app in a new tab, and once you are done there you are back at the row: the engine has sealed what the app handed over, and goes on by itself. The way back is yours alone and works once, within ten minutes. After that, press the button again. Where the app leaves you elsewhere, or on a page that says there is nothing to take over, press **Done, check again** on the row. The button takes an administrator who signed in recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served), which is where the app sends you back to.
-- **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
+- **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. Where the agent has to be given something to reach first, the form says so, and saves nothing until you have chosen it on the **Agents** tab. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
 - **A credential the app gives for a while**, such as a token that lives an hour, is fetched when the agent needs it and renewed while it works, as the module's file says. Nobody pastes it, and the settings never name it.
 - **Some apps renew it only for a token that works once**, and give the next one with each answer. You paste the first on the connection's form, and the company goes on from there: one node renews for all of them, and seals the next token before anything goes out. The form has no **Test** for it, since a test would use it up, so the connection is tried when you save. Where its row says that the token was refused, paste a new one: what you paste last is what counts.
-- **At some apps somebody of the company signs in** ([ADR-4038](https://github.com/crewlet/crewlet/blob/main/adr/4038-a-module-declares-a-persons-sign-in-and-the-engine-makes-it.md)). First register an app of your own there: the connection's form shows the redirect URI it needs, and takes its client ID and secret. Save, then press **Sign in** beside the row. You sign in and agree at the app, and are sent back. From then on what the module does there as the company is done as you, so sign in as somebody who may do all of it. It takes an administrator who signed in to Crewlet recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served).
+- **At some apps somebody of the company signs in** ([ADR-4038](https://github.com/crewlet/crewlet/blob/main/adr/4038-a-module-declares-a-persons-sign-in-and-the-engine-makes-it.md)). First register an app of your own there: the connection's form shows the redirect URI it needs, and takes its client ID and secret. Save, then press **Sign in** beside the row. A product that signs in as the app of the integration it belongs to says so until that one has the client ID and secret, and leads to its page. You sign in and agree at the app, and are sent back. From then on what the module does there as the company is done as you, so sign in as somebody who may do all of it. It takes an administrator who signed in to Crewlet recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served).
     - **The engine keeps the sign-in** sealed among [its own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), renews it, and sends it only with the module's requests. An app that lets nobody renew one has you sign in again when it ends, and the connection's row says so two weeks ahead.
     - **It asks for what the module and your agents' levels need now.** After you gave an agent a level that needs more, or left something out at the app, the row says what is missing. Sign in again to allow it.
+    - **Where the app ends it**, the connection's row says so at the next look, with **Sign in again**. A renewal that the app did not answer is tried again by itself.
     - **Another client ID or address holds it back** until somebody signs in again.
     - **Disconnecting ends it** at the app, where the app offers that, and deletes it here. So does [signing out alone](../reference/api-endpoints.md#secrets--the-companys-credentials-auth-gated). Where another connection signs in at the same app, ending one could end both, so it is only deleted here, and you are told where to end it yourself.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **What an agent's own tools in its box need**, such as a token in a variable, a settings file or [git's sign-in at the app's host](../concepts/code-sandbox.md#git-at-an-installed-modules-host), the module's file names and the launch puts there ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).
+- **A stored secret goes only to the address it was entered for.** Where a module asks for an address, such as that of a GitLab you host yourself, a change to another scheme, host or port takes the company's secrets again, in the same Test or save. Until then nothing is sent to the new address. The agents' own secrets follow the address and are not entered again, and the form names whose they are. So while an agent has one there, only somebody who may write secrets can change the address, also where the company has no secret of its own, as at GitHub with an app for each agent. Ask Crewlet can't prepare that change.
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
-- **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
-- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. What it renews with a token that works once is among [the engine's own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), which nobody is shown. Disconnecting deletes all of it. A secret the settings name stays.
+- **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Company → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. What it renews with a token that works once is among [the engine's own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), which nobody is shown. Disconnecting deletes all of it. A forced disconnect (**Disconnect anyway**) keeps the secrets and names them, for you to revoke at the app first, and keeps the IDs beside an agent's, so that you can connect again and turn the agent on as it was. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
 - **The vendor's own MCP server may have to go.** Where the module's file names one under `replaces`, it reaches the same accounts around what an administrator allows and what each agent may reach. A change that leaves both the connection and that server in [`mcp_servers`](#mcp-servers) is refused, and says which server to take out.
+- **The credentials of a module that asks an administrator stay under `integrations`.** Where one of its tools waits for an administrator, an agent that has the credential in its box or in a tool server calls the app without asking anybody. So a change that names the variable of one of the connection's secrets, or of what the engine keeps for it, outside `integrations` is refused at that place: give the place a credential of its own. One that was there before the module had such a tool is a warning, and stops no other change.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
 ### Connecting a module's products
@@ -2091,17 +2083,16 @@ integrations:
 
 ```yaml
 knowledge:
-  backend: confluence                    # doclet (default) | confluence | none, or
-                                         #   the name of a connection to an app
-                                         #   that keeps pages
+  backend: doclet                        # doclet (default) | none, or the name of
+                                         #   a connection to an app that keeps pages
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
   root_space: HOME                       # the organisation's own pages
 ```
 
-`knowledge.backend` is **which knowledge base this company runs**; there is exactly one. Unset **derives**: `confluence` when an `integrations.confluence` block is declared, `doclet` otherwise. Naming `doclet` **beside** an `integrations.confluence` block is refused (pages would live in two places). `none` does not register `search_knowledge`.
+`knowledge.backend` is **which knowledge base this company runs**; there is exactly one, so an answer never depends on which one was asked. Unset is `doclet`. `none` does not register `search_knowledge`.
 
-`knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On Confluence it is whatever the asking seat's own account can read, so a credential-less seat searching unscoped there gets nothing (an unscoped query on the shared org token would let one seat read a page its own account never could). Set it only to **narrow** to a curated floor.
+`knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On a connected wiki it is whatever the asking agent's own account can read, so an agent without one searching unscoped there gets nothing (an unscoped search as the company would let it read a page its own account never could). Set it only to **narrow** to a curated floor.
 
 `knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
 
@@ -2113,7 +2104,7 @@ knowledge:
 - Doclet is off, and pages are written with the app's own tools.
 - The connection can't be disconnected until another knowledge base is chosen.
 
-A name that is no connection, or one to an app that keeps no pages, is refused at `knowledge.backend`, and so is a connection beside `integrations.confluence`. Links to its pages are drawn with the app's logo, the space and the page's id, whether or not it is the knowledge base.
+A name that is no connection, or one to an app that keeps no pages, is refused at `knowledge.backend`. Links to its pages are drawn with the app's logo, the space and the page's id, whether or not it is the knowledge base.
 
 ---
 
@@ -2121,24 +2112,25 @@ A name that is no connection, or one to an app that keeps no pages, is refused a
 
 ```yaml
 tracker:
-  backend: worklet                       # worklet (default) | jira | none, or the
-                                         #   name of a connection to an app that
-                                         #   keeps work
+  backend: worklet                       # worklet (default) | none, or the name of
+                                         #   a connection to an app that keeps work
 ```
 
-Which **work tracker** this company runs, on the same terms as `knowledge.backend`. Unset derives `jira` when an `integrations.jira` block is declared and `worklet` otherwise; `worklet` beside `integrations.jira` is refused (work would be filed in two places and a unit's `project` key would name two trackers). `none` means no work tracker: nothing is filed or routed as a work item, and a seat is woken by everything else (chat, schedules, a [meet](../concepts/meets.md), and connected integrations' webhooks, a code host's issue among them).
+Which **work tracker** this company runs, on the same terms as `knowledge.backend`. Unset is `worklet`. `none` means no work tracker: nothing is filed or routed as a work item, and a seat is woken by everything else (chat, schedules, a [meet](../concepts/meets.md), and connected integrations' webhooks, a code host's issue among them).
 
 **A tracker from a module.** An installed [module](#modules) can be the tracker; the question before its install says so. Write the name of the connection (`tracker: {backend: acme_tracker}`), or choose it under **Work tracker** on the app's page in **Company › Integrations**. It is never derived: an app that keeps work may be connected for its tools alone, beside Worklet. What changes once it is the tracker:
 
 - A unit's or a person's `project` names one there. If the app says which projects it has, a key it lacks is a problem on the connection's page.
-- Worklet is off, and work is filed with the app's own tools. An event that says which item it is about makes the turn that item's, as on Jira.
+- Worklet is off, and work is filed with the app's own tools. An event that says which item it is about makes the turn that item's.
 - The connection can't be disconnected until another tracker is chosen.
 
-A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`, and so is a connection beside `integrations.jira`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
+A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
-The two axes are **separate**: Worklet against a Confluence wiki, or Jira against Doclet, is an ordinary arrangement, with separate routing and lead maps.
+**Turn agents on at the app first.** A tracker or a knowledge base at which no agent is on is one that no agent works in, and the change is warned of that before it is saved.
 
-**Moving either one to or from the engine's own backend (`worklet`, `doclet`) takes effect when each node restarts**, as moving [`chat.backend`](#chat) to or from `chatlet` does. A node builds Worklet and Doclet once, from the company it started with, so a revision switching one activates normally while the node keeps serving what it was built with, warning `native_backend_needs_restart` at every activation until it restarts (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Moving between two vendors needs no restart, nor does a node's first company; but once a node has run a company that kept every half on a vendor, turning one native waits for its restart too.
+The two axes are **separate**: Worklet beside a connected wiki, or a connected tracker beside Doclet, is an ordinary arrangement, with separate routing and lead maps.
+
+**Moving either one to or from the engine's own backend (`worklet`, `doclet`) holds from the apply**, as moving [`chat.backend`](#chat) to or from `chatlet` does: agents and people work in the new place at once, and no node restarts. What is in the one you turn off is kept as it was, and is there again when you turn it back on (see [A service turns on and off with the revision](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision)).
 
 The resolved backend of each axis, and nothing else of either block, is published to every signed-in reader as [`services` on the org answer](../reference/api-endpoints.md#get-org), since it decides which dashboard surfaces exist: no Worklet without Worklet, a My work holding only Gitlet's Reviews (none where it hosts no code either), no Doclet without Doclet.
 
@@ -2227,16 +2219,16 @@ Which requests waiting on a person an **agent seat decides in that person's plac
 
 ```yaml
 chat:
-  backend: chatlet                       # chatlet (default) | vendor | none
+  backend: chatlet                       # chatlet (default) | none, or the name of
+                                         #   a connection to an app that people
+                                         #   talk on
   typing_status: always                  # when an agent shows that it is working: always (default) | addressed
   status_phrases:                        # optional: replaces the built-in wording, per phase
     execute: ["is nimbusing...", "is on the case...", "is cracking on..."]
     review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
-Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack`, **any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block), or a connection to [a module that is a chat](#a-chat-from-a-module). Naming `chatlet` beside any of them is refused, and so are two of them (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
-
-The value is `vendor` rather than a product name: it names a posture, a vendor's chat, whichever it is.
+Which **chat** this company talks on, the third axis, on the same terms as the two above. Unset is `chatlet`, whatever is connected: an app that people talk on is the company's chat only where it is named ([a chat from a module](#a-chat-from-a-module)). `none` means the company has no chat of its own: seats are woken by the tracker, the code host, schedules and the apps it connected. A name that is no connection, or one to an app that people don't talk on, is refused at `chat.backend`.
 
 The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
@@ -2244,7 +2236,7 @@ See [Chatlet](../concepts/chatlet.md) for what Chatlet is, who a message wakes, 
 
 ### The working indicator
 
-While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, on whichever chat it is, and stay when it moves to another. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
+While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, and count on every chat an agent is written to on: Chatlet, and each connected app that can show it. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
 
 | `typing_status` | Shows it when… |
 |---|---|
@@ -2256,20 +2248,26 @@ There is no `off`: agents that think in silence for minutes look dead. Where one
 `status_phrases` replaces the words of a phase, `execute` or `review`, and `default` those of any phase with none of its own. One line is picked for a phase and held as long as it lasts, so one phrase is a fixed label and several give variety across turns.
 
 - The chat shows a phrase **after the agent's name**, so it has to finish that sentence: `"is nimbusing..."` shows as *Agent SWE is nimbusing…*.
-- **Describe the phase, not the work.** The pick is arbitrary, so a phrase that sounds like a report ("is checking Jira…") is usually false, and costs the reader's trust in every later one.
+- **Describe the phase, not the work.** The pick is arbitrary, so a phrase that sounds like a report ("is checking the tracker…") is usually false, and costs the reader's trust in every later one.
 - A phase left out, or whose list is empty or blank, keeps the built-in phrases.
 
 Both take effect with the revision that changes them, with no restart. The indicators standing at that moment are taken down: a turn at work finishes without one, and the next shows the new setting.
 
 ### A chat from a module
 
-An installed [module](#modules) can be the chat your people and your agents talk on. The question before its install says so, and connecting it puts the company there: `chat.backend` then derives `vendor`. What Crewlet does on Slack it does there, as far as the app has it:
+An installed [module](#modules) can connect an app that people talk on. The question before its install says so. What Crewlet does at each one it is connected to, as far as the app has it, whichever chat is the company's:
 
 - **A message wakes** whom the module's file says, such as the agent it is written to or names, and those in its thread. See [a module's event](../concepts/event-system.md#a-modules-event-wakes-agents).
 - **The working indicator** shows in the conversation, if the app has one. An app that shows it without words leaves `status_phrases` unused.
 - **What was said before in a thread** is put in front of the agent woken in it, if the module's program reads threads ([the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
-- **A unit's `channel`** is one of that app's, and a decision can promise to `inform` it.
 - **People are named there** by the account on their seat, `contact.accounts.<connection>`.
+
+**It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
+
+- A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
+- A person with no account there is told of as somebody that messages don't reach, and a chat at which no agent is on as one where nobody answers. Turn agents on there first.
+- Chatlet is [off at once](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision), for agents and people. What was said there is kept.
+- The connection can't be disconnected until another chat is chosen.
 
 ### Chatlet's own policy
 
@@ -2278,8 +2276,8 @@ chat:
   backend: chatlet
   chatlet:                               # ONLY on a Chatlet company — a retention
                                          #   horizon on a company whose messages
-                                         #   live in Slack describes nothing, and
-                                         #   is refused
+                                         #   live at a vendor describes nothing,
+                                         #   and is refused
     message_retention_days: 365          # how long a message lives (default 365,
                                          #   30..3650). 0 KEEPS MESSAGES FOR EVER,
                                          #   which is a different setting from
@@ -2297,7 +2295,7 @@ chat:
 
 Log size (Tier A's `stream.chat_log_max_bytes`) and replay window are the operator's. How much of a thread a woken seat sees is the engine's: one byte budget for every chat surface, whole messages kept, the middle of a long thread left out and counted (see [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
 
-**A channel two units both declare is refused on Chatlet**: a unit's room belongs to the one unit that names it (its subtree are the members, its lead answers what nobody else did). `crewlet validate` reports it beside each unit: give each its own channel, or leave a child unit's empty to inherit its parent's room. It is an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a stored revision with the shape still runs, the refusal reported as a warning. Moving a channel between units is an ordinary edit: the room follows at the next apply, with the new unit's people and the history kept (see [unit rooms](../concepts/chatlet.md#what-a-company-gets)). On Slack it is only a warning, since a company writes it on purpose: everything scoped to one unit lands in the other's room.
+**A channel two units both declare is refused on Chatlet**: a unit's room belongs to the one unit that names it (its subtree are the members, its lead answers what nobody else did). `crewlet validate` reports it beside each unit: give each its own channel, or leave a child unit's empty to inherit its parent's room. It is an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a stored revision with the shape still runs, the refusal reported as a warning. Moving a channel between units is an ordinary edit: the room follows at the next apply, with the new unit's people and the history kept (see [unit rooms](../concepts/chatlet.md#what-a-company-gets)). On a vendor's chat it is only a warning, since a company writes it on purpose: everything scoped to one unit lands in the other's room.
 
 **A Chatlet company where no unit declares a `channel`** is warned about at the first unit: no team has a room until somebody opens one and adds its seats. A child unit that inherits its parent's room is neither a warning nor a refusal.
 
@@ -2370,7 +2368,7 @@ code:
       import: { url: "https://forge.example.com/acme/api.git", credential: "${LEGACY_API_TOKEN}" }   # read at its create
 ```
 
-`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
+`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node starts and stops Gitlet with itself, since it divides its memory once: a node that has run no company yet starts it at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [Gitlet changes at a restart](../concepts/control-plane.md#gitlet-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
 
 **Where git is served is Tier A's.** A node with the `gitlet` [role](../concepts/configuration.md#noderoles) (every node declaring no roles) builds Gitlet when its runtime is built for a company setting `code.backend: gitlet`: a disposable cache of the repositories on its own disk, sized and placed by the node's [`gitlet` block](#tier-a), and git 2.55 or newer on its `PATH` (a client needs 2.40), checked at boot; an older git refuses to start, naming version and path. The role needs `ingress`, since git is served on the API listener.
 
@@ -2459,7 +2457,7 @@ It is read off the **current** revision at every decision and dial: a declaratio
 
 ## MCP Servers
 
-**All** MCP tool servers are declared here, including the Jira/Confluence (`atlassian`), Slack and GitHub servers. A `shared: true` server runs once for the agents it is granted to; a `shared: false` server is a per-role template, started for each agent it is granted to with that agent's own values from `role.mcp_env[name]` (env vars for `stdio`, HTTP headers for `http`). Who gets a server is its `access` (absent, every agent seat) or, for one that reads each agent's own vendor credential, the integration's lane; an `mcp_env` block grants nothing (see [Tools & MCP](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)).
+**All** MCP tool servers are declared here, but those an installed module [brings itself](../guides/tools-and-mcp.md#an-apps-own-mcp-servers). A `shared: true` server runs once for the agents it is granted to; a `shared: false` server is a per-role template, started for each agent it is granted to with that agent's own values from `role.mcp_env[name]` (env vars for `stdio`, HTTP headers for `http`). Who gets a server is its `access` (absent, every agent seat); an `mcp_env` block grants nothing (see [Tools & MCP](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)).
 
 ```yaml
 mcp_servers:
@@ -2481,20 +2479,19 @@ mcp_servers:
       tavily_map:      { read_only: true, open_world: true }
       tavily_research: { read_only: true, open_world: true }
 
-  # per-role stdio server — Jira + Confluence share one mcp-atlassian
-  - name: atlassian
-    shared: false                       # per-role, for each agent on at Jira or Confluence; token from role.mcp_env.atlassian
+  # per-role stdio server — Postgres MCP Pro, reading one database
+  - name: postgres
+    shared: false                       # per-role: each agent's own account, from role.mcp_env.postgres
     command: uvx
-    args: ["mcp-atlassian==0.23.1"]
-    env:                                # each product the company runs; every ${VAR} must resolve
-      JIRA_URL: "${JIRA_URL}"
-      CONFLUENCE_URL: "${CONFLUENCE_URL}"
+    args: ["postgres-mcp==0.3.0", "--access-mode=restricted"]
+    access:
+      units: [backend]
 
-  # per-role http server — remote GitHub MCP
-  - name: github
+  # per-role http server — remote Linear MCP
+  - name: linear
     transport: http                     # stdio | http (default: stdio)
-    shared: false                       # per-role: each seat's own app token, bound by the engine
-    url: "https://api.githubcopilot.com/mcp/"
+    shared: false                       # per-role: each agent's own key, from role.mcp_env.linear
+    url: "https://mcp.linear.app/mcp"
     enabled: true                       # optional, default true; false keeps the entry and starts nothing
     tool_prefix: ""                     # optional — prefix tool names
     tool_annotations: {}                # optional — behavioural-hint overrides (see Tool Capabilities)
@@ -2519,7 +2516,7 @@ Fields:
 - `description`: one line of at most 200 characters, no line breaks, listed beside the name in each agent's prompt (see [Tools & MCP](../guides/tools-and-mcp.md#saying-what-a-server-is-for)).
 - `transport`: `stdio`/`http`.
 - `shared`: default `true`.
-- `access`: which agent seats get the server: `units` (each reaching every agent seat beneath it), `seats` and `except`, by unit key and seat handle. Absent, every agent seat. Refused on a server that reads each agent's own vendor credential, which the integration's lane grants (see [Tools & MCP](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)).
+- `access`: which agent seats get the server: `units` (each reaching every agent seat beneath it), `seats` and `except`, by unit key and seat handle. Absent, every agent seat (see [Tools & MCP](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)).
 - `command`/`args`/`env`: stdio; each key an environment variable name.
 - `url`/`headers`: http; `https`, or plain `http` to this host or a private network, never with a user name or password in it; each key a header name.
 - `optional_keys`: the keys of `env`, `headers` or a seat's `mcp_env` block whose value may resolve to nothing; such a key is left out rather than holding the server back. Every other `${VAR}` must resolve before the server starts (see [Tools & MCP](../guides/tools-and-mcp.md#a-key-that-may-go-without-its-value)).
@@ -2527,7 +2524,6 @@ Fields:
 - `tool_annotations`.
 - `tools`: the level each tool runs at. `default` covers every tool `levels` does not name; `levels` names one tool by the server's own name; each is `allow`, `approve` or `blocked`. With neither, a tool the server marks read-only runs at `allow` and every other at `approve`. A call at `approve` waits for a person's answer; a blocked tool is never offered to an agent; a server whose every tool is not at `allow` by `default: allow` is given to no executor box (see [Tools & MCP](../guides/tools-and-mcp.md#setting-each-tools-level)).
 - `startup_timeout_seconds`, `request_timeout_seconds`: see [Timeouts](#timeouts).
-- `seat_credentials`: which agent credential a per-seat server reads, under which variable or header: `{kind, field, key, as, prefix}`. A server the engine recognises needs none (see [Tools & MCP](../guides/tools-and-mcp.md)).
 - `oauth`: signs the company in to a shared remote server (see [Tools & MCP](../guides/tools-and-mcp.md#signing-in-with-oauth)).
   - `grant`: `authorization_code` (default; a person signs in once, from its page) or `client_credentials` (a service identity the engine signs in as, with no person; see [Tools & MCP](../guides/tools-and-mcp.md#signing-in-as-a-service-identity)).
   - `client`: `cimd`, `dcr` or `own` for a person's sign-in; refused for a service identity.
@@ -2564,7 +2560,7 @@ mcp_registry:
 
 String values support `${ENV_VAR}` syntax, keeping secrets out of config files. An unanswered reference resolves to the empty string. The tiers resolve references differently:
 
-- **Tier B (the company)** keeps every reference verbatim (in the store, a backup, `GET /config`) and resolves it where the provider, transport or integration using it is constructed: from the [secret store](../concepts/secret-store.md) first (an encrypted table the provisioning CLIs can write into directly; inert until you store something), then the environment. It validates what is **written**, not what a reference resolves to, so a field with a closed set or pattern (an enum, a seat handle, a unit id) takes a reference only where its own entry says so. One field resolves only when the **whole** value is one reference: a seat's Slack `bot_token`. Its transport takes anything else literally, so write one `${VAR}` or the value itself, never a reference inside other text (`bot-${SUFFIX}`), which validation refuses.
+- **Tier B (the company)** keeps every reference verbatim (in the store, a backup, `GET /config`) and resolves it where the provider, transport or integration using it is constructed: from the [secret store](../concepts/secret-store.md) first (an encrypted table the provisioning CLIs can write into directly; inert until you store something), then the environment. It validates what is **written**, not what a reference resolves to, so a field with a closed set or pattern (an enum, a seat handle, a unit id) takes a reference only where its own entry says so.
 - **Tier A (`crewlet.yaml`)** resolves from the **environment only** (it holds the keys to the secret store, so it can never read from it), at startup, **before** the file is decoded. The result depends on the field:
   - **Text field**: the reference is substituted whole or embedded (`edge-${ZONE}`) and the result is that text exactly, so it works in any text field, one with a pattern or closed set included (`node.id: "${HOSTNAME}"`, `logging.level: "${LOG_LEVEL}"`), which is then judged on the resolved value. A reference nothing answers leaves the text empty, which reads as unset: the default where there is one (`stream.type` and `coordination.type` fall back to `embedded` and `local`), a refusal where a value is required. The exception is `logging.file.path`, where empty means "write no file", so an unanswered path variable stops the boot instead of silently running with no durable log.
   - **Number or boolean field** (a port, replica count, anything `*_seconds`, `*_bytes` or `*_hours`, a count, a switch): the reference must be the **whole** value, read exactly as the same characters written there, trimmed of surrounding space as every Tier A string is. `api.port: "${API_PORT}"` with `API_PORT=8080` is `api.port: 8080` (also when `API_PORT` is read from a file ending in a newline), and `stream.debug: "${DEBUG}"` with `DEBUG=true` is `stream.debug: true` (a switch also takes `yes`, `no`, `on` and `off`). Two shapes are refused by name: a reference with other text around it (`"80${N}"`), and one resolving to nothing, since a number silently falling back to its default would run with a value nobody chose. `crewlet schema bootstrap` encodes exactly that.

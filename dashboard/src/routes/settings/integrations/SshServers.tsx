@@ -46,6 +46,7 @@ import {
   Textarea,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { fieldError, holdReason } from "~/lib/formHold.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
@@ -271,6 +272,7 @@ export function SshServers({ managed }: { managed: string | null }) {
           submitting={busy}
           onClose={close}
           onConfirm={confirm}
+          outcome={<Refused>{error}</Refused>}
         >
           <Text as="p">
             Crewlet itself will run exactly these read-only commands on {asking.host.id}, as{" "}
@@ -310,11 +312,6 @@ export function SshServers({ managed }: { managed: string | null }) {
           >
             The server accepts this only after its setup is run on it again.
           </Callout>
-          {error && (
-            <Callout variant="danger" live="assertive">
-              {error}
-            </Callout>
-          )}
         </ConfirmModal>
       )}
       {editing && ssh && (
@@ -343,13 +340,8 @@ export function SshServers({ managed }: { managed: string | null }) {
           submitting={busy}
           onClose={close}
           onConfirm={remove}
-        >
-          {error && (
-            <Callout variant="danger" live="assertive">
-              {error}
-            </Callout>
-          )}
-        </ConfirmModal>
+          outcome={<Refused>{error}</Refused>}
+        />
       )}
       {asking && !asking.on && (
         <ConfirmModal
@@ -360,13 +352,8 @@ export function SshServers({ managed }: { managed: string | null }) {
           submitting={busy}
           onClose={close}
           onConfirm={confirm}
-        >
-          {error && (
-            <Callout variant="danger" live="assertive">
-              {error}
-            </Callout>
-          )}
-        </ConfirmModal>
+          outcome={<Refused>{error}</Refused>}
+        />
       )}
     </Section>
   );
@@ -471,6 +458,7 @@ function ServerDialog({
           </Button>
         </>
       }
+      outcome={<Refused>{error}</Refused>}
     >
       <Stack gap={3}>
         {!host && (
@@ -636,11 +624,6 @@ function ServerDialog({
             )}
           </FormField>
         </Stack>
-        {error && (
-          <Callout variant="danger" live="assertive">
-            {error}
-          </Callout>
-        )}
       </Stack>
     </Modal>
   );

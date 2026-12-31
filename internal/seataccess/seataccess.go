@@ -4,15 +4,11 @@
 //
 // # Why a contract of its own
 //
-// Several vendor packages create an account per agent: Atlassian (for Jira and
-// Confluence) and Slack among them. Before this package
-// each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
-// seat's `mcp_env`), what it could do (one company-wide role), and what to do
-// when the vendor disagreed (nothing: no pass read an account back). Three
-// failures came from that shape, and the incident that started this work had
-// all three: a seat's credential sealed into a variable a company block also
-// referenced, an access level nobody could set per agent, and an account
-// changed at the vendor that the engine never noticed.
+// Most installed modules create an account per agent. Where each decides for
+// itself whether a seat is "on", what it may do and what to do when the vendor
+// disagrees, three failures follow: a seat's credential sealed into a variable a
+// company block also references, an access level nobody can set per agent, and an
+// account changed at the vendor that the engine never notices.
 //
 // So the rules that are the SAME for every vendor live here, once:
 //
@@ -55,11 +51,10 @@
 //     marks for one change (ADR-0158) lasts hours, for the target it names
 //     ([GrantEntry.MaxHours]).
 //
-//   - On a lane whose vendor offers it, a seat may hold its own identity
-//     (ADR-0179): checked before it is kept and on every pass, the
-//     company's identity the fallback only where the seat keeps none, never
-//     where the vendor refused its own ([ResolveIdentity]), and the row
-//     Needs you until it works ([IdentityOf]).
+//   - On a lane that offers it, a seat works with an identity of its own
+//     or with the company's (ADR-0179), as an administrator chose or the
+//     lane says of one nobody chose for ([IdentityOf]). The company's
+//     never stands in for a seat's own that is not there yet.
 //
 // What is NOT the same for every vendor is each step's call, and that is the
 // [Vendor] interface each vendor package implements and registers ([Register]).
@@ -72,6 +67,13 @@
 // integration statuses ([Ledger], coord.SeatAccess), and every writer holds the
 // kind's provisioning lease while it writes, which is what makes a plain put
 // safe (the argument coord.Integrations makes in full).
+//
+// # What a vendor calls things outlives its answer
+//
+// A record keeps the name of each level and scope entry its seat has or was seen with
+// ([LaneRecord.Words], [LaneRecord.Shown]), since a vendor that is silent, or that has let go
+// of one, names nothing. [NamedFrom] puts those names beside an offer for whoever reads
+// it, and never in what it offers.
 package seataccess
 
 import (
@@ -87,42 +89,17 @@ import (
 // Lane is one place a seat holds access within an integration, and the key of
 // its block under `roles[].integrations`.
 //
-// ONE LANE PER KIND, except Atlassian: its organization is where a seat's ONE
-// account is created, and Jira and Confluence are two products that account is
-// granted separately, each with its own roles and its own scope. So Atlassian
-// has two lanes over one account, and every other kind has one lane named
-// after itself.
-//
 // The values are STORED (document keys, ledger records, the access routes'
 // paths), so a rename is a migration rather than an edit.
 type Lane string
 
-// The lanes this build manages.
-const (
-	LaneJira        Lane = "jira"
-	LaneConfluence  Lane = "confluence"
-	LaneSlack       Lane = "slack"
-	LaneGoogleCloud Lane = "google_cloud"
-	LaneSSH         Lane = "ssh"
-	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
-	// engine reaches for it with the company's system user.
-	LaneMetaAds Lane = "meta_ads"
-	// LaneGooglePlay is a seat's level and apps at Google Play, which the
-	// engine reaches as the seat's growth identity.
-	LaneGooglePlay Lane = "google_play"
-)
+// LaneSSH is the one lane of the engine's own integrations.
+const LaneSSH Lane = "ssh"
 
 // Lanes is every lane of the engine's own integrations, in the order an operator
-// reads them ([integration.Kinds]): chat, then the tracker and its wiki, then the
-// code hosts, then observability, the edge, app delivery, the cloud and servers.
-// A company's connections have one each beside them ([LanesIn]).
-func Lanes() []Lane {
-	return []Lane{
-		LaneSlack, LaneJira, LaneConfluence,
-		LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneGooglePlay,
-	}
-}
+// reads them ([integration.Kinds]). A company's connections have one each beside
+// them ([LanesIn]).
+func Lanes() []Lane { return []Lane{LaneSSH} }
 
 // Valid reports whether l is a lane of the engine's own integrations. A value
 // off the wire is a value rather than a panic, for [integration.Kind.Valid]'s
@@ -132,25 +109,15 @@ func (l Lane) Valid() bool { return slices.Contains(Lanes(), l) }
 // String makes a Lane printable without a conversion at every log site.
 func (l Lane) String() string { return string(l) }
 
-// Kind is the integration whose account this lane grants: Atlassian for Jira
-// and Confluence, the lane's own name for every other.
-func (l Lane) Kind() integration.Kind {
-	switch l {
-	case LaneJira, LaneConfluence:
-		return integration.KindAtlassian
-	default:
-		return integration.Kind(l)
-	}
-}
+// Kind is the integration whose account this lane grants, the lane's own name.
+func (l Lane) Kind() integration.Kind { return integration.Kind(l) }
 
 // Kinds is every integration of the engine's own that manages per-seat access,
 // in reading order.
 func Kinds() []integration.Kind {
 	var out []integration.Kind
 	for _, lane := range Lanes() {
-		if kind := lane.Kind(); !slices.Contains(out, kind) {
-			out = append(out, kind)
-		}
+		out = append(out, lane.Kind())
 	}
 	return out
 }
@@ -221,17 +188,6 @@ func (p Permissions) Equal(other Permissions) bool {
 	return true
 }
 
-// Wider is the keys want grants more on than held, sorted.
-func (p Permissions) Wider(held Permissions) []string {
-	var out []string
-	for _, key := range unionKeys(p, held) {
-		if p[key].Rank() > held[key].Rank() {
-			out = append(out, key)
-		}
-	}
-	return out
-}
-
 func unionKeys(a, b Permissions) []string {
 	keys := slices.Collect(maps.Keys(a))
 	for key := range b {
@@ -245,9 +201,9 @@ func unionKeys(a, b Permissions) []string {
 
 // Desired is what the company document asks for one seat on one lane.
 //
-// IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// Jira project role id, a Confluence space role id), never a cross-vendor word. A lane without levels may hold Permissions, as a
-// connection to a module may.
+// IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes, never a
+// cross-vendor word. A lane without levels may hold Permissions, as a connection
+// to a module may.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -256,13 +212,7 @@ type Desired struct {
 	Enabled bool `json:"enabled"`
 
 	// Level is the vendor's identifier for the access held; empty on a lane that
-	// has no levels (Slack). Per lane:
-	//
-	//   - jira: the role id.
-	//   - confluence: the space role id, else the space permissions as sorted,
-	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - google_cloud `viewer`, `operator`, `administer`; ssh
-	//     `read`, `operate`. Unset reads as the first.
+	// has no levels. For ssh `read` or `operate`, unset reading as the first.
 	Level string `json:"level,omitempty"`
 
 	// Permissions is what it holds of each permission, on a lane that gives them one
@@ -279,8 +229,8 @@ type Desired struct {
 	// only the live ones ([LiveGrants]): the sync filters on the fleet's time.
 	Grants []Grant `json:"grants,omitempty"`
 
-	// Identity is who signs the seat's calls on a lane whose vendor offers a
-	// seat its own identity ([IdentitySpec]); empty reads as the lane's
+	// Identity is whose account the seat works with on a lane where a company
+	// chooses it ([IdentitySpec.Account]); empty reads as the lane's
 	// default. Not access: changing it changes who the vendor sees, never what
 	// the seat may do, so [Desired.SameAccess] leaves it out.
 	Identity IdentityMode `json:"identity,omitempty"`
@@ -350,9 +300,8 @@ const (
 // Credential is the engine-owned variable a seat's credential is sealed in,
 // and when and by whom it was sealed. Never the value.
 type Credential struct {
-	// Variable is the sealed name ([SinkName]); for a kind with two (an
-	// Atlassian token and its account address, a Slack token and its signing
-	// secret) the first is the credential and the rest ride in Others.
+	// Variable is the sealed name ([SinkName]); for a kind with several the
+	// first is the credential and the rest ride in Others.
 	Variable string   `json:"variable"`
 	Others   []string `json:"others,omitempty"`
 
@@ -368,17 +317,13 @@ type Credential struct {
 	By string `json:"by,omitempty"`
 
 	// Source is [CredentialMinted] for a credential Crewlet minted at the
-	// vendor, [CredentialExternal] for one handed in from outside Crewlet
-	// (an operator's Secret, an app created elsewhere), which the engine
-	// binds and never writes or rotates, and [CredentialIssued] for one the
-	// engine issues at use.
+	// vendor, and [CredentialIssued] for one the engine issues at use.
 	Source string `json:"source,omitempty"`
 }
 
 // The sources of a seat's credential ([Credential.Source]).
 const (
-	CredentialMinted   = "minted"
-	CredentialExternal = "external"
+	CredentialMinted = "minted"
 
 	// CredentialIssued is a credential the engine issues when a seat's value
 	// names it and never seals ([LaneSpec.Issued]): it carries no MintedAt,
@@ -414,8 +359,7 @@ type Observed struct {
 	Exists bool `json:"exists"`
 
 	// Enabled is whether it can act on this lane: an active account at
-	// most vendors, product access for an Atlassian lane, an installation
-	// that is not suspended.
+	// most vendors, an installation that is not suspended.
 	Enabled bool `json:"enabled"`
 
 	// DisabledBy says who turned it off, where Enabled is false.

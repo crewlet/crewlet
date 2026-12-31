@@ -152,8 +152,18 @@ const derivedSeat = (
 const flatOrg = {
   name: "Acme",
   roles: [
-    { name: "Ada Okonkwo", handle: "ada", kind: "human", contact: { slack_user_id: "U0A" } },
-    { name: "Rui Santos", handle: "rui", kind: "human", contact: { slack_user_id: "U0R" } },
+    {
+      name: "Ada Okonkwo",
+      handle: "ada",
+      kind: "human",
+      contact: { accounts: { desk: "acc-a" } },
+    },
+    {
+      name: "Rui Santos",
+      handle: "rui",
+      kind: "human",
+      contact: { accounts: { desk: "acc-r" } },
+    },
   ],
   derived: {
     units: [],

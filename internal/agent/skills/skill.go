@@ -294,7 +294,7 @@ type Skill struct {
 
 	// SourceBackend, SourceContainer and SourceTitle say where that page
 	// is and what it was called when it was read: the knowledge backend
-	// ("native", "confluence"), the container the skill sync walked, and
+	// ("native", or a connection's name), the container the skill sync walked, and
 	// the page's own title. Provenance for a record of the skill being
 	// used, never identity — a rename changes the title and nothing else.
 	SourceBackend   string

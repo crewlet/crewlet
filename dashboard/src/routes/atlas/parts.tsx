@@ -16,7 +16,9 @@ import {
   Text,
   VisuallyHidden,
 } from "@crewlethq/ui";
+import type { ReactElement } from "react";
 import { href } from "~/app/router.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import type {
   AtlasCoverage,
   AtlasFacetsAnswer,
@@ -25,11 +27,11 @@ import type {
   AtlasSource,
   AtlasSummary,
   AtlasValue,
-  AtlasVendor,
   AtlasWord,
 } from "~/contract/atlas.ts";
 import type { SetBy } from "~/app/frame/ObjectHeader.tsx";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { seatPath, unitByKey, useOrgIndex, useSeatBadgeOf } from "~/lib/seats.ts";
 import { andList } from "~/lib/words.ts";
 import {
@@ -42,6 +44,7 @@ import {
   WORDS,
   entries,
   valueWord,
+  type VendorApps,
   type VendorWord,
 } from "./words.ts";
 import { KindGlyph } from "./glyph.tsx";
@@ -51,24 +54,30 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 export { KindGlyph };
 
-/** A vendor's mark, where the kit draws one: decorative, its name is beside it. */
-export function VendorLead({ vendor }: { vendor: VendorWord | undefined }) {
-  const mark = vendor ? vendorFace(vendor).mark : undefined;
-  return mark ? <VendorMark vendor={mark} size="sm" /> : null;
+/**
+ * A vendor's logo or mark, and nothing where it has neither, for the callers
+ * that leave no blank place then. Decorative, its name is beside it, unless
+ * `titled`.
+ */
+export function vendorIcon(
+  vendor: VendorWord | undefined,
+  apps: VendorApps,
+  { size = "sm", titled = false }: { size?: "xs" | "sm" | "md"; titled?: boolean } = {},
+): ReactElement | undefined {
+  if (!vendor) return undefined;
+  const { name, logo, mark } = vendorFace(vendor, apps);
+  const title = titled ? name : undefined;
+  if (logo) return <ModuleLogo logo={logo} size={size} title={title} />;
+  return mark ? <VendorMark vendor={mark} size={size} title={title} /> : undefined;
 }
 
 /** A vendor's mark and its name. */
-export function VendorName({
-  vendor,
-  titles,
-}: {
-  vendor: VendorWord;
-  titles: AtlasRead["vendor_titles"];
-}) {
+export function VendorName({ vendor }: { vendor: VendorWord }) {
+  const apps = useModuleApps();
   return (
     <span className="atlas-vendor">
-      <VendorLead vendor={vendor} />
-      <span>{vendorFace(vendor, titles).name}</span>
+      {vendorIcon(vendor, apps)}
+      <span>{vendorFace(vendor, apps).name}</span>
     </span>
   );
 }
@@ -82,14 +91,14 @@ export type EntryFace = Pick<AtlasSummary, "kind" | "vendor" | "health" | "word"
  * confirmed it. Decorative: the words are always said beside it.
  */
 export function EntryDisc({ entry, size = "md" }: { entry: EntryFace; size?: "sm" | "md" | "lg" }) {
-  const mark = entry.vendor ? vendorFace(entry.vendor).mark : undefined;
+  const apps = useModuleApps();
   const tone = HEALTH[entry.health].dot;
   return (
     <IconTile
       shape="disc"
       tone="neutral"
       size={size}
-      mark={mark ? <VendorMark vendor={mark} /> : undefined}
+      mark={vendorIcon(entry.vendor, apps, { size: "md" })}
       status={tone ? { tone } : undefined}
       dashed={entry.word === "unconfirmed"}
     >
@@ -203,23 +212,41 @@ export function InternalTag() {
 
 /** An integration's kind as a reader knows it, where it is not a vendor of its own. */
 const INTEGRATION_NAMES: Readonly<Record<string, string>> = {
-  jira: "Jira",
-  confluence: "Confluence",
   ssh: "SSH",
 };
 
-/** Who or what a source is, in a sentence: "Cloudflare", "the access log", "ada". */
-export type SourceNamer = (source: AtlasSource) => string;
+/** The engine's own name for a vendor, for a source whose module is gone. */
+function knownVendor(word: string): string | undefined {
+  return Object.hasOwn(VENDORS, word) ? vendorFace(word).name : undefined;
+}
 
-/** How this screen names a source: `titles` are the answer's own. */
-export function useSourceNamer(titles?: AtlasRead["source_titles"]): SourceNamer {
+/** Who or what a source is. */
+export interface SourceNamer {
+  /** In a sentence: "Cloudflare", "the access log", "ada". */
+  name: (source: AtlasSource) => string;
+  /** An integration's logo or mark. */
+  mark: (source: AtlasSource) => ReactElement | undefined;
+}
+
+/** How this screen names a source, by the answer it came in. */
+export function useSourceNamer(read?: Pick<AtlasRead, "connections"> | null): SourceNamer {
   const badge = useSeatBadgeOf();
-  return (source) => sourceName(source, titles ?? {}, (handle) => badge(handle).name);
+  const apps = useModuleApps();
+  const connections = read?.connections ?? {};
+  return {
+    name: (source) => sourceName(source, connections, (handle) => badge(handle).name),
+    mark: (source) =>
+      source.kind === "integration" && source.name
+        ? vendorIcon(connections[source.name]?.vendor ?? source.name, apps, {
+            size: "xs",
+          })
+        : undefined,
+  };
 }
 
 function sourceName(
   source: AtlasSource,
-  titles: AtlasRead["source_titles"],
+  connections: AtlasRead["connections"],
   seatName: (handle: string) => string,
 ): string {
   const name = source.name ?? "";
@@ -229,7 +256,7 @@ function sourceName(
     case "records":
       return RECORDS[name] ?? name;
     case "integration":
-      return INTEGRATION_NAMES[name] ?? VENDORS[name as AtlasVendor]?.name ?? titles[name] ?? name;
+      return connections[name]?.title ?? INTEGRATION_NAMES[name] ?? knownVendor(name) ?? name;
     case "code":
       return `the files of ${name}`;
     case "agent":
@@ -250,10 +277,8 @@ export function sourceSetBy(
   now: number,
 ): SetBy {
   const { source } = claim;
-  const vendor = source.kind === "integration" ? (source.name as AtlasVendor) : undefined;
-  const mark = vendor && VENDORS[vendor]?.mark;
   return {
-    actor: namer(source),
+    actor: namer.name(source),
     verb:
       source.kind === "agent"
         ? "observed"
@@ -261,7 +286,7 @@ export function sourceSetBy(
           ? "seen"
           : "set",
     qualifier: claim.word ? WORDS[claim.word].toLowerCase() : undefined,
-    mark: mark ? <VendorMark vendor={mark} size="sm" /> : undefined,
+    mark: namer.mark(source),
     ago: relTime(claim.observed_at, now),
     at: claim.observed_at,
     actorKind: source.kind === "agent" ? "agent" : source.kind === "person" ? "human" : "system",
@@ -299,11 +324,12 @@ const COVERAGE_NAMES = 4;
  */
 export function coverageLine(
   total: number,
-  { vendors, vendor_titles: titles }: Pick<AtlasFacetsAnswer, "vendors" | "vendor_titles">,
+  { vendors }: Pick<AtlasFacetsAnswer, "vendors">,
+  apps: VendorApps,
 ): string {
   const named = Object.entries(vendors)
     .filter(([vendor, count = 0]) => vendor !== "other" && count > 0)
-    .map(([vendor, count = 0]) => ({ name: vendorFace(vendor, titles).name, count }))
+    .map(([vendor, count = 0]) => ({ name: vendorFace(vendor, apps).name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
     .map(({ name }) => name);
   if (named.length === 0) return entries(total);

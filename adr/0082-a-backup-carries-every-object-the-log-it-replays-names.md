@@ -49,9 +49,7 @@ declaring domain (`tracker`'s reader of a file record) and the reading
 applier keeps applying while the backup waits and commits records in runs, so
 the read lands at some R ≥ L that nothing can pin at L: a file written during
 the copy and rewritten between L and R is named by the restore and by neither
-read — the hole moved rather than closed. It also needs an applier, which a
-node in maintenance mode does not run, so a backup there would wait
-out its budget.
+read — the hole moved rather than closed.
 
 **The copy's set alone** — the Cost line.
 

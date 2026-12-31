@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -138,7 +139,7 @@ func TestARestoredLogWrittenPastTheCheckpointIsNeverApplied(t *testing.T) {
 	// at 3, and one at 4.
 	h.fetch.rewrite(3, otherHistory)
 	h.fetch.endAt(4)
-	if _, reached := h.runner.ObserveEnd(stance, 4); !reached {
+	if _, reached := h.runner.ObserveEnd(h.runner.Stance(), 4); !reached {
 		t.Fatal("the end reaching the checkpoint did not clear the end's verdict")
 	}
 	h.fetch.offerStored(4, otherHistory.Add(time.Second), env(4, "edit", "4", "op-other-4", nil))
@@ -201,7 +202,7 @@ func TestAStaleEndThatCatchesUpOnTheSameRecordResumes(t *testing.T) {
 		t.Fatal("a stale end established nothing")
 	}
 	h.fetch.offer(4, env(4, "edit", "4", "op-4", nil))
-	h.runner.ObserveEnd(at, 4)
+	h.runner.ObserveEnd(h.runner.Stance(), 4)
 	if err := h.run(4); err != nil {
 		t.Fatalf("the loop over the same history: %v", err)
 	}
@@ -900,6 +901,43 @@ func TestATruncationReadingIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
 	}
 }
 
+// SO IS A READING OF THE LOG'S END, an append's answer among them. One about rows that a join replaced in the same generation would
+// name their checkpoint, and refuse every write until the log reached it. It still ends a verdict, which is about the log, unless
+// it was asked for before that was found: a write reads the end beside the heartbeat, and its answer can be the older one.
+//
+// Mutations: judge it by the generation alone; take none once the same rows are loaded again; let whichever comes in last end it.
+func TestAReadingOfTheEndIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
+	t.Parallel()
+	h, keyed := appliedThrough(t, 9), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	before := h.runner.Stance()
+	if err := h.runner.Rejoined(before.At, keyed, keyed); err != nil {
+		t.Fatalf("Rejoined where nothing was replaced: %v", err)
+	}
+	if established, _ := h.runner.ObserveEnd(before, 5); !established {
+		t.Fatal("a reading about the checkpoint it still has, loaded again since, established nothing")
+	}
+	before = h.runner.Stance()
+	if err := h.runner.Rejoined(statelog.Position{Stream: probeStream, Generation: before.At.Generation, Seq: 4}, keyed, keyed); err != nil {
+		t.Fatalf("Rejoined: %v", err)
+	}
+	if established, _ := h.runner.ObserveEnd(before, 5); established || h.runner.StreamIdentity() != nil {
+		t.Fatalf("rows at 4 on a log that ends at 5 are refused for the ones before them: %v", h.runner.StreamIdentity())
+	}
+	if established, _ := h.runner.ObserveEnd(h.runner.Stance(), 3); !established {
+		t.Fatal("a reading about the rows it has established nothing")
+	}
+	if _, reached := h.runner.ObserveEnd(before, 5); reached || h.runner.StreamIdentity() == nil {
+		t.Fatal("an end that was asked for before the log was found short ended that verdict")
+	}
+	since := h.runner.Stance()
+	if err := h.runner.Rejoined(since.At, keyed, keyed); err != nil {
+		t.Fatalf("Rejoined at the same record: %v", err)
+	}
+	if _, reached := h.runner.ObserveEnd(since, 5); !reached || h.runner.StreamIdentity() != nil {
+		t.Fatalf("a log that reaches the checkpoint again leaves the verdict: %v", h.runner.StreamIdentity())
+	}
+}
+
 // A CHECKPOINT WHOSE RECORD IS GONE IS JUDGED BY THE NEWEST INSTANT CONSUMED. A log that
 // keeps one record a subject replaces it in the ordinary course, which says nothing; a
 // record below it newer than any these rows consumed was written after a restore.
@@ -961,4 +999,48 @@ func (f *probeFetch) replacedAtFive(seq uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.log, seq)
+}
+
+// A WRITE HANDS THE COMPARISON THE ENDS IT HAS JUST READ, which aren't read again, and has it only on a log whose domain claims
+// an identity. On any other a newer record can have replaced the checkpoint's of a node that is behind, and telling that from a
+// restore takes the trim's row, which a write there asks for nowhere else: with that row unread, its writes would stop.
+//
+// Mutations: read the ends once more; compare whatever the domain claims.
+func TestAWriteComparesOverTheEndsItRead(t *testing.T) {
+	t.Parallel()
+	ran := func(t *testing.T, domain statelog.Domain) *applyHarness {
+		h := newApplyHarness(t, domain)
+		h.removed = func(context.Context, time.Time, uint64) (statelog.Removed, error) {
+			return statelog.Removed{}, coord.ErrUnavailable
+		}
+		h.rebuild(domain, time.Time{})
+		for seq := uint64(1); seq <= 4; seq++ {
+			h.fetch.offerStored(seq, probeStoredAt(seq), env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
+		}
+		if err := h.run(4); err != nil {
+			t.Fatalf("run through 4: %v", err)
+		}
+		return h
+	}
+	t.Run("the ends aren't read again", func(t *testing.T) {
+		t.Parallel()
+		h := ran(t, probeDomain{})
+		h.fetch.rewrite(4, otherHistory)
+		h.fetch.endAt(1) // where a second reading finds nothing to compare
+		established, err := h.runner.VerifyCheckpointWithin(t.Context(), statelog.LogEnds{First: 1, Last: 4})
+		if err != nil || !errors.Is(established, statelog.ErrLogDiverged) {
+			t.Errorf("over ends that reach the checkpoint: %v (%v), want the log diverged", established, err)
+		}
+	})
+	t.Run("a log that claims no identity", func(t *testing.T) {
+		t.Parallel()
+		h := ran(t, compactedDomain{})
+		h.fetch.replacedAtFive(4)
+		if _, err := h.runner.VerifyCheckpoint(t.Context()); !errors.Is(err, coord.ErrUnavailable) {
+			t.Fatalf("a heartbeat over a trim's row that can't be read = %v, want that said: the case needs it asked for", err)
+		}
+		if established, err := h.runner.VerifyCheckpointWithin(t.Context(), statelog.LogEnds{First: 1, Last: 5}); established != nil || err != nil {
+			t.Errorf("a write there: %v (%v), want nothing compared", established, err)
+		}
+	})
 }

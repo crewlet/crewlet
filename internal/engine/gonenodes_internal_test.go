@@ -87,12 +87,13 @@ func TestAGoneNodeIsToldWithTheLogsThatStillCountIt(t *testing.T) {
 }
 
 // A GONE NODE IS TOLD WITH THE VOTE THE BROKER STILL COUNTS, after every log has let go of
-// it too, and one that nothing counts as counted by nothing: left out, a node that was removed
+// it too, and one that nothing counts as counted by nothing: left out, a node that was evicted
 // would read as one that is back. A group nobody could read is an error: read as no vote, a
-// removal half made would look finished.
+// removal half made would look finished. One that somebody removed is its removal's to see to,
+// until they have it back, and nobody is told of any where the removals can't be read.
 //
 // Mutations: go by the logs alone; leave out one that nothing counts; pass over the unread
-// group.
+// group, or over unread removals; tell of one that was removed, or of none that comes back.
 func TestAGoneNodeIsToldWithTheVoteTheBrokerStillCounts(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
@@ -105,14 +106,15 @@ func TestAGoneNodeIsToldWithTheVoteTheBrokerStillCounts(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	var rows []coord.NodePositions
-	for i, id := range []string{"node-e", "node-d", "node-c", "node-b", "node-a"} {
+	for i, id := range []string{"node-e", "node-d", "node-c", "node-b", "node-a", "node-f", "node-g"} {
 		rows = append(rows, coord.NodePositions{NodeID: id, At: now,
 			StoredAt: coord.StoredOn[coord.InPositions](now.Add(-time.Duration(i+1) * time.Hour))})
 	}
 	want := []advisor.GoneNode{{Node: "node-c", Silent: 3 * time.Hour, Logs: 14, Member: true},
-		{Node: "node-d", Silent: 2 * time.Hour, Member: true}, {Node: "node-e", Silent: time.Hour}}
+		{Node: "node-d", Silent: 2 * time.Hour, Member: true}, {Node: "node-e", Silent: time.Hour}, {Node: "node-g", Silent: 7 * time.Hour, Logs: 14}}
+	removals := []coord.NodeRemoval{{Node: "node-f", Step: coord.RemovalLeaves}, {Node: "node-g", Step: coord.RemovalReturns}}
 	if got := goneNodesOf(rows, coord.StoreNowOn[coord.InPositions](now),
-		map[string]int{"node-a": 14, "node-b": 14, "node-c": 14}, view); !reflect.DeepEqual(got, want) {
+		map[string]int{"node-a": 14, "node-b": 14, "node-c": 14, "node-f": 14, "node-g": 14}, view, removals); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v are gone, want %+v", got, want)
 	}
 

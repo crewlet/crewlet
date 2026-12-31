@@ -467,6 +467,40 @@ func TestARunIsNotOverWhileItsInputIsOnItsWay(t *testing.T) {
 	r.end(ending{}, nil)
 }
 
+// A PROGRAM IS NOT TOLD THAT ITS CALLER LEFT, which is all that its open calls then come to:
+// it would answer nobody, or be called at fault. Mutation: take [run.gone] out of [run.feed].
+func TestAProgramIsNotToldThatItsCallerLeft(t *testing.T) {
+	h := node(t)
+	synctest.Test(t, func(t *testing.T) {
+		p := &process{h: h, i: &installed{Program: Program{Module: "tracker"}}, runs: map[uint64]*run{}, more: make(chan struct{}, 1)}
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		r, err := p.begin(ctx, json.RawMessage(`{}`), newVendor(), func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		says := func(kind frameKind, body []byte) {
+			if err := p.hear(frame{kind, r.id, body}, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		says(frameWaiting, waits{waitingForever, 0}.bytes())
+		says(frameOutput, []byte(request(1)+"\n"))
+		says(frameWaiting, waits{waitingForever, 1}.bytes())
+		if synctest.Wait(); r.isOver() {
+			t.Fatalf("it waited for its vendor, and ended with %v", r.err)
+		}
+		leave()
+		if synctest.Wait(); !r.isOver() || r.given != 1 {
+			t.Fatalf("its caller left, and it was given %d frames (over: %t), want its question alone", r.given, r.isOver())
+		}
+		if !errors.Is(r.err, context.Canceled) || errors.As(r.err, new(*RunError)) {
+			t.Errorf("its caller left, and it ended with %v, want %v", r.err, context.Canceled)
+		}
+		r.end(ending{}, nil)
+	})
+}
+
 // A RUN'S OWN TIME STANDS STILL WHILE IT WAITS FOR A CALL, however long that takes, and
 // runs on from where it stood.
 func TestARunSpendsNoneOfItsTimeWaitingForACall(t *testing.T) {
@@ -616,7 +650,8 @@ func TestAClosedHostRunsNothing(t *testing.T) {
 }
 
 // A caller that goes away leaves nothing behind, whether its run waited for its turn, for
-// its worker or for its vendor.
+// its worker or for its vendor. A run that had not begun by then is told apart from one that
+// had: it is NOT READY, which is no fault of the program's.
 func TestACallerGoesAway(t *testing.T) {
 	h, v := node(t, func(l *limits) { l.each = 1 }), newVendor()
 	p := shipped("tracker", asks)
@@ -634,11 +669,11 @@ func TestACallerGoesAway(t *testing.T) {
 	goes, second := comes(h)
 	h.queued(t, 1)
 	goes()
-	if err := <-second; !errors.Is(err, context.Canceled) {
+	if err := <-second; !errors.Is(wantReason(t, err, NotReady, whyBusy), context.Canceled) {
 		t.Errorf("the run that waited for its turn ended with %v, want %v", err, context.Canceled)
 	}
 	leaves()
-	if err := <-first; !errors.Is(err, context.Canceled) {
+	if err := <-first; !errors.Is(err, context.Canceled) || errors.As(err, new(*RunError)) {
 		t.Errorf("the run that waited for its vendor ended with %v, want %v", err, context.Canceled)
 	}
 	// Another node's, since this worker never loads.
@@ -647,7 +682,7 @@ func TestACallerGoesAway(t *testing.T) {
 	leaves, third := comes(other)
 	eventually(t, "its worker to start", func() bool { return started.Load() == 1 })
 	leaves()
-	if err := <-third; !errors.Is(err, context.Canceled) {
+	if err := <-third; !errors.Is(wantReason(t, err, NotReady, whyCompiling), context.Canceled) {
 		t.Errorf("the run that waited for its worker ended with %v, want %v", err, context.Canceled)
 	}
 	close(v.pass)

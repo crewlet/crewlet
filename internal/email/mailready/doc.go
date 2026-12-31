@@ -35,12 +35,33 @@
 // There is no SPF entry for the server's own name, by which an email without a return address
 // is judged (RFC 7208 section 2.4): its signature proves that one.
 //
+// # Where email leaves by another name
+//
+// Behind a load balancer email comes in at one address and leaves from another, which often is a
+// gateway's that others send from too. So the server has a second name for what it sends
+// ([Want.Outgoing]), whose entry and reverse name lead to each other, and the SPF entry names that
+// address as one that proves nothing (`?ip4:`). An entry that said yes to it would have whoever
+// shares it pass for an agent, and Crewlet can't see who does. The signature proves the email.
+// Nobody here knows the load balancer's address, so its entry has no value.
+//
+// # Behind a relay
+//
+// A company's email may leave through a mail server of somebody else's ([Want.Relay]). The SPF
+// entry has to list that one's servers then, and which they are stands on its owner's pages alone.
+// So [Entries] has no value for it, and [Judge] finds what is wrong for sure: no entry, one that
+// can't be used, one that lists everybody, and one that lists nobody but the company's own mail
+// servers, as it was right before. That one is right still for a relay that may send from their
+// address, as one on the company's own network does. The signature proves each email all the same,
+// but many refuse one by SPF before they have it. The reverse name of our own server is nobody's
+// concern then.
+//
 // # How they are judged
 //
 // BY WHAT OTHERS WILL SEE, never by comparing texts: a sample is signed with the company's key
 // and proven over the entries as they stand, by the same code that proves everybody else's
 // email. An entry that is written another way and does the same is right, and one that passes a
-// stranger's sample too is wrong.
+// stranger's sample too is wrong. Behind a relay the SPF entry is read besides, since nobody
+// knows which servers a sample would come from.
 //
 // NOBODY SAID IS NOT NO, as everywhere here: a DNS server that is away makes no entry wrong.
 // Each kind of entry is judged by questions of its own, so one that nobody answers leaves the

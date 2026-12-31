@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,10 +109,13 @@ type MeetCall struct {
 	AsksAnswer bool
 }
 
-// MeetColleague is one colleague called, and whether the caller needs them.
+// MeetColleague is one colleague called, whether the caller needs them, and the turn of
+// the session of theirs the meet is about, as `list_runs` shows it, "" for the caller's
+// own work.
 type MeetColleague struct {
-	Seat   string
-	Needed bool
+	Seat    string
+	Session string
+	Needed  bool
 }
 
 // MeetRun is one run of the caller's own seat called, by its turn id as
@@ -136,12 +140,15 @@ type MeetCalled struct {
 // seat's handle, or `<seat>/<turn id>` for a run of the caller's seat, which
 // is always in it as a run ([meet.HowRun]). In the meet ([meet.StateJoined],
 // or [meet.StateCalled] while a turn starts for it, How saying which), or out
-// of it with its Reason. Done is one that is done with the outcome put to it.
+// of it with its Reason. On is the item a colleague's session is on where a call's
+// answer finds that it is not the caller's. Done is one that is done with the outcome
+// put to it.
 type MeetSeat struct {
 	Seat   string      `json:"seat"`
 	Needed bool        `json:"needed"`
 	State  meet.State  `json:"state"`
 	How    meet.How    `json:"how,omitempty"`
+	On     string      `json:"on,omitempty"`
 	Reason meet.Reason `json:"reason,omitempty"`
 	Done   bool        `json:"done,omitempty"`
 }
@@ -221,8 +228,11 @@ const (
 	MeetDoingStart MeetDoing = "start"
 	// MeetDoingWaitHere is a run waiting for this meet's next message.
 	MeetDoingWaitHere MeetDoing = "wait_here"
-	// MeetDoingWaitElsewhere is a run stopped until something outside the meet: a
-	// person's answer, another run or another meet.
+	// MeetDoingWaitPerson is a run waiting for a person's answer, which a message in the
+	// meet carries on all the same: unasked, it says nothing there.
+	MeetDoingWaitPerson MeetDoing = "wait_person"
+	// MeetDoingWaitElsewhere is a run no message in the meet carries on: it waits for a
+	// person to approve a call, for another run or in another meet.
 	MeetDoingWaitElsewhere MeetDoing = "wait_elsewhere"
 	// MeetDoingEnded is a run that is over, its member on its way out of the meet.
 	MeetDoingEnded MeetDoing = "ended"
@@ -235,6 +245,7 @@ var meetDoingSaid = map[MeetDoing]string{
 	MeetDoingWork:          "at work",
 	MeetDoingStart:         "its run is starting",
 	MeetDoingWaitHere:      "waiting in this meet",
+	MeetDoingWaitPerson:    "waiting for a person's answer, and still reached by a message here",
 	MeetDoingWaitElsewhere: "waiting for something outside this meet",
 	MeetDoingEnded:         "its run has ended",
 	MeetDoingUnknown:       "what it is doing could not be read",
@@ -354,6 +365,9 @@ const (
 	MeetRefusedMeetsFull MeetRefusal = "meets_full"
 	// MeetRefusedCallerDone is a caller whose own job is no longer running.
 	MeetRefusedCallerDone MeetRefusal = "caller_done"
+	// MeetRefusedApart is a word of a run to which an outsider's words came
+	// after it joined, in a meet whose own work has none.
+	MeetRefusedApart MeetRefusal = "apart"
 	// MeetRefusedInvalid is an argument the record does not take: `to` naming
 	// a seat not in the meet.
 	MeetRefusedInvalid MeetRefusal = "invalid"
@@ -362,7 +376,7 @@ const (
 // MeetRefusals is the closed set.
 var MeetRefusals = []MeetRefusal{MeetRefusedUnknown, MeetRefusedNotIn, MeetRefusedLeft, MeetRefusedClosed,
 	MeetRefusedNoOutcome, MeetRefusedOutcomeStands, MeetRefusedBudget, MeetRefusedEveryoneWaits, MeetRefusedAwaited,
-	MeetRefusedMeetsFull, MeetRefusedCallerDone, MeetRefusedInvalid}
+	MeetRefusedMeetsFull, MeetRefusedCallerDone, MeetRefusedApart, MeetRefusedInvalid}
 
 // Valid reports whether r is one of [MeetRefusals].
 func (r MeetRefusal) Valid() bool { return slices.Contains(MeetRefusals, r) }
@@ -372,7 +386,7 @@ func (r MeetRefusal) class() tools.Refusal {
 	switch r {
 	case MeetRefusedUnknown:
 		return tools.RefusalNotFound
-	case MeetRefusedNotIn:
+	case MeetRefusedNotIn, MeetRefusedApart:
 		return tools.RefusalForbidden
 	case MeetRefusedLeft, MeetRefusedCallerDone:
 		return tools.RefusalNotRunning
@@ -518,6 +532,9 @@ func (t *callMeet) Parameters() map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"handle": map[string]any{"type": "string"},
+						"turn_id": map[string]any{"type": "string", "description": "Which of their sessions the " +
+							"meet is about, where that is not your own work: as `" + ListRunsTool + "` with their " +
+							"`handle` shows it. They join as that session, with all it knows."},
 						"needed": map[string]any{"type": "boolean", "description": "Default true: nothing " +
 							"starts unless they can join."},
 					},
@@ -638,9 +655,14 @@ func seatsSaid(seats []MeetSeat, refused bool) string {
 		case s.State == meet.StateJoined && s.How == meet.HowRun && strings.Contains(s.Seat, "/"):
 			out = append(out, "your run "+s.Seat+couldOr(refused, " could join", " joined"))
 		case s.State == meet.StateJoined && s.How == meet.HowRun:
-			out = append(out, s.Seat+couldOr(refused, " could join", " joined")+" in its run on this work")
+			out = append(out, s.Seat+couldOr(refused, " could join", " joined")+" in its run on "+
+				cmp.Or(s.On, "this work"))
 		case inMeet(s):
-			out = append(out, s.Seat+couldOr(refused, " had room for", " has")+" a run starting for the meet")
+			session := ""
+			if s.On != "" {
+				session = ", in its session on " + s.On
+			}
+			out = append(out, s.Seat+couldOr(refused, " had room for", " has")+" a run starting for the meet"+session)
 		default:
 			need := ""
 			if s.Needed {
@@ -661,7 +683,8 @@ func couldOr(refused bool, could, did string) string {
 
 // colleaguesArg is the colleagues argument resolved against the turn's chart,
 // or its refusal: no more than [meet.MaxColleagues], each an agent's seat
-// other than the caller's, named once. None is a call of runs alone
+// other than the caller's, named once, with the session of theirs the meet is about
+// where one is named, which is the engine's to find. None is a call of runs alone
 // ([meetRunsArg]).
 func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *tools.Result) {
 	list, _ := argval.List(args["colleagues"])
@@ -696,11 +719,22 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 			r := failedArg("colleagues", CallMeetTool+" names "+seat.Handle+" twice: name each colleague once.")
 			return nil, &r
 		}
+		session := ""
+		if named := strings.TrimSpace(argString(fields, "turn_id")); named != "" {
+			id, err := uuid.Parse(named)
+			if err != nil {
+				r := failedArg("colleagues", CallMeetTool+": "+seat.Handle+"'s `turn_id` is none: name one of "+
+					"their sessions as `"+ListRunsTool+"` with their `handle` shows it, or leave it out for a meet "+
+					"about your own work.")
+				return nil, &r
+			}
+			session = id.String()
+		}
 		needed := true
 		if v, ok := argval.Bool(fields["needed"]); ok {
 			needed = v
 		}
-		out = append(out, MeetColleague{Seat: seat.Handle, Needed: needed})
+		out = append(out, MeetColleague{Seat: seat.Handle, Session: session, Needed: needed})
 	}
 	return out, nil
 }
@@ -913,7 +947,8 @@ func (a *meetAnswer) heard(ctx context.Context, heard MeetHeard) {
 			" if you still need the meet's answer."
 	case heard.Ended == MeetHeardParked:
 		a.Next = "Your run is parked on the meet. END YOUR TURN NOW: do not call `" + toolname.SubmitWork +
-			"`. The meet's next message arrives as your next prompt, in this session."
+			"`. The meet's next message, or the answer to a question of yours, arrives as your next prompt, in this " +
+			"session."
 	case len(heard.Messages) > 0:
 		a.Next = heardNext(ctx, heard)
 	case heard.Ended == "":

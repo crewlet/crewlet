@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,7 +79,7 @@ func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offere
 		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerStands(e))
 	}
 	s := e.core.Load().log
-	waitUntil(t, 20*time.Second, "the node to say which records keep it from adopting", func() bool {
+	waitUntil(t, saidWithin, "the node to say which records keep it from adopting", func() bool {
 		s.publishPositions(t.Context())
 		halt, stands := s.Domain(worklet.Domain{}.Name()).runner.Halted(time.Now())
 		return stands && halt.Cause == cause &&
@@ -137,6 +139,11 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 	fresh := d.b
 	fresh.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "empty")
 	losesItsRows(t, &d.b)
+	for _, file := range []string{"", "-wal"} { // AND WHAT IT KNOWS ITSELF, or it asks for the records that it had read
+		if err := os.Remove(d.b.Store.Path + file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("lose B's own database: %v", err)
+		}
+	}
 	eb, backB := bootNode(t, &fresh, d.cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	at := time.Now().UTC()

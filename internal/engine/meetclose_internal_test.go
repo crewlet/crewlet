@@ -23,11 +23,12 @@ import (
 // meet nobody spoke in since the cutoff closes, idle, with the engine's closing
 // word numbered in the same write; one whose joined run holds its slot and
 // waits on nothing is left for its word, unless that one is done with the meet's
-// outcome and has none left to say; one spoken in since is left; and a second sweep
-// closes nothing more.
+// outcome and has none left to say, or waits for a person; one spoken in since is
+// left; and a second sweep closes nothing more.
 //
 // Mutation: close a meet a seat works on, or one spoken in after the cutoff, or close
-// without the word, or wait for the word of one that is done, and this goes red.
+// without the word, or wait for the word of one that is done or waits for a person, and
+// this goes red.
 func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
@@ -38,6 +39,9 @@ func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	quiet := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-gone", "qa": "qa-gone"})
 	working := r.quietMeet(t, "swe-work")
 	done := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-work", "qa": "qa-gone"})
+	asks := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-asks", "qa": "qa-gone"})
+	r.launchSwe(t, "swe-asks", "chatlet:c5", asks.ID)
+	r.waitsForPerson(t, "swe-asks")
 	if _, err := r.e.meets.Update(t.Context(), done.ID, func(m meet.Meet) (meet.Meet, error) {
 		m, _, err := m.SendSaid("lead", nil, false, types.MeetKindOutcome, m.LastAt)
 		if err == nil {
@@ -50,17 +54,19 @@ func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	if n, err := sweep.Sweep(t.Context(), time.Now().Add(-time.Hour)); err != nil || n != 0 {
 		t.Fatalf("a sweep with every meet spoken in since its cutoff closed %d (%v), want none", n, err)
 	}
-	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 2 {
-		t.Fatalf("the sweep closed %d meets (%v), want the quiet one and the one swe is done with", n, err)
+	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 3 {
+		t.Fatalf("the sweep closed %d meets (%v), want the quiet one, the one swe is done with and the one it "+
+			"waits for a person in", n, err)
 	}
 	got := r.meetOf(t, quiet.ID)
 	if got.Open() || got.CloseReason != meet.CloseIdle || got.ClosedBy != "" || got.Seq != quiet.Seq+1 {
 		t.Errorf("the quiet meet is open %v, closed %q by %q at seq %d; want closed idle by the engine "+
 			"after its word", got.Open(), got.CloseReason, got.ClosedBy, got.Seq)
 	}
-	if !r.meetOf(t, working.ID).Open() || r.meetOf(t, done.ID).Open() {
-		t.Errorf("the meet swe works in is open %v, and the one it is done with %v; want the first alone open",
-			r.meetOf(t, working.ID).Open(), r.meetOf(t, done.ID).Open())
+	if !r.meetOf(t, working.ID).Open() || r.meetOf(t, done.ID).Open() || r.meetOf(t, asks.ID).Open() {
+		t.Errorf("the meet swe works in is open %v, the one it is done with %v and the one it waits for a person "+
+			"in %v; want the first alone open", r.meetOf(t, working.ID).Open(), r.meetOf(t, done.ID).Open(),
+			r.meetOf(t, asks.ID).Open())
 	}
 	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 0 {
 		t.Errorf("a second sweep closed %d (%v), want nothing more", n, err)
@@ -158,11 +164,12 @@ func TestTheLeaveThatLeavesFewerThanTwoSeatsClosesTheMeet(t *testing.T) {
 }
 
 // A RUN'S ENDING LEAVES ITS SEAT'S PLACE IN EACH MEET IT IS IN, saying how it
-// ended: stopped by a person, lost, or ended. A run the record no longer names
+// ended: stopped by a person, lost, or ended. One that did not end, and could not go on
+// in the meet, leaves it busy on the work. A run the record no longer names
 // as its seat's leaves nothing: the seat is in the meet through another run.
 //
-// Mutation: read the reason off anything but the row, or leave a place another
-// run of the seat holds, and this goes red.
+// Mutation: read the reason off anything but the row, say that one still waiting ended,
+// or leave a place another run of the seat holds, and this goes red.
 func TestARunsEndingLeavesItsPlaceInEachMeetSayingHowItEnded(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
@@ -175,6 +182,7 @@ func TestARunsEndingLeavesItsPlaceInEachMeetSayingHowItEnded(t *testing.T) {
 			meet.ReasonStopped},
 		{"lost", sandbox.PendingRun{Ending: &sandbox.RecordedEnding{Reason: "box_gone"}}, meet.ReasonLost},
 		{"ended", sandbox.PendingRun{Ending: &sandbox.RecordedEnding{}}, meet.ReasonEnded},
+		{"waiting still", sandbox.PendingRun{Status: sandbox.StatusAwaiting}, meet.ReasonBusyOnWork},
 	} {
 		m := r.openMeet(t, "lead-turn", map[string]string{"swe": "swe-" + tc.name, "qa": "qa-x"})
 		old := tc.run

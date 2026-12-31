@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -66,7 +65,7 @@ func (n *fakeDownNode) Order(_ context.Context, order engine.NodeOrder) (engine.
 	if n.asked != nil {
 		close(n.asked)
 	}
-	return engine.AwayNode{Node: "core-1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: string(order.Mode),
+	return engine.AwayNode{Node: "core-1", Reason: coord.AwayRestart, State: coord.AwayGone,
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock}, nil
 }
 
@@ -198,7 +197,7 @@ func saysSoEverywhere(t *testing.T, boot *api.Boot, word, version, why string, s
 	if rec.Code != http.StatusServiceUnavailable || body["ready"] != false || body["reason"] != word {
 		t.Errorf("/ready = %d %v, want 503 for %q", rec.Code, body, word)
 	}
-	routes := map[string]http.Handler{"/agents": boot.Handler(), "/webhooks/jira": boot.Public()}
+	routes := map[string]http.Handler{"/agents": boot.Handler(), "/webhooks/desk": boot.Public()}
 	for path, listener := range routes {
 		rec, body := askBoot(t, listener, http.MethodPost, path)
 		if rec.Code != http.StatusServiceUnavailable || body["error"] != word || body["node"] != "core-1" ||
@@ -261,7 +260,7 @@ func toldToAdminsAlone(t *testing.T, down func(t *testing.T, b config.Bootstrap)
 	for listener, at := range map[string]struct {
 		http.Handler
 		path string
-	}{"api.port": {boot.Handler(), "/agents"}, "api.public": {boot.Public(), "/webhooks/jira"},
+	}{"api.port": {boot.Handler(), "/agents"}, "api.public": {boot.Public(), "/webhooks/desk"},
 		"/health": {boot.Handler(), "/health"}} {
 		for bearer, admin := range map[string]bool{"secret": true, "reads-alone": false, "nobody's": false, "": false} {
 			r := httptest.NewRequest(http.MethodGet, at.path, nil)
@@ -374,7 +373,7 @@ func TestAnAdminHasAStoppedNodeStartedAtItsOwnAddress(t *testing.T) {
 // that do it through another node, and is answered the same way: with what the node says of
 // itself, or why it doesn't do it. Every other refusal here says how.
 //
-// Mutation: drop the mode, take an order that names the node once, or answer a refusal as taken.
+// Mutation: drop who asks, take an order that names the node once, or answer a refusal as taken.
 func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 	t.Parallel()
 	node := &fakeDownNode{}
@@ -389,12 +388,12 @@ func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 	}
 
 	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
-	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/start/core-1?confirm=core-1&mode=maintenance")
-	if want := []engine.NodeOrder{{Op: engine.NodeStart, Mode: statelog.ModeMaintenance, By: by}}; !slices.Equal(node.orders, want) {
+	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/start/core-1?confirm=core-1")
+	if want := []engine.NodeOrder{{Op: engine.NodeStart, By: by}}; !slices.Equal(node.orders, want) {
 		t.Errorf("the node was told %+v, want %+v", node.orders, want)
 	}
 	if rec.Code != http.StatusAccepted || body["node"] != "core-1" || body["reason"] != "restart" ||
-		body["state"] != "gone" || body["mode"] != "maintenance" {
+		body["state"] != "gone" || body["by"] != "token:founder" {
 		t.Errorf("the start is answered %d %v, want 202 and what the node says of itself", rec.Code, body)
 	}
 

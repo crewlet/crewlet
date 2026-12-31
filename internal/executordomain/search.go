@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textindex"
@@ -74,6 +75,10 @@ type SessionSearch struct {
 	// Limit is the most hits a page holds: [DefaultPageSize] where it names
 	// none, and never more than [MaxPageSize].
 	Limit int
+
+	// Sight is which emails the searching turn sees: a row it doesn't show is not examined, and the
+	// page's count and cursor say nothing of it ([Reader.SeenSessions]).
+	Sight executorkeep.EmailSight
 }
 
 // SearchHit is one session a search found.
@@ -140,6 +145,9 @@ func (r *Reader) Search(ctx context.Context, handle string, ask SessionSearch,
 	case limit > MaxPageSize:
 		limit = MaxPageSize
 	}
+	if err := checkSight(ask.Sight); err != nil {
+		return SearchPage{}, err
+	}
 	after, err := parseCursor(ask.Cursor)
 	if err != nil {
 		return SearchPage{}, err
@@ -147,7 +155,7 @@ func (r *Reader) Search(ctx context.Context, handle string, ask SessionSearch,
 	var out SearchPage
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = SearchPage{}
-		rows, queryErr := tx.QueryContext(ctx, pageStatement, handle, after, SearchScanRows+1)
+		rows, queryErr := tx.QueryContext(ctx, pageStatement, pageArgs(handle, after, ask.Sight, SearchScanRows+1)...)
 		if queryErr != nil {
 			return queryErr
 		}

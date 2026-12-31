@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -49,11 +52,6 @@ type SeatAccessAPI struct {
 	// fleet is the fleet's company and revision, which a save's sync waits
 	// for this node to run.
 	fleet func(ctx context.Context) (*config.Company, string, error)
-	// installLink mints one seat's Slack install link for its app
-	// ([SeatAccessAPI.UseSlackInstalls]); nil where this node mints none.
-	installLink func(ctx context.Context, handle, appID string) (string, error)
-	// awaitsInstall is Slack's one rule for a seat waiting on its install.
-	awaitsInstall func(seataccess.Record) bool
 
 	mu sync.Mutex
 	// running is each integration's syncs this node has under way, and when
@@ -67,16 +65,101 @@ type syncMark struct {
 	n     int
 }
 
-// offerCache is each integration's offer by the revision it was read for
-// ([Engine.seatOffers]): only an offer read whole is kept.
+// offerCache is what was last read of each connection's offer, and the one read
+// of it under way.
 type offerCache struct {
-	mu    sync.Mutex
-	byKey map[string]cachedOffer
+	mu     sync.Mutex
+	read   map[integration.Kind]offerRead
+	asking map[integration.Kind]*offerAsk
+	now    func() time.Time // nil is time.Now
+
+	// changes counts how often who the agents are changed, by connection and, under
+	// "", at all of them at once. A MODULE MAY LOOK AS THEM, and no revision tells: the
+	// page asks at the save, and the sync after it finds the account or turns it on.
+	changes map[integration.Kind]int
+
+	// The reads under way, which [offerCache.stop] ends and waits for.
+	reads  sync.WaitGroup
+	closed bool
 }
 
-type cachedOffer struct {
-	at      time.Time
-	options []seataccess.Options
+// offerRead is one read's offer, of one revision and of the agents' accounts as they
+// were ([offerCache.accounts]). whole is that everything asked of the app was answered,
+// and unbegun that this node had not begun with the module's program ([host.Unready]),
+// as in its first minutes: nobody was asked, so there is no answer to let stand.
+type offerRead struct {
+	revision string
+	accounts int
+	at       time.Time
+	options  []seataccess.Options
+	whole    bool
+	unbegun  bool
+}
+
+// offerAsk is a read under way ([Engine.shownOffers]), and what ends it.
+type offerAsk struct {
+	revision string
+	end      context.CancelFunc
+}
+
+// clock is now; the caller holds mu.
+func (c *offerCache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// accounts is which accounts kind's agents have, as the count of their changes; the
+// caller holds mu.
+func (c *offerCache) accounts(kind integration.Kind) int { return c.changes[""] + c.changes[kind] }
+
+// accountsChanged makes what was read of kind's offer old, or with "" of every
+// connection's: it is shown until it is read again, and nothing is judged by it. A read
+// under way asks as those the agents were, so it ends.
+func (c *offerCache) accountsChanged(kind integration.Kind) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.changes == nil {
+		c.changes = map[integration.Kind]int{}
+	}
+	c.changes[kind]++
+	for of, ask := range c.asking {
+		if kind == "" || kind == of {
+			ask.end()
+			delete(c.asking, of)
+		}
+	}
+}
+
+// keep replaces what was last read of kind, unless an account changed since that read
+// began; the caller holds mu.
+//
+// ONE THAT HAD NOT BEGUN REPLACES NO ANSWER of the app's: what is here stays, as old as
+// it was, so the next look asks again.
+func (c *offerCache) keep(kind integration.Kind, read offerRead) {
+	if read.accounts != c.accounts(kind) {
+		return
+	}
+	if last, held := c.read[kind]; read.unbegun && held && !last.unbegun {
+		return
+	}
+	if c.read == nil {
+		c.read = map[integration.Kind]offerRead{}
+	}
+	read.at = c.clock()
+	c.read[kind] = read
+}
+
+// stop ends every read under way, and starts none from then on.
+func (c *offerCache) stop() {
+	c.mu.Lock()
+	c.closed = true
+	for _, ask := range c.asking {
+		ask.end()
+	}
+	c.mu.Unlock()
+	c.reads.Wait()
 }
 
 var _ setupapi.Access = (*SeatAccessAPI)(nil)
@@ -88,49 +171,24 @@ func (e *Engine) SeatAccessAPI(fleet func(ctx context.Context) (*config.Company,
 		running: map[integration.Kind]syncMark{}}
 }
 
-// UseSlackInstalls hands the adapter Slack's install-link minter (slack's
-// Installs.Link: signed for the seat and app, recorded as issued so it is
-// single-use, refusing as [setupapi.AccessRefusal]) and its rule for a seat
-// awaiting install (slack.AwaitsInstall). It returns the adapter.
-func (a *SeatAccessAPI) UseSlackInstalls(
-	link func(ctx context.Context, handle, appID string) (string, error),
-	awaits func(seataccess.Record) bool) *SeatAccessAPI {
-	a.installLink, a.awaitsInstall = link, awaits
-	return a
-}
-
-// ErrNoSlackInstalls reports a node that mints no Slack install links.
-var ErrNoSlackInstalls = errors.New("engine: this node mints no Slack install links")
-
-// InstallLink mints one agent's Slack install link, for the app the ledger
-// records for the seat.
-func (a *SeatAccessAPI) InstallLink(ctx context.Context, q setupapi.AccessQuery,
-	handle string) (string, error) {
-
-	if a.installLink == nil || a.awaitsInstall == nil {
-		return "", ErrNoSlackInstalls
-	}
-	ledger, err := a.engine.SeatAccessLedger()
-	if err != nil {
-		return "", err
-	}
-	rec, ok, err := ledger.SeatRecord(ctx, integration.KindSlack, handle)
-	if errors.Is(err, coord.ErrUnavailable) {
-		return "", fmt.Errorf("%w: %w", setupapi.ErrAccessUnavailable, err)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !ok || !rec.Held() || !a.awaitsInstall(rec) {
-		return "", fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingInstall, handle)
-	}
-	return a.installLink(ctx, handle, rec.Account.ID)
-}
-
 // Answer composes one integration's Agents tab.
 func (a *SeatAccessAPI) Answer(ctx context.Context, q setupapi.AccessQuery) (seataccess.Answer, error) {
 	answer, _, err := a.compose(ctx, q, nil)
 	return answer, err
+}
+
+// LastNamed is what the ledger has of one connection's names.
+func (a *SeatAccessAPI) LastNamed(ctx context.Context, c *config.Company, kind integration.Kind) (seataccess.Options, error) {
+	none := seataccess.Options{Lane: seataccess.Lane(kind)}
+	ledger, err := a.engine.SeatAccessLedger()
+	if err != nil {
+		return none, err
+	}
+	records, err := ledger.Records(ctx, kind)
+	if err != nil {
+		return none, err
+	}
+	return seataccess.NamedFrom(c, []seataccess.Options{none}, records)[0], nil
 }
 
 // Plan is what a draft would do, from the same composition.
@@ -147,7 +205,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	draft *seataccess.Draft) (seataccess.Answer, seataccess.PlanAnswer, error) {
 
 	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind),
-		Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
+		Revision: q.Revision, Unconnected: seataccess.Unconnected(q.Company, q.Kind), Seats: []seataccess.SeatAnswer{}}
 	plan := seataccess.PlanAnswer{Kind: q.Kind, Revision: q.Revision, Plans: []seataccess.SeatPlan{}}
 	ledger, err := a.engine.SeatAccessLedger()
 	if err != nil {
@@ -160,13 +218,23 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	if err != nil {
 		return answer, plan, err
 	}
+	store, err := a.engine.IntegrationStore()
+	if err != nil {
+		return answer, plan, err
+	}
+	state, _, err := store.LoadIntegration(ctx, q.Kind)
+	if err != nil {
+		return answer, plan, fmt.Errorf("%w: whether %s is being disconnected: %w", setupapi.ErrAccessUnavailable, q.Kind, err)
+	}
+	answer.Disconnecting = seataccess.Disconnecting(q.Company, q.Kind, state)
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
-	provisioned := q.Company.SeatCredentialMode(string(q.Kind)) == config.SeatCredentialEngine
-	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
-	// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (engine-provisioned,
-	// registered vendor); elsewhere it would promise steps that
-	// never run and hold the tab at "Next sync" for ever.
-	planned := registered && provisioned
+	if q.Shown && draft == nil && !answer.Disconnecting {
+		answer.Options, answer.OptionsPending = a.engine.shownOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
+	} else {
+		answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
+	}
+	// A NAME ONCE KNOWN STAYS while the app is silent or no longer lists what it is of.
+	answer.Options = seataccess.NamedFrom(q.Company, answer.Options, records)
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -188,12 +256,9 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for _, lane := range lanes {
 			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
-		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
+		sa, err := a.seatAnswer(q, vendor, registered, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
 			return answer, plan, err
-		}
-		if !provisioned {
-			handedIn(&sa, seat.Role, q.Kind)
 		}
 		answer.Seats = append(answer.Seats, sa)
 		if draft == nil {
@@ -210,16 +275,11 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for lane, d := range edits {
 			next[lane] = d.Normalized()
 		}
-		// A LANE MANAGED OUTSIDE CREWLET HAS NO PLAN and no step-up: the
-		// engine grants nothing on it.
-		if !provisioned {
-			continue
-		}
 		// ONE WAITING ON ITS MIGRATION HAS NO STEPS YET but still asks a
 		// raise's step-up: the sync applies the saved setting afterwards
 		// without asking anybody again.
 		steps := map[seataccess.Lane][]seataccess.Step{}
-		if planned {
+		if registered {
 			if steps, err = seataccess.Plan(vendor, seatInput(seat.SeatRef, next, rec, held,
 				offers, fleet)); err != nil {
 				return answer, plan, err
@@ -242,7 +302,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 			continue
 		}
 		rec := records[handle]
-		sa, err := a.seatAnswer(q, vendor, planned,
+		sa, err := a.seatAnswer(q, vendor, registered,
 			seataccess.SeatRef{Handle: handle, Name: rec.Name},
 			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, fleet)
 		if err != nil {
@@ -272,17 +332,17 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	return answer, plan, nil
 }
 
-// seatAnswer is one seat on the tab. planned is whether the kind's sync takes
-// steps (see compose), the only case a plan is drawn for.
+// seatAnswer is one seat on the tab. registered is whether the company still has the
+// kind: one it disconnected has no vendor to plan by.
 func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Vendor,
-	planned bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
+	registered bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool, offers map[seataccess.Lane]seataccess.Options,
 	fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
 
 	sa := seataccess.SeatAnswer{Handle: ref.Handle, Name: ref.Name,
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}
 	steps := map[seataccess.Lane][]seataccess.Step{}
-	if planned {
+	if registered {
 		var err error
 		if steps, err = seataccess.Plan(vendor, seatInput(ref, want, rec, held, offers,
 			fleet)); err != nil {
@@ -301,7 +361,6 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 		if issued := seataccess.IssuedCredential(q.Kind, lane, ref.Handle, d, observed); issued != nil {
 			observed.Credential = issued
 		}
-		now := time.Now()
 		tool, reason := seataccess.ToolOf(q.Company, lane, d, observed, lr.Settling, fleet)
 		sa.Lanes[lane] = seataccess.LaneAnswer{
 			Desired: d, Observed: observed, ObservedAt: lr.ObservedAt, Sync: lr.Sync,
@@ -309,26 +368,10 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity, now),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed),
 		}
 	}
 	return sa, nil
-}
-
-// handedIn reports, on an external lane, the credential the seat was handed
-// from outside Crewlet: the variable it names, never its value.
-func handedIn(sa *seataccess.SeatAnswer, role *config.Role, kind integration.Kind) {
-	variable := seataccess.HandedInName(role, kind)
-	if variable == "" {
-		return
-	}
-	for lane, la := range sa.Lanes {
-		if la.Observed.Credential == nil {
-			la.Observed.Credential = &seataccess.Credential{Variable: variable,
-				Source: seataccess.CredentialExternal}
-			sa.Lanes[lane] = la
-		}
-	}
 }
 
 // seatInput is one seat's plan input from its document and ledger record, with
@@ -368,53 +411,140 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 	return live
 }
 
-// offerInput opens the session an offer is read from, with the engine's
-// issued tokens: a growth lane offers what the company's reader lists.
+// offerInput opens the session an offer is read from.
 func (e *Engine) offerInput(company *config.Company, roster *org.Organization) seataccess.OpenInput {
-	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver(), Tokens: seatTokens{engine: e}}
+	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver()}
+}
+
+// shownOffers is seatOffers for an answer somebody is only shown, which never
+// waits for a connected app: what was last read of it, and where nothing was, an
+// offer without what the app says. pending is that a read of the connection is
+// running, so the answer is worth asking for again.
+//
+// ONE READ OF A CONNECTION AT A TIME, started by whoever looks once the last of
+// this revision is old: after [optionsTTL] if it was whole, else after
+// [optionsDeadline], so that a silent app is not asked back to back, and at once
+// where an agent's account changed or the module's program had not begun.
+func (e *Engine) shownOffers(ctx context.Context, kind integration.Kind, company *config.Company,
+	roster *org.Organization, revision string) (options []seataccess.Options, pending bool) {
+
+	// A SERVER'S LANE ASKS NO APP, and an unsaved revision keeps nothing by.
+	if _, away := company.Integrations.Connections[string(kind)]; !away || revision == "" {
+		return e.seatOffers(ctx, kind, company, roster, revision, false), false
+	}
+	c := &e.offers
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, held := c.read[kind]
+	if ask := c.asking[kind]; ask != nil && ask.revision != revision {
+		ask.end()
+		delete(c.asking, kind)
+	}
+	stands := optionsDeadline
+	if last.whole {
+		stands = optionsTTL
+	}
+	old := !held || last.unbegun || last.revision != revision || last.accounts != c.accounts(kind) || c.clock().Sub(last.at) >= stands
+	if c.asking[kind] == nil && old && !c.closed {
+		c.ask(ctx, kind, revision, func(reading context.Context) offerRead {
+			return e.readOffers(reading, kind, company, roster, false)
+		})
+	}
+	pending = c.asking[kind] != nil
+	if held {
+		// ANOTHER REVISION'S STANDS while this one's is read.
+		return last.options, pending
+	}
+	return e.readOffers(ctx, kind, company, roster, true).options, pending // no app asked
+}
+
+// ask starts the read of kind's offer at revision; the caller holds mu.
+func (c *offerCache) ask(ctx context.Context, kind integration.Kind, revision string,
+	read func(context.Context) offerRead) {
+
+	if c.asking == nil {
+		c.asking = map[integration.Kind]*offerAsk{}
+	}
+	// ITS OWN END, NOT THE ASKER'S: the answer is back before the app is.
+	reading, end := context.WithCancel(context.WithoutCancel(ctx))
+	ask, accounts := &offerAsk{revision: revision, end: end}, c.accounts(kind)
+	c.asking[kind] = ask
+	c.reads.Go(func() {
+		defer end()
+		got := read(reading)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.asking[kind] == ask {
+			delete(c.asking, kind)
+		}
+		// ONE THAT WAS ENDED STORES NOTHING, or an old revision's answer
+		// would replace a newer one.
+		if reading.Err() == nil {
+			got.revision, got.accounts = revision, accounts
+			c.keep(kind, got)
+		}
+	})
 }
 
 // seatOffers is what each of kind's lanes offers now on company, read live and
-// reused for [optionsTTL] per revision: the Agents tab's pickers and every
-// write's raise ([seataccess.AsksStepUp]) judge by it. A lane the engine does
-// not provision is marked external and offers no rotation.
+// reused for [optionsTTL] per revision while the agents' accounts stay as they were:
+// the Agents tab's pickers and every write's raise ([seataccess.AsksStepUp]) judge by
+// it. A lane the engine does not provision is marked external and offers no rotation.
 //
 // FAIL CLOSED, NEVER CACHED WHEN IT FAILED: an unanswered vendor's level lane
 // offers no levels, so a turn-on or level change asks a step-up
-// ([seataccess.NeedsStepUp]), and an offer not read whole is not kept. An
+// ([seataccess.NeedsStepUp]), and an offer not read whole is read again. An
 // empty revision (a document not yet stored) is never cached.
+//
+// ONE THAT IS LEAVING IS NOT ASKED, since an app that never answers would hold
+// back the answer that says so: what was last read of it stands, however old.
 func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
-	company *config.Company, roster *org.Organization, revision string) []seataccess.Options {
+	company *config.Company, roster *org.Organization, revision string, leaving bool) []seataccess.Options {
 
-	key := string(kind) + "\x00" + revision
-	if revision != "" {
-		e.offers.mu.Lock()
-		cached, ok := e.offers.byKey[key]
-		e.offers.mu.Unlock()
-		if ok && time.Since(cached.at) < optionsTTL {
-			return cached.options
-		}
+	e.offers.mu.Lock()
+	last, held := e.offers.read[kind]
+	accounts := e.offers.accounts(kind)
+	stands := held && last.revision == revision &&
+		(leaving || last.whole && last.accounts == accounts && e.offers.clock().Sub(last.at) < optionsTTL)
+	e.offers.mu.Unlock()
+	if stands {
+		return last.options
 	}
+	got := e.readOffers(ctx, kind, company, roster, leaving)
+	if got.whole && revision != "" {
+		got.revision, got.accounts = revision, accounts
+		e.offers.mu.Lock()
+		e.offers.keep(kind, got)
+		e.offers.mu.Unlock()
+	}
+	return got.options
+}
+
+// readOffers reads seatOffers' offer, for the caller to say of which revision and
+// accounts. leaving asks the app nothing.
+func (e *Engine) readOffers(ctx context.Context, kind integration.Kind, company *config.Company,
+	roster *org.Organization, leaving bool) offerRead {
+
 	vendor, registered := seataccess.VendorOf(company, kind)
-	provisioned := company.SeatCredentialMode(string(kind)) == config.SeatCredentialEngine
-	base := seataccess.UnreadOffers(company, kind, !provisioned)
-	whole := !provisioned
+	provisioned := company.SeatAccessProvisioned(string(kind))
+	base := seataccess.UnreadOffers(company, kind)
+	got := offerRead{whole: !provisioned}
 	var session seataccess.Session
 	openCtx, cancel := context.WithTimeout(ctx, optionsDeadline)
 	defer cancel()
 	open := e.offerInput(company, roster)
-	if registered && provisioned {
+	if registered && provisioned && !leaving {
 		open.Reads = e.seatReads(kind, company)
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
-			session = nil
-			log.WarnContext(ctx, "seat_access_offer_unread", "kind", kind, "error", err.Error(),
+			session, got.unbegun = nil, host.Unready(err)
+			log.Log(ctx, offerUnreadLevel(ctx, err), "seat_access_offer_unread", "kind", kind, "error", err.Error(),
 				"detail", "a turn-on or a change of level asks a step-up until the vendor answers")
 		}
-		whole = session != nil
+		got.whole = session != nil
 	}
 	lanes := seataccess.LanesOf(kind)
-	out := make([]seataccess.Options, 0, len(lanes))
+	got.options = make([]seataccess.Options, 0, len(lanes))
 	for _, lane := range lanes {
 		o := base[lane]
 		if registered {
@@ -427,8 +557,8 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			if live, err := seataccess.ReadOptions(openCtx, vendor, session, open, lane); err == nil {
 				o, read = liveOffer(o, live), true
 			} else {
-				whole = false
-				log.WarnContext(ctx, "seat_access_offer_unread", "kind", kind,
+				got.whole, got.unbegun = false, got.unbegun || host.Unready(err)
+				log.Log(ctx, offerUnreadLevel(ctx, err), "seat_access_offer_unread", "kind", kind,
 					"lane", lane, "error", err.Error())
 			}
 		}
@@ -436,31 +566,32 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			var err error
 			if o.SpendAccounts, o.SpendUnlisted, err = spender.SpendAccounts(openCtx); err != nil {
 				// NO AGENT'S ACCESS DEPENDS ON IT, and an account can be typed.
-				o.SpendUnlisted, whole = spendUnlisted(company, kind, err), false
-				log.WarnContext(ctx, "spend_accounts_unread", "kind", kind, "error", err.Error())
+				o.SpendUnlisted = spendUnlisted(company, kind, err)
+				got.whole, got.unbegun = false, got.unbegun || host.Unready(err)
+				log.Log(ctx, offerUnreadLevel(ctx, err), "spend_accounts_unread", "kind", kind, "error", err.Error())
 			}
 		}
 		o.Lane = lane
-		o.ToolServer = seataccess.ToolServerOf(company, lane)
 		if registered && !read {
 			// THE DOCUMENT'S REACH WITHOUT THE VENDOR: an offer read live
 			// carries it already ([seataccess.ReadOptions]).
 			o = seataccess.WithReach(o, vendor, company, roster)
 		}
 		if !provisioned {
-			o.Managed, o.Rotatable = seataccess.ManagedExternal, false
+			o.Rotatable = false
 		}
-		out = append(out, o)
+		got.options = append(got.options, o)
 	}
-	if whole && revision != "" {
-		e.offers.mu.Lock()
-		if e.offers.byKey == nil {
-			e.offers.byKey = map[string]cachedOffer{}
-		}
-		e.offers.byKey[key] = cachedOffer{at: time.Now(), options: out}
-		e.offers.mu.Unlock()
+	return got
+}
+
+// offerUnreadLevel is [logging.UnreadLevel], and DEBUG where the program had not begun:
+// nothing is at fault, and it is read again at once.
+func offerUnreadLevel(ctx context.Context, err error) slog.Level {
+	if host.Unready(err) {
+		return slog.LevelDebug
 	}
-	return out
+	return logging.UnreadLevel(ctx)
 }
 
 // spendUnlisted is why the accounts agents spend in could not be listed, in whole sentences
@@ -491,11 +622,10 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 	return seataccess.RaisesBetween(prior, next, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		roster, err := company.Organization()
 		if err != nil {
-			return seataccess.UnreadOffers(company, kind,
-				company.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine)
+			return seataccess.UnreadOffers(company, kind)
 		}
 		out := map[seataccess.Lane]seataccess.Options{}
-		for _, o := range e.seatOffers(ctx, kind, company, roster, revision) {
+		for _, o := range e.seatOffers(ctx, kind, company, roster, revision, false) {
 			out[o.Lane] = o
 		}
 		return out
@@ -610,6 +740,9 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			"revision", req.Revision, "detail", err.Error())
 		return false
 	}
+	if req.Company {
+		return true
+	}
 	// NO SYNC HOLDS IT LONGER than a pass may run, so one still held then is
 	// held by others in turn, each of which reads the saved revision.
 	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
@@ -642,17 +775,19 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 }
 
 // waitApplied waits until this node runs the fleet's setting for every seat of
-// kind, or [appliedWait] passes.
+// kind, and the company's own where kind is a connection to a module, or
+// [appliedWait] passes.
 func (a *SeatAccessAPI) waitApplied(ctx context.Context, kind integration.Kind) error {
 	fleet, _, err := a.fleet(ctx)
 	if err != nil {
 		return err
 	}
-	want := settingsOf(fleet, kind)
+	want, connected := settingsOf(fleet, kind), fleet.Integrations.Connections[string(kind)]
 	deadline := time.Now().Add(appliedWait)
 	for {
 		if running := a.engine.Company(); running != nil &&
-			equalSettings(settingsOf(running.Config, kind), want) {
+			equalSettings(settingsOf(running.Config, kind), want) &&
+			reflect.DeepEqual(running.Config.Integrations.Connections[string(kind)], connected) {
 			return nil
 		}
 		if time.Now().After(deadline) {

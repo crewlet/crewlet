@@ -4,10 +4,10 @@
  * # Four services
  *
  * A company runs Worklet (the engine's own tracker: projects, tasks, the
- * Inbox's updates and My work) or another tracker in its place, Jira or an app
+ * Inbox's updates and My work) or another tracker in its place, an app
  * a module connects, or none at all; Doclet (the engine's own knowledge base: spaces and pages) or
- * Confluence or such an app, or none; Chatlet (the engine's own rooms) or the Slack it
- * declares, or none; and it hosts its git repositories in Gitlet
+ * such an app, or none; Chatlet (the engine's own rooms) or the chat of
+ * a module it connects, or none; and it hosts its git repositories in Gitlet
  * (the engine's own git host, `code.backend: gitlet`) or does not. The engine resolves which
  * from the company document and hands it to every reader on the org
  * projection (`services`, `contract/services.ts`): the socket's first frame,
@@ -16,8 +16,8 @@
  *
  * # What the dashboard does with it
  *
- * A place that reads a service the company does not run, or one this node
- * serves only once it restarts ([awaitsRestart]), is HIDDEN, never
+ * A place that reads a service the company does not run, or Gitlet where this
+ * node serves it only once it restarts ([gitletAwaitsRestart]), is HIDDEN, never
  * locked (`app/nav.ts`'s `serviceShown`): the sidebar row, the palette's
  * destination, the `g` chord, the Home widget, the control that would file a
  * task. There is nothing to ask an admin for, and a lock would say there was.
@@ -81,28 +81,29 @@ function run(tracker: boolean, knowledge: boolean, chat: boolean, code: boolean)
 
 /**
  * Which services run, from what the engine said: every one, until it has
- * said. A service the node serves only once restarted ([awaitsRestart]) does
- * not run HERE yet, so it is no row, no destination and no control, like one
- * the company does not run; its address says why and what brings it.
+ * said. Gitlet on a node that serves it only once restarted
+ * ([gitletAwaitsRestart]) does not run HERE yet, so it is no row, no
+ * destination and no control, like a service the company does not run; its
+ * address says why and what brings it.
  */
 export function servicesRun(services: OrgServices | null | undefined): ServicesRun {
   if (!services) return run(true, true, true, true);
   return run(
-    services.tracker === "worklet" && !awaitsRestart(services, "tracker"),
-    services.knowledge === "doclet" && !awaitsRestart(services, "knowledge"),
-    services.chat === "chatlet" && !awaitsRestart(services, "chat"),
-    services.code === "gitlet" && !awaitsRestart(services, "code"),
+    services.tracker === "worklet",
+    services.knowledge === "doclet",
+    services.chat === "chatlet",
+    services.code === "gitlet" && !gitletAwaitsRestart(services),
   );
 }
 
 /**
- * Whether the company runs `service` as Crewlet's own and the node that
- * answered serves it only once restarted (`OrgServices.restart`): it was
- * already running when the company turned the service on, and a node starts
- * its own services as it boots.
+ * Whether the company hosts its code in Gitlet and the node that answered
+ * serves it only once restarted (`OrgServices.restart`): it was already
+ * running when the company turned Gitlet on, and a node starts Gitlet as it
+ * boots. The other services turn on with the revision.
  */
-export function awaitsRestart(services: OrgServices | null | undefined, service: Service): boolean {
-  return services?.restart?.includes(service) === true;
+export function gitletAwaitsRestart(services: OrgServices | null | undefined): boolean {
+  return services?.restart?.includes("code") === true;
 }
 
 /** What the engine said the company runs, or null until it has. */
@@ -202,7 +203,7 @@ export function useCompanyName(turnedAway = false): string {
  * DRAWING AND ASKING DIFFER ON A COLD LOAD. Until the projection lands, a
  * place is drawn as if every service ran ([useServicesRun]), so nothing is
  * hidden on a guess; but a read sent then for a service the company does not
- * run is refused (`unknown_query`), and a tab opened on Jira's company asked
+ * run is refused (`unknown_query`), and a tab opened on a company with another tracker asked
  * the tracker for its inbox, its queue and its projects before it knew. A
  * read waits for the projection instead.
  */
@@ -222,8 +223,8 @@ export function useServicesKnown(): boolean {
 }
 
 /**
- * Where a company's chat is when it is a vendor's, as one phrase: "Slack",
- * or "a vendor's chat" where nothing names it.
+ * Where a company's chat is when it is a vendor's, as one phrase: the vendor's
+ * name, or "a vendor's chat" where nothing names it.
  *
  * ONE SPELLING FOR EVERY PLACE THAT SAYS IT: the notice an address under Chatlet
  * draws (`app/ServiceNotice.tsx`) and Chatlet's card on Company ›

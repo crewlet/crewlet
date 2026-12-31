@@ -233,6 +233,8 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ARowALaterJobMovedOnReadsNoneOfItsCalls", testARowALaterJobMovedOnReadsNoneOfItsCalls},
 		{"BeginLaunchUnionsCodeHolds", testBeginLaunchUnionsCodeHolds},
 		{"AddCodeHoldsAddsToALiveRowOnly", testAddCodeHoldsAddsToALiveRowOnly},
+		{"WhatARunHoldsOfEmailsOnlyGrows", testWhatARunHoldsOfEmailsOnlyGrows},
+		{"WhoseWordsCameWithARunStaysOnIt", testWhoseWordsCameWithARunStaysOnIt},
 		{"RaiseCodeFloorRaisesTheCurrentLaunchOnly", testRaiseCodeFloorRaisesTheCurrentLaunchOnly},
 		{"ACheckoutIsGrantedToTheRunningJobOnly", testACheckoutIsGrantedToTheRunningJobOnly},
 		{"ARunWorksForOneRequester", testARunWorksForOneRequester},
@@ -243,6 +245,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 	cases = append(cases, promptCases...)
 	cases = append(cases, runHoldCases...)
 	cases = append(cases, heldCases...)
+	cases = append(cases, besideCases...)
 	cases = append(cases, delegatedCases...)
 	cases = append(cases, bytesCases...)
 	cases = append(cases, refusalCases...)
@@ -293,7 +296,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 			tc.fn(t, over(node(), nil), over(node(), nil))
 		})
 	}
-	for _, tc := range slices.Concat(timedCases, savingCases) {
+	for _, tc := range slices.Concat(timedCases, savingCases, besideTimedCases) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			node, clock := newRuns(t), &queuetest.Clock{}

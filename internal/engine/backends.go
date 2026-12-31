@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -25,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -62,17 +64,9 @@ type Backends struct {
 	// for what each was doing while it was per-node.
 	Fleet coord.Fleet
 
-	// Objects is where the company's files are kept — the backend Tier A's
-	// store.objects names, opened here and checked against the fleet's
-	// recorded one before anything can write to it (see [openObjects]).
-	Objects objstore.Backend
-
-	// objectsIdentity names that backend as the fleet records it, and
-	// objectsStream the broker stream it lives in — empty for a backend
-	// outside the broker — for the backup, which copies no object a stream
-	// snapshot already carries.
-	objectsIdentity string
-	objectsStream   string
+	// Objects is where the company's files are, as the fleet's record says it ([coord.ObjectBackends]): read and its stores
+	// opened here, before anything can write to one ([openObjects]), and followed while the engine runs ([Engine.startObjects]).
+	Objects *objwhereabouts.Whereabouts
 
 	// Store is this node's local materialized index — the third thing a
 	// node runs on, and the one that is not replicated. It is opened here
@@ -105,6 +99,11 @@ type Backends struct {
 	// on every topology, and closed after the queue and before the
 	// coordination connection ([Backends.Close]).
 	leases *nats.Conn
+
+	// measured holds this node's clock against the fleet's once an engine runs on
+	// these ([New]), which the leases' tokens are made of. A pointer, since a
+	// caller lends a copy of these. Nil on backends a caller put together.
+	measured *atomic.Pointer[fleetClock]
 
 	// carrier starts the probe of this node's data path and answers its
 	// verdict ([jetstream.Queue.ProveDataPath]), which a hold of the KV
@@ -427,6 +426,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 			return map[string]int{"a stream made now": made.Stream.Replicas}, nil
 		}, "set the fleet to that many (`crewlet fleet set stream.replicas=%[1]d`), or take stream.sync out of this node's file")
 	}
+	asksToJoin(b, &cfg)
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -629,8 +629,10 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	return cfg, nil
 }
 
-// ObjectStoreMismatchError is a node refused because its store.objects names
-// another object store than the one the fleet keeps its files in.
+// ObjectStoreMismatchError is why a node can't open the object store that the
+// fleet keeps its files in: its own store.objects names another one. A node
+// that starts is refused for it, and one that runs stores nothing until it has
+// been started with the fleet's.
 //
 // A TYPE, carrying both identities, because the remedy is an edit of this
 // node's Tier A and which store is the FLEET'S is the one fact the operator
@@ -642,80 +644,154 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 type ObjectStoreMismatchError struct {
 	// Configured is the identity this node's store.objects names.
 	Configured string
-	// Fleet is the identity the fleet recorded when its first node opened a
-	// store ([coord.Fleet.AgreeObjectBackend]).
+	// Fleet is the identity of the one that the fleet's record names
+	// ([coord.ObjectBackends]).
 	Fleet string
 }
 
 func (e *ObjectStoreMismatchError) Error() string {
-	return fmt.Sprintf("engine: store.objects names %q and the fleet keeps its files in %q: "+
-		"every node must name the same object store, or the company's files split "+
-		"between the two — set store.objects on this node to match the others",
-		e.Configured, e.Fleet)
+	return fmt.Sprintf("store.objects names %q on this node and the fleet keeps files in %q, which only a node whose own file names it can reach: "+
+		"nobody has told the whole fleet of it. Have store.objects on this node name that one, as on the others, and start it again. What a node's "+
+		"own file says no longer matters once the company's files are all in a store that the whole fleet was told of (`crewlet fleet set %s=s3 …`)",
+		e.Configured, e.Fleet, filesSetting)
 }
 
-// openObjects opens the backend the company's files are kept in, once the
-// fleet has agreed it is the fleet's.
+// openObjects has the node go by the fleet's record of where the company's files are ([coord.ObjectStores]), which the first node of
+// a fleet writes with what its own `store.objects` names, and opens each store that it names.
 //
-// AGREED BEFORE OPENED. The first node to open a store records which backend
-// it is ([coord.ObjectStores]) and every later node compares its Tier A to
-// that record: a node on another bucket would split the company's files
-// between two stores with nothing failing, so it is refused by name and does
-// not start.
+// AGREED BEFORE OPENED: a node that put files where its own file says would split the company's between two stores with nothing
+// failing.
 //
-// An `s3` client counts into rec from its first request (the bucket check
-// below), so rec goes to its constructor, not onto the backend afterwards.
-// Nil counts nothing.
+// An `s3` client counts into rec from its first request (the bucket check), so rec goes to its constructor, not onto the backend
+// afterwards. Nil counts nothing.
 func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream, rec *metrics.Recorder) error {
-	objects := b.Store.Objects
-	identity := objects.Identity()
-	agreed, err := out.Fleet.AgreeObjectBackend(ctx, identity)
+	held, err := agreeObjects(ctx, out.Fleet, b.Store.Objects)
 	if err != nil {
 		return fmt.Errorf("engine: check store.objects against the fleet's object store: %w", err)
 	}
-	if agreed != identity {
-		return &ObjectStoreMismatchError{Configured: identity, Fleet: agreed}
-	}
-	out.objectsIdentity = identity
-	switch objects.BackendOrDefault() {
-	case config.ObjectBackendS3:
-		bucket := bucketConfig(objects.S3)
-		bucket.Metrics = rec
-		backend, err := s3obj.Open(ctx, bucket)
-		if err != nil {
-			return fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
-		}
-		out.Objects = backend
-	default:
-		openCtx, cancel := context.WithTimeout(ctx,
-			jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
-		defer cancel()
-		// ACROSS A LINK on every node whose connection is not to its own
-		// member — a leaf's, an external cluster's client — where every
-		// request sent behind the node's transfers waits for them, so they
-		// take the link's ONE window, the queue's, and are judged by the
-		// link's meter.
-		reservation, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
-			return freeBesideBackups(ctx, b, dir)
-		})
-		cfg := natsobj.Config{
-			Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
-			MaxBytes: reservation, Explicit: explicit,
-		}
-		if acrossLink(b) {
-			cfg.AcrossLink, cfg.Window = true, out.window
-			if out.link != nil {
-				cfg.Link = out.link
-			}
-		}
-		backend, err := natsobj.Open(openCtx, js, cfg)
-		if err != nil {
-			return fmt.Errorf("engine: the object store (store.objects.backend: nats): %w", err)
-		}
-		out.Objects = backend
-		out.objectsStream = natsobj.Stream
+	out.Objects, err = objwhereabouts.Open(ctx, objwhereabouts.Config{Records: out.Fleet, Name: objectStoreNamed,
+		Open: func(ctx context.Context, store coord.ObjectBackend) (objwhereabouts.Opened, error) {
+			return openObjectStore(ctx, b, store, out, js, rec)
+		}}, held)
+	if err != nil {
+		return fmt.Errorf("engine: %w", err)
 	}
 	return nil
+}
+
+// openObjectStore opens store as this node reaches it ([reachedBy]).
+func openObjectStore(ctx context.Context, b *config.Bootstrap, store coord.ObjectBackend, out *Backends, js natsjs.JetStream,
+	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
+
+	is, err := reachedBy(store, b.Store.Objects)
+	switch {
+	case err != nil:
+		return objwhereabouts.Opened{}, err
+	case is.BackendOrDefault() != config.ObjectBackendS3:
+		return openBrokerBucket(ctx, b, out, js)
+	case store.Told:
+		return openToldBucket(ctx, b, is, out.Fleet, rec)
+	}
+	bucket := bucketConfig(is.S3)
+	bucket.Metrics = rec
+	client, err := openBucket(ctx, bucket, "this node's")
+	return objwhereabouts.Opened{Backend: client}, err
+}
+
+// openBucket opens the bucket that whose store.objects.s3 gives. A FAILURE NAMES THE SETTINGS: a node's own and the whole fleet's are
+// changed in different places, and the bucket's address doesn't say which of them it is from.
+func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.Backend, error) {
+	client, err := s3obj.Open(ctx, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("%s store.objects.s3: %w", whose, err)
+	}
+	return client, nil
+}
+
+// openToldBucket opens the S3 store that every node is told is, with what is kept under the names that this gives its credentials.
+func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets,
+	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
+
+	bucket, keys, err := toldBucket(ctx, b, is, rows)
+	if err != nil {
+		return objwhereabouts.Opened{}, err
+	}
+	bucket.Metrics = rec
+	client, err := openBucket(ctx, bucket, "the fleet's")
+	if err != nil {
+		return objwhereabouts.Opened{}, err
+	}
+	return objwhereabouts.Opened{Backend: client, Renewed: func(ctx context.Context) (bool, error) {
+		id, secret, err := keys.read(ctx)
+		return err == nil && (id != bucket.AccessKeyID || secret != bucket.SecretAccessKey), err
+	}}, nil
+}
+
+// toldBucket is how that store is reached, and where its credentials are kept.
+func toldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (s3obj.Config, bucketKeys, error) {
+	bucket := bucketConfig(is.S3)
+	keys, err := bucketKeysOf(b, is, rows)
+	if err == nil {
+		bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx)
+	}
+	return bucket, keys, err
+}
+
+// openBrokerBucket opens the bucket on the fleet's own broker.
+func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream) (objwhereabouts.Opened, error) {
+	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
+	defer cancel()
+	reservation, limit, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
+		return freeBesideBackups(ctx, b, dir)
+	})
+	if !explicit {
+		log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
+			"broker_limit", limit, "detail", "a bucket created now reserves this much "+
+				"of the broker; one that exists keeps the ceiling it holds")
+	}
+	bucket, err := openBucketOn(ctx, b, js, reservation, explicit, out.window, out.link)
+	return objwhereabouts.Opened{Backend: bucket}, err
+}
+
+// openBucketOn opens the bucket on the broker that js reaches, within ctx. One that it makes
+// holds at most ceiling, which explicit says an operator wrote. window and link are of the
+// link to the broker, and unread where this node is a member of it.
+func openBucketOn(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, ceiling int64, explicit bool,
+	window *jsapi.Window, link natsobj.Link) (*natsobj.Backend, error) {
+	cfg := bucketReached(b, window, link)
+	cfg.Replicas, cfg.MaxBytes, cfg.Explicit = b.Stream.Replicas, ceiling, explicit
+	return natsobj.Open(ctx, js, cfg)
+}
+
+// bucketReached is how a node configured as b reaches the bucket on the broker, and
+// nothing of what it would make one with.
+func bucketReached(b *config.Bootstrap, window *jsapi.Window, link natsobj.Link) natsobj.Config {
+	cfg := natsobj.Config{Clustered: clusteredStream(b)}
+	// ACROSS A LINK on every node whose connection is not to its own
+	// member — a leaf's, an external cluster's client — where every
+	// request sent behind the node's transfers waits for them, so they
+	// take the link's ONE window, the queue's, and are judged by the
+	// link's meter.
+	if acrossLink(b) {
+		cfg.AcrossLink, cfg.Window, cfg.Link = true, window, link
+	}
+	return cfg
+}
+
+// brokersBucketAsItIs opens the bucket on the broker to read what is in it: it makes none
+// where there is none, and changes nothing of one ([natsobj.Bind]).
+func (b *Backends) brokersBucketAsItIs(boot *config.Bootstrap) func(context.Context) (objstore.Backend, error) {
+	return func(ctx context.Context) (objstore.Backend, error) {
+		js, err := b.api.Client(b.rides)
+		if err != nil {
+			return nil, fmt.Errorf("reach the broker: %w", err)
+		}
+		bucket, err := natsobj.Bind(ctx, js, bucketReached(boot, b.window, b.link))
+		if err != nil {
+			return nil, err // NOT AS bucket IS: a store that is none would pass for one.
+		}
+		return bucket, nil
+	}
 }
 
 // THE NATS BUCKET'S RESERVATION, and what it is carved out of.
@@ -760,7 +836,7 @@ type budgetReader interface {
 
 // objectsReservation is the byte reservation the nats bucket is created with,
 // and whether an operator wrote it (store.objects.nats_max_bytes). An unset
-// one is derived from the broker's limit ([derivedObjectsReservation]); where
+// one is derived from limit, the broker's ([derivedObjectsReservation]); where
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
@@ -768,11 +844,11 @@ type budgetReader interface {
 // its figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
-	freeOf func(dir string) (int64, error)) (int64, bool) {
+	freeOf func(dir string) (int64, error)) (bytes, limit int64, explicit bool) {
 	if set := b.Store.Objects.NatsMaxBytes; set > 0 {
-		return set, true
+		return set, 0, true
 	}
-	limit := int64(-1)
+	limit = -1
 	if broker, ok := q.(budgetReader); ok {
 		readCtx, cancel := context.WithTimeout(ctx, jsprovision.LookupBudget)
 		budget, err := broker.StreamBudget(readCtx)
@@ -797,11 +873,7 @@ func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
 		}
 		limit = unstatedLimit(free)
 	}
-	reservation := derivedObjectsReservation(limit, b.Stream.DeclaredLogCeilings())
-	log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
-		"broker_limit", limit, "detail", "a bucket created now reserves this much "+
-			"of the broker; one that exists keeps the ceiling it holds")
-	return reservation, false
+	return derivedObjectsReservation(limit, b.Stream.DeclaredLogCeilings()), limit, false
 }
 
 // unstatedLimit is the limit this node sizes against where the broker states
@@ -908,15 +980,9 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		return out, q.Conn(), nil
 	}
 
-	server, err := jetstream.StartServer(ctx, cfg)
+	server, q, err := jetstream.Join(ctx, cfg, func(began *jetstream.Server) { began.OnPeerRefused(countRefusals(rec)) }, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("engine: stream: %w", err)
-	}
-	server.OnPeerRefused(countRefusals(rec))
-	q, err := server.Client(ctx, opts...)
-	if err != nil {
-		server.Shutdown()
-		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
 	q.OnFeedGap(countFeedGaps(rec))
 	q.OnFeedRestart(countFeedRestarts(rec))
@@ -1037,6 +1103,12 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	}
 	out.Fleet = shared
 
+	// THE CLOCK THE ENGINE'S HEARTBEAT MEASURES, which it does from its third on: until
+	// then a token is held to the broker's ([kv.EpochsConfig.Clock]).
+	measured := &atomic.Pointer[fleetClock]{}
+	out.measured = measured
+	clock := fleettime.New(time.Now, func() (d, within time.Duration, ok bool) { return measured.Load().Offset() })
+	stores.epochs.Clock, stores.leases.Clock = clock, clock
 	var epochs *kv.Epochs
 	if b.Coordination.Type != config.CoordinationEmbeddedKV {
 		epochs, err = kv.OpenEpochs(ctx, leases, js, stores.epochs)
@@ -1075,10 +1147,10 @@ type coordinationRoomReader interface {
 // the broker has room for the ceiling: called on a data node once every log has
 // its reservation, since the queue takes what they leave. A company short of
 // room keeps none, which is said and never a failed boot; its next boot asks
-// again. In maintenance mode it does nothing, as whatever else writes.
+// again.
 func (e *Engine) keepHarnessPending(ctx context.Context) error {
 	fleet, ok := e.backends.Fleet.(harnessPendingKeeper)
-	if !ok || !e.Mode().Publishes() {
+	if !ok {
 		return nil
 	}
 	err := fleet.KeepHarnessPending(ctx, func(ctx context.Context) error {
@@ -1161,8 +1233,8 @@ func harnessPendingReserved(ctx context.Context, host domainHost) int64 {
 // executors' rows carry, BEFORE this node claims a seat.
 //
 // The counter is the only source of tokens, so no row should carry one above
-// it. A deployment whose epochs bucket was deleted and re-created has rows
-// stamped above an empty counter, and the seat's next holder would be refused
+// it. Where its record was lost and the clock reads earlier than what it held,
+// rows are stamped above the time too, and the seat's next holder would be refused
 // as older than its previous self on each: a parked run's answer never
 // recorded, its resume and reap refused. Raising the counter is the whole
 // repair: the next claim mints above the rows and recovery fences them.

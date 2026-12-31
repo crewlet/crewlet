@@ -403,7 +403,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	// came from — not the rebuilt one this runner was built against at boot
 	// — or a peer would compare this node's sequences with the new stream's.
 	e2.core.Load().log.publishPositions(t.Context())
-	published, err := e2.backends.Fleet.Positions(t.Context())
+	published, _, err := e2.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -750,7 +750,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 
 	// THIS NODE'S OWN ROW NAMES THE STREAM ITS ROWS CAME FROM — the lost one,
 	// not the one the broker now serves — which is what lets a peer compare.
-	rows, err := e.backends.Fleet.Positions(t.Context())
+	rows, _, err := e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	}
 	// AND THE FLEET IS TOLD AT ONCE: every peer still in the old generation
 	// adopts from a node in the new one, and learns of it from this row.
-	rows, err = e.backends.Fleet.Positions(t.Context())
+	rows, _, err = e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -1661,40 +1661,48 @@ func bootNodeWith(t *testing.T, b *config.Bootstrap, cfg *config.Company,
 // as it runs: a case that looks as the boot returns meets those rows.
 func adoptsAtBoot(t *testing.T, b *config.Bootstrap, cfg *config.Company, offered func(*Backends)) (*Engine, *Backends) {
 	t.Helper()
-	adopted := func(back *Backends) (n int) {
-		t.Helper()
-		if err := back.Store.Read(t.Context(), func(tx *sql.Tx) error {
-			return tx.QueryRowContext(t.Context(),
-				`SELECT COUNT(*) FROM statelog_adoption WHERE completed_at IS NOT NULL`).Scan(&n)
-		}); err != nil {
-			t.Fatalf("read what %s adopted: %v", b.Node.ID, err)
-		}
-		return n
-	}
 	var before int
 	e, back := bootNodeWith(t, b, cfg, func(back *Backends) {
-		before = adopted(back)
+		before = adoptions(t, back)
 		offered(back)
 	})
+	adoptsAfter(t, e, before)
+	return e, back
+}
+
+// adoptions is how many snapshots a node has installed, by its own record.
+func adoptions(t *testing.T, back *Backends) (n int) {
+	t.Helper()
+	if err := back.Store.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(),
+			`SELECT COUNT(*) FROM statelog_adoption WHERE completed_at IS NOT NULL`).Scan(&n)
+	}); err != nil {
+		t.Fatalf("read what the node adopted: %v", err)
+	}
+	return n
+}
+
+// adoptsAfter returns once e, a beat at a time, has installed one more snapshot than before.
+func adoptsAfter(t *testing.T, e *Engine, before int) {
+	t.Helper()
+	s := e.core.Load().log
 	defer func() {
 		if t.Failed() {
-			t.Logf("%s: %s", b.Node.ID, howItJoined(t, e))
+			t.Logf("%s: %s", s.nodeID, howItJoined(t, e))
 		}
 	}()
-	s := e.core.Load().log
 	installed := func() bool {
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()
-		return !s.rejoining && adopted(back) > before
+		return !s.rejoining && adoptions(t, e.backends) > before
 	}
-	waitUntil(t, 60*time.Second, b.Node.ID+" to adopt the snapshot on offer", func() bool {
+	waitUntil(t, 60*time.Second, s.nodeID+" to adopt the snapshot on offer", func() bool {
 		if installed() {
 			return true
 		}
 		s.publishPositions(t.Context())
 		return false
 	})
-	return e, back
 }
 
 // jetStreamOn is a JetStream handle on a node's own embedded broker.

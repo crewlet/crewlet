@@ -6,7 +6,7 @@
  */
 
 import { expect, test } from "vitest";
-import { awaitsRestart, servicesRun } from "./services.ts";
+import { gitletAwaitsRestart, servicesRun } from "./services.ts";
 import {
   DESTINATIONS,
   WORKSPACES,
@@ -30,13 +30,13 @@ test("the engine's word decides what runs, and every service runs until it has s
   } as const;
   expect(servicesRun(null)).toEqual({ tracker: true, knowledge: true, chat: true, code: true });
   expect(servicesRun(every)).toEqual({ tracker: true, knowledge: true, chat: true, code: true });
-  expect(servicesRun({ ...every, tracker: "jira" })).toEqual({
+  expect(servicesRun({ ...every, tracker: "vendor" })).toEqual({
     tracker: false,
     knowledge: true,
     chat: true,
     code: true,
   });
-  expect(servicesRun({ ...every, knowledge: "confluence" })).toEqual({
+  expect(servicesRun({ ...every, knowledge: "vendor" })).toEqual({
     tracker: true,
     knowledge: false,
     chat: true,
@@ -56,10 +56,8 @@ test("the engine's word decides what runs, and every service runs until it has s
     code: false,
   });
   // ONE OBJECT PER ANSWER, so a memo keyed on it moves only when it changes.
-  const bare = { tracker: "jira", knowledge: "none", chat: "chatlet", code: "none" } as const;
-  expect(servicesRun(bare)).toBe(
-    servicesRun({ ...bare, tracker: "none", knowledge: "confluence" }),
-  );
+  const bare = { tracker: "vendor", knowledge: "none", chat: "chatlet", code: "none" } as const;
+  expect(servicesRun(bare)).toBe(servicesRun({ ...bare, tracker: "none", knowledge: "vendor" }));
   expect(servicesRun(bare)).not.toBe(servicesRun({ ...bare, code: "gitlet" }));
 });
 
@@ -94,15 +92,15 @@ test("a company hosting no code in the engine is offered no Gitlet", () => {
 // arrive whatever runs the tracker, and My work, for its Reviews, where the
 // engine hosts its code (navServices.test.ts holds My work to either service).
 test("a company on another tracker is offered nothing of Worklet", () => {
-  const jira = { tracker: false, knowledge: true, chat: true, code: true } as const;
-  const rows = WORKSPACES.filter((w) => w.place !== "menu" && serviceShown(w, jira)).map(
+  const elsewhere = { tracker: false, knowledge: true, chat: true, code: true } as const;
+  const rows = WORKSPACES.filter((w) => w.place !== "menu" && serviceShown(w, elsewhere)).map(
     (w) => w.key,
   );
   expect(rows).not.toContain("worklet");
   expect(rows).toContain("me");
   expect(rows).toContain("inbox");
   expect(rows).toContain("doclet");
-  const places = DESTINATIONS.filter((d) => !serviceShown(d, jira)).map((d) => d.key);
+  const places = DESTINATIONS.filter((d) => !serviceShown(d, elsewhere)).map((d) => d.key);
   expect(places).toEqual(
     expect.arrayContaining(["me", "worklet", "worklet-tasks", "settings-spend-tasks"]),
   );
@@ -110,23 +108,23 @@ test("a company on another tracker is offered nothing of Worklet", () => {
   // only its Ask an agent waits on Worklet.
   expect(places).not.toContain("artifacts-new-design");
   // AN ADDRESS UNDER ONE IS NOT OFFERED EITHER, an item's included.
-  expect(pathShown(["worklet", "ENG-42"], jira)).toBe(false);
+  expect(pathShown(["worklet", "ENG-42"], elsewhere)).toBe(false);
   expect(serviceOfPath(["me", "asked-of-me"])).toBe("tracker");
-  expect(pathShown(["inbox"], jira)).toBe(true);
-  expect(offeredKinds(jira)).toEqual([...MAKE_ORDER]);
+  expect(pathShown(["inbox"], elsewhere)).toBe(true);
+  expect(offeredKinds(elsewhere)).toEqual([...MAKE_ORDER]);
   expect(offeredKinds({ tracker: true, knowledge: true, chat: true, code: true })).toEqual([
     ...MAKE_ORDER,
   ]);
 });
 
 test("a company on another knowledge base is offered no Doclet", () => {
-  const confluence = { tracker: true, knowledge: false, chat: true, code: true } as const;
-  const places = DESTINATIONS.filter((d) => !serviceShown(d, confluence)).map((d) => d.key);
+  const elsewhere = { tracker: true, knowledge: false, chat: true, code: true } as const;
+  const places = DESTINATIONS.filter((d) => !serviceShown(d, elsewhere)).map((d) => d.key);
   expect(places.sort()).toEqual(["doclet", "doclet-skills"]);
-  expect(pathShown(["doclet", "pages", "0f0f0f0f-1111-4222-8333-444455556666"], confluence)).toBe(
+  expect(pathShown(["doclet", "pages", "0f0f0f0f-1111-4222-8333-444455556666"], elsewhere)).toBe(
     false,
   );
-  expect(pathShown(["worklet"], confluence)).toBe(true);
+  expect(pathShown(["worklet"], elsewhere)).toBe(true);
 });
 
 // A COMPANY TALKING ON A VENDOR'S CHAT, or on none, is offered no Chatlet at all:
@@ -152,30 +150,28 @@ test("a company on another chat is offered nothing of Chatlet", () => {
   expect(pathShown(["doclet"], elsewhere)).toBe(true);
 });
 
-// A SERVICE THE NODE SERVES ONLY ONCE RESTARTED DOES NOT RUN HERE YET: the
-// company runs it, and every read of it on this node is refused until the
-// restart, so its row, its destinations and its controls are not offered, as
-// for a service the company does not run, and only the named one is taken
-// away. Mutation: read what runs off the backend alone, and Chatlet is drawn
-// as a workspace whose every screen is refused.
-test("a service awaiting this node's restart is not offered until it is served", () => {
+// GITLET ON A NODE THAT SERVES IT ONLY ONCE RESTARTED DOES NOT RUN HERE YET: the
+// company hosts its code there, and every read of it on this node is refused until the
+// restart, so its row, its destinations and its controls are not offered, as for a
+// service the company does not run. Mutation: read what runs off the backend alone, and
+// Gitlet is drawn as a workspace whose every screen is refused.
+test("Gitlet awaiting this node's restart is not offered until it is served", () => {
   const every = {
     tracker: "worklet",
     knowledge: "doclet",
     chat: "chatlet",
     code: "gitlet",
   } as const;
-  expect(servicesRun({ ...every, restart: ["chat"] })).toEqual({
+  expect(servicesRun({ ...every, restart: ["code"] })).toEqual({
     tracker: true,
     knowledge: true,
-    chat: false,
-    code: true,
+    chat: true,
+    code: false,
   });
-  expect(awaitsRestart({ ...every, restart: ["chat"] }, "chat")).toBe(true);
-  expect(awaitsRestart({ ...every, restart: ["chat"] }, "tracker")).toBe(false);
-  expect(awaitsRestart({ ...every, restart: [] }, "chat")).toBe(false);
-  expect(awaitsRestart(null, "chat")).toBe(false);
-  const chat = WORKSPACES.find((w) => w.key === "chatlet")!;
-  expect(serviceShown(chat, servicesRun({ ...every, restart: ["chat"] }))).toBe(false);
-  expect(serviceShown(chat, servicesRun({ ...every, restart: [] }))).toBe(true);
+  expect(gitletAwaitsRestart({ ...every, restart: ["code"] })).toBe(true);
+  expect(gitletAwaitsRestart({ ...every, restart: [] })).toBe(false);
+  expect(gitletAwaitsRestart(null)).toBe(false);
+  const gitlet = WORKSPACES.find((w) => w.key === "gitlet")!;
+  expect(serviceShown(gitlet, servicesRun({ ...every, restart: ["code"] }))).toBe(false);
+  expect(serviceShown(gitlet, servicesRun({ ...every, restart: [] }))).toBe(true);
 });

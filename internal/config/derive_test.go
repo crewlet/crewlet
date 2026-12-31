@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,7 +110,7 @@ func TestTheDerivedHierarchyWithoutPaths(t *testing.T) {
 	}
 	// WHICH SETTINGS NAME A SEAT goes too: each is a place in the document, and
 	// says what the company has connected.
-	full.SeatSettings = []config.SeatSetting{{Integration: "Stripe"}}
+	full.SeatSettings = []config.SeatSetting{{Subject: "Stripe"}}
 	if got := full.WithoutPaths().SeatSettings; got != nil {
 		t.Errorf("the anonymous form says which settings name a seat: %+v", got)
 	}
@@ -119,17 +120,23 @@ func TestTheDerivedHierarchyWithoutPaths(t *testing.T) {
 	}
 }
 
-// A CLIENT TAKING A SEAT AWAY LEARNS WHERE ELSE IT IS NAMED: every setting that
-// holds an agent's handle, the company's and each agent's own, by the
-// connection's own name.
+// A CLIENT TAKING A SEAT AWAY LEARNS WHERE ELSE IT MAY BE NAMED: every setting that
+// holds a handle, the company's and each agent's own, by the connection's own name,
+// answered or not.
 func TestTheDerivationSaysWhichSettingsNameASeat(t *testing.T) {
 	t.Parallel()
+	postmaster := config.SeatSetting{Path: config.Path{"email", "postmaster"}, Subject: "Email",
+		Label: "Who reads mail to postmaster and abuse", Holds: config.HoldsAgent}
+	approvers := func(connection, title string) config.SeatSetting {
+		return config.SeatSetting{Path: config.Path{"integrations", connection, "approvers"}, Subject: title,
+			Label: "Who is asked first", Holds: config.HoldsHuman, List: true}
+	}
 	owner := func(connection, title string) []config.SeatSetting {
 		return []config.SeatSetting{
-			{Path: []string{"integrations", connection, "settings", "owner"},
-				Integration: title, Label: "Who hears of a dispute", Optional: true},
-			{Path: []string{"integrations", connection, "settings", "deputy"}, PerSeat: true,
-				Integration: title, Label: "Who stands in"},
+			{Path: config.Path{"integrations", connection, "settings", "owner"},
+				Subject: title, Label: "Who hears of a dispute", Holds: config.HoldsAgent},
+			{Path: config.Path{"integrations", connection, "settings", "deputy"}, PerSeat: true,
+				Subject: title, Label: "Who stands in", Holds: config.HoldsAgent, Needs: 1},
 		}
 	}
 	for name, tc := range map[string]struct {
@@ -137,8 +144,10 @@ func TestTheDerivationSaysWhichSettingsNameASeat(t *testing.T) {
 		want []config.SeatSetting
 	}{
 		"two accounts at one module": {connected(t, twoConnections, true),
-			append(owner("stripe", "Stripe"), owner("stripe_eu", "Stripe (stripe_eu)")...)},
-		"a module nobody read": {connected(t, twoConnections, false), nil},
+			slices.Concat(owner("stripe", "Stripe"), owner("stripe_eu", "Stripe (stripe_eu)"), []config.SeatSetting{
+				approvers("stripe", "Stripe"), approvers("stripe_eu", "Stripe (stripe_eu)"), postmaster})},
+		"a module nobody read": {connected(t, twoConnections, false), []config.SeatSetting{
+			approvers("stripe", "stripe"), approvers("stripe_eu", "stripe_eu"), postmaster}},
 	} {
 		if got := config.Derive(tc.c).SeatSettings; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)

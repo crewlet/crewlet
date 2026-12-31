@@ -199,6 +199,12 @@ interface AttentionFacts {
    */
   technical?: string;
   /**
+   * What the run or the failed turn behind the condition held of its agent's
+   * emails, where it held any: the detail and the technical text can repeat
+   * one, and are drawn marked so (`emailWords`).
+   */
+  emails?: string;
+  /**
    * How the condition ends, in a sentence: on its own ("when the limit
    * lifts") or by a person ("once someone resumes the seat"). The pane says
    * it under the condition.
@@ -339,6 +345,18 @@ const NOTICE_FIXES: Readonly<
     clears:
       "Clears on its own once the bucket has a fifth of its room free: when it is given more room, the collector removes files nothing names, or the files move to a larger store.",
   },
+  object_store_shared: {
+    path: ["settings", "storage"],
+    action: "Open File storage",
+    clears:
+      "Clears on its own a few hours after one of the two companies has moved its files elsewhere.",
+  },
+  files_left_behind: {
+    ...fleetSettingsLink("store.objects.backend"),
+    action: "Open the settings",
+    clears:
+      "Clears on its own once what the files left is deleted, within an hour of nothing keeping it there.",
+  },
   fleet_setting_not_set: {
     ...fleetSettingsLink(),
     action: "Open the settings",
@@ -397,17 +415,16 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
 }
 
 /**
- * A notice no finding or alarm stands behind, in the words the engine gave it: an API version
- * a connected product's vendor is retiring, a server's clock that an app refuses. NO CLASS IS NAMED HERE, so one a later engine words
- * is said rather than dropped.
+ * A notice no finding or alarm stands behind, in the words the engine gave it: an API a
+ * connected module calls that its vendor is retiring, a server's clock that an app refuses.
+ * NO CLASS IS NAMED HERE, so one a later engine words is said rather than dropped.
  */
 function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const name = n.subject.name ?? "";
-  // AN INTEGRATION'S SUBJECT IS ITS KIND, a version of it after a slash.
-  const product = n.subject.kind === "integration" ? name.split("/")[0] : "";
-  const opens: Destination = product
-    ? { path: ["company", "integrations", product], action: "Open the integration" }
-    : {};
+  const opens: Destination =
+    n.subject.kind === "integration" && name
+      ? { path: ["company", "integrations", name], action: "Open the integration" }
+      : {};
   return {
     id: `notice-${n.class}${name ? `-${name}` : ""}`,
     severity: "caution",
@@ -589,6 +606,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
       icon: "circle-question-mark",
       title: `${run.role || run.agent_handle} is waiting on an answer`,
       detail: waitingDetail(run, now),
+      ...(run.emails ? { emails: run.emails } : {}),
       // THE RUN'S OWN PATH. It was a `?run=` query on the board's list,
       // which the board stopped reading when a run became an object with an
       // address.
@@ -806,6 +824,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
         // age says.
         ...(agent.paused?.at ? { at: agent.paused.at } : {}),
         ...(agent.last_error?.detail ? { technical: agent.last_error.detail } : {}),
+        ...(agent.last_error?.emails ? { emails: agent.last_error.emails } : {}),
         who,
       });
       continue;
@@ -825,6 +844,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
         // raw message, which rides along as `technical`.
         detail: failureWords(agent.last_error.kind).sentence,
         ...(agent.last_error.detail ? { technical: agent.last_error.detail } : {}),
+        ...(agent.last_error.emails ? { emails: agent.last_error.emails } : {}),
         path: seatPath,
         action: "Open the seat",
         clears: "Clears when the seat starts its next turn.",

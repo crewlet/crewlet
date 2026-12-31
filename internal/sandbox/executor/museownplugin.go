@@ -68,38 +68,50 @@ cat > /dev/null
 `, p.MuseOwnPlugin(), shellword.Quote(p.SessionRecord()))
 }
 
+// museAside is the shell functions that have Muse Code change A COPY OF THE SETTINGS, NEVER
+// THE HOME'S OWN FILE: `musealone ARGS`, one command of its with its settings in the
+// run's directory ([Paths.MuseWired]), `musewired`, which lays what the launch wrote there,
+// and `musealoneover`, which removes it. `muse plugins approve` and `remove` drop from the file
+// every key they don't know, of a server its `required`, `type` and `disabled` too (measured on
+// 1.4.25 and 1.5.5), and what somebody changed meanwhile could not be told from that. The
+// plugin store is the home's either way, and the approval the same.
+func museAside(p Paths) string {
+	return strings.NewReplacer("DIR", shellword.Quote(p.MuseWired()), "RECORD", shellword.Quote(p.LaunchedSettings())).Replace(
+		`musealone() { ( umask 077; mkdir -p DIR/muse ) && XDG_CONFIG_HOME=DIR muse "$@" < /dev/null; }
+musewired() { ( umask 077; mkdir -p DIR/muse && rm -f DIR/muse/settings.json && { [ ! -f RECORD ] || cat < RECORD > DIR/muse/settings.json; } ); }
+musealoneover() { rm -rf DIR; }
+`)
+}
+
 // museUnplug is the shell function `museunplug ID`, which has Muse Code take the
 // plugin ID out and then removes its marker. The marker stays where the store
 // still holds the plugin, for a later launch to try again.
 func museUnplug(p Paths) string {
 	own := museLeasedPlugin(p)
-	return strings.NewReplacer("STORE", shellword.Quote(p.MuseInstalled()), "DIR", shellword.Quote(own.dir), "MARKED", museMarked).Replace(
-		`museunplug() { muse plugins remove "$1" --json < /dev/null > /dev/null 2>&1; ` +
+	return museAside(p) + strings.NewReplacer("STORE", shellword.Quote(p.MuseInstalled()), "DIR", shellword.Quote(own.dir), "MARKED", museMarked).Replace(
+		`museunplug() { musealone plugins remove "$1" --json > /dev/null 2>&1; musealoneover; `+
 			`grep -qF "\"$1\"" STORE 2> /dev/null || rm -f DIR/"$1"MARKED; }`)
 }
 
 // musePluginRelease is the shell taking the run's own plugin out of a store out of
-// the home as the run ends, under the settings' lock as [museLookOver] does. One it
+// the home as the run ends. One it
 // could not take out goes by its marker, touched no more.
 func musePluginRelease(p Paths) string {
-	return strings.NewReplacer("RECORD", shellword.Quote(p.MusePluginLeased()), "UNPLUG", museUnplug(p), "OWN", p.MuseOwnPlugin(),
-		"HELD", underHold(p.MuseSettings(), p.MuseHeldSettings(), "the run's plugin was not taken out")).Replace(
-		`( [ ! -f RECORD ] || { UNPLUG; ( HELD; museunplug OWN ); rm -f RECORD; } )`)
+	return strings.NewReplacer("RECORD", shellword.Quote(p.MusePluginLeased()), "UNPLUG", museUnplug(p), "OWN", p.MuseOwnPlugin()).Replace(
+		`( [ ! -f RECORD ] || { UNPLUG; museunplug OWN; rm -f RECORD; } )`)
 }
 
 // museLookOver takes out of a store out of the home every dead run's plugin
 // ([leased.look]), and the box's own, whose run is over: a person's off for either
-// goes with it. Under the settings' lock where they are shared, since Muse writes
-// them as it takes one out. One that stays never ends the launch.
+// counts no more ([museSwitchedOff]). One that stays never ends the launch.
 func museLookOver(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 	own := museLeasedPlugin(p)
 	script := strings.NewReplacer("BIN", shellword.Quote(p.BinDir()), "UNPLUG", museUnplug(p), "LOOK", own.look(`printf '%s\n' "${1##*/}"`),
-		"MARK", shellword.Quote(own.dir+"/"+p.MuseOwnPlugin()+museMarked), "OWN", p.MuseOwnPlugin()+museMarked,
-		"HELD", underHold(p.MuseSettings(), p.MuseHeldSettings(), "no dead run's plugin was taken out")).Replace(
+		"MARK", shellword.Quote(own.dir+"/"+p.MuseOwnPlugin()+museMarked), "OWN", p.MuseOwnPlugin()+museMarked).Replace(
 		`PATH=BIN:"$PATH"; export PATH
 UNPLUG
 musedead=$( LOOK; [ ! -e MARK ] || echo OWN)
-[ -z "$musedead" ] || ( HELD; for musedead in $musedead; do hstays || exit 0; museunplug "${musedead%.crewlet}"; done )
+for musedead in $musedead; do museunplug "${musedead%.crewlet}"; done
 exit 0`)
 	return execOK(ctx, box, shellword.Login(script), "looking over "+own.dir+" for what dead runs left")
 }
@@ -129,31 +141,30 @@ func saidOnce(said []string) []string {
 	return slices.Compact(said)
 }
 
-// musePlugged is the shell functions `museplug`, which installs and approves the
+// musePlugged is [museAside] and the shell functions `museplug`, which installs and approves the
 // run's plugin "$mn", and `museunplugged`, which says why it could not. OUT OF THE
 // HOME ITS MARKER COMES FIRST, so a script killed before its install leaves nothing
-// that no marker speaks for. Muse writes the settings at each step, so each asks for
-// their lock first ([underHold]).
+// that no marker speaks for. THE APPROVAL ALONE GOES INTO WHAT THE LAUNCH WROTE, which keeps
+// what Muse drops ([museAside]), by the note helper, which the plugin's hooks run anyway:
+// it fails where the copy holds none, as under a Muse that wrote elsewhere.
 func musePlugged(p Paths) string {
 	own := museLeasedPlugin(p)
-	return strings.NewReplacer("RECORD", shellword.Quote(own.record), "DIR", shellword.Quote(own.dir), "MARKED", museMarked,
+	return museAside(p) + strings.NewReplacer("RECORD", shellword.Quote(own.record), "DIR", shellword.Quote(own.dir), "MARKED", museMarked,
+		"HELPER", shellword.Quote(p.MuseNoteHelper()), "WROTE", shellword.Quote(p.LaunchedSettings()), "WIRED", shellword.Quote(p.MuseWired()),
 		"PACKAGE", shellword.Quote(p.MuseNotesPlugin()), "ANSWER", shellword.Quote(p.MuseNotesInstall()), "ERRS", shellword.Quote(p.MuseWiringError())).Replace(
-		`museplug() { { [ ! -f RECORD ] || { mkdir -p DIR && touch DIR/"$mn"MARKED; }; } 2> ERRS && { hstays || exit 1; } && muse plugins install PACKAGE --scope user --json < /dev/null > ANSWER 2>> ERRS && { hstays || exit 1; } && muse plugins approve "$mn" --json < /dev/null > /dev/null 2>> ERRS; }
+		`museplug() { { [ ! -f RECORD ] || { mkdir -p DIR && touch DIR/"$mn"MARKED; }; } 2> ERRS && musewired && musealone plugins install PACKAGE --scope user --json > ANSWER 2>> ERRS && musealone plugins approve "$mn" --json > /dev/null 2>> ERRS && HELPER -adapter muse-approved -plugin "$mn" -kept WROTE -now WIRED/muse/settings.json -out WIRED/approved < /dev/null 2>> ERRS && mv -f WIRED/approved WIRED/muse/settings.json; }
 museunplugged() { echo "crewlet: the run's notes plugin could not be installed, so the run takes no notes between its steps and hands a repository cloned during it nothing: $(head -c 400 ERRS 2> /dev/null)" >&2; }
 `)
 }
 
 // musePluginStands is the part of a run's script that looks, as Muse Code starts,
-// whether a plugin in a store out of the home is still installed and approved:
-// another box's install, approval or removal rewrites the same files, and could
-// have dropped it. Where it is not, it is put in ONCE MORE, the settings then as
-// the run had them, its servers whole.
+// whether a plugin in a store out of the home is still installed: another box's install
+// or removal rewrites the same record, and could have dropped it. Where it is not, it is put
+// in ONCE MORE, its approval, the same for the same package, in the settings already.
 func musePluginStands(p Paths) string {
 	return strings.NewReplacer("RECORD", shellword.Quote(p.MusePluginLeased()), "ANSWER", shellword.Quote(p.MuseNotesInstall()),
-		"STORE", shellword.Quote(p.MuseInstalled()), "SETTINGS", shellword.Quote(p.MuseSettings()),
-		"WROTE", shellword.Quote(p.LaunchedSettings()), "OWN", p.MuseOwnPlugin()).Replace(
-		`musestands() { grep -qF '"OWN"' STORE 2> /dev/null && grep -qF '"plugin:OWN:hook:' SETTINGS 2> /dev/null; }
-museagain() { mn=OWN; museplug; hstays && cat < WROTE > "$l"; }
-if [ -f RECORD ] && [ -f ANSWER ] && ! musestands; then ownhome museagain; musestands || { museunplugged; rm -f ANSWER; }; fi
+		"STORE", shellword.Quote(p.MuseInstalled()), "OWN", p.MuseOwnPlugin()).Replace(
+		`musestands() { grep -qF '"OWN"' STORE 2> /dev/null; }
+if [ -f RECORD ] && [ -f ANSWER ] && ! musestands; then mn=OWN; museplug; musealoneover; musestands || { museunplugged; rm -f ANSWER; }; fi
 `)
 }

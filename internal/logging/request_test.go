@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A LINE LOGGED BENEATH A BOUND REQUEST CARRIES ITS ID UNDER `request_id`, and
@@ -22,6 +23,32 @@ func TestABoundRequestIDReachesTheLineUnderItsFixedName(t *testing.T) {
 	}
 	if got := RequestIDFrom(ctx); got != "req-7f3a" {
 		t.Errorf("RequestIDFrom = %q", got)
+	}
+}
+
+// A READ THAT FAILED IS A WARNING unless whoever asked has gone. A deadline is no leaving: the
+// store took too long, and that an operator hears of.
+//
+// Mutation: read ctx.Err() alone, and a store that never answers in time is heard of by nobody.
+func TestAReadThatFailedIsAWarningUnlessWhoeverAskedHasGone(t *testing.T) {
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	late, end := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer end()
+	for name, c := range map[string]struct {
+		ctx         context.Context
+		want, fault slog.Level
+	}{
+		"somebody waits": {context.Background(), slog.LevelWarn, slog.LevelError},
+		"nobody does":    {left, slog.LevelDebug, slog.LevelDebug},
+		"it took long":   {late, slog.LevelWarn, slog.LevelError},
+	} {
+		if got := UnreadLevel(c.ctx); got != c.want {
+			t.Errorf("%s: logged at %s, want %s", name, got, c.want)
+		}
+		if got := UnreadFaultLevel(c.ctx); got != c.fault {
+			t.Errorf("%s: a fault is logged at %s, want %s", name, got, c.fault)
+		}
 	}
 }
 

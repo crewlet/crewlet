@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -33,7 +35,7 @@ const (
 
 // harnessScheduling is what schedule_followup tells a seat's model of its
 // harness's own scheduling. Some harnesses offer theirs in a run
-// (internal/sandbox/executor: Kimi Code's allowlist, Claude Code's refusals),
+// (internal/sandbox/executor: Kimi Code's cron tools, Claude Code's refusals),
 // and what it sets starts no turn: only the engine starts one.
 const harnessScheduling = "Your harness's own scheduling, cron and loop tools start no turn of yours."
 
@@ -111,6 +113,8 @@ var followUpNamespace = uuid.MustParse("8d4f2b61-7c3e-4a95-b0d8-2e6f1a9c3b57")
 type scheduleFollowUp struct {
 	deps       FollowUpDeps
 	requesters Requesters
+	said       SaidSince
+	past       EmailPast
 }
 
 var _ tools.SeatCallable = (*scheduleFollowUp)(nil)
@@ -190,9 +194,14 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			fmt.Sprintf("%s could not establish who this turn's work is for, which each fire works "+
 				"for. Nothing was scheduled. Try again shortly.", tool)), nil
 	}
+	asked := turn.Asked
+	if err = t.said.goOn(ctx, turn, &asked); err != nil {
+		return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
+	}
 	n := executordomain.NewFollowUp{ID: id, Handle: handle, Turn: turn.RunID,
 		ConversationKey: turn.ConversationKey, Task: argString(args, "task"),
-		WorkingFor: followUpWorkingFor(ceiling), WorkItem: turn.WorkItem}
+		WorkingFor: followUpWorkingFor(ceiling), WorkItem: turn.WorkItem,
+		Asked: carriedAsked(asked.Asked, argString(args, "task"))}
 	var fires executordomain.FollowUpFires
 	faults := readFollowUpTiming(args, now, loc, &n)
 	if faults == nil {
@@ -204,11 +213,26 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalInvalid, faults, fmt.Sprintf("%s: %s. Change it and call "+
 			"again. Nothing was scheduled.", tool, followUpFaults(faults))), nil
 	}
+	// A PERSON'S WORD TO THIS RUN GOES ALONG with one that fires once, as "Yes, but on Monday" asks. It was for
+	// one email, and a recurrence goes on for weeks. In the outsider's own conversation it frees nobody, so none
+	// goes along: work there writes to nobody else, whatever anybody writes to it ([sendEmail.whom]).
+	if ceiling.WordsOf != "" && ceiling.WordsOf != turn.ConversationKey && n.Cron == "" {
+		if n.Asked.Freed, err = t.said.free(ctx, turn, ceiling); err != nil {
+			return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
+		}
+	}
+	// ITS TASK MAY SAY WHAT AN EMAIL SAID, so it says what this run holds of them.
+	if n.Emails, err = t.past.held(ctx, turn); err != nil {
+		return refusedBy(tools.RefusalUnavailable, err, tool+": what this turn holds of your emails, which the "+
+			"follow-up says too, could not be read just now. Nothing was scheduled. Try again shortly."), nil
+	}
 	done, err := t.deps.Book.SetFollowUp(ctx, actor.OperationSince(), n)
 	switch {
 	case errors.Is(err, executordomain.ErrFollowUpCap):
-		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s: %s. %s lists them. Nothing was "+
-			"scheduled.", tool, followUpFaults(err), ListFollowUpsTool)), nil
+		// THE CAP COUNTS WHAT THE LIST LEAVES OUT ([listFollowUps]), said whether there is any or not.
+		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s: %s. %s lists them, except one planned "+
+			"out of an email that this turn may not see: that counts too, and is listed only in a turn that may "+
+			"see the email. Nothing was scheduled.", tool, followUpFaults(err), ListFollowUpsTool)), nil
 	case errors.Is(err, executordomain.ErrInvalid):
 		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("%s: %s. Change it and call again. "+
 			"Nothing was scheduled.", tool, followUpFaults(err))), nil
@@ -391,7 +415,13 @@ func followUpFaults(err error) string {
 // --- list_followups -------------------------------------------------------- //
 
 // listFollowUps lists the calling seat's pending follow-ups.
-type listFollowUps struct{ deps FollowUpDeps }
+//
+// ONE THAT A TURN HOLDING EMAILS PLANNED is listed as that turn's session is ([listSessions]): its task may
+// say what an email said, so to a turn that may not see that it is one the seat hasn't.
+type listFollowUps struct {
+	deps FollowUpDeps
+	past EmailPast
+}
 
 var _ tools.SeatCallable = (*listFollowUps)(nil)
 
@@ -422,6 +452,10 @@ func (t *listFollowUps) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waitless(),
 			ListFollowUpsTool+" is unavailable: this node was built without the executor log's reader."), nil
 	}
+	sight, refusal := t.past.sees(ctx, turn, ListFollowUpsTool)
+	if refusal != nil {
+		return *refusal, nil
+	}
 	pending, err := t.deps.Book.FollowUps(ctx, seat, seatRead)
 	if err != nil {
 		return nodeFailure(ctx, ListFollowUpsTool, err, "Could not read your follow-ups",
@@ -429,6 +463,14 @@ func (t *listFollowUps) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	answer := followUpsAnswer{FollowUps: make([]followUpRow, 0, len(pending)),
 		Most: executordomain.MaxPendingFollowUps}
+	pending = slices.DeleteFunc(pending, func(f executordomain.FollowUp) bool { return !sight.Shows(f.Turn, f.Emails) })
+	var held executorkeep.EmailHeld
+	for _, f := range pending {
+		held = held.With(f.Emails)
+	}
+	if refusal = t.past.hold(ctx, turn, held, ListFollowUpsTool); refusal != nil {
+		return *refusal, nil
+	}
 	read := newForeignRead(turn, seat)
 	for i, f := range pending {
 		row := followUpRowOf(f, turn.ConversationKey)

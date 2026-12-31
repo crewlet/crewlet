@@ -17,8 +17,6 @@ const ClassOAuthRedirectMoved = "oauth_redirect_moved"
 
 // The vendors a [RegisteredClient] is registered at.
 const (
-	// VendorGoogle is a Google consent product's client, in Google Cloud.
-	VendorGoogle = "google"
 	// VendorMCP is an MCP server's own client (`oauth.client: own`), at its
 	// vendor.
 	VendorMCP = "mcp"
@@ -28,7 +26,7 @@ const (
 )
 
 // Vendors is every vendor a client is registered at.
-var Vendors = []string{VendorGoogle, VendorMCP, VendorModule}
+var Vendors = []string{VendorMCP, VendorModule}
 
 // RegisteredClient is an OAuth client a person registered at its vendor,
 // whose list of redirect URIs only a person changes, as its last grant left it.
@@ -36,12 +34,11 @@ type RegisteredClient struct {
 	// Vendor is where it is registered, one of [Vendors].
 	Vendor string `json:"vendor"`
 	// ID is its client ID, public in every kind, and Label what a person
-	// finds it by: a Google client's ID shortened, an MCP server's name, the
-	// title of a module's connection.
+	// finds it by: an MCP server's name, or the title of a module's connection.
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	// Uses is what signs in as it: each Google product sharing it, the MCP
-	// server, or each connection to a module that shares it.
+	// Uses is what signs in as it: the MCP server, or each connection to a
+	// module that shares it.
 	Uses []ClientUse `json:"uses"`
 	// Redirect is the redirect URI its last grant came back through, "" for
 	// a grant recorded before it was kept, and At when.
@@ -49,8 +46,8 @@ type RegisteredClient struct {
 	At       time.Time `json:"at"`
 }
 
-// ClientUse is one thing that signs in as a client: an integration kind, a
-// module's connection or an MCP server's name, and what a person calls it.
+// ClientUse is one thing that signs in as a client: a module's connection's or
+// an MCP server's name, and what a person calls it.
 type ClientUse struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
@@ -82,8 +79,7 @@ func FromRedirects(callback string, clients []RegisteredClient) []Notice {
 	return []Notice{{Class: ClassOAuthRedirectMoved, Subject: advisor.Subject{Kind: advisor.SubjectCompany},
 		Title: fmt.Sprintf("Add the new redirect URI to %s", words.Count(len(stale), "OAuth client", "OAuth clients")),
 		Person: fmt.Sprintf("This engine's address changed, so every OAuth sign-in now comes back to %s. "+
-			"Add it to each client's Authorized redirect URIs: in Google Cloud, Credentials for a Google "+
-			"client, or in the app's settings at its vendor for any other. Sign-ins already made keep working, "+
+			"Add it to each client's redirect URIs, in the app's settings at its vendor. Sign-ins already made keep working, "+
 			"but the next sign-in through each client fails at the vendor until it lists the new URI. The "+
 			"alarm clears for each client once it signs in through the new address.", callback),
 		Redirect: &RedirectMoved{URI: callback, Clients: stale}}}

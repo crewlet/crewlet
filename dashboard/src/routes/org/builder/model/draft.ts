@@ -392,6 +392,23 @@ export function unitWithKey(draft: Draft, id: string): DraftUnit | undefined {
   return undefined;
 }
 
+/** A unit key as the engine folds one to compare it (`org.NormalizeKey`). */
+const foldedKey = (key: string): string => key.trim().split(/\s+/).join("-").toLowerCase();
+
+/**
+ * The unit a setting names, as the engine resolves one (`org.Index.UnitByRef`):
+ * by its key, exactly and then folded, or by a name one unit alone has.
+ */
+export function unitByRef(draft: Draft, ref: string): DraftUnit | undefined {
+  const units = [...allUnits(draft)].map(({ unit }) => unit);
+  const byName = units.filter((unit) => unit.data.name === ref);
+  return (
+    unitWithKey(draft, ref) ??
+    units.find((unit) => foldedKey(unitIdOf(unit)) === foldedKey(ref)) ??
+    (byName.length === 1 ? byName[0] : undefined)
+  );
+}
+
 /**
  * What a `manages:` entry names in the draft, as the engine reads one: the seat
  * with that handle first, else the unit with that key, else nothing.

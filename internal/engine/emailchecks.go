@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -74,13 +75,10 @@ func (c emailChecker) Ready(ctx context.Context) (with string, err error) {
 		with += " " + m.what()
 	}
 	// Nobody knows yet who writes, so this is what holds for everybody.
-	meter := c.meter(company, checkFirst)
+	meter := c.meter(company, checkFirstOfAll)
 	if err := meter.room(ctx); err != nil {
-		// The email is turned away here, so the full counter says that it refused one, ONCE A MINUTE: how
-		// many emails come is for strangers to say, and each stamp is a write that all nodes share.
-		minute := c.e.now().Unix() / 60
-		if noWordIn(err).Why == noWordSpent && c.e.email.checks.stamped.Swap(minute) != minute {
-			meter.Refused(ctx)
+		if noWordIn(err).Why == noWordSpent {
+			meter.Refused(ctx) // The email is turned away here, so the full counter says that it refused one.
 		}
 		return "", err
 	}
@@ -95,19 +93,24 @@ func (c emailChecker) off() error {
 	return nil
 }
 
-// In checks an email that came in ([mailcheck.In]). The looks are those of the models that were
-// asked, also beside an error: one that gave no word is among them, and one that broke off, whose
-// tokens are spent as well. One that nobody could ask is not.
+// In checks an email that came in ([mailcheck.In]), with what its writer wrote before in the same
+// conversation. The looks are those of the models that were asked, also beside an error: one that gave no
+// word is among them, and one that broke off, whose tokens are spent as well. One that nobody could ask is
+// not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
-	rank := checkKnown
+	isNew := m.Writer.Who == email.WhoOutsider && m.New
+	of := checkFor{rank: checkKnown, shares: book.SharesOf(m.Writer.Who, email.KindMail, isNew)}
 	switch {
 	case m.Writer.Who == email.WhoPerson:
-		rank = checkFirst
-	case m.Writer.Who == email.WhoOutsider && m.New:
-		rank = checkNew
+		of.rank = checkFirst
+	case isNew:
+		of.rank = checkNew
 	}
 	var looks []email.Look
-	word, err := c.check(ctx, "in", rank, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
+	word, err := c.check(ctx, "in", of, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
+		if m.Earlier, err = c.earlier(ctx, m.Joins.Emails); err != nil {
+			return "", err
+		}
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
 		return word, err
 	})
@@ -117,11 +120,31 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	return word, looks, err
 }
 
+// earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
+// ASKED: it would find the second half of an order harmless. One that is lost holds that up for an hour and no
+// longer ([Engine.theirWords]).
+func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
+	if len(those) == 0 {
+		return "", nil
+	}
+	var words earlierWords
+	emails, err := c.e.allEmails()
+	if err == nil {
+		err = c.e.theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
+	}
+	return words.all(ctx), nil
+}
+
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company
 // says must never leave. Its first model alone reads it.
 func (c emailChecker) Out(ctx context.Context, l email.Letter) (email.Look, error) {
+	// The letter doesn't say whether its reader was new when he wrote, so it counts for all outsiders.
+	of := checkFor{rank: checkFirst, goesOut: true, shares: book.SharesOf(l.To.Who, l.Kind, false)}
 	var look email.Look
-	_, err := c.check(ctx, "out", checkFirst, func(ctx context.Context, a checkAsker) (_ email.Word, err error) {
+	_, err := c.check(ctx, "out", of, func(ctx context.Context, a checkAsker) (_ email.Word, err error) {
 		look, err = mailcheck.Out(ctx, a.ask, l, a.company.Config.Email.Checks.NeverSend)
 		return look.Word, err
 	})
@@ -130,14 +153,14 @@ func (c emailChecker) Out(ctx context.Context, l email.Letter) (email.Look, erro
 
 // check runs one check within its time, with all its questions on one revision of the
 // settings, and counts what it came to.
-func (c emailChecker) check(ctx context.Context, direction string, rank checkRank,
+func (c emailChecker) check(ctx context.Context, direction string, of checkFor,
 	run func(context.Context, checkAsker) (email.Word, error)) (word email.Word, err error) {
 
 	ctx, cancel := context.WithTimeout(ctx, emailCheckTime)
 	defer cancel()
 	began := c.e.now()
 	if err = c.off(); err == nil {
-		word, err = run(ctx, checkAsker{emailChecker: c, company: c.e.Company(), rank: rank})
+		word, err = run(ctx, checkAsker{emailChecker: c, company: c.e.Company(), checkFor: of})
 	}
 	came := string(word)
 	if err != nil {
@@ -148,12 +171,11 @@ func (c emailChecker) check(ctx context.Context, direction string, rank checkRan
 	return word, err
 }
 
-// checkAsker puts the questions of one check to the models of company, with rank in the line
-// in front of their slots.
+// checkAsker puts the questions of one check to the models of company, for whom it is.
 type checkAsker struct {
 	emailChecker
 	company *Company
-	rank    checkRank
+	checkFor
 	// trial is a question of the engine's own, about an invented email. So whoever has to
 	// mend the model may read what its program says of a failure.
 	trial bool
@@ -177,10 +199,11 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	if off := a.off(); off != nil {
 		return none, off
 	}
-	meter := a.meter(a.company, a.rank)
+	meter := a.meter(a.company, a.checkFor)
 	if unread := meter.read(ctx); unread != nil {
 		return none, unread
 	}
+	of := m.identity() // as it is asked, since its sign-in can change while it reads
 	provider, err := m.run.from(place.entry).called(func(key string, inner llm.Provider) llm.Provider {
 		member := checkMember{key: key, place: place, trial: a.trial, Provider: recordedProvider{inner: inner, key: key,
 			use:    m.use,
@@ -198,15 +221,27 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
-		if no.Why == noWordLate || no.Why == noWordFailed {
+		broke := no.Why == noWordLate || no.Why == noWordFailed
+		if broke {
 			got.Look.Entry, got.Look.Broke = no.Of, true
+		}
+		if broke || no.Why == noWordSilent {
+			a.hears(q.Second, emailHeard{of, false})
 		}
 		if a.trial {
 			no.said = err
 		}
 		return got, no
 	}
+	a.hears(q.Second, emailHeard{of, true})
 	return got, nil
+}
+
+// hears tells the test of a model how it did at an email. What came of a trial that test has itself.
+func (a checkAsker) hears(second bool, how emailHeard) {
+	if !a.trial {
+		a.e.email.checks.hears(second).Store(&how)
+	}
 }
 
 // checkForm is the call a model answers a check by ([mailcheck.Tool]). Its quote is looked
@@ -219,7 +254,7 @@ func askCheck(ctx context.Context, d decisionDeps, q mailcheck.Question) (mailch
 	got, err := decide(ctx, d, closedDecision[email.Word]{
 		title: "a check of email", phase: "email_check", decisionForm: checkForm,
 		answers: q.Words, system: q.System, user: q.User})
-	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Model: got.model, Word: got.answer}, Quote: got.words}, err
+	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Word: got.answer}, Quote: got.words}, err
 }
 
 // EmailCheckRun is one entry that a check can be asked on: its key, a helper's run of it
@@ -399,6 +434,8 @@ const (
 	noWordSpent noWordWhy = "over_budget"
 	// noWordUncounted: nobody can say what is left of one.
 	noWordUncounted noWordWhy = "budget_unread"
+	// noWordUnread: nobody can read what its writer wrote before in the same conversation.
+	noWordUnread noWordWhy = "unread"
 	// noWordOff: the company has no email at this moment, or whoever asked has gone.
 	noWordOff noWordWhy = "off"
 )
@@ -407,7 +444,7 @@ const (
 // stands first: whoever was asked can be asked again at once, a limit ends by itself, and a
 // sign-in or a program is somebody's to mend.
 var noWordWhys = []noWordWhy{noWordSilent, noWordFailed, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
-	noWordMissing, noWordSpent, noWordUncounted, noWordOff}
+	noWordMissing, noWordSpent, noWordUncounted, noWordUnread, noWordOff}
 
 // Valid reports one of [noWordWhys].
 func (w noWordWhy) Valid() bool { return slices.Contains(noWordWhys, w) }

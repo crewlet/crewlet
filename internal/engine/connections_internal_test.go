@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -21,7 +23,7 @@ import (
 // installed and the integrations given, and whose DESK_KEY is sealed.
 func connectedEngine(t *testing.T, integrations string) *Engine {
 	t.Helper()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	e.UseConfigWriter(&reloadingWriter{})
 	sink, err := e.SetupSink(testParty)
 	if err != nil {
@@ -89,7 +91,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, `integrations: {desk: {settings: {url: "`+deskServer(t)+`", key: "${DESK_KEY}"}}}`+"\n")
 	pass, ok := e.connectionPass("desk")
-	if !ok || !e.Converges("desk") {
+	if !ok {
 		t.Fatal("the connection has no pass")
 	}
 	run := func(in setup.PassInput) {
@@ -128,6 +130,17 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	if !ok {
 		t.Fatal("a connection's pass cannot be undone")
 	}
+	// WHAT IS SEALED IS THE NEW CONNECTION'S once this one ended another way.
+	over := func(context.Context) error { return integration.ErrMoved }
+	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty, Still: over}); !errors.Is(err, integration.ErrMoved) {
+		t.Errorf("a teardown of a connection that ended says %v", err)
+	}
+	e.refreshSecrets(t.Context())
+	for name, want := range map[string]string{signer: secret, left: "pat-1"} {
+		if got, _ := e.LookupSecret(name); got != want {
+			t.Errorf("a teardown of a connection that ended left %s as %q, want %q", name, got, want)
+		}
+	}
 	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +158,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 // the same moment, the second is told that another stands.
 func TestASecretIsMadeOnce(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	var made []bool
 	for _, value := range []string{"first", "second"} {
 		seal, err := e.sealer(testParty)
@@ -175,7 +188,7 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	e := connectedEngine(t, "integrations: {desk: {}, desk_eu: {module: desk}}\n")
 	var got []string
 	for _, r := range e.connectionPasses([]integration.State{
-		{Kind: "desk", Module: "desk"}, {Kind: "desk_us", Module: "desk"}, {Kind: "from_a_newer_build"}, {Kind: integration.KindJira},
+		{Kind: "desk", Module: "desk"}, {Kind: "desk_us", Module: "desk"}, {Kind: "from_a_newer_build"}, {Kind: integration.KindSSH},
 	}) {
 		got = append(got, string(r.Reconciler.Kind())+" of "+r.Module)
 		if r.Disconnector == nil {
@@ -194,13 +207,33 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	}
 }
 
+// THE LOOP IS TOLD WHAT RESTS ON WHAT, so it visits that first and none of them beside
+// another: a module's product on the company's connection to the module.
+func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, `integrations:
+  europe: {module: suite, settings: {key: k}}
+  ads_eu: {base: europe, product: suite_ads}
+`, moduletest.Suite()))
+	rests := map[integration.Kind]integration.Kind{}
+	for _, r := range slices.Concat(e.ownSurfaces(), e.connectionPasses(nil)) {
+		rests[r.Reconciler.Kind()] = r.RestsOn
+	}
+	if want := (map[integration.Kind]integration.Kind{
+		integration.KindSSH: "", "europe": "", "ads_eu": "europe",
+	}); !maps.Equal(rests, want) {
+		t.Errorf("the loop's surfaces rest on %v, want %v", rests, want)
+	}
+}
+
 // INSTALLED IS NOT CONNECTED: a module nobody connected has no pass. One whose
 // package this node has not read is not such a module: the company that has it
 // does not run here, so no connection is ever told to be none for it.
 func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	if _, ok := e.connectionPass("desk"); ok || e.Converges("desk") {
+	if _, ok := e.connectionPass("desk"); ok {
 		t.Error("a module nobody connected has a pass")
 	}
 	if _, err := e.connection("desk"); !errors.Is(err, connection.ErrNone) {
@@ -268,7 +301,7 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 // them. One made for another package, or for another connection, is not signed with again.
 func TestAProductsSenderRestsOnItsModules(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	new(standInHost).on(e)
 	connected := func(adsAt string) string {
 		return `integrations:
@@ -317,7 +350,7 @@ func TestAProductsSenderRestsOnItsModules(t *testing.T) {
 // of an agent's, and it learns from the ledger who has one at the others.
 func TestAProductsPassIsHeldWithItsModules(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	new(standInHost).on(e)
 	company := func(domain string) *Company {
 		t.Helper()

@@ -36,9 +36,8 @@
  */
 
 import type { ConfigRefusal } from "~/protocol/configAnswer.ts";
-import { managedSentence, notServingSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
 import type { ConfigProblem, ScheduleRow } from "~/protocol/types.ts";
-import { configGuardedReason } from "~/lib/useWriteAccess.ts";
+import { configRefusalWords, type Asked, type RefusalWords } from "~/lib/configRefusal.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { cronProblem } from "~/lib/cron.ts";
 import { knownZone } from "~/lib/formatters.ts";
@@ -400,48 +399,21 @@ export function locatedProblems(
 }
 
 /**
- * A refused read or write of the owner's entity in one sentence a person can
- * act on, and whether reading again is the remedy: the reading every writer
- * of the company document gives (`lib/ceilings.ts`'s), in a schedule's words.
+ * What refused `asked` of the owner's entity, in one sentence a person can act on: the reading
+ * every writer of the company document gives (`lib/configRefusal.ts`), in a schedule's words.
  */
 export function scheduleRefusalWords(
   refusal: ConfigRefusal | { readonly kind: "missing" },
   owner: ScheduleOwner,
-): { message: string; reload: boolean } {
-  switch (refusal.kind) {
-    case "guarded":
-      return { message: configGuardedReason(refusal.code), reload: false };
-    case "managed":
-      return { message: managedSentence(refusal.managedBy), reload: false };
-    case "conflict":
-      return {
-        message:
-          "The company’s configuration changed since this was read, so nothing was saved. Reload to see its schedules as they are now.",
-        reload: true,
-      };
-    case "draining":
-    case "starting":
-    case "engine_failed":
-    case "engine_stopped":
-      return { message: notServingSentence(refusal), reload: false };
-    case "unavailable":
-      return { message: refusal.detail, reload: false };
-    case "unsettled":
-      return {
-        message: `${unsettledSentence(refusal)} The change may or may not have landed. Reload before trying again.`,
-        reload: true,
-      };
-    case "missing":
-      return {
-        message: `${capital(ownerWords(owner))} is no longer in the company’s configuration.`,
-        reload: true,
-      };
-    case "problems":
-      return {
-        message: refusal.problems.map((p) => p.message).join(" ") || "The engine refused it.",
-        reload: false,
-      };
+  asked: Asked,
+): RefusalWords {
+  if (refusal.kind === "missing") {
+    return {
+      message: `${capital(ownerWords(owner))} is no longer in the company’s configuration.`,
+      reload: true,
+    };
   }
+  return configRefusalWords(refusal, "Reload to see its schedules as they are now.", asked);
 }
 
 function str(value: unknown): string {

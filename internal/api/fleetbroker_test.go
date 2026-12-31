@@ -112,56 +112,40 @@ func TestTheBrokerListingIsTheEnginesViewOrAFailure(t *testing.T) {
 	}
 }
 
-// A REMOVAL CONFIRMS THE NODE, AND EVERY REFUSAL SENDS THE OPERATOR SOMEWHERE
-// OF ITS OWN: a member still running, a name the group does not list, a change
+// A REMOVAL CONFIRMS THE VOTER, AND EVERY REFUSAL SENDS THE OPERATOR SOMEWHERE
+// OF ITS OWN: a member still running, a voter the group does not list, a change
 // in flight, a group with no leader, no member to carry it, an external
-// cluster. Force reaches the engine only when asked for.
+// cluster. Force reaches the engine only when asked for. A NODE IS NO VOTER
+// HERE: its id is refused, since what else counts it would go on doing so.
 func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 	t.Parallel()
 	seam := &fakeFleetBroker{}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, FleetBroker: seam})
+	peer := raftpeer.IDOf("node-c")
+	remove := "/fleet/broker/remove-peer/" + peer
 
-	if status, body := removeBroker(t, a, "/fleet/broker/remove/node-c"); status != http.StatusBadRequest ||
+	if status, body := removeBroker(t, a, remove); status != http.StatusBadRequest ||
 		body["error"] != "confirm_required" {
 		t.Fatalf("an unconfirmed removal answered %d %v", status, body)
 	}
-	if status, body := removeBroker(t, a, "/fleet/broker/remove/node-c?confirm=node-c&force=true"); status != http.StatusOK ||
-		body["node"] != "node-c" || body["by"] != "node-a" {
+	if status, body := removeBroker(t, a, "/fleet/broker/remove-peer/node-c?confirm=node-c"); status != http.StatusBadRequest ||
+		body["error"] != "voter_invalid" {
+		t.Errorf("a node's id answered %d %v, want the spelling refused", status, body)
+	}
+	if len(seam.removed) != 0 {
+		t.Fatalf("a refused removal reached the engine: %+v", seam.removed)
+	}
+	if status, body := removeBroker(t, a, remove+"?confirm="+peer+"&force=true"); status != http.StatusOK ||
+		body["peer"] != peer || body["by"] != "node-a" {
 		t.Fatalf("a confirmed removal answered %d %v", status, body)
 	}
-	if len(seam.removed) != 1 || !seam.removed[0].Force {
-		t.Fatalf("the engine was asked %+v, want one forced removal", seam.removed)
+	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
+	if want := (engine.BrokerRemoval{Peer: peer, Force: true, By: by}); len(seam.removed) != 1 || seam.removed[0] != want {
+		t.Fatalf("the engine was asked %+v, want one forced removal of the voter by its peer id alone, as who asked", seam.removed)
 	}
-	if _, _ = removeBroker(t, a, "/fleet/broker/remove/node-d?confirm=node-d"); seam.removed[1].Force {
-		t.Fatal("a removal nobody forced reached the engine forced")
-	}
-
-	// A VOTER NOBODY CAN NAME is removed by the peer id the listing shows,
-	// confirmed the same way, and reaches the engine by that id alone.
-	peer := raftpeer.IDOf("node-e")
-	if status, body := removeBroker(t, a, "/fleet/broker/remove-peer/"+peer); status != http.StatusBadRequest ||
-		body["error"] != "confirm_required" {
-		t.Fatalf("an unconfirmed removal by peer id answered %d %v", status, body)
-	}
-	if status, body := removeBroker(t, a, "/fleet/broker/remove-peer/"+peer+"?confirm="+peer); status != http.StatusOK ||
-		body["peer"] != peer {
-		t.Fatalf("a confirmed removal by peer id answered %d %v", status, body)
-	}
-	if got := seam.removed[2]; got.Peer != peer || got.Node != "" {
-		t.Fatalf("the engine was asked %+v, want the voter by its peer id alone", got)
-	}
-	for _, path := range []string{
-		"/fleet/broker/remove-peer/node-e?confirm=node-e",
-		"/fleet/broker/remove/-node?confirm=-node",
-	} {
-		if status, body := removeBroker(t, a, path); status != http.StatusBadRequest ||
-			body["error"] != "voter_invalid" {
-			t.Errorf("%s answered %d %v, want the spelling refused", path, status, body)
-		}
-	}
-	if len(seam.removed) != 3 {
-		t.Fatalf("a refused spelling reached the engine: %+v", seam.removed)
+	if _, _ = removeBroker(t, a, remove+"?confirm="+peer); len(seam.removed) != 2 || seam.removed[1].Force {
+		t.Fatalf("a removal nobody forced reached the engine as %+v", seam.removed)
 	}
 
 	for _, tc := range []struct {
@@ -179,7 +163,7 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 		{errors.New("something else"), http.StatusInternalServerError, "broker_remove_failed"},
 	} {
 		seam.refuse = tc.err
-		status, body := removeBroker(t, a, "/fleet/broker/remove/node-c?confirm=node-c")
+		status, body := removeBroker(t, a, remove+"?confirm="+peer)
 		if status != tc.status || body["error"] != tc.code || body["hint"] == "" {
 			t.Errorf("%v answered %d %v, want %d %s with a hint", tc.err, status, body,
 				tc.status, tc.code)

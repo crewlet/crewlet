@@ -138,7 +138,7 @@ export function NodeSettingsReview({
   const { tag } = says;
   const [opened] = useState(tag);
   const [how, setHow] = useState({ now: false, force: false });
-  const { checked, checking, busy, err, make, again } = useCheckedChange({
+  const { checked, checking, busy, err, tried, make, again } = useCheckedChange({
     tag,
     how: String(how.force),
     ask: (check, signal) => change(says, staged, check ? { check, force: how.force } : how, signal),
@@ -161,7 +161,7 @@ export function NodeSettingsReview({
     onMade(made, after(made));
   }
 
-  const why = err ? refusedChange(err) : null;
+  const why = err ? refusedChange(err, tried ? undefined : "") : null;
   const theirs = err instanceof RestError ? (err.body.change as NodeSettingsByHand) : undefined;
   if (theirs || (says.refusal?.by_hand && !checked)) {
     return <ByHand says={says} change={theirs} why={why} onClose={onClose} />;
@@ -239,15 +239,21 @@ export function NodeSettingsReview({
       busyReason="Waiting for the node to answer."
       onConfirm={confirm}
       onClose={onClose}
+      outcome={
+        why ? (
+          <OrderRefusal refused={why} />
+        ) : (
+          tag !== opened &&
+          !checking && (
+            <Callout variant="info" role="status">
+              <span>The node’s settings changed since you opened this. Look at it again.</span>
+            </Callout>
+          )
+        )
+      }
     >
       {checking && <Skeleton variant="text" rows={3} label="The node is looking at the changes" />}
-      {tag !== opened && !checking && !why && (
-        <Callout variant="info" role="status">
-          <span>The node’s settings changed since you opened this. Look at it again.</span>
-        </Callout>
-      )}
       {warnings.length > 0 && <ConfigWarnings warnings={warnings} title={brings} operator />}
-      {why && <OrderRefusal refused={why} />}
     </ConfirmModal>
   );
 }

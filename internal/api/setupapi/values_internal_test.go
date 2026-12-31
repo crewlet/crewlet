@@ -4,9 +4,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/setup"
 )
+
+// A REFUSED SAVE HAS ONE BUTTON: of the warnings that say where they are put right the first
+// one counts, and none is made up where no warning says it.
+func TestARefusedSaveNamesTheFirstAddress(t *testing.T) {
+	t.Parallel()
+	silent := setup.Warning{Title: "It is short.", Action: "Look at it."}
+	first := setup.Warning{Title: "It is a person's.", Action: "Paste a robot's.", ActionURL: "https://robots.example.com/keys"}
+	second := setup.Warning{Title: "It ends soon.", Action: "Renew it.", ActionURL: "https://robots.example.com/ends"}
+	for want, v := range map[string]setup.Verdict{
+		first.ActionURL: setup.Refused("Refused.", silent, first, second),
+		"":              setup.Refused("Refused.", silent),
+	} {
+		if got := linkOf(v); got != want {
+			t.Errorf("of %+v it names %q, want %q", v.Warnings, got, want)
+		}
+	}
+}
 
 // AN EMPTY CREDENTIAL IS NEVER A REQUEST, whether or not the field is
 // required.
@@ -67,9 +84,9 @@ func TestAnAnswerNobodyAsksForMayBeCleared(t *testing.T) {
 func TestAFieldNamedTwiceForMintingSaysSo(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "webhook_token", Kind: setup.KindSecret, Mintable: true},
+		{Field: "signing_key", Kind: setup.KindSecret, Mintable: true, Shape: setup.ShapeES256Key},
 	}
-	err := mintInto(map[string]string{}, reqs, []string{"webhook_token", "webhook_token"})
+	err := mintInto(map[string]string{}, reqs, []string{"signing_key", "signing_key"})
 	if err == nil {
 		t.Fatal("a field named twice was accepted")
 	}
@@ -86,10 +103,10 @@ func TestAFieldNamedTwiceForMintingSaysSo(t *testing.T) {
 func TestAFieldBothSuppliedAndGeneratedSaysSo(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "webhook_token", Kind: setup.KindSecret, Mintable: true},
+		{Field: "signing_key", Kind: setup.KindSecret, Mintable: true, Shape: setup.ShapeES256Key},
 	}
 	err := mintInto(
-		map[string]string{"webhook_token": "mine"}, reqs, []string{"webhook_token"})
+		map[string]string{"signing_key": "mine"}, reqs, []string{"signing_key"})
 	if err == nil || !strings.Contains(err.Error(), "supplied") {
 		t.Errorf("err = %v, want it to name the supplied-and-generated collision", err)
 	}
@@ -101,11 +118,11 @@ func TestAFieldBothSuppliedAndGeneratedSaysSo(t *testing.T) {
 func TestTheAuditSummaryCarriesTheCallersWordsWhole(t *testing.T) {
 	t.Parallel()
 	words := strings.Repeat("é", 200) + " rotated after the incident"
-	got := auditSummary(integration.KindJira, "  "+words+"\nsecond line ")
-	if got != "connect jira: "+words+" second line" {
+	got := auditSummary("desk", "  "+words+"\nsecond line ")
+	if got != "connect desk: "+words+" second line" {
 		t.Errorf("auditSummary = %q, want the words whole on one line", got)
 	}
-	if got := auditSummary(integration.KindJira, " \n "); got != "connect jira" {
+	if got := auditSummary("desk", " \n "); got != "connect desk" {
 		t.Errorf("an empty note = %q, want the generated sentence alone", got)
 	}
 }
@@ -128,7 +145,7 @@ func TestASaveMintsAKeyBeforeAFieldThatWaitsOnIt(t *testing.T) {
 	if err := mintInto(values, reqs, []string{"signing_key"}); err != nil {
 		t.Fatalf("mintInto: %v", err)
 	}
-	if _, err := setup.ES256KeyID(values["signing_key"]); err != nil {
+	if _, err := es256.ParseKey(values["signing_key"]); err != nil {
 		t.Fatalf("the minted value is not an ES256 key: %v", err)
 	}
 	if _, sent := values["trust_link"]; sent {

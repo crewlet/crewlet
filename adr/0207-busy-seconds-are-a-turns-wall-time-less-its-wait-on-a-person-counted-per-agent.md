@@ -14,6 +14,7 @@
   - `internal/api.TestTheAgentsListStopsAtItsBoundAndSaysWhatItLeftOut`
   - `internal/api.TestACopyOnANewerGenerationHoldingLessOfAnAgentLeavesTheMarksPosition`
   - `internal/usage.TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap`
+  - `internal/sandbox.TestAParkAfterAMeetsJobWaitsFromThatJobsEnd`
 - **Measured:** reading a busy day's working stretches beside its segments (forty seats, a thousand turns) derives the day in 220 to 229 ms, and the same day with twenty-nine days recorded after it in 248 to 262 ms (`internal/store.BenchmarkUsageForDay` at `-benchtime 5x -count 2` on twelve vCPUs of an AMD EPYC Rome), against ADR-0202's 205 and 212 ms; the read seeks only the stretches overlapping the day.
 - **Tag-status:** unreleased
 
@@ -27,7 +28,9 @@ its run: its executor running in its box, waiting for memory to start, or
 waiting on what the engine answers (another run, its own calls). Waiting on a
 person is the gauges read's notion, `sandbox.PendingRun.WaitsOnPerson`: a
 question the engine does not carry on itself, from when it was asked to when
-its answer is recorded.
+its answer is recorded, or a meet carries the run on beside it
+([ADR-0213](0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md#amendment-a-meet-carries-a-run-on-beside-its-question)),
+whose job's end begins the wait again.
 
 **Each segment's record states the park before it.** A run's record dates its
 park (`parked_at`, the parking segment's measured end) and a takeover by a new

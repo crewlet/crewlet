@@ -181,9 +181,7 @@ func Said(s check.Spec) string {
 			out += " of " + strings.Join(parts, " ")
 		}
 	case check.KindPublicURL:
-		if s.URL != nil && s.URL.Listing != "" {
-			out = "watching the store listing of " + s.URL.Listing
-		} else if s.URL != nil {
+		if s.URL != nil {
 			out = "watching https://" + s.URL.Host + "/" + s.URL.Path
 		}
 	default:

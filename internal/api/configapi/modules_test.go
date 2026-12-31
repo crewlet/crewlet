@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // packages is the modules one node reaches, and what it was asked to keep.
@@ -100,9 +103,9 @@ func TestAnAnswerSaysWhichSettingsNameASeat(t *testing.T) {
 		if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil || res.Code != code {
 			t.Fatalf("%s: %d %s (%v)", triage, res.Code, res.Body, err)
 		}
-		want := []config.SeatSetting{{Path: []string{"integrations", "tracker", "settings", "triage"},
-			Integration: "Tracker", Label: "Who triages", Optional: true}}
-		if got := answer.Derived.SeatSettings; !reflect.DeepEqual(got, want) {
+		want := []config.SeatSetting{{Path: config.Path{"integrations", "tracker", "settings", "triage"},
+			Subject: "Tracker", Label: "Who triages", Holds: config.HoldsAgent}}
+		if got := answer.Derived.SeatSettings[:1]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v, want %+v", triage, got, want)
 		}
 	}
@@ -166,5 +169,25 @@ func TestAPersonsAccountIsJudgedWhereItIsWritten(t *testing.T) {
 	}
 	if left := s.activeDocument(t); !strings.Contains(left, "u-1") {
 		t.Errorf("the account went with its app:\n%s", left)
+	}
+}
+
+// A KEY MADE FOR A FORM NOBODY SAVED IS TOLD OF FROM THE FLEET'S SETTINGS, where the
+// module that asks for it is installed. Nothing is installed before the first import, so
+// there is none then, and that is no failure.
+func TestTheSettingsSayWhichSetupAKeyIsFor(t *testing.T) {
+	t.Parallel()
+	const key, installed = "MODULE_CLOUD__AUTHORITY", `{"name":"Acme","modules":{"cloud":{"source":"ghcr.io/acme/crewlet-cloud",` +
+		`"version":"1.0.0","digest":"` + moduletest.Digest + `"}}}`
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = moduletest.Packages{moduletest.Digest: moduletest.Cloud} })
+	if got, err := s.svc.SetupKeys(t.Context(), []string{key}); err != nil || len(got) != 0 {
+		t.Errorf("before the first import the key is for %+v (%v), want none and no failure", got, err)
+	}
+	if res := s.do(t, http.MethodPut, "/config", installed, map[string]string{"X-Summary": "install the cloud"}); res.Code >= 300 {
+		t.Fatalf("installing answers %d %s", res.Code, res.Body)
+	}
+	got, err := s.svc.SetupKeys(t.Context(), []string{key, "OTHER"})
+	if want := map[string]connection.Setup{key: {Connection: "cloud", Title: "Acme Cloud", Name: "Acme Cloud"}}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("the keys are for %+v (%v), want %+v", got, err, want)
 	}
 }

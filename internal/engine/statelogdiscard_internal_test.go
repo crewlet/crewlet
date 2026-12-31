@@ -39,6 +39,10 @@ func TestARestoredReanchorOverRecordsWrittenAfterTheRestoreAsksTheOperator(t *te
 		!strings.Contains(view.Discards.OpID, newest) || view.Discarding == "" {
 		t.Fatalf("ReanchorStatus names %+v as discarded, want node B's %s", view.Discards, newest)
 	}
+	if view.LeavesOut == "" || view.GivesBack != "" {
+		t.Errorf("the status says %q and %q, want that later records may go too and nothing of anybody's access",
+			view.LeavesOut, view.GivesBack)
+	}
 
 	// REFUSED WITHOUT THE OPERATOR'S WORD, and nothing moved.
 	_, err = e.Reanchor(t.Context(), ReanchorRequest{

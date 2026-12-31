@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -147,6 +146,7 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
+		Statuses:       backends.Fleet,
 		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
@@ -172,18 +172,12 @@ func wireAPI(
 	}
 	// THE SETUP SURFACE AS cmd/crewlet BUILDS IT, through the one
 	// constructor both call, so a seam it requires cannot be missed here.
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return fail("the fleet keyring", err)
-	}
-	installs, err := e.SlackInstalls(material)
-	if err != nil {
-		return fail("slack installs", err)
-	}
-	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher, installs)
+	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher)
 	if err != nil {
 		return fail("setup surface", err)
 	}
+	// The checks people asked for end before the engine, as cmd/crewlet has them.
+	stops = append(stops, func() { setupSurface.Stop(context.WithoutCancel(ctx)) })
 
 	// THE HUMAN SURFACES ARE NOT COPIED, the exception that shows the cure: the
 	// sign-in surface, the identity directory, the human write surface and the
@@ -266,9 +260,8 @@ func wireAPI(
 			// and every seat's live meter read.
 			Budget: backends.Fleet,
 			// AND WHAT THIS NODE CAN SAY ABOUT THE LOG'S OWN HISTORY,
-			// through the constructor cmd/crewlet wires it with: nil on a
-			// member in a maintenance mode, which arms no trim.
-			Retention: api.RetentionSource(ctx, e),
+			// through the constructor cmd/crewlet wires it with.
+			Retention: api.RetentionSource(e),
 			// THE FLEET'S RUNS, whose held calls the MCP answer lists, and
 			// what those calls would send, opened under this node's
 			// keyring, as cmd/crewlet hands both.
@@ -285,14 +278,12 @@ func wireAPI(
 		// as `crewlet run` wires it.
 		FleetBroker:   e.FleetBroker(),
 		FleetNodes:    e.FleetNodes(),
+		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),
 		Backup:      e.Backups(),
-		// THE MOVE OF THE COMPANY'S FILES to an S3 bucket, which only the
-		// engine can make, as cmd/crewlet hands it: api.New requires it.
-		Objects: e,
 		// THE RUNTIME AUDIT, onto this node's own queue as cmd/crewlet
 		// hands it: api.New requires it.
 		Audit: backends.Queue,
@@ -314,11 +305,9 @@ func wireAPI(
 		// launch is refused on a node whose bridge nothing serves.
 		Bridge: e.Bridge(),
 		Inbound: api.Inbound{
-			Secrets:    func() webhooks.Secrets { return e.WebhookSecrets() },
 			Publisher:  backends.Queue,
 			Claims:     backends.Fleet,
 			SettingsAt: e.SettingsAt,
-			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,
 		// so aggregating never runs on the engine's own goroutine

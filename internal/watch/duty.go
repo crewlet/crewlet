@@ -26,9 +26,9 @@ type Watches interface {
 	// is gone.
 	InProgress(ctx context.Context, item string) (bool, error)
 	RecordWatch(ctx context.Context, opID string, rec worklet.WatchRecord) error
-	// Wake moves item's start to now with said as its wait's words, so its
-	// assignee's pickup hands it once.
-	Wake(ctx context.Context, opID, item, said string) error
+	// Wake moves the start of w's item to now with said as its wait's words, so
+	// its assignee's pickup hands it once.
+	Wake(ctx context.Context, opID string, w worklet.Watch, said string) error
 }
 
 // Run is a watch's instants, which only the coordination store keeps: a run
@@ -47,10 +47,10 @@ type Schedule interface {
 	DropRun(ctx context.Context, watch string) error
 }
 
-// Evaluator makes one check as seat, with the credential the engine already
-// reads its integration with.
+// Evaluator makes one check, with the credential the engine already reads its
+// integration with.
 type Evaluator interface {
-	Evaluate(ctx context.Context, seat string, s check.Spec, baseline *check.Result) (check.Result, error)
+	Evaluate(ctx context.Context, s check.Spec, baseline *check.Result) (check.Result, error)
 }
 
 // RateLimited reports an error that is a vendor holding the caller to its
@@ -132,7 +132,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if err != nil {
 		return err
 	}
-	result, runErr := d.Check.Evaluate(ctx, w.Seat, spec, Read(w.First))
+	result, runErr := d.Check.Evaluate(ctx, spec, Read(w.First))
 	backoff := 1
 	switch {
 	case runErr != nil && d.Limited != nil && d.Limited(runErr):
@@ -164,7 +164,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if len(said) > worklet.MaxWaitReason {
 		said = said[:worklet.MaxWaitReason]
 	}
-	if err := d.Watches.Wake(ctx, opID(w.ID, "wake", now), w.Task, said); err != nil {
+	if err := d.Watches.Wake(ctx, opID(w.ID, "wake", now), w, said); err != nil {
 		return err
 	}
 	return d.end(ctx, w, worklet.WatchWoke, Kept(result))

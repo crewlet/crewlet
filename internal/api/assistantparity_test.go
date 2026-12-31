@@ -45,6 +45,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -374,7 +375,11 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	t.Helper()
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "parity.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = db.Close() })
-	company, err := config.ParseCompany([]byte(source))
+	company, err := config.ParseCompanyDocument([]byte(source))
+	if err == nil {
+		err = company.JudgeModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Peopled()},
+			(*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -385,7 +390,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	}
 	plane := coordmemory.NewFleet()
 	configs, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil), Store: db, Plane: plane,
-		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Holders: func(context.Context, func(string) bool) (
+		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Statuses: plane, Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 			return nil, nil
 		}})

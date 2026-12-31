@@ -16,13 +16,13 @@ import (
 // clause alone. A reply for nobody else always matches; otherwise the run's
 // principal, read in the ceiling's order (WorkingFor, Requester where not its
 // own seat, RequesterLogin, its own work) before the directory, matches by
-// kind and handle or login, never apps, under one pin in any grant order.
+// kind and handle or login, never apps, under one pin in any grant order. And no
+// reply brings a run an outsider's words that are not in it.
 //
-// Mutation: drop the clause, compare kinds alone, read Requester before
-// WorkingFor, let own work match only nobody, read the carrier off any writer,
-// compare apps, read a no-apps credential as itself, an outsider or an unknown
-// kind as nobody, leave the pin out, read none as no pin, or compare a pin in its
-// order, and a row goes red.
+// Mutation: drop the clause, let any words in, compare kinds alone, read Requester before
+// WorkingFor, let own work match only nobody, read the carrier off any writer, compare apps, read a
+// no-apps credential as itself, an outsider or an unknown kind as nobody, or leave the pin out,
+// read none as no pin or compare one in its order.
 func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
@@ -51,6 +51,8 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	pinned := func(handle string, grants ...iam.Grant) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: &grants}
 	}
+	// R's WORK THAT AN OUTSIDER'S WORDS CAME WITH.
+	words := func(handle, of string) *types.WorkingFor { return types.WithWords(seat(handle), handle, of) }
 
 	cases := []struct {
 		name    string
@@ -81,7 +83,8 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		{"an outsider's run, a reply for R", workingFor(outsider, "r"), seat("r"), false},
 		{"the seat's own run, a reply for an outsider", ownWork, outsider, false},
 		{"R's run, a reply for an outsider", requester("r"), outsider, false},
-		{"a stranger's run, a reply for an outsider of no thread", workingFor(stranger, ""), nameless, true},
+		{"a stranger's run, a reply for an outsider of no thread", workingFor(stranger, ""), nameless, false},
+		{"a run for an outsider of no thread, a reply for a stranger", workingFor(nameless, ""), stranger, true},
 		{"a run for its own seat, a reply for nobody else", workingFor(seat("swe"), ""), nil, true},
 		{"a run for its own seat, a reply for its seat", workingFor(seat("swe"), ""), seat("swe"), true},
 		{"the seat's own run, a reply for nobody else", ownWork, nil, true},
@@ -114,6 +117,15 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		{"a run for R under [a, b], a reply for R under [b, a]", workingFor(pinned("r", a, b), "b"),
 			pinned("r", b, a), true},
 		{"a run for R under [a], a reply for nobody else", workingFor(pinned("r", a), "b"), nil, true},
+		{"a run for R, a reply for R that an outsider's words came with", workingFor(seat("r"), "b"),
+			words("r", "email:one"), false},
+		{"a run for R that their words came with, the same for R", workingFor(words("r", "email:one"), "b"),
+			words("r", "email:one"), true},
+		{"that run, a reply that another outsider's came with", workingFor(words("r", "email:one"), "b"),
+			words("r", "email:two"), false},
+		{"that run, a reply for R with nobody's", workingFor(words("r", "email:one"), "b"), seat("r"), true},
+		{"a run for its own seat, a reply for it that an outsider's words came with", requester("swe"),
+			words("swe", "email:one"), false},
 	}
 	for _, tc := range cases {
 		run := PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting,

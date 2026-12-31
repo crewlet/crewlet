@@ -55,7 +55,6 @@ providers:
 roles:
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
 units:
   - name: Engineering
     id: eng

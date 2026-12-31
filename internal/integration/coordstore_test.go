@@ -20,7 +20,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 	want := State{
-		Kind: KindConfluence,
+		Kind: "wiki",
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
 			Detail: "ceo needs maintainer on api-gateway", ActionURL: "https://example.com/x",
@@ -28,7 +28,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 		Findings:      []Finding{{Kind: FindingGrantShort, Subject: "ceo", Detail: "needs maintainer"}},
 		Outcome:       OutcomeBlocked,
 		Attempts:      3,
-		LastError:     "confluence: 502 from the instance",
+		LastError:     "wiki: 502 from the instance",
 		LastAttemptAt: now,
 		SettledAt:     now.Add(-time.Hour),
 		NextAttemptAt: now.Add(time.Minute),
@@ -80,11 +80,11 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "confluence", []byte("{not json")); err != nil {
+	if _, err := fleet.PutIntegrationStatus(ctx, "wiki", []byte("{not json"), 0); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 	store := newCoordStore(t, fleet)
-	if err := store.SaveIntegration(ctx, State{Kind: KindSlack, Report: Ready()}); err != nil {
+	if err := store.SaveIntegration(ctx, State{Kind: "desk", Report: Ready()}); err != nil {
 		t.Fatalf("SaveIntegration: %v", err)
 	}
 
@@ -92,8 +92,8 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindSlack {
-		t.Fatalf("read back %+v, want only the slack row", rows)
+	if len(rows) != 1 || rows[0].Kind != "desk" {
+		t.Fatalf("read back %+v, want only the desk's row", rows)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "slack", []byte(`{"kind":"confluence"}`)); err != nil {
+	if _, err := fleet.PutIntegrationStatus(ctx, "desk", []byte(`{"kind":"wiki"}`), 0); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 
@@ -111,7 +111,7 @@ func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindSlack {
+	if len(rows) != 1 || rows[0].Kind != "desk" {
 		t.Fatalf("read back %+v, want the row named by its key", rows)
 	}
 }
@@ -140,8 +140,8 @@ type brokenStatuses struct{}
 func (brokenStatuses) IntegrationStatuses(context.Context) (map[string][]byte, error) {
 	return nil, errors.New("the coordination store could not be reached")
 }
-func (brokenStatuses) IntegrationStatus(context.Context, string) ([]byte, bool, error) {
-	return nil, false, errors.New("the coordination store could not be reached")
+func (brokenStatuses) IntegrationStatus(context.Context, string) ([]byte, uint64, error) {
+	return nil, 0, errors.New("the coordination store could not be reached")
 }
 func (brokenStatuses) IntegrationFindings(context.Context) (map[string][]byte, error) {
 	return nil, errors.New("the coordination store could not be reached")
@@ -149,9 +149,11 @@ func (brokenStatuses) IntegrationFindings(context.Context) (map[string][]byte, e
 func (brokenStatuses) IntegrationFindingsOf(context.Context, string) ([]byte, bool, error) {
 	return nil, false, errors.New("the coordination store could not be reached")
 }
-func (brokenStatuses) PutIntegrationStatus(context.Context, string, []byte) error { return nil }
-func (brokenStatuses) RecordIntegrationPass(context.Context, string, []byte, []byte) error {
-	return nil
+func (brokenStatuses) PutIntegrationStatus(context.Context, string, []byte, uint64) (bool, error) {
+	return true, nil
+}
+func (brokenStatuses) RecordIntegrationPass(context.Context, string, []byte, []byte, uint64) (bool, error) {
+	return true, nil
 }
 func (brokenStatuses) DeleteIntegrationStatus(context.Context, string) error { return nil }
 
@@ -173,4 +175,49 @@ func TestCoordStoreRefusesANilBackend(t *testing.T) {
 	if _, err := NewCoordStore(nil); err == nil {
 		t.Fatal("a nil coordination backend was wrapped rather than refused")
 	}
+}
+
+// A STATUS IS WRITTEN OVER THE ONE THAT WAS READ, or not at all: one taken away while its pass ran
+// was of a connection that ended. One nobody can read is still written over.
+func TestAStatusIsWrittenOverTheOneRead(t *testing.T) {
+	t.Parallel()
+	fleet := memory.NewFleet()
+	store, ctx := newCoordStore(t, fleet), t.Context()
+	load := func() State {
+		t.Helper()
+		state, _, err := store.LoadIntegration(ctx, "wiki")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	record := func(when string, state State, want error) {
+		t.Helper()
+		if err := store.RecordPass(ctx, state); !errors.Is(err, want) {
+			t.Errorf("%s: a pass says %v, want %v", when, err, want)
+		}
+		if want == nil {
+			return
+		}
+		if err := store.SaveIntegration(ctx, state); !errors.Is(err, want) {
+			t.Errorf("%s: a status says %v, want %v", when, err, want)
+		}
+	}
+	early := load()
+	if err := store.ForgetIntegration(ctx, "wiki"); err != nil {
+		t.Fatal(err)
+	}
+	record("nothing recorded, and that taken away", early, ErrMoved)
+	first := load()
+	record("the first", first, nil)
+	record("read before the first", first, ErrMoved)
+	read := load()
+	if err := store.ForgetIntegration(ctx, "wiki"); err != nil {
+		t.Fatal(err)
+	}
+	record("taken away since", read, ErrMoved)
+	if _, err := fleet.PutIntegrationStatus(ctx, "wiki", []byte("{not json"), load().Version); err != nil {
+		t.Fatal(err)
+	}
+	record("one nobody can read", load(), nil)
 }

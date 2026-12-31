@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -36,7 +37,7 @@ type logGap struct {
 	peer          string
 }
 
-// observeGap keeps [runningLog.gapThrough], whether a peer's snapshot brings what the log
+// observeGap keeps [runningLog.gapNow], whether a peer's snapshot brings what the log
 // lost after this node's checkpoint, and says a gap as it is found. at and stats are one
 // beat's, at read first. Unread, what was found stays.
 //
@@ -54,12 +55,12 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 
 		through, err := gapAfter(ctx, running.log, at.Seq)
 		if err != nil {
-			return running.gapThrough.Load() > at.Seq, err
+			return running.gapNow().through > at.Seq, err
 		}
 		if through > 0 {
 			gap = logGap{from: at.Seq + 1, through: through}
 			if gap.peer, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
-				return running.gapThrough.Load() > at.Seq, err
+				return running.gapNow().through > at.Seq, err
 			}
 		}
 	}
@@ -68,11 +69,41 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		sayGap(ctx, running, gap)
 	}
 	if gap.peer == "" {
-		running.gapThrough.Store(0)
+		running.brought.Store(nil)
 		return false, nil
 	}
-	running.gapThrough.Store(gap.through)
+	running.brought.Store(&gap)
 	return true, nil
+}
+
+// gapNow is the records this log lost right after this node's checkpoint, where a peer
+// applied them, so only its snapshot brings them; zero otherwise ([stateLog.observeGap]).
+func (d *runningLog) gapNow() logGap {
+	if gap := d.brought.Load(); gap != nil {
+		return *gap
+	}
+	return logGap{}
+}
+
+// gapsNow is [runningLog.gapNow] of each log that has one now.
+func (s *stateLog) gapsNow() map[string]logGap {
+	gaps := map[string]logGap{}
+	for _, running := range s.running() {
+		if gap := running.gapNow(); gap.through > 0 {
+			gaps[running.domain.Name()] = gap
+		}
+	}
+	return gaps
+}
+
+// gapOf is the gap that n goes by on running's log: as it is now, or as the ask began
+// where a beat has forgotten it since.
+func (n joinNeed) gapOf(running *runningLog) logGap {
+	began, now := n.gaps[running.domain.Name()], running.gapNow()
+	if now.through >= began.through {
+		return now
+	}
+	return began
 }
 
 // gapAfter is the last of the records l lost right after seq, zero for none: where it
@@ -134,18 +165,7 @@ func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *je
 func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
 	artefact statelog.DomainPosition) logWeighed {
 
-	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	if !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
-		return logWeighed{}
-	}
-	stats, err := l.Stats(ctx)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	lost, err := s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	lost, err := s.onlyInRows(ctx, domain, l, artefact)
 	switch {
 	case err != nil:
 		return logWeighed{unread: err}
@@ -154,6 +174,21 @@ func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *j
 			"artefact's, at %d, do not, so adopting it could lose the last copy", lost, artefact.Seq)}
 	}
 	return logWeighed{}
+}
+
+// onlyInRows is what this node's rows applied of l past where artefact stops, and the log lost since; nil for none.
+func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	artefact statelog.DomainPosition) (*statelog.LostRows, error) {
+
+	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+	if err != nil || !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return nil, err
+	}
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
 }
 
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
@@ -239,4 +274,81 @@ func (s *stateLog) wantsNewer(m statelog.Manifest) bool {
 		}
 	}
 	return false
+}
+
+// copyJudgeBudget is the longest a donor holds an ask's answer to judge its snapshot. TWO
+// SECONDS: well inside [statelog.OfferWindow], which the joiner spends on every donor together.
+const copyJudgeBudget = 2 * time.Second
+
+// leftByItsLog names the logs that no longer go on from this node's own snapshot m: restored
+// from before it or built again, a log ends below it or holds another record there. Every log is
+// asked at once, and ONE THAT DOESN'T ANSWER IN TIME ISN'T NAMED, or a slow broker would make a
+// healthy donor look like none: the joiner holds m against its logs itself ([weighOnLog]).
+func (s *stateLog) leftByItsLog(ctx context.Context, m statelog.Manifest) []string {
+	ctx, cancel := context.WithTimeout(ctx, copyJudgeBudget)
+	defer cancel()
+	logs := s.openLogs()
+	var mu sync.Mutex
+	var left []string
+	var wg sync.WaitGroup
+	for _, domain := range registeredDomains() {
+		at, named := m.Domains[domain.Name()]
+		l := logs[domain.Name()]
+		if !named || l == nil || !domain.ClaimsIdentity() {
+			continue
+		}
+		wg.Go(func() {
+			standing := statelog.CopyFollows
+			stats, err := l.Stats(ctx)
+			if err == nil {
+				standing, err = statelog.StandingOfCopy(ctx, l, at,
+					statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, s.removedOf(domain))
+			}
+			if err != nil {
+				return
+			}
+			if s.left.news(domain.Name(), m, standing) {
+				log.WarnContext(ctx, "statelog_snapshot_left_by_its_log", "node", s.nodeID, "domain", domain.Name(),
+					"taken_at", m.TakenAt, "snapshot_seq", at.Seq, "log_ends_at", stats.LastSeq, "standing", string(standing),
+					"detail", "the log no longer goes on from this node's newest snapshot, as after a restore from an "+
+						"older copy or where it was deleted and built again, so it isn't offered to any node, and a "+
+						"new one is taken as soon as this node's rows can be copied")
+			}
+			if standing != statelog.CopyFollows {
+				mu.Lock()
+				defer mu.Unlock()
+				left = append(left, domain.Name())
+			}
+		})
+	}
+	wg.Wait()
+	slices.Sort(left)
+	return left
+}
+
+// leftLogs is what was last said of each log that a snapshot was held against: every ask for the
+// snapshot asks the logs again, and the same answer is one line.
+type leftLogs struct {
+	mu   sync.Mutex
+	said map[string]string
+}
+
+// news reports whether nothing has said yet that m stands so on domain's log. A snapshot the log
+// goes on from is none, and has what is said next be new again.
+func (l *leftLogs) news(domain string, m statelog.Manifest, standing statelog.CopyStanding) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if standing == statelog.CopyFollows {
+		delete(l.said, domain)
+		return false
+	}
+	now := m.Artifact + " " + string(standing)
+	if l.said[domain] == now {
+		return false
+	}
+	if l.said == nil {
+		l.said = map[string]string{}
+	}
+	l.said[domain] = now
+	return true
 }

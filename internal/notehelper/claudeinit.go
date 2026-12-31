@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+
+	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
 // runClaudeInit prints the init event of the Claude Code stream at -stream, as it stands
@@ -37,10 +39,10 @@ func claudeInitEvent(file string) (event []byte, past bool, err error) {
 		if event != nil || past {
 			return
 		}
-		said := members(line)
-		switch settingText(said["type"]) {
+		said := claudesettings.Members(line)
+		switch claudesettings.Text(said["type"]) {
 		case "system":
-			if settingText(said["subtype"]) == "init" {
+			if claudesettings.Text(said["subtype"]) == "init" {
 				event = append([]byte(nil), line...)
 			}
 		case "assistant", "result":

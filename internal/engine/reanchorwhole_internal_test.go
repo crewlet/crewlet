@@ -20,6 +20,34 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// A LOG THAT NOTHING WAS WRITTEN TO ANSWERS FOR ITSELF, though a peer that re-anchored another one stands at its beginning:
+// that peer had read no record of it, so there is none to look for.
+//
+// Mutation: look for the record that a peer at 0 stands on.
+func TestTheStatusOfAnEmptyLogIsReadBesideAPeerThatStandsAtItsBeginning(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
+	stats, err := pages.log.Stats(t.Context())
+	if err != nil || stats.FirstSeq != 0 || stats.LastSeq != 0 {
+		t.Fatalf("the pages' log holds %d to %d (%v), want nothing", stats.FirstSeq, stats.LastSeq, err)
+	}
+	if err = e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{
+			tracker.domain.Name(): {Generation: tracker.runner.Committed().Generation + 1, Seq: 1, AppliedThrough: 1,
+				StreamCreatedAt: tracker.runner.StreamCreatedAt()},
+			pages.domain.Name(): {StreamCreatedAt: stats.CreatedAt},
+		}}); err != nil {
+		t.Fatalf("publish node-b's row: %v", err)
+	}
+	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+	if named := "node-b already re-anchored " + tracker.spec.Name; err != nil || !strings.Contains(view.Splitting, named) {
+		t.Errorf("the status of a log that is empty says %q (%v), want %q", view.Splitting, err, named)
+	}
+}
+
 // A LOG IS NOT RE-ANCHORED HERE WHILE A PEER RE-ANCHORED ANOTHER ONE, and the
 // refusal says what to do by where that peer's rows stand on this log. The peer
 // is found by its row, or by the record it left on the log before it went down;

@@ -51,7 +51,7 @@ func TestAnAgentReadsWhatItHasAtAModule(t *testing.T) {
 		off, on := atDesk(t, tc.definition, "false"), atDesk(t, tc.definition, "true")
 		text := capability.YourAccess(on, nil)
 		for _, want := range []string{
-			tc.reads + "Your Crewlet grant sets this; an administrator changes it under Settings, Integrations, Acme Desk, Agents.",
+			tc.reads + "Your Crewlet grant sets this; an administrator changes it under Company › Integrations › Acme Desk › Agents.",
 			"- Not in your Crewlet grant: Acme Desk (desk_eu). ",
 		} {
 			if !strings.Contains(text, want) {
@@ -93,7 +93,7 @@ func TestAnAgentReadsWhatItLacksAtAModule(t *testing.T) {
 			Ceiling: seataccess.Permissions{"contents": config.PermissionRead}}}}), []string{toolname.RequestAccess})
 	for _, want := range []string{
 		"- Acme Hub (acme/web): Contents Read-only. Not in your Crewlet grant: Issues, Workflows. ",
-		"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
+		"Acme Hub › Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
 			"and `level` `read` or `write`.",
 	} {
 		if !strings.Contains(text, want) {

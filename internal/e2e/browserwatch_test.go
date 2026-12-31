@@ -88,8 +88,6 @@ providers:
   - name: Founder
     kind: human
     manages: [swe]
-    contact:
-      slack_user_id: U0FOUNDER
 sign_in:
   require_second_factor: false
 turn_engine:

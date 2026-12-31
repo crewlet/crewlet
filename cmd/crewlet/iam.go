@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -320,7 +321,7 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 			strings.TrimSpace(*login), iamTokenBody(granted, *label, *days),
 			stdin, stderr))
 	}
-	client, err := newIAMClient(environ, boot, *apiURL)
+	client, err := newIAMClient(environ, boot, *apiURL, sub)
 	if err != nil {
 		return err
 	}
@@ -454,6 +455,8 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 		return out.written(client.post(ctx,
 			"/iam/people/"+subject+"/mfa/reset", nil))
 	case "invalidate-all":
+		fmt.Fprintf(stderr, "Signing everyone out. A server that just started measures its clock first, "+
+			"which can take up to %s.\n", statelog.Spoken(iamapi.MeasureWait))
 		return out.written(client.post(ctx, "/iam/invalidate-all", nil))
 	case "check":
 		return out.check(client.get(ctx, "/iam/check", nil))
@@ -784,7 +787,8 @@ type iamClient struct {
 	keyed bool
 }
 
-func newIAMClient(environ config.Source, boot *config.Bootstrap, override string) (*iamClient, error) {
+// newIAMClient is the client that sub calls the node with.
+func newIAMClient(environ config.Source, boot *config.Bootstrap, override, sub string) (*iamClient, error) {
 	base, err := nodeBaseURL(boot, override, "the company's identity directory")
 	if err != nil {
 		return nil, err
@@ -793,8 +797,12 @@ func newIAMClient(environ config.Source, boot *config.Bootstrap, override string
 	if err != nil {
 		return nil, err
 	}
-	return &iamClient{base: base, token: token,
-		http: httpx.Client(apiTimeout)}, nil
+	limit := apiTimeout
+	if sub == "invalidate-all" {
+		// THE NODE MAY WAIT for its clock first.
+		limit += iamapi.MeasureWait
+	}
+	return &iamClient{base: base, token: token, http: httpx.Client(limit)}, nil
 }
 
 func (c *iamClient) get(ctx context.Context, path string, query url.Values) (
@@ -1148,7 +1156,7 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 			line += " -" + name
 			continue
 		}
-		line += " -" + name + " " + shellWord(again.Get(name))
+		line += " -" + name + " " + shellword.Word(again.Get(name))
 	}
 	fmt.Fprintf(p.w, "\nmore: %s\n", line)
 }
@@ -1156,22 +1164,6 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 // iamBoolParams are the query parameters a bool flag sets, which a next-page
 // line names bare: `-all true` would be read as `-all` and a stray argument.
 var iamBoolParams = map[string]bool{"all": true}
-
-// shellWord quotes a value for a line an operator pastes into a shell, and
-// leaves one with nothing a shell would read specially as it is.
-func shellWord(value string) string {
-	special := func(r rune) bool {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return false
-		}
-		return !strings.ContainsRune("-_.:@+/=,%", r)
-	}
-	if value != "" && strings.IndexFunc(value, special) < 0 {
-		return value
-	}
-	return shellword.Quote(value)
-}
 
 // personName is what to show where a name would go.
 //
@@ -1204,7 +1196,6 @@ func (p *iamPrinter) one(answer map[string]any, err error) error {
 		{"email", dash(str(answer["email"]))},
 		{"seat", dash(str(answer["seat"]))},
 		{"grants", dash(joinAny(answer["grants"]))},
-		{"sign-out count", str(answer["revocation_epoch"])},
 		{"version", str(answer["version"])},
 	} {
 		fmt.Fprintf(tw, "%s\t%s\n", field.label, field.value)
@@ -1365,7 +1356,7 @@ func inviteMailNote(answer map[string]any) string {
 		return "This link could not be mailed (" + strings.TrimSuffix(str(answer["mail_detail"]), ".") +
 			"). It is shown once: send it to them yourself."
 	}
-	return "This link is shown once. Send it to them yourself; Crewlet doesn't send email."
+	return "This link is shown once. Send it to them yourself; Crewlet doesn't email this link."
 }
 
 // invitations prints the invitations a listing answered — never a link, which
@@ -1452,7 +1443,7 @@ func (p *iamPrinter) seats(asked url.Values, answer map[string]any,
 			return nil
 		}
 		fmt.Fprintln(p.w, "the company has no human seats. Add a `kind: "+
-			"human` seat for each person first (Org chart › Edit org, or "+
+			"human` seat for each person first (Company › Structure, or "+
 			"`crewlet config import FILE`)")
 		return nil
 	}
@@ -1539,7 +1530,7 @@ func (p *iamPrinter) reset(answer map[string]any, err error) error {
 	fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 	fmt.Fprintln(p.w, "This link is shown once. It sets a new password "+
 		"and signs them out everywhere. Send it to them yourself (Crewlet "+
-		"doesn't send email).")
+		"doesn't email this link).")
 	return nil
 }
 
@@ -1641,7 +1632,7 @@ func (p *iamPrinter) created(answer map[string]any, err error) error {
 		fmt.Fprintf(p.w, "\npassword link for %s\n%s\n\n", id, link)
 		fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 		fmt.Fprintf(p.w, "This link is shown once. Send it to them yourself "+
-			"(Crewlet doesn't send email). Run this again with "+
+			"(Crewlet doesn't email this link). Run this again with "+
 			"-op-id %s to show the same link.\n",
 			dash(str(answer["op_id"])))
 	case iam.Kind(str(answer["kind"])) == iam.KindMachine:

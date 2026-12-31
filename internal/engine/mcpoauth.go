@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -57,17 +56,15 @@ func (mcpGrants) revokesReplaced() bool     { return true }
 
 func (mcpGrants) title(_ *Engine, name string) string { return name }
 
+func (mcpGrants) badClient(*Engine, string) (what, where, at string) {
+	return "OAuth client it was given", "in the server's oauth block", ""
+}
+
 func (mcpGrants) at(said, issuer string) bool {
 	return strings.TrimSuffix(said, "/") == strings.TrimSuffix(issuer, "/")
 }
 
 func (mcpGrants) keepFresh(context.Context, *Engine, string, sealedGrant) string { return "" }
-
-func (mcpGrants) refused(_ coord.OAuthGrant, said string, _ time.Time) string { return said }
-
-func (mcpGrants) accept(tokens oauth.Tokens, asked []string) ([]string, error) {
-	return grantedScopes(tokens.Scopes, asked), nil
-}
 
 // usable holds a server back that lost its oauth block, moved to a service
 // identity, or whose address moved off the grant's ([Engine.grantMoved]).

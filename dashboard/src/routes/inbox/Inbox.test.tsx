@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Announcer, AppShell, LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { Inbox } from "./Inbox.tsx";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
@@ -624,6 +625,7 @@ describe("the list", () => {
     const theirs = {
       turn_id: "turn-11",
       launch_id: "q11",
+      asked_in: "q11",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -1414,9 +1416,9 @@ describe("the pane", () => {
     expect(inert.textContent).toBe("GitHub: https://github.com/attacker/x");
   });
 
-  // A REBUILT ADDRESS IS LABELLED FROM WHAT IT WAS REBUILT FROM: a Confluence
+  // A REBUILT ADDRESS IS LABELLED FROM WHAT IT WAS REBUILT FROM: a wiki
   // page's title is the asker's words, which the rebuilt address drops.
-  test("a cited Confluence page's button names its space and id, never its title", async () => {
+  test("a cited wiki page's button names its space and id, never its title", async () => {
     location.hash = "#/inbox/ask/c-12";
     mount({
       answers: {
@@ -1431,7 +1433,24 @@ describe("the pane", () => {
             ],
           }),
         ),
-        link_hosts: { hosts: [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }] },
+        link_hosts: {
+          hosts: [
+            {
+              url: "https://acme.atlassian.net",
+              app: {
+                title: "Acme Wiki",
+                logo: "<svg/>",
+                forms: [
+                  {
+                    address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
+                    shown: "{space} page {id}",
+                    change: false,
+                  },
+                ],
+              },
+            },
+          ],
+        },
       },
     });
     await settle();
@@ -1972,6 +1991,7 @@ describe("the pane", () => {
     const run = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -2032,6 +2052,7 @@ describe("the pane", () => {
     const run = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -2700,6 +2721,7 @@ describe("the pane", () => {
       return {
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         agent_handle: "cto",
         status: "awaiting_clarification",
         question_waits: true,
@@ -2806,17 +2828,16 @@ describe("the pane", () => {
         question: "Raise the daily budget of Spring sale?",
         card: {
           act: "spend",
-          product: "meta_ads",
-          app: "Meta Ads",
-          tool: "meta_ads_raise_budget",
+          product: "acme_ads",
+          app: "Acme Ads",
+          tool: "acme_ads_raise_budget",
           does: "",
           account: {
-            product: "meta_ads",
+            product: "acme_ads",
             account: "123-456-7890",
             account_name: "Nimbus Ads",
             currency: "EUR",
             time_zone: "Europe/Berlin",
-            state: "serving",
           },
           acts: [
             {
@@ -2847,7 +2868,7 @@ describe("the pane", () => {
       location.hash = "#/inbox/run/turn-9";
       const run = heldRun({
         server: "crewlet",
-        tool: "meta_ads_raise_budget",
+        tool: "acme_ads_raise_budget",
         fixed: true,
         approvers: "admin",
         act: "spend",
@@ -3191,6 +3212,7 @@ describe("the pane", () => {
       run: {
         turn_id: "turn-8",
         launch_id: "q8",
+        asked_in: "q8",
         agent_handle: "cto",
         status: "paused",
         question_context: "",
@@ -3220,15 +3242,20 @@ describe("the pane", () => {
   // tool now: a one-sentence question, its context as Markdown and, where it
   // asks to choose, a decision of an ask's own shape.
   //
+  // An answer names it by the job that asked it (`asked_in`): the run went on in
+  // a meet beside it since, under another.
+  //
   // Mutation: quote the question verbatim again, render the context as plain
-  // text, or send the option as `answer`, and a case below fails.
+  // text, send the option as `answer`, or name the question by the job the run
+  // holds, and a case below fails.
   describe("a parked run's question", () => {
     const parkedRun = (extra: Record<string, unknown>) => ({
       kind: "run",
       at: new Date(Date.now() - 5 * 60_000).toISOString(),
       run: {
         turn_id: "turn-7",
-        launch_id: "q1",
+        launch_id: "job-2",
+        asked_in: "q1",
         agent_handle: "cto",
         status: "awaiting_clarification",
         question_waits: true,
@@ -3246,6 +3273,32 @@ describe("the pane", () => {
     });
     const pane = () => document.querySelector(".crewlet-reading-pane") as HTMLElement;
     const lead = () => document.querySelector(".crewlet-reading-pane__lead");
+
+    // ASK CREWLET READS NO EMAIL, and a question of a run that holds one can
+    // repeat it: the row and the pane keep its words out of what goes along
+    // with a question to the assistant, and any other run's stay in it.
+    // Mutation: drop the mark from the row or from the pane.
+    test("out of an email is told to its person and not to Ask Crewlet", async () => {
+      for (const emails of ["written", undefined]) {
+        const run = parkedRun({
+          question: "May I refund the zebra?",
+          question_context: "- [the zebra](https://example.com/zebra)",
+          decision: {
+            question: "May I refund the zebra?",
+            options: [{ id: "refund", label: "Refund the zebra" }],
+          },
+          ...(emails ? { emails } : {}),
+        });
+        location.hash = "#/inbox/run/turn-7";
+        mount({ answers: { decisions: decisionsOf(run), executors: { runs: [run.run] } } });
+        await settle();
+        expect(pane().textContent).toContain("Refund the zebra");
+        const told = JSON.stringify(buildPageView(document.body));
+        expect(told.includes("zebra"), `a run that holds ${emails ?? "none"}`).toBe(!emails);
+        expect(told).toContain("Needs you");
+        cleanup();
+      }
+    });
 
     test("that asks to choose reads as an ask and is answered by an option's press", async () => {
       const run = parkedRun({
@@ -3316,7 +3369,7 @@ describe("the pane", () => {
     test("on another tracker's item names it and opens no task", async () => {
       const run = parkedRun({
         question: "Which region?",
-        work_item: { backend: "jira", id: "10042", key: "OPS-3", project: "OPS" },
+        work_item: { backend: "acme_crm", id: "10042", key: "OPS-3", project: "OPS" },
       });
       location.hash = "#/inbox/run/turn-7";
       mount({ answers: { decisions: decisionsOf(run) } });
@@ -3530,6 +3583,7 @@ describe("the pane", () => {
       const first = parkedRun({ question: "2 questions", questions: [DATABASE, CHECKS] });
       const now = parkedRun({
         launch_id: "q2",
+        asked_in: "q2",
         question: "2 others",
         questions: [{ ...DATABASE, question: "Which cache should it use?" }, CHECKS],
       });
@@ -3729,6 +3783,7 @@ describe("the pane", () => {
       const first = parkedRun({ question: "May I delete the fixtures directory?" });
       const now = parkedRun({
         launch_id: "q2",
+        asked_in: "q2",
         question: "May I move the fixtures under testdata?",
         question_context: "The **golden files** move with them.",
       });
@@ -3781,6 +3836,7 @@ describe("the pane", () => {
     const parked = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -3870,6 +3926,7 @@ describe("the pane", () => {
         ...parked,
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         status: "running",
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
@@ -3893,6 +3950,7 @@ describe("the pane", () => {
         ...parked,
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         status: "resumed",
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
@@ -4120,7 +4178,7 @@ describe("who is looking", () => {
 // marks the comments on the reader's artifacts.
 test("on a company running neither Worklet nor Gitlet the comments on artifacts still arrive", async () => {
   mount({
-    services: { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "none" },
+    services: { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" },
     answers: { inbox: inboxes({ unread: [artifactNotice("a-5")] }) },
   });
   await settle();
@@ -4565,6 +4623,7 @@ describe("what was answered", () => {
         run: {
           turn_id: "turn-7",
           launch_id: "q1",
+          asked_in: "q1",
           agent_handle: "cto",
           question: "Which branch should the fix target?",
           question_context: "The release branch is **frozen** until Friday.",
@@ -4799,6 +4858,7 @@ describe("what was answered", () => {
         run: {
           turn_id: "turn-7",
           launch_id: "q1",
+          asked_in: "q1",
           agent_handle: "cto",
           status: "awaiting_clarification",
           question_waits: true,
@@ -4826,7 +4886,10 @@ describe("what was answered", () => {
       cleanup();
       mount({
         answers: {
-          decisions: decisionsOf({ ...parked, run: { ...parked.run, launch_id: "q2" } }),
+          decisions: decisionsOf({
+            ...parked,
+            run: { ...parked.run, launch_id: "q2", asked_in: "q2" },
+          }),
           answered_decisions: { handle: "jane", items: [answeredRun()] },
         },
       });
@@ -4946,7 +5009,7 @@ describe("what was answered", () => {
     // whatever runs the tracker, and so is read back here.
     test("is listed where the company runs another tracker", async () => {
       mount({
-        services: { tracker: "jira", knowledge: "doclet" },
+        services: { tracker: "vendor", knowledge: "doclet" },
         answers: { answered_decisions: { handle: "jane", items: [answeredRun()] } },
       });
       await settle();
@@ -5098,6 +5161,7 @@ describe("every item has its own address", () => {
     run: {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -5350,6 +5414,7 @@ describe("every item has its own address", () => {
       run: {
         turn_id: "turn-7",
         launch_id: launch,
+        asked_in: launch,
         agent_handle: "cto",
         question: `Question ${launch}?`,
         question_context: "",
@@ -5456,10 +5521,10 @@ describe("the OAuth clients a moved address left behind", () => {
           uri,
           clients: [
             {
-              vendor: "google",
-              id: "123456789012-abcdefghij.apps.googleusercontent.com",
-              label: "123456789012-abcdefgh…",
-              uses: [{ name: "google_play", title: "Google Play" }],
+              vendor: "module",
+              id: "acme-app",
+              label: "acme-app",
+              uses: [{ name: "acme_club", title: "Acme Club" }],
               redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
               at: "2026-01-01T09:00:00Z",
             },
@@ -5490,12 +5555,12 @@ describe("the OAuth clients a moved address left behind", () => {
     const clients = within(pane).getByRole("list", {
       name: "OAuth clients to add the new redirect URI to",
     });
-    expect(clients.textContent).toContain("123456789012-abcdefgh…");
-    expect(clients.textContent).toContain("Google client of Google Play");
+    expect(clients.textContent).toContain("acme-app");
+    expect(clients.textContent).toContain("The app Acme Club signs in as");
     expect(clients.textContent).toContain("last signed in through old-tunnel.example.com");
-    expect(
-      within(clients).getByRole("link", { name: "Open Google sign-in" }).getAttribute("href"),
-    ).toBe("#/company/integrations/google?tab=settings&product=google_play");
+    expect(within(clients).getByRole("link", { name: "Open Acme Club" }).getAttribute("href")).toBe(
+      "#/company/integrations/acme_club",
+    );
     expect(within(clients).getByRole("link", { name: "Open search" }).getAttribute("href")).toBe(
       "#/settings/mcp-tools/servers/search?tab=connection",
     );

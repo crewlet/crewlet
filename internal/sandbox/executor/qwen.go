@@ -586,7 +586,8 @@ type qwenHelperConfig struct {
 	Kept string `json:"kept"`
 	// Hold is where the helper asks the engine how the run ends, nil for a
 	// run that asks nothing ([holdSettings]); TurnCap the run's cap on its
-	// model requests (0 none), which a report's steps_left counts down.
+	// model requests (0 none), off which the helper tells the steps left: a
+	// report's, and whether a turn Qwen Code opens itself has enough.
 	Hold    *holdSettings `json:"hold,omitempty"`
 	TurnCap int           `json:"turnCap,omitempty"`
 	// Defaults is Crewlet's defaults file ([Paths.QwenSystemDefaults]), which
@@ -646,7 +647,8 @@ const qwenMemoryChain = 7 * time.Minute
 // plain request of its own, which no update announces, where its
 // memory.agentTimeoutMinutes is unset (read: 0.32.0's getExtractTimeoutMs). ITS OWN
 // LIMIT AND NO LESS: one the run did not wait for is lost, and 2 s, the wait for an
-// agent to start, lost every one a real model took longer over. A run whose
+// agent to start, lost every one a real model took longer over. One that failed ends
+// the wait where the helper can tell (qwen_helper.mjs, extracted). A run whose
 // extraction Qwen Code skipped, short of memory, is held for all of it, since nothing
 // tells: its answer is out by then, and a message that waits ends it after 30 s.
 const qwenMemoryExtract = 2 * time.Minute
@@ -719,7 +721,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
 		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),
-		Rewriting:       qwenNotesWaiting(req.Memory, req.Env),
+		Rewriting:       qwenNotesWaiting(req.Memory, req.Env, paths.Home),
 		NoteRewriteMs:   qwenNoteRewrite.Milliseconds(),
 		PassIdleMs:      qwenPassIdle.Milliseconds(),
 		PassRetryMs:     qwenPassRetry.Milliseconds(),
@@ -739,9 +741,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		c.Skills = req.SkillLoads.URL
 	}
 	c.Hold = holdSettingsOf(req.Hold, paths.QwenNoteHelper(), paths)
-	if c.Hold != nil {
-		c.TurnCap = max(req.Limits.MaxTurns, 0)
-	}
+	c.TurnCap = max(req.Limits.MaxTurns, 0)
 	return c
 }
 

@@ -124,7 +124,7 @@ const DRIFT: AtlasReviewItem = {
     others: [
       {
         value: { type: "ip", text: "10.0.4.19" },
-        source: { kind: "integration", name: "google_cloud" },
+        source: { kind: "integration", name: "cloud" },
         confidence: "verified",
         observed_at: "2026-01-01T10:00:00Z",
       },
@@ -144,7 +144,7 @@ function mcpAlarm(
     detail: `the engine's measurement of ${key}`,
     since: "2026-01-01T11:50:00Z",
     seat: "",
-    fix: { kind: "retry" as const, server: key, seat: "" },
+    fix: { kind: "retry" as const, server: key, seat: "", integration: "" },
     ...over,
   };
   return {
@@ -921,7 +921,7 @@ describe("an MCP server's alarms", () => {
       input({
         mcpAlarms: [
           mcpAlarm("mcp_oauth_needs_sign_in", "linear", {
-            fix: { kind: "sign_in", server: "linear", seat: "" },
+            fix: { kind: "sign_in", server: "linear", seat: "", integration: "" },
           }),
           mcpAlarm("mcp_server_failing", "github"),
         ],
@@ -939,8 +939,8 @@ describe("an MCP server's alarms", () => {
       input({
         mcpAlarms: [
           mcpAlarm("mcp_server_failing", "github"),
-          mcpAlarm("mcp_server_partial", "jira", { seat: "backend-dev" }),
-          mcpAlarm("mcp_server_waiting_long", "atlassian", { seat: "pm" }),
+          mcpAlarm("mcp_server_partial", "crm", { seat: "backend-dev" }),
+          mcpAlarm("mcp_server_waiting_long", "robots", { seat: "pm" }),
           mcpAlarm("mcp_tools_refused", "linear", { since: null }),
         ],
       }),
@@ -949,8 +949,8 @@ describe("an MCP server's alarms", () => {
     expect(decided.map((i) => i.id).sort()).toEqual(
       [
         "alarm-mcp_server_failing-github",
-        "alarm-mcp_server_partial-jira",
-        "alarm-mcp_server_waiting_long-atlassian",
+        "alarm-mcp_server_partial-crm",
+        "alarm-mcp_server_waiting_long-robots",
         "alarm-mcp_tools_refused-linear",
       ].sort(),
     );
@@ -968,13 +968,13 @@ describe("an MCP server's alarms", () => {
     expect(failing?.path).toEqual(["settings", "mcp-tools", "servers", "github"]);
     expect(failing?.technical).toBe("the engine's measurement of github");
     expect(failing?.at).toBe("2026-01-01T11:50:00Z");
-    const partial = byKey.get("alarm-mcp_server_partial-jira");
+    const partial = byKey.get("alarm-mcp_server_partial-crm");
     expect(partial?.severity).toBe("critical");
-    expect(partial?.title).toBe("jira is not running for backend-dev");
+    expect(partial?.title).toBe("crm is not running for backend-dev");
     expect(partial?.who).toBe("backend-dev");
-    const waiting = byKey.get("alarm-mcp_server_waiting_long-atlassian");
+    const waiting = byKey.get("alarm-mcp_server_waiting_long-robots");
     expect(waiting?.severity).toBe("caution");
-    expect(waiting?.title).toBe("atlassian is still waiting for pm's credential");
+    expect(waiting?.title).toBe("robots is still waiting for pm's credential");
     const refused = byKey.get("alarm-mcp_tools_refused-linear");
     expect(refused?.severity).toBe("caution");
     expect(refused?.at).toBeUndefined();
@@ -1054,6 +1054,8 @@ test("an alarm that has stood is a condition a person decides", () => {
         alarmNotice("wal_large"),
         found("volume_low"),
         found("objects_bucket_near_ceiling"),
+        found("object_store_shared"),
+        found("files_left_behind"),
         found("fleet_setting_not_set"),
         alarmNotice("fleet_setting_waits"),
       ],
@@ -1066,6 +1068,12 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(opens("wal_large")).toEqual(["settings/backups", "Open Backups & retention"]);
   expect(opens("volume_low")).toEqual(["advisor/findings/f-volume_low", "Open the finding"]);
   expect(opens("objects_bucket_near_ceiling")).toEqual(["settings/storage", "Open File storage"]);
+  expect(opens("object_store_shared")).toEqual(["settings/storage", "Open File storage"]);
+  expect(opens("files_left_behind")).toEqual(["settings/nodes", "Open the settings"]);
+  expect(queue.find((a) => a.id === "alarm-files_left_behind")?.query).toEqual({
+    view: "settings",
+    at: "store.objects.backend",
+  });
   expect(opens("fleet_setting_not_set")).toEqual(["settings/nodes", "Open the settings"]);
   expect(opens("fleet_setting_waits")).toEqual(["settings/nodes", "Open Nodes"]);
   for (const kind of ["fleet_setting_not_set", "fleet_setting_waits"]) {
@@ -1202,7 +1210,7 @@ test("a newer report that differs from what the reader set is theirs to decide, 
   expect(attentionQueue(input()).some((a) => a.subject === "atlas")).toBe(false);
 });
 
-/** The engine's redirect notice, naming Google's client and an MCP server's own. */
+/** The engine's redirect notice, naming a module's client and an MCP server's own. */
 const REDIRECT_NOTICE: Notice = {
   class: "oauth_redirect_moved",
   subject: { kind: "company" },
@@ -1213,10 +1221,10 @@ const REDIRECT_NOTICE: Notice = {
     uri: "https://crewlet.example.com/webhooks/mcp-oauth",
     clients: [
       {
-        vendor: "google",
-        id: "123456789012-abcdefghij.apps.googleusercontent.com",
-        label: "123456789012-abcdefgh…",
-        uses: [{ name: "google_play", title: "Google Play" }],
+        vendor: "module",
+        id: "acme-app",
+        label: "acme-app",
+        uses: [{ name: "acme_club", title: "Acme Club" }],
         redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
         at: "2026-01-01T09:00:00Z",
       },
@@ -1248,38 +1256,37 @@ test("OAuth clients a moved address left behind are one row carrying the URI and
   expect(attentionQueue(input()).some((a) => a.id === "notice-oauth_redirect_moved")).toBe(false);
 });
 
-/** What a growth integration met at its vendor, as the engine words it: no finding, no alarm. */
+/** What stands between a connected app and the company, as the engine words it: no finding, no alarm. */
 const VENDOR_NOTICES: Notice[] = [
   {
     class: "api_version_retiring",
-    subject: { kind: "integration", name: "meta_ads/v26" },
+    subject: { kind: "integration", name: "acme_ads" },
     since: "2026-08-03T00:00:00Z",
-    title: "Meta Marketing API v26 is retiring",
+    title: "Acme Ads API v26 is retiring",
     person:
-      "This Crewlet build calls Meta Marketing API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
+      "The module Acme Ads calls Acme Ads API v26, which ends on 1 November 2026. Update the module before then.",
     finding: null,
   },
   {
-    class: "api_version_retiring",
-    subject: { kind: "integration", name: "meta_ads/v23.0" },
+    class: "clock_skew",
+    subject: { kind: "integration", name: "stores" },
     nodes: ["node-a", "node-b"],
-    title: "Meta Marketing API v23.0 is retiring",
+    title: "Acme Stores refuses what Crewlet signs",
     person:
-      "This Crewlet build calls Meta Marketing API v23.0, which the vendor has deprecated. Update Crewlet before the vendor retires it.",
+      "The clocks of 2 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. Have their clocks set by a time server (NTP).",
     finding: null,
   },
 ];
 
 test("a notice no finding or alarm stands behind is a row in the engine's own words", () => {
   const rows = conditionsToDecide(attentionQueue(input({ notices: VENDOR_NOTICES })));
-  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v26");
-  expect(retiring?.title).toBe("Meta Marketing API v26 is retiring");
+  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-acme_ads");
+  expect(retiring?.title).toBe("Acme Ads API v26 is retiring");
   expect(retiring?.detail).toBe(VENDOR_NOTICES[0]!.person);
   expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
-  // ITS PRODUCT'S PAGE, the version left off its address.
-  expect(retiring?.path).toEqual(["company", "integrations", "meta_ads"]);
-  const heard = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v23.0");
-  expect(heard?.title).toBe("Meta Marketing API v23.0 is retiring");
+  expect(retiring?.path).toEqual(["company", "integrations", "acme_ads"]);
+  const heard = rows.find((a) => a.id === "notice-clock_skew-stores");
+  expect(heard?.title).toBe("Acme Stores refuses what Crewlet signs");
   expect(heard?.technical).toBe("Standing on node-a, node-b.");
   // ONE MORE SERVER BRINGS A PUT-OFF ROW BACK.
   expect(heard?.spread).toBe(2);

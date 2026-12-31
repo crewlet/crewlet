@@ -71,7 +71,7 @@ type Store interface {
 
 // Options is what a worker is built from.
 type Options struct {
-	// Sources are the vendors to read; nil takes every registered one.
+	// Sources are the engine's own.
 	Sources []Source
 
 	// More are the sources the company's document brings, a connection to a
@@ -148,9 +148,6 @@ func New(opts Options) (*Worker, error) {
 		sources: opts.Sources, more: opts.More, store: opts.Store, log: opts.Log, input: opts.Input,
 		interval: opts.Interval, claim: opts.ClaimDuty, admits: opts.Admits, code: opts.Code, tick: opts.Tick,
 		now: opts.Now,
-	}
-	if w.sources == nil {
-		w.sources = Registered()
 	}
 	seen := map[integration.Kind]bool{}
 	for _, s := range w.sources {
@@ -419,6 +416,8 @@ func (w *Worker) visit(ctx context.Context, src Source, in Input, st Status, now
 	switch {
 	case errors.Is(err, integration.ErrNotConfigured):
 		w.forget(ctx, kind)
+		return
+	case errors.Is(err, ErrLeaving):
 		return
 	case err != nil:
 		// A READ THAT DID NOT FINISH RECORDS AND RETIRES NOTHING, and

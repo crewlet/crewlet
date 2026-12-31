@@ -6,7 +6,7 @@
 import { render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import type { AssistantCardEvent } from "~/contract/assistant.ts";
-import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
+import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { TestClient } from "~/test/client.tsx";
 import { mentionsOf, readsOf, type Read } from "./mentions.ts";
 
@@ -51,7 +51,7 @@ function mark(markdown: string, reads: readonly Read[]) {
       {`[${m.read.id}|${m.text}]`}
     </b>
   ));
-  const nodes = renderMarkdown(markdown, { ...ASSISTANT_WORDS, prose });
+  const nodes = renderMarkdown(markdown, { ...MODEL_WORDS, prose });
   // INSIDE A CLIENT, as every answer is drawn: a handle the answer writes is
   // drawn from the chart in the store.
   const { container } = render(

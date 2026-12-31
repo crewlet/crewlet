@@ -70,18 +70,44 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "jane-founder",
 		summary: "jane-founder told node-b to restart",
 	}, {
-		name: "a node told to restart at once in a mode, whatever the fleet does",
+		name: "a node told to restart at once, whatever the fleet does",
 		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
-			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Mode: "maintenance", Now: true, Force: true,
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Now: true, Force: true,
 			Outcome: AuditUnknown}),
 		actor:   "jane-founder",
-		summary: "jane-founder told node-b to restart in maintenance mode without waiting for its work, forced: unknown",
+		summary: "jane-founder told node-b to restart without waiting for its work, forced: unknown",
 	}, {
 		name: "a drain that was refused",
 		payload: NewNodeOrdered(NodeOrdered{ActorName: "token:ops", ActorKind: "operator",
 			OperatorID: "token:ops", Ordered: "node-b", Action: "drain", Outcome: AuditRefused, Refusal: "nodes_away"}),
 		actor:   "token:ops",
 		summary: "token:ops told node-b to drain: refused (nodes_away)",
+	}, {
+		name: "a node removed for good, its work not waited for",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, Now: true, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet without waiting for its work",
+	}, {
+		name: "a node removed with what only it had",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, WithoutCopies: true, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet, giving up any data that only it had",
+	}, {
+		name: "a node that was to go with whatever only it had, and didn't",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, WithoutRoles: true, WithoutCopies: true,
+			Outcome: AuditRefused, Refusal: "node_needed"}),
+		actor: "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet, giving up any role and any data that only it had: " +
+			"refused (node_needed)",
+	}, {
+		name: "a node had back that nobody had removed",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeReadmit, Outcome: AuditRefused, Refusal: "node_not_removed"}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b back in the fleet: refused (node_not_removed)",
 	}, {
 		name: "what the whole fleet has one value of, changed",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",
@@ -105,6 +131,24 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 			Settings: []FleetSettingMove{{Name: "stream.replicas"}}}),
 		actor:   "token:ops",
 		summary: "token:ops changed for the whole fleet: stream.replicas: refused (validation_error)",
+	}, {
+		name: "an object store that somebody gave up",
+		payload: NewObjectStoreGivenUp(ObjectStoreGivenUp{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Store: "s3:https://s3.example.com/files/acme/", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder gave up the object store s3:https://s3.example.com/files/acme/",
+	}, {
+		name: "an object store that files still go into, which nobody gives up",
+		payload: NewObjectStoreGivenUp(ObjectStoreGivenUp{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Store: "nats", Outcome: AuditRefused, Refusal: "object_store_not_left"}),
+		actor:   "jane-founder",
+		summary: "jane-founder gave up the object store nats: refused (object_store_not_left)",
+	}, {
+		name: "an object store that nobody knows of",
+		payload: NewObjectStoreGivenUp(ObjectStoreGivenUp{ActorName: "token:ops", ActorKind: "operator",
+			OperatorID: "token:ops", Outcome: AuditRefused, Refusal: "object_store_not_left"}),
+		actor:   "token:ops",
+		summary: "token:ops gave up an object store that the company's files were never in: refused (object_store_not_left)",
 	}, {
 		name: "a change of the whole fleet's settings that names none",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "token:ops", ActorKind: "operator",
@@ -282,6 +326,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewFleetSettingsChanged(FleetSettingsChanged{Outcome: o}).Failed; got != want {
 			t.Errorf("a change of the fleet's settings that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewObjectStoreGivenUp(ObjectStoreGivenUp{Outcome: o}).Failed; got != want {
+			t.Errorf("a store given up that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
 			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)

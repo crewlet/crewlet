@@ -19,9 +19,8 @@ import (
 
 // THE METADATA THIS DOMAIN ADDS, on top of the shared chat vocabulary.
 //
-// The shared keys are [github.com/crewlet/crewlet/internal/notify.ChatKeys],
-// spelled through notify's own constants, never as literals here, so a rename
-// is a compile error rather than a silence.
+// The shared keys are spelled through notify's own constants, never as literals
+// here, so a rename is a compile error rather than a silence.
 //
 // The four below are facts no vendor has, which that vocabulary cannot hold.
 // EVERY ONE HAS A PRODUCER AND A READER: the parser stamps them and [Prompt]
@@ -81,11 +80,8 @@ const (
 // working indicator must not be three opinions (a spinner over a turn allowed
 // to end in silence is the same bug as a silence after one).
 //
-// NO DMPrefix: a channel id is a uuid, so a prefix test would mark arbitrary
-// rooms as DMs and oblige every seat in them to answer unaddressed traffic.
-//
 // A FUNCTION, not a package var: the value holds two slices a var would share.
-// It is spelled as the vendors' (`slack.AddressRule`) because the working
+// It is spelled as a module's ([notify.ModuleAddress]) because the working
 // indicator reaches it through a backend's StatusPoster.
 func AddressRule() notify.AddressRule {
 	// The direct kinds are [Kind.Direct]'s. The partition key
@@ -99,7 +95,7 @@ func AddressRule() notify.AddressRule {
 			direct = append(direct, string(k))
 		}
 	}
-	// The follows are the reasons [Reason.Addressed] accepts: notify's own four
+	// The follows are the reasons [Reason.Addressed] accepts: notify's own
 	// would read this domain's (`reply_to_own_root`, `collective_request`,
 	// `answerer`) as "does not address".
 	follows := make([]notify.FollowReason, 0, len(Reasons))

@@ -589,6 +589,8 @@ var codeLogManagers = map[gitlet.ManagedBy]string{
 var routingReasons = map[string]string{
 	"change_id": "the change's id, which every routed record names", "change_ref": "the change's name",
 	"repo_name": "the repository's name", "title": "the change's title",
+	"title_from_outside": "a title that came with an outsider's words, and the reference company titles its changes in " +
+		"its own work",
 	"actor": "who wrote the record, where a person or a seat did: a home's own records name nobody",
 	"owner": "the change's owner", "owner_kind": "whether its owner is a person",
 	"work_item": "the change's work item",
@@ -780,6 +782,8 @@ var codeLogFields = map[gitlet.OpKind]struct {
 		absent: absent(principalAbsent("owner", "kind", "seat"),
 			map[string]string{
 				"draft": "a draft's open, and the reference change opens ready",
+				"title_from_outside": "a title that came with an outsider's words, and the reference company " +
+					"titles its changes in its own work",
 				"run_id": "the executor a change is opened for by the engine (internal/engine's run " +
 					"changes) rather than by a tool: one UUID more",
 				"mentions": "the asker's mentions, which the committer holds into the routing and takes off " +

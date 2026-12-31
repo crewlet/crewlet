@@ -109,7 +109,7 @@ func TestContract(t *testing.T) {
 		b := open(t, srv, "crewlet/")
 		servers.Store(objstore.Backend(b), srv)
 		return b
-	}, objstoretest.Options{Piece: part, Ranged: true, BatchDeletes: true, Served: true, Stalling: stallingBackend,
+	}, objstoretest.Options{Piece: part, Ranged: true, BatchDeletes: true, Served: true, Marked: true, Stalling: stallingBackend,
 		// A MULTIPART UPLOAD BEGUN AND NEVER COMPLETED, under the
 		// prefix: what a process killed mid-upload leaves, named by
 		// what follows the prefix.
@@ -200,6 +200,19 @@ func TestAnUndatedEntryIsNeverHandedOn(t *testing.T) {
 	}
 	if !slices.Equal(listed, []string{"files/b"}) {
 		t.Errorf("List handed on %q, want only the dated object", listed)
+	}
+
+	// A RANGE SAYS IT TOO, one that its visitor ends early among them, which would otherwise never know of the entry.
+	for _, end := range []error{nil, objstore.ErrEnough} {
+		listed = nil
+		err = b.ListRange(t.Context(), "", "files/z", func(info objstore.Info) error {
+			listed = append(listed, info.Name)
+			return end
+		})
+		if !errors.Is(err, objstore.ErrUndated) || !slices.Equal(listed, []string{"files/b"}) {
+			t.Errorf("ListRange over an undated object, its visitor answering %v, = %q, %v; want the dated one and ErrUndated",
+				end, listed, err)
+		}
 	}
 }
 

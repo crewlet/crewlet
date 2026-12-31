@@ -140,24 +140,16 @@ func (s Settings) derive(at time.Time) *builder {
 	models(b, c)
 	toolServers(b, c)
 	if c.Code.Backend == config.CodeGitlet {
-		b.account("code.backend", atlas.VendorGitlet, "", "", "Gitlet", true,
+		b.account("code.backend", atlas.VendorGitlet, "", "", "Gitlet",
 			atlas.CapabilityCodeHosting, atlas.CapabilityCI)
 	}
 	return b
 }
 
 // integrationRows derives each integration's claims from its settings. Every
-// integration kind has a row: an integration the engine connects is an
-// account the company holds, or for SSH the servers it declares.
+// integration kind has a row.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindSlack:       slack,
-	integration.KindJira:        jira,
-	integration.KindConfluence:  confluence,
-	integration.KindGoogleCloud: googleCloud,
-	integration.KindSSH:         sshHosts,
-	integration.KindMetaAds:     metaAds,
-	integration.KindGooglePlay:  googlePlay,
-	integration.KindAtlassian:   atlassian,
+	integration.KindSSH: sshHosts,
 }
 
 var errNoHost = errors.New("not an address with a host")
@@ -165,53 +157,46 @@ var errNoHost = errors.New("not an address with a host")
 // account claims the company's account at vendor: keyed by name, the most
 // specific identifier the settings carry, or by the vendor alone where they
 // carry none; id is the vendor's own account id, where the settings carry one.
-func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string, on bool,
-	capabilities ...atlas.Capability) (atlas.Ref, bool) {
+func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string,
+	capabilities ...atlas.Capability) {
 	key := string(vendor)
 	if name = strings.TrimSpace(name); name != "" && !b.reference(where, name) {
 		key += "/" + name
 	}
 	r, ok := b.ref(where, atlas.KindAccount, key)
 	if !ok {
-		return r, false
+		return
 	}
 	if b.kind != "" {
 		b.accounts[b.kind] = r
 	}
 	b.says(where, r, atlas.FactName, label)
 	b.says(where, r, atlas.FactVendor, string(vendor))
-	b.says(where, r, atlas.FactIntegration, onOff(on))
+	b.says(where, r, atlas.FactIntegration, "on")
 	b.says(where, r, atlas.FactAccountRef, id)
 	for _, capability := range capabilities {
 		b.says(where, r, atlas.FactCapability, string(capability))
 	}
-	return r, true
 }
 
 // connection claims the account a connection to an installed module is.
 func (b *builder) connection(of connected) {
 	a := of.account
-	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, true, a.Does...)
+	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, a.Does...)
 }
 
-// VendorTitles is how people call each vendor the engine does not know, by its
-// word: the title of the installed module that goes by it.
-func (s Settings) VendorTitles() map[atlas.Vendor]string {
-	out := map[atlas.Vendor]string{}
-	for _, of := range s.connected {
-		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
-			out[v] = of.title
-		}
-	}
-	return out
+// Connection is a connection to an installed module, as a source is shown.
+type Connection struct {
+	Title  string       `json:"title"`
+	Vendor atlas.Vendor `json:"vendor"`
 }
 
-// SourceTitles is how people call each connection to an installed module, by the
-// name a claim its program made is in.
-func (s Settings) SourceTitles() map[string]string {
-	out := map[string]string{}
+// Connections is each connection to an installed module, by the name a claim its
+// program made is in.
+func (s Settings) Connections() map[string]Connection {
+	out := map[string]Connection{}
 	for _, of := range s.connected {
-		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
+		out[of.name] = Connection{Title: module.ConnectionName(of.title, of.to, of.name), Vendor: of.account.Vendor}
 	}
 	return out
 }
@@ -223,93 +208,6 @@ func hostOf(raw string) string {
 		return ""
 	}
 	return strings.ToLower(u.Hostname())
-}
-
-func slack(b *builder, c *config.Company) {
-	if c.Integrations.Slack == nil {
-		return
-	}
-	b.account("integrations.slack", atlas.VendorSlack, "", "", "Slack", true, atlas.CapabilityChat)
-}
-
-// atlassianSite claims an Atlassian site the tracker or the knowledge base
-// works in: keyed by its host, and carrying its cloud id, which is what makes
-// Jira and Confluence on one site one account.
-func atlassianSite(b *builder, where, site, cloudID, label string, capability atlas.Capability) {
-	host := hostOf(site)
-	if host == "" {
-		host = strings.ToLower(strings.TrimSpace(cloudID))
-	}
-	if r, ok := b.account(where, atlas.VendorAtlassian, host, cloudID, label, true, capability); ok {
-		b.says(where, r, atlas.FactSite, site)
-	}
-}
-
-func jira(b *builder, c *config.Company) {
-	if j := c.Integrations.Jira; j != nil {
-		atlassianSite(b, "integrations.jira", j.ShareableBaseURL(), j.CloudID, "Jira", atlas.CapabilityTracker)
-	}
-}
-
-func confluence(b *builder, c *config.Company) {
-	f := c.Integrations.Confluence
-	if f == nil {
-		return
-	}
-	site := f.SiteURL
-	if site == "" {
-		site = f.URL
-	}
-	atlassianSite(b, "integrations.confluence", site, f.CloudID, "Confluence", atlas.CapabilityKnowledge)
-}
-
-func atlassian(b *builder, c *config.Company) {
-	if a := c.Integrations.Atlassian; a != nil {
-		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
-			atlas.CapabilityIdentity)
-	}
-}
-
-// metaAds records the connected Meta business portfolio, keyed by its ID
-// where the document names it, else by its app's ID; neither is a secret.
-func metaAds(b *builder, c *config.Company) {
-	m := c.Integrations.MetaAds
-	if m == nil {
-		return
-	}
-	where, key := "integrations.meta_ads.business_id", strings.TrimSpace(m.BusinessID)
-	if key == "" {
-		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
-	}
-	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// googlePlay records each Google Play app the company narrows agents to,
-// keyed by its package name, or the vendor alone where it names none.
-func googlePlay(b *builder, c *config.Company) {
-	g := c.Integrations.GooglePlay
-	if g == nil {
-		return
-	}
-	if len(g.Apps) == 0 {
-		b.account("integrations.google_play", atlas.VendorGoogle, "play", "", "Google Play", g.Enabled,
-			atlas.CapabilityAppDelivery)
-		return
-	}
-	for i, app := range g.Apps {
-		b.account("integrations.google_play.apps["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "play/"+app, app,
-			"Google Play", g.Enabled, atlas.CapabilityAppDelivery)
-	}
-}
-
-func googleCloud(b *builder, c *config.Company) {
-	g := c.Integrations.GoogleCloud
-	if g == nil {
-		return
-	}
-	project, _ := g.Identity()
-	b.account("integrations.google_cloud.provisioning.identity_project", atlas.VendorGoogleCloud, project, project,
-		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
 }
 
 func sshHosts(b *builder, c *config.Company) {

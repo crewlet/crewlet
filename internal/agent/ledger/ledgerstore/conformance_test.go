@@ -3,10 +3,12 @@ package ledgerstore_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 )
 
@@ -121,6 +123,31 @@ func TestRecordingTwiceIsNotAnError(t *testing.T) {
 			by, err := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2"})
 			if err != nil || by["wk-1"] != "t1" || len(by) != 1 {
 				t.Errorf("the keys read worked by %v (%v), want wk-1 by the first record's t1 alone", by, err)
+			}
+		})
+	}
+}
+
+// EVERY LEDGER REFUSES THE DETAIL THE FLEET'S REFUSES, and writes nothing of it: a twin
+// that took a longer one would pass a caller whose record no node can write.
+//
+// Mutation: drop the in-memory ledger's check, and it records the longer detail.
+func TestADetailPastTheLedgersBoundIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, s := range completionImpls(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			// A quote is stored as two bytes: the bound is on what is stored.
+			widest := strings.Repeat(`"`, coord.MaxLedgerDetailBytes/2)
+			if err := s.Record(ctx, "ceo", "wk-1", widest, base); err != nil {
+				t.Errorf("a detail at the bound = %v, want it recorded", err)
+			}
+			if err := s.Record(ctx, "ceo", "wk-2", widest+"a", base); !errors.Is(err, coord.ErrValueTooLarge) {
+				t.Errorf("a detail past the bound = %v, want coord.ErrValueTooLarge", err)
+			}
+			if by, err := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2"}); err != nil || len(by) != 1 ||
+				by["wk-1"] != widest {
+				t.Errorf("the ledger holds %d of the two (%v), want the one at its bound whole", len(by), err)
 			}
 		})
 	}

@@ -10,8 +10,8 @@
 //
 // The patterns are a DENYLIST OF KNOWN CREDENTIAL SHAPES, which bounds what
 // this can promise: it catches the vendor prefixes, the engine's own per-run
-// tokens, a JSON Web Token and the key formats below, not an arbitrary opaque
-// secret. A session's credential is a shape too where its vendor gives it one
+// and machine tokens, a JSON Web Token and the key formats below, not an
+// arbitrary opaque secret. A session's credential is a shape too where its vendor gives it one
 // — an AWS session's access key id (`ASIA`), a Google access token (`ya29.`).
 // An AWS session's secret access key and session token have no shape
 // of their own, so each is read as a password is, by the key AWS writes it
@@ -386,7 +386,9 @@ type rule struct {
 	// does could not begin. What it holds the pattern to is the pattern with
 	// the bound written into it, which RE2 cannot count to (its repeats stop
 	// at a thousand), so the matches taken are that pattern's own, leftmost
-	// first. Nil for a rule whose pattern bounds what it reads by itself.
+	// first. Nil for a rule whose pattern bounds what it reads by itself. A
+	// file's passwords are held to one of their own: whether a key names a
+	// value there, and where a match that does runs on to it ([judged.names]).
 	bound *boundFunc
 
 	// run is how a token's match runs on past where it is decided, and
@@ -438,7 +440,13 @@ func (r rule) in(text string) bool {
 // over a clean transcript would be two full copies of it — and a clean
 // transcript is the overwhelming case, since this runs on every sandbox result
 // and every executor's transcript whether or not a credential is in it.
-func (r rule) apply(text string) string {
+func (r rule) apply(text string) string { return r.applyBut(text, nil) }
+
+// applyBut is [rule.apply] but for each value of the rule's that keep, handed where one
+// begins and ends in text, says to leave as written, up to where it says; the pass goes on from
+// there, reading the next beside it as beside one replaced. Nil keeps none. A value over several
+// lines, or in two ranges ([aValue]), is never asked of.
+func (r rule) applyBut(text string, keep func(from, to int) (end int, ok bool)) string {
 	if r.keyed == nil && !r.pattern.MatchString(text) {
 		return text
 	}
@@ -455,13 +463,22 @@ func (r rule) apply(text string) string {
 	done := 0
 	for found {
 		b.WriteString(text[done:start])
-		if v.run.form != runNone {
+		kept := false
+		if keep != nil && v.run.form == runNone && v.also[1] <= v.also[0] {
+			if to, ok := keep(start, end); ok {
+				end, kept = to, true
+			}
+		}
+		switch {
+		case kept:
+			b.WriteString(text[start:end])
+		case v.run.form != runNone:
 			writeRun(r, &b, text, start, end, v.run)
-		} else {
+		default:
 			r.write(&b, text[start:end], int(v.layer))
 		}
 		done = end
-		if r.value != nil {
+		if r.value != nil && end > start {
 			prior = append(prior, [2]int{start, end})
 		}
 		if also := v.also; also[1] > also[0] {
@@ -768,7 +785,7 @@ func findReadIn[T textual](r rule, text T, from int, c *lineStarts) (int, int, b
 		}
 		within, resume := callBound(r.bound, text, start, end)
 		if within {
-			return start, cutToken(r, text, start, end), true
+			return start, cutToken(r, text, start, max(end, resume)), true
 		}
 		// Past where the match began, whatever the bound answers, so the
 		// search ends: a bound that named that place or one before it
@@ -814,9 +831,9 @@ func armourAt[T textual](text T, i int) bool {
 }
 
 // rules are applied in order, which matters where one shape prefixes another
-// (sk-proj- before sk-) or can HOLD another: the run token first, a Google
-// access token next, a JSON Web Token after it ([runTokenPattern],
-// [googleTokenPattern], [jwtPattern]). AN AWS SESSION'S SECRETS ARE VALUES read
+// (sk-proj- before sk-) or can HOLD another: the run token first, the machine
+// token, a Google access token, a JSON Web Token ([runTokenPattern],
+// [machineTokenPattern], [googleTokenPattern], [jwtPattern]). AN AWS SESSION'S SECRETS ARE VALUES read
 // after a key ([awsSecretKeys]): AFTER EVERY TOKEN, so a vendor's key written
 // straight after a value is taken whole first, and BEFORE THE PASSWORD'S RULE
 // ([passwordInput]). RE2 keeps matching linear whatever the pattern; every rule
@@ -828,6 +845,7 @@ func armourAt[T textual](text T, i int) bool {
 var rules = sync.OnceValue(func() []rule {
 	table := []rule{
 		token(runTokenPattern, "run-token").bounded(&boundFunc{runTokenWithin[string], runTokenWithin[[]byte]}),
+		token(machineTokenPattern, "machine-token"),
 		token(googleTokenPattern, "google-token"),
 		token(jwtPattern, "jwt").bounded(&boundFunc{jwtWithin[string], jwtWithin[[]byte]}),
 		// A Google refresh token (`1//0` and some hundred base64url
@@ -886,6 +904,16 @@ var rules = sync.OnceValue(func() []rule {
 // READS NO FURTHER THAN A TOKEN RUNS: its subject [MaxReach] at most
 // ([runTokenWithin]), its expiry nineteen digits (an int64's Unix time).
 const runTokenPattern = `crewlet_rt1\.[A-Za-z0-9_-]{8}\.[^.\s\[\\]*\.[0-9]{1,19}\.[A-Za-z0-9_-]{43}`
+
+// machineTokenPattern is the machine token a person mints for a pipeline or an
+// assistant (internal/iam/credential), `cwl_pat_<id>_<position>_<secret>`: a
+// uuid, a uint64's digits and 64 hexadecimal digits. BY ITS SHAPE, since the
+// estate keeps only a digest of it, so no node could know its value
+// (credential's TestAMintedTokenIsRedacted holds the two spellings to one). A
+// SECRET CUT SHORT IS TAKEN from its twentieth digit, as a vendor's key is.
+// BEFORE THE VENDORS' RULES, for the run token's reason: one written straight
+// after a key whose body takes no `_` would lose its head to that rule.
+const machineTokenPattern = `cwl_pat_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_[0-9]{1,20}_[0-9a-f]{20,}`
 
 // runTokenWithin is [rule.bound] for a run token: its subject [MaxReach] at
 // most. A match whose subject is longer is no token, and the search goes on
@@ -4725,22 +4753,28 @@ func Secrets(text string) string {
 // secretsOver is [Secrets] of text, spans being its keys' blocks
 // ([keySpans]), for a caller that has read them already.
 func secretsOver(text string, spans [][2]int) string {
-	if len(spans) > 0 {
-		var b strings.Builder
-		b.Grow(len(text))
-		at := 0
-		for _, s := range spans {
-			b.WriteString(text[at:s[0]])
-			b.WriteString(keyMarker)
-			at = s[1]
-		}
-		b.WriteString(text[at:])
-		text = b.String()
-	}
+	text = markKeys(text, spans)
 	for _, r := range rules() {
 		text = r.apply(text)
 	}
 	return text
+}
+
+// markKeys is text with its keys' marker over each of spans ([keySpans]).
+func markKeys(text string, spans [][2]int) string {
+	if len(spans) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	at := 0
+	for _, s := range spans {
+		b.WriteString(text[at:s[0]])
+		b.WriteString(keyMarker)
+		at = s[1]
+	}
+	b.WriteString(text[at:])
+	return b.String()
 }
 
 // OwnWords is text's stretches outside every marker this pass writes, each

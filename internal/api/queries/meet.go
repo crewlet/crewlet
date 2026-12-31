@@ -335,9 +335,10 @@ func meetRow(m meet.Meet) MeetRow {
 	if o := m.Outcome; o != nil {
 		outcome = &MeetOutcome{Seq: o.Seq, By: o.By, At: isoOrEmpty(o.At)}
 	}
+	// Its own work with an outsider's words names the caller itself, and is for nobody.
 	worksFor := ""
-	if m.WorkingFor != nil {
-		worksFor = m.WorkingFor.Seat
+	if w := m.WorkingFor; w != nil && w.Seat != m.Caller.Seat {
+		worksFor = w.Seat
 	}
 	return MeetRow{
 		ID: m.ID.String(), Summary: m.Summary, Work: placeOf(m, &m.Work), Depth: m.Depth,

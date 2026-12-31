@@ -11,20 +11,14 @@ import (
 // set it, finds a card of that name with an Agents tab.
 func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	t.Parallel()
-	card := map[seataccess.Lane]string{
-		seataccess.LaneSlack: "Slack",
-		seataccess.LaneJira:  "Atlassian", seataccess.LaneConfluence: "Atlassian",
-		seataccess.LaneGoogleCloud: "Google Cloud", seataccess.LaneSSH: "SSH",
-		seataccess.LaneMetaAds:    "Meta Ads Manager",
-		seataccess.LaneGooglePlay: "Google Play",
-	}
+	card := map[seataccess.Lane]string{seataccess.LaneSSH: "SSH"}
 	for _, lane := range seataccess.Lanes() {
 		name, ok := card[lane]
 		if !ok {
 			t.Errorf("lane %s has no integration card named here; add the card's title", lane)
 			continue
 		}
-		if got, want := seataccess.GrantPlace(lane), "Settings, Integrations, "+name+", Agents"; got != want {
+		if got, want := seataccess.GrantPlace(lane), "Company › Integrations › "+name+" › Agents"; got != want {
 			t.Errorf("GrantPlace(%s) = %q, want %q", lane, got, want)
 		}
 	}

@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // Internal because these are the engine's own hooks, not its API. Exporting
@@ -103,7 +102,7 @@ roles:
 	if err != nil {
 		t.Fatalf("NewCompany: %v", err)
 	}
-	e := &Engine{backends: &Backends{Queue: q}, mode: statelog.ModeNormal}
+	e := &Engine{backends: &Backends{Queue: q}}
 	e.epoch.current.Store(company)
 	// EVERY SEAT HELD HERE, as a node that took them hands each seat's
 	// preparation the attachment of its inbox: every hold the engine takes

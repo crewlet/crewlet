@@ -302,6 +302,11 @@ type ErrorMatch struct {
 	// line a run with tools prints may carry the tools' words, which no
 	// error quotes. Empty says only that the harness reported a failure.
 	Says string `yaml:"says,omitempty"`
+	// Unasked says the run asked its model nothing, so it met no limit and no
+	// refused sign-in whatever what it printed spells: no marker is read out of
+	// that, and no error quotes it, since it may hold the whole prompt, as Claude
+	// Code's result does where a hook refused it (measured on 2.1.358).
+	Unasked bool `yaml:"unasked,omitempty"`
 }
 
 // MarkerScope says WHERE a harness's failure prose can appear, and therefore
@@ -746,7 +751,7 @@ func (c Channel) WritesFile() bool {
 
 // clone deep-copies the channel, because overrides replace its list in place.
 func (c Channel) clone() Channel {
-	out := Channel{Args: append([]string(nil), c.Args...), Env: c.Env}
+	out := Channel{Args: slices.Clone(c.Args), Env: c.Env}
 	if c.File != nil {
 		spec := *c.File
 		out.File = &spec
@@ -1506,10 +1511,11 @@ type Profile struct {
 	// WebDenial is how the harness turns its web tools off, or nil where no
 	// measured way exists ([WebDenial]).
 	WebDenial *WebDenial `yaml:"web_denial,omitempty"`
-	// NoWebTools says the harness's runs have no web tool of their own on any
-	// route, by construction, so there is nothing for a [WebDenial] to turn
-	// off: `web_tools: denied` is the run as it stands, and allowed keeps no
-	// web either. WebToolsNote says how that holds.
+	// NoWebTools says the harness's calls on the engine host have no web tool of
+	// their own, by construction, so there is nothing for a [WebDenial] to turn
+	// off: `web_tools: denied` is the call as it stands, and allowed keeps no
+	// web either. WebToolsNote says how that holds. A run in a box has what its
+	// runner gives it.
 	NoWebTools bool `yaml:"no_web_tools,omitempty"`
 	// WebSearch is this harness's search-only run, or nil where it has no
 	// measured one. See [WebSearch].

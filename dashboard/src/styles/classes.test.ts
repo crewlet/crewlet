@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 import { sheetRules, splitSelectors } from "../test/sheets.ts";
-import { modules } from "../test/source.ts";
+import { importChain, modules, resolveSource, staticClosure } from "../test/source.ts";
 
 /**
  * The stylesheets and the tree agree about every class name, in BOTH
@@ -544,8 +544,33 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
-    name: "crewlet-modal__body--fill",
-    why: "uilet's Modal writes it on a body one child fills, and stretches every child of that body. The dashboard's Modal keeps a place for a refused control's refusal inside the body, and styles/screens.css holds that place to its own height there, so a filled body never gives the refusal a share of its height. Another rule about OUR composition of the package's component.",
+    name: "crewlet-modal__body",
+    why: "uilet's Modal writes it on a dialog's body, and always has one to draw, since the dashboard's Modal keeps the place for what its press came to in it (`.modal-outcome`). styles/screens.css leaves the body out while that place is all there is in it.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__body--sheet",
+    why: "uilet's Modal writes it on the body of a dialog that is a sheet, whose inset is wider. The dashboard's Modal keeps what its press came to on the foot, over the body's inset, and styles/screens.css says there which inset that is (`.modal-outcome`), since the kit has no variable for it. Another rule about OUR composition of the package's component.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__body--flush",
+    why: "uilet's Modal writes it on a body without an inset. Paired with the sheet's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal--prompt",
+    why: "uilet's Modal writes it on a dialog that asks one thing, whose inset is a sheet's. Paired with the sheet's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__footer",
+    why: "uilet's Modal writes it on a dialog's foot, with a rule above it, which a prompt draws without a band. The place for what its press came to ends there where the buttons begin, and styles/screens.css puts the foot over it, or the place cuts the ring of the focused button. It takes the rule off where the body above is left out (`crewlet-modal__body`), or the rule would stand right under the head's own.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__lead",
+    why: "uilet's Modal writes it on a sheet's subtitle, which it draws as the first line of the body at the body's own inset. A flush body has none, so styles/screens.css gives the line one there.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {
@@ -556,6 +581,31 @@ const ALLOWED: Allowed[] = [
   {
     name: "crewlet-fact-list__value",
     why: "uilet's FactList writes it on each value, right-aligned, which left a value wrapped onto its own line with a ragged left edge. styles/screens.css keeps a short value at the row's end by its margin and starts a long one at the line's start. Paired with the row's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure",
+    why: "uilet's Disclosure writes it on its root. The question before an install is a list of them (`.int-asks`), each a sentence that can take two lines where the kit's title is one, and styles/screens.css lets the sentence wrap, keeps its chevron and glyph on its first line and stands what it opens to under its words. Named with its children (`>`), so that what is folded inside keeps the kit's own look. Another rule about OUR composition of the package's component.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__bar",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__title",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__chevron",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__panel",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {
@@ -1085,6 +1135,10 @@ const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> 
     importer: "routes/gitlet/syntax.tsx",
     owns: /\.code-syn-[a-z]+(?![\w-])/,
   },
+  "mail.css": {
+    importer: "routes/agents/seat/mail/Mail.tsx",
+    owns: /\.mail-[a-z-]+\b/,
+  },
   "browser.css": {
     importer: "routes/live/browser/BrowserPanel.tsx",
     owns: /\.browser-[a-z-]+\b/,
@@ -1129,4 +1183,42 @@ test("a screen's own sheet selects only that screen's classes", () => {
         "no class of its screen, would win ties on other screens once it loads",
     ).toEqual([]);
   }
+});
+
+/**
+ * A CHUNK BRINGS THE SHEET OF EVERY CLASS IT DRAWS. A screen's own sheet arrives with the modules
+ * that import it, so a part of that screen drawn out of another chunk (the model picker on an
+ * integration's page, an app's set-up on an agent's) has no style until the reader happens to
+ * have opened the screen itself. A class that more than one sheet declares is covered by any.
+ */
+test("every chunk brings the sheet of each screen's class it draws", () => {
+  const byPath = new Map(modules().map((m) => [m.path, m]));
+  const loaders = byPath.get("app/lazyScreen.ts")!;
+  const chunks = [...loaders.text.matchAll(/\(\) => import\("([^"]+)"\)/g)].map((m) =>
+    resolveSource(loaders.path, m[1]!)!,
+  );
+  expect(chunks, "lazyScreen.ts no longer spells its chunks as this reads them").toContain(
+    "routes/settings/index.ts",
+  );
+  const declared = sheets().map((s) => ({
+    sheet: `styles/${s.name}`,
+    lazy: s.name in LAZY_SHEETS,
+    names: declaredIn([s]),
+  }));
+  const drawn = new Map([...byPath].map(([path, m]) => [path, usesIn(path, m.text)]));
+  const bare = new Set<string>();
+  for (const chunk of chunks) {
+    const held = staticClosure(chunk, byPath);
+    for (const { name, where } of [...held.keys()].flatMap((path) => drawn.get(path) ?? [])) {
+      const by = declared.filter(({ names }) => names.has(name));
+      if (by.length === 0 || by.some(({ sheet, lazy }) => !lazy || held.has(sheet))) continue;
+      const path = where.slice(0, where.lastIndexOf(":"));
+      bare.add(`${path} needs ${by[0]!.sheet} (${importChain(held, path)})`);
+    }
+  }
+  expect(
+    [...bare].sort(),
+    "these modules draw a screen's classes out of a chunk that never brings the screen's sheet: " +
+      "import the sheet in the module",
+  ).toEqual([]);
 });

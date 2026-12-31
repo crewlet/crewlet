@@ -9,7 +9,8 @@
 //     through the engine.
 //   - A READING says what stands in it ([Server.Read]).
 //   - A DELIVERY hands an email to another mail server ([Server.Deliver]), over a connection
-//     that the engine opened, or only says hello there ([Server.Greet]).
+//     that the engine opened, or to the company's relay ([Server.Carry]), over one that the
+//     engine has logged in on. Or it only says hello ([Server.Greet]).
 //
 // There is a new process for each of the last three, and none is kept for the next: whoever
 // got into one would have the next stranger's email too. A start takes a tenth of a second,
@@ -29,6 +30,13 @@
 // FILE REACHES ONE: the key that a talk is encrypted with its process makes for itself
 // ([certificate]). The first message of its channel says what it is there for ([order]), and it
 // does nothing else.
+//
+// AT THE COMPANY'S RELAY THE ENGINE LOGS IN ITSELF, since that takes a password, and encrypts the
+// connection, since no process could go on with an encryption that another one began. So it hears
+// the relay's answers up to the login, by [smtptalk.LogIn], and from then on it is a pipe between
+// the relay and the process, which has one end of a connection that this machine has with
+// itself. The email in it is one that the engine wrote, so nothing passes there that it did not
+// have, and what the relay says to the email the process reads and not the engine.
 //
 // # Nothing they say is believed
 //
@@ -103,17 +111,19 @@
 //
 // # What it takes
 //
-// Measured on 27 and 28 December 2026 with the heaviest of the ninety emails that mailproof and
+// Measured from 27 to 29 December 2026 with the heaviest of the ninety emails that mailproof and
 // mailread were measured with, each of 25 MB, on a server of twelve processors that others kept
 // busy (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again.
-// The talks are encrypted, each behind the longest hello that is taken. They bring a megabyte, or
-// stop in the middle of the handshake, which takes the most memory.
+// The talks are encrypted, each behind the longest hello that is taken, and bring a megabyte each.
+// Those that stop in the middle of it take no more, and those that stop in the middle of the
+// handshake take the most memory.
 //
-//	            beside the start   of the machine's memory   of one processor
-//	a proof     321 MiB            316 MiB                   2.6 s
-//	a reading   257 MiB            298 MiB                   4.1 s
-//	a delivery  8 MiB              39 MiB                    0.4 s
-//	200 talks   130 MiB            143 MiB                   3.1 s
+//	                      beside the start   of the machine's memory   of one processor
+//	a proof               321 MiB            316 MiB                   2.6 s
+//	a reading             257 MiB            298 MiB                   4.1 s
+//	a delivery            8 MiB              39 MiB                    0.4 s
+//	200 talks             90 MiB             83 MiB                    3.1 s
+//	200 in the handshake  130 MiB            143 MiB                   1.4 s
 //
 // The process of the talks takes 38 MiB of the machine's memory while nobody talks, and 177 where
 // strangers make each of 200 hellos as heavy to keep as TLS lets them (internal/email/smtptalk).

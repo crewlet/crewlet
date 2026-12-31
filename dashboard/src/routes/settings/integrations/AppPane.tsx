@@ -19,40 +19,43 @@
  * header say what the change left without anybody pressing Check now.
  */
 
-import { GrowthProductSection } from "~/components/growth/GrowthProduct.tsx";
 import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
 import { billedAccounts } from "~/components/growth/caps.ts";
-import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
-import { SetupForm, heldReason } from "../SetupForm.tsx";
+import { SetupForm } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
-import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
-import { href, useNavigator, useRoute } from "~/app/router.tsx";
+import { useNavigator, useRoute, type Route } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import {
-  GOOGLE,
   agentArrivalOf,
+  formFor,
   formOf,
   isAgentForm,
-  isGoogleProduct,
   tabOf,
   type IntegrationForm,
 } from "./address.ts";
-import { googlePlace, sharedGoogleIssue } from "./google.ts";
-import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
 import { WATCH_MS } from "../recheck.ts";
-import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
+import {
+  SetupPasses,
+  SurfaceDeliveries,
+  appHeading,
+  disconnectLabel,
+  integrationFacts,
+  lastCheckOf,
+  takesEvents,
+} from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
 import { AtTheApp } from "./AtTheApp.tsx";
 import {
   agentsWaiting,
   connectionUnfinished,
+  type CheckRefusal,
   type Intent,
   type Model,
   type Tool,
@@ -65,6 +68,7 @@ import {
   BucketTag,
   DocsLink,
   IssueRow,
+  OnlyThisMachine,
   Notes,
   SettingsSummary,
 } from "./parts.tsx";
@@ -72,7 +76,8 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
-import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
+import { UpdateNote } from "./store/UpdateNote.tsx";
+import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
 function PrimaryAction({
@@ -85,8 +90,6 @@ function PrimaryAction({
   onOpen: (intent: Intent) => void;
 }) {
   if (tool.action.kind === "manage" || tool.action.kind === "learn") return null;
-  // NOTHING TO CONNECT where Crewlet's own services hold every product.
-  if (tool.held.length > 0 && !tool.configured) return null;
   const intent: Intent =
     tool.action.kind === "rotate"
       ? "rotate"
@@ -113,27 +116,6 @@ function PrimaryAction({
   );
 }
 
-/**
- * What holds each product of a tool whose every product something else holds,
- * and where that is changed, in place of a form that could connect nothing.
- */
-function HeldNotice({ tool }: { tool: Tool }) {
-  return (
-    <Callout
-      variant="neutral"
-      title={`${listed(tool.held.map((h) => h.by))} ${tool.held.length > 1 ? "have" : "has"} ${tool.entry.name}'s place here`}
-      action={
-        <a className="t-link" href={href(["settings", "config"])}>
-          Open Configuration
-        </a>
-      }
-    >
-      {tool.held.map(heldReason).join(" ")} To use {listed(tool.held.map((h) => h.name))} instead,
-      change it in Configuration.
-    </Callout>
-  );
-}
-
 /** The most agents a summary names before it counts the rest. */
 const NAMED = 3;
 
@@ -144,45 +126,15 @@ function namesOf(agents: WaitingAgent[]): string {
   return andList([...names.slice(0, NAMED), `${names.length - NAMED} more`]);
 }
 
-/**
- * How many agents cannot act yet on a working connection, and where each
- * one's step is: its row below, or a box on the settings form.
- */
-function WaitingCallout({
-  app,
-  waiting,
-  held,
-  onSettings,
-}: {
-  app: string;
-  waiting: WaitingAgent[];
-  held: string | undefined;
-  onSettings: () => void;
-}) {
-  const onRows = waiting.filter((a) => !a.inForm);
-  const inForm = waiting.filter((a) => a.inForm);
+/** How many agents cannot act yet on a working connection, and where each one's step is: its row. */
+function WaitingCallout({ app, waiting }: { app: string; waiting: WaitingAgent[] }) {
   const one = waiting.length === 1;
   return (
     <Callout
       variant="warning"
       title={`${one ? "1 agent" : `${waiting.length} agents`} can't act on ${app} yet`}
-      action={
-        inForm.length > 0 ? (
-          <Button
-            size="small"
-            variant="primary"
-            disabledReason={held}
-            onClick={() => !held && onSettings()}
-          >
-            Open settings
-          </Button>
-        ) : undefined
-      }
     >
-      {onRows.length > 0 &&
-        `${namesOf(onRows)} ${onRows.length === 1 ? "has a step left, on its row" : "each have a step left, on their rows"} below. `}
-      {inForm.length > 0 &&
-        `${namesOf(inForm)} ${inForm.length === 1 ? "needs its" : "each need their"} ${app} credentials, in the settings.`}
+      {`${namesOf(waiting)} ${one ? "has a step left, on its row" : "each have a step left, on their rows"} below.`}
     </Callout>
   );
 }
@@ -226,34 +178,26 @@ export function AppPane({
     },
     [nav, routePath, routeQuery],
   );
-  // A GOOGLE PRODUCT'S SHARED SETUP IS THE GOOGLE PAGE'S: its connection,
-  // reader and sign-in are made there, so it opens no form of its own.
-  const place = useMemo(
-    () => (isGoogleProduct(tool.entry.key) ? googlePlace(model) : null),
-    [tool.entry.key, model],
+  // A MOVE THAT STAYS ON AGENTS, such as a link to another row of it, loses nothing chosen there.
+  const staysOnAgents = useCallback(
+    (to: Route) =>
+      to.path.join("/") === routePath.join("/") &&
+      (tabOf(to.query.get("tab"), products.length > 0) ?? "agents") === "agents" &&
+      !to.query.has("edit"),
+    [routePath, products.length],
   );
-  const googleRow = place?.products.find((p) => p.kind === tool.entry.key);
-  useEffect(() => {
-    if (googleRow && askedForm)
-      nav.replace(["company", "integrations", GOOGLE], {
-        ...(googleRow.switchable ? {} : { edit: "settings" }),
-        product: googleRow.kind,
-      });
-  }, [googleRow, askedForm, nav]);
-  const unfinished = connectionUnfinished(tool) && !googleRow;
+  const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
-  // document but for Replace key) lands on the page, which says why.
+  // document) lands on the page, which says why. A new key and a sign-in change
+  // nothing in the document.
   const holds = (form: IntegrationForm) =>
-    tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
+    tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
-  const open: IntegrationForm | null = googleRow
-    ? null
-    : askedForm && !holds(askedForm)
-      ? askedForm
-      : defaultForm
-        ? "settings"
-        : null;
+  // NOWHERE TO SIGN IN, nothing to open for it: an address typed or kept from before.
+  const signsIn = tool.sections.some((s) => s.tool.requirements.some((r) => r.kind === "consent"));
+  const opens = askedForm && !holds(askedForm) && (askedForm !== "signin" || signsIn);
+  const open: IntegrationForm | null = opens ? askedForm : defaultForm ? "settings" : null;
   const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
@@ -261,10 +205,12 @@ export function AppPane({
     if (defaultForm) nav.replace(route.path, { edit: "settings" });
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
+  // A FORM OPENED FROM ANOTHER TAB IS A MOVE TO SETTINGS, which Back undoes and a tab with
+  // something unsaved may hold: a replace is put to no guard.
   const setOpen = (intent: Intent) =>
     intent === "agents"
       ? setTab("agents")
-      : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
+      : (tab === "settings" ? nav.replace : nav.to)(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -296,10 +242,15 @@ export function AppPane({
   // A PERSON'S CHOICE OF OPEN OR PUT AWAY for the form's Setup steps, held
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  const [refused, setRefused] = useState("");
-  const access = useAccess(tool.configured ? tool.entry.key : null);
+  // CHECK NOW IS AT WORK until the app was looked at, on whichever page the person
+  // is meanwhile, so the page's model holds it.
+  const checking = model.checking.has(tool.entry.key);
+  // WHY CHECK NOW CAME TO NOTHING, and the look it was pressed beside: where the app
+  // may still have been looked at, that is over once a later look stands.
+  const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
+  const lastCheck = lastCheckOf(tool.entry, model.rows);
+  const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
@@ -307,14 +258,18 @@ export function AppPane({
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
-  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  const formHeld = held ?? disconnectHold(data);
+  const setupFor = useMemo(
+    () => agentSetupFor(tool, formHeld, readOnly),
+    [tool, formHeld, readOnly],
+  );
   // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
   // that says who may change it is read.
   const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
   const agentForm = useMemo(() => {
-    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    const section = askedAgent && agentSection(tool, askedAgent, formHeld, readOnly);
     return section ? [section] : undefined;
-  }, [askedAgent, tool, held, readOnly]);
+  }, [askedAgent, tool, formHeld, readOnly]);
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
     () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
@@ -350,8 +305,7 @@ export function AppPane({
     return { on, of: data.seats.length, waiting };
   }, [data]);
 
-  // A GOOGLE PRODUCT THAT IS OFF reads as one never connected: its landing, and Turn on.
-  const off = googleRow ? !googleRow.enabled : !tool.configured;
+  const off = !tool.configured;
   const facts = useMemo<Fact[] | undefined>(() => {
     if (off) return undefined;
     return [
@@ -360,16 +314,6 @@ export function AppPane({
         known: model.trafficKnown,
         since: model.trafficSince,
       }),
-      ...(googleRow
-        ? [
-            {
-              label: "Connection",
-              value: "Google",
-              path: ["company", "integrations", GOOGLE],
-              query: { product: googleRow.kind },
-            },
-          ]
-        : []),
       ...(module?.base
         ? [
             {
@@ -381,11 +325,12 @@ export function AppPane({
           ]
         : []),
     ];
-  }, [off, tool, model, counts, googleRow, module]);
+  }, [off, tool, model, counts, module]);
 
   // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
   const staying =
     model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
+  const dropLabel = disconnectLabel(tool.entry, model.rows);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -394,11 +339,7 @@ export function AppPane({
       facts={facts}
       actions={
         <>
-          {googleRow && place ? (
-            <GoogleAction row={googleRow} place={place} model={model} />
-          ) : (
-            !open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />
-          )}
+          {!open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />}
           {module && !module.product && tool.configured && (
             <Button
               size="small"
@@ -409,9 +350,7 @@ export function AppPane({
               Connect another
             </Button>
           )}
-          {/* A GOOGLE PRODUCT IS TURNED OFF ON THE GOOGLE PAGE, and Google Cloud
-              disconnects with Google itself. */}
-          {tool.configured && !googleRow && (
+          {tool.configured && dropLabel !== "" && (
             <Button
               size="small"
               variant="danger"
@@ -420,7 +359,7 @@ export function AppPane({
                 if (!staying) onDisconnect();
               }}
             >
-              Disconnect
+              {dropLabel}
             </Button>
           )}
         </>
@@ -456,6 +395,9 @@ export function AppPane({
       stepsOpen={stepsOpen}
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
+      rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
+      atSignIn={open === "signin"}
+      signInOnly={open === "signin" && model.managed !== null}
       onClose={closeForm}
       onDone={afterWrite}
     />
@@ -465,37 +407,49 @@ export function AppPane({
     return (
       <>
         {header}
-        {form ||
-          (tool.held.length > 0 ? <HeldNotice tool={tool} /> : <BeforeYouStart tool={tool} />)}
-        {googleRow && <GoogleRelated row={googleRow} />}
+        {form || <BeforeYouStart tool={tool} />}
         {!form && <DocsLink tool={tool} />}
       </>
     );
   }
 
   // WHICH SURFACES A PASS CAN EVEN RUN AGAINST: the setup listing's kinds,
-  // which the runs route is keyed on. `forge` is a surface and not a kind.
+  // which the runs route is keyed on.
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
+  const delivering = tool.entry.surfaces.filter((s) => takesEvents(model.rows.get(s.key)));
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
-  // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
-  const issues = tool.issues.filter((i) => !i.seat && !(googleRow && sharedGoogleIssue(i)));
-  const wrong = issues.length > 0 && (
+  const issues = tool.issues.filter((i) => !i.seat);
+  // ABOVE THE TABS, since it is true on each of them: a save lands on Settings,
+  // which would say that something is wrong and leave what to another tab. The key's
+  // form says its own reason, and no form is offered the button that opens it.
+  const wrong = issues.length > 0 && open !== "key" && (
     <div className="int-issues">
       {issues.map((issue, at) => (
-        <IssueRow key={`${issue.key}:${at}`} tool={tool} issue={issue} onFix={setOpen} />
+        <IssueRow
+          key={`${issue.key}:${at}`}
+          tool={tool}
+          issue={issue}
+          {...(open
+            ? {}
+            : {
+                onFix: setOpen,
+                held: (intent: Intent) =>
+                  intent === "agents" ? undefined : holds(formFor(intent)),
+              })}
+        />
       ))}
     </div>
   );
-  const waitsOnGoogle = googleRow?.state === "waits";
   // ONLY WHERE A PASS RUNS: a tool whose accounts are made by hand has no
   // loop to ask, so the control would only ever be refused.
   const provisioned = tool.sections.some((s) => s.tool.can_provision);
   return (
     <>
       {header}
+      <UpdateNote installed={model.modules.data?.modules.find((m) => m.name === module?.name)} />
       {another && module && (
         <AnotherDialog
           to={{ module: module.name }}
@@ -503,6 +457,7 @@ export function AppPane({
           onClose={() => setAnother(false)}
         />
       )}
+      {wrong}
       {/* THE TAB BAR AND ITS PANEL, one step apart (`.tab-detail`). */}
       <div className="tab-detail">
         <Tabs
@@ -516,7 +471,9 @@ export function AppPane({
               label: "Agents",
               // THE AGENTS THAT ARE ON, said once the access answer has.
               ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 || (counts?.waiting ?? 0) > 0 || waiting.length > 0
+              ...(tool.issues.some((i) => i.seat) ||
+              (counts?.waiting ?? 0) > 0 ||
+              waiting.length > 0
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
@@ -536,25 +493,22 @@ export function AppPane({
                 disabledReason={model.managed ?? (data?.syncing ? "A sync is running." : undefined)}
                 onClick={async () => {
                   if (model.managed) return;
-                  setChecking(true);
-                  try {
-                    // A REFUSAL IS SAID in the loop's own words; the button's
-                    // own busy state is the rest of the answer.
-                    setRefused(await model.check(tool));
-                  } finally {
-                    void access.reload({ quiet: true });
-                    setChecking(false);
-                  }
+                  setRefused(null);
+                  // A REFUSAL IS SAID in the engine's own words; what the check
+                  // found is the app's own state, here and in the list.
+                  const no = await model.check(tool);
+                  setRefused(no && { ...no, beside: lastCheck });
+                  void access.reload({ quiet: true });
                 }}
               >
-                Check now
+                {checking ? "Checking" : "Check now"}
               </Button>
             )
           }
         />
-        {refused && (
+        {refused && !(refused.running && refused.beside !== lastCheck) && (
           <p className="t-caption" role="status">
-            {refused}
+            {refused.words}
           </p>
         )}
         {/* A TAB'S SECTIONS HEAD ONE LEVEL UNDER THE PAGE'S TITLE. */}
@@ -600,17 +554,8 @@ export function AppPane({
                   Agents get access here once {tool.entry.name} is connected.
                 </Callout>
               )}
-              {waiting.length > 0 && (
-                <WaitingCallout
-                  app={tool.entry.name}
-                  waiting={waiting}
-                  held={holds("settings")}
-                  onSettings={() => setOpen("continue")}
-                />
-              )}
-              {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
-              {wrong}
-              {!unfinished && !waitsOnGoogle && (
+              {waiting.length > 0 && <WaitingCallout app={tool.entry.name} waiting={waiting} />}
+              {!unfinished && (
                 <QueryState
                   error={access.code}
                   refusal={access.refusal}
@@ -629,6 +574,7 @@ export function AppPane({
                       setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}
+                      stays={staysOnAgents}
                     />
                   )}
                 </QueryState>
@@ -643,13 +589,10 @@ export function AppPane({
               {kinds.length > 0 && (
                 <SetupPasses key={`passes:${tool.entry.key}`} entry={tool.entry} kinds={kinds} />
               )}
-              {/* `forge` is a relay rather than a source: its events are filed
-              under the product they belong to. */}
-              {tool.entry.surfaces
-                .filter((s) => s.key !== "forge")
-                .map((s) => (
-                  <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
-                ))}
+              {delivering.length > 0 && <OnlyThisMachine base={model.base} />}
+              {delivering.map((s) => (
+                <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
+              ))}
             </div>
           )}
           {tab === "settings" && (
@@ -657,35 +600,21 @@ export function AppPane({
               {form || (
                 <>
                   <AtTheApp tool={tool} />
-                  {/* A GOOGLE PRODUCT KEEPS ITS OWN SECTIONS; its shared settings are Google's. */}
-                  {!googleRow && (
-                    <>
-                      <SettingsSummary tool={tool} />
-                      {/* EDIT SETTINGS EDITS THE SUMMARY ABOVE IT, so it sits under
-                        it and never under a section it does not edit (SSH's
-                        servers, a growth product's connections). */}
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        disabledReason={tool.blocked}
-                        onClick={() => !tool.blocked && setOpen("settings")}
-                      >
-                        Edit settings
-                      </Button>
-                    </>
-                  )}
+                  <SettingsSummary tool={tool} />
+                  {/* EDIT SETTINGS EDITS THE SUMMARY ABOVE IT, so it sits under
+                    it and never under a section it does not edit (SSH's
+                    servers, a module's caps). */}
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabledReason={tool.blocked}
+                    onClick={() => !tool.blocked && setOpen("settings")}
+                  >
+                    Edit settings
+                  </Button>
                   {module && <UsedFor connection={tool.entry.key} name={tool.entry.name} />}
                   {/* THE SERVERS, and each one's Atlas inventory: SSH's own answer. */}
                   {tool.entry.key === "ssh" && <SshServers managed={model.managed} />}
-                  {/* A GROWTH PRODUCT'S connections, the vendor's roles, and a spending product's caps. */}
-                  {GROWTH_PRODUCTS.has(tool.entry.key) && (
-                    <GrowthProductSection
-                      kind={tool.entry.key}
-                      product={tool.entry.name}
-                      row={model.rows.get(tool.entry.key)}
-                    />
-                  )}
-                  {googleRow && <GoogleRelated row={googleRow} />}
                   {module?.spend && (
                     <SpendCapsSection
                       kind={tool.entry.key}

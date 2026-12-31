@@ -142,11 +142,9 @@ func (e ends) ahead(c streamCopy, stream string) bool {
 }
 
 // Refill lets this member take a copy that stays short anew, and lets it finish
-// what another member began, until [Watch.Close]. It changes streams' replica
-// counts, so it is for a node that runs publishers: none does while a capacity
-// operation is open, which changes streams too. settled is how long the others have to have
-// been up, zero for [settledFor]. A nil watch has nothing to refill, and streams kept in
-// memory have no blocks to lose.
+// what another member began, until [Watch.Close]. settled is how long the others have
+// to have been up, zero for [settledFor]. A nil watch has nothing to refill, and
+// streams kept in memory have no blocks to lose.
 func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 	if w == nil || w.storeDir == "" {
 		return
@@ -161,9 +159,6 @@ func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 		w.stopMending = stop
 		w.mending.Go(func() {
 			m := newMender(w)
-			w.judging.Lock()
-			w.mends = true // What a member that refills nothing judges, [Watch.tidy] does.
-			w.judging.Unlock()
 			tick := time.NewTicker(relookEvery)
 			defer tick.Stop()
 			for {
@@ -208,24 +203,6 @@ func (m *mender) hears(ctx context.Context, short bool, now time.Time) time.Time
 	m.w.mu.Unlock()
 	m.heard = time.Now()
 	return m.heard
-}
-
-// tidies judges what is set aside on a member that refills nothing, as one does for as long as a
-// maintenance mode lasts: a copy that was on its way when it started gets whole all the same,
-// and nothing else ends its alarm.
-func (m *mender) tidies(ctx context.Context, now time.Time) {
-	m.w.judging.Lock()
-	defer m.w.judging.Unlock()
-	if m.w.mends || m.w.storeDir == "" {
-		return
-	}
-	now = m.hears(ctx, m.filling() != "", now)
-	own, err := m.w.ownCopies()
-	if err != nil || ctx.Err() != nil {
-		return
-	}
-	m.ends.next()
-	_, _ = m.keep(ctx, own, now) // It logs what it can't read, and tries again.
 }
 
 // halts notes which of the short streams take no writes now, and without whom.
@@ -403,8 +380,12 @@ var errSwitchedOff = errors.New("its server has switched its streams off")
 // ownCopies is this member's copies as its server counts them now, each written unless it is
 // known not to be. A server that has switched its streams off counts none, and what they
 // lacked they still lack.
-func (w *Watch) ownCopies() (map[string]streamCopy, error) {
+func (w *Watch) ownCopies() (map[string]streamCopy, error) { return w.ownCopiesBy(false) }
+
+// ownCopiesBy is that, and keeps who reads them where withReaders says so.
+func (w *Watch) ownCopiesBy(withReaders bool) (map[string]streamCopy, error) {
 	opts := asked
+	opts.Consumer = withReaders
 	info, err := w.ns.Jsz(&opts)
 	if err == nil && info.Disabled {
 		err = errSwitchedOff
@@ -422,6 +403,9 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
+	if withReaders {
+		w.record.readers[w.record.self] = readers{time.Now(), readersIn(info)}
+	}
 	return own, nil
 }
 
@@ -678,12 +662,8 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	if why != "" {
 		return why
 	}
-	free, err := machine.FreeBytes(m.w.storeDir)
-	if err != nil {
-		return "the volume's free space can't be read: " + err.Error()
-	}
-	if needs := int64(leader.bytes) + roomLeft; free < needs {
-		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
+	if why = m.w.lacksRoom(leader); why != "" {
+		return why
 	}
 	m.w.mu.Lock()
 	k, from := m.w.record.noteOf(s, own), m.w.record.names.of(leader.member)
@@ -751,6 +731,18 @@ func (w *Watch) unwritten() string {
 	return ""
 }
 
+// lacksRoom is why the volume can't take a copy as large as leader's beside the old one.
+func (w *Watch) lacksRoom(leader streamCopy) string {
+	free, err := machine.FreeBytes(w.storeDir)
+	if err != nil {
+		return "the volume's free space can't be read: " + err.Error()
+	}
+	if needs := int64(leader.bytes) + roomLeft; free < needs {
+		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
+	}
+	return ""
+}
+
 // spareNow is whether this member can take the stream's copy anew now, for its own broker
 // and the group ([record.spare]). One known to be short from the last run is compared for as
 // long as any other first.
@@ -779,11 +771,12 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	// Judged by two new looks, since setting many blocks aside can take minutes, and each of
 	// them has every other member's own answer ([record.spare]).
 	var others map[peerID]streamCopy
+	var leader streamCopy
 	for range 2 {
 		others = w.others(ctx, stream)
 		own, unread := w.ownCopies()
 		m.ends.next()
-		_, why = m.spareNow(stream, own, time.Now())
+		leader, why = m.spareNow(stream, own, time.Now())
 		if unread != nil {
 			why = "this node's own copy can't be read"
 		}
@@ -793,6 +786,10 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 		if why != "" {
 			return why, nil
 		}
+	}
+	// So is the room: other streams went on being written meanwhile.
+	if why = w.lacksRoom(leader); why != "" {
+		return why, nil
 	}
 	if err := w.giveAway(ctx, a); err != nil {
 		return "", err

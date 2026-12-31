@@ -207,12 +207,9 @@ describe("a screen's tint against the ground it lands on", () => {
   // the one ground it was chosen for, and it draws nothing the day that ground
   // moves.
   //
-  // Which is exactly what happened: `.int-seat-summary:hover` painted the rung
-  // above the page, which worked while `.int-seat-form` stood on the page —
-  // and the form moved to the raised rung (it opens inside a modal, and a
-  // modal paints the panel one), so the summary's hover became its own
-  // parent's colour and the block lost its hover affordance with nothing in
-  // the diff to read.
+  // A hover that paints the rung above the page works while its box stands on
+  // the page. Moved into a modal, which paints the panel's rung, it is its own
+  // parent's colour: the hover is gone, with nothing in the diff to read.
   test("no interaction state paints a structural rung", () => {
     const STATES = /:hover|:focus|:active/;
     const offenders: string[] = [];

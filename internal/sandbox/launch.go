@@ -148,6 +148,16 @@ type TurnRef struct {
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
 	Deadline fleettime.Deadline
+
+	// Emails is what the turn holds of its agent's emails from its start, beyond those of
+	// its own conversation: in what its brief tells of earlier turns, and in the session it
+	// goes on with ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
+
+	// EmailSight is which of its agent's emails the turn sees, and so which of the agent's other
+	// sessions a harness that searches its own store is handed (searched.go). THE ZERO ONE SEES
+	// NONE HERE: a launch that names none is no turn that sees them all.
+	EmailSight executorkeep.EmailSight
 }
 
 // LaunchRequest is everything one executor run needs.
@@ -1251,6 +1261,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// any box exists: once the turn parks, the row is the only place
 		// the expiry can read it from.
 		CodeHolds: req.CodeHolds,
+		// WHAT IT BEGINS WITH OF ITS AGENT'S EMAILS, before the box holds any.
+		Emails: req.Turn.Emails,
 		// THE JOB'S GRANTS AND ITS FIRST FLOOR, on the row before any box
 		// exists for the same reason: a box's first request to Gitlet
 		// is admitted against the row, and it can come before this
@@ -1909,7 +1921,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// row back, which could fail and cost the pairing — and which could, in
 	// principle, find a later job than this one.
 	started := types.ExecutorLaunched{
-		LaunchID: opened.LaunchID, StartedAt: opened.Launch.StartedAt,
+		LaunchID: opened.LaunchID, StartedAt: opened.Launch.StartedAt, AskedIn: opened.JobHold().AskedIn,
 		Agent: req.Turn.AgentID, AgentHandle: req.Turn.AgentHandle,
 		RoleName: req.Turn.Role, TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		SandboxID: box.ID(), Harness: req.Spec.Harness,
@@ -1935,6 +1947,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	})
 	// SEALED for both copies below, one row in the store ([instant]).
 	ev.Source, ev.Timestamp = req.Turn.Role, instant(c.mint)
+	// BY ITS ROW, where every job before this one said what the turn holds, and by what the search was handed since.
+	ev.Emails = opened.EmailsHeld().With(searched.emails)
 
 	// TWO PUBLISHES, as for a completion. The events copy is the
 	// announcement the dashboard's running-sandboxes panel reads; the

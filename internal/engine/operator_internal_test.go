@@ -149,9 +149,10 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	t.Cleanup(func() { _ = stop(context.Background()) })
 
 	var faulted atomic.Bool
-	e := &Engine{backends: &Backends{}, mode: statelog.ModeNormal}
+	e := &Engine{backends: &Backends{}}
 	// A DATA NODE: its core runs, and the copy it holds is judged.
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, true, true))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{},
 		writer: &worklet.Writer{}, pages: &doclet.Store{},
 		chatReader: &chatlet.Reader{}, chat: &chatlet.Store{}})
@@ -247,25 +248,6 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	if len(erased) != 1 || erased[0].Handle != admin.Handle || erased[0].Kind != admin.Kind ||
 		erased[0].OperatorID != admin.OperatorID {
 		t.Fatalf("the peer erased as %+v, want %+v", erased, admin)
-	}
-
-	// IN A MAINTENANCE MODE this node hands out no writer, as it hands its
-	// seats none: the mode is the evidence nothing here publishes.
-	e.mode = statelog.ModeMaintenance
-	if _, ok := OperatorWorkWriter(e); ok {
-		t.Error("a node in a maintenance mode handed its operator a tracker writer")
-	}
-	if _, ok := OperatorPageWriter(e); ok {
-		t.Error("a node in a maintenance mode handed its operator a knowledge-base writer")
-	}
-	if _, ok := OperatorChatWriter(e); ok {
-		t.Error("a node in a maintenance mode handed its operator a chat writer")
-	}
-	if _, ok := OperatorChat(e); !ok {
-		t.Error("a node in a maintenance mode stopped answering its operator's chat reads")
-	}
-	if _, ok := OperatorWork(e); !ok {
-		t.Error("a node in a maintenance mode stopped answering its operator's reads")
 	}
 
 	// AND A COMPANY ON VENDORS is handed none of them.

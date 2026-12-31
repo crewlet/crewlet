@@ -97,6 +97,8 @@ let engine: { seat: string; board: unknown; revision: number } = {
   board: null,
   revision: 0,
 };
+/** What the engine answers a save of the board with in place of keeping it, where it refuses. */
+let refusing: string | null = null;
 /** Every act the page sent, in order. */
 let posted: { tool: string; args: Record<string, unknown> }[] = [];
 
@@ -111,6 +113,7 @@ function actAnswer(url: string, init: RequestInit): Response {
     });
   if (tool !== "save_home_board")
     return json({ tool, outcome: "applied", position: null, receipt: {} });
+  if (refusing) return json({ error: "invalid", detail: refusing, tool }, 400);
   if (args.if_match !== engine.revision) return json({ error: "stale_version", tool }, 409);
   engine = { ...engine, board: args.board, revision: engine.revision + 1 };
   return json({
@@ -142,6 +145,7 @@ beforeEach(() => {
   noteReader(reader);
   engine = { seat: "jane", board: null, revision: 0 };
   posted = [];
+  refusing = null;
   // THE FRAME LEARNS WHO READS THE TAB from `GET /auth/session`, so the
   // session answers as this case's reader and the board is kept under them.
   vi.stubGlobal(
@@ -282,7 +286,7 @@ describe("the board's packing", () => {
   });
 });
 
-// A COMPANY RUNNING JIRA HIDES THE TRACKER'S WIDGETS, and each row closes up
+// A COMPANY ON ANOTHER TRACKER HIDES THE TRACKER'S WIDGETS, and each row closes up
 // over them: Tokens by team stood alone in a third of its row with two thirds
 // of the board empty beside it. Every row the board draws is as wide as the
 // row it was saved as. While Home is edited the hidden widget keeps its cell
@@ -292,7 +296,7 @@ describe("where the company runs no Worklet", () => {
   const span = (el: Element) =>
     Number(/span (\d+)/.exec((el as HTMLElement).style.gridColumn)?.[1] ?? "0");
   test("every row of the board is drawn full, the tracker's widgets left out", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     const drawn = blocks();
     const ids = drawn.map((b) => b.getAttribute("data-widget"));
@@ -316,7 +320,7 @@ describe("where the company runs no Worklet", () => {
   // THE TRAY DESCRIBES WHAT THE READER WILL GET: no task figures, and no
   // finished work or hand-offs, where Worklet is not run.
   test("the tray's lines say what each widget shows here", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     await editHome();
     await openTray();
@@ -326,7 +330,7 @@ describe("where the company runs no Worklet", () => {
   });
 
   test("in Edit Home a hidden widget keeps its cell, names itself and says why", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     await editHome();
     const notes = screen.getAllByText(/^Hidden while this company does not run Worklet\./);
@@ -533,6 +537,26 @@ describe("Edit Home", () => {
     expect(engine.revision).toBe(5);
     expect(JSON.stringify(engine.board)).toContain('"kind":"note"');
     expect(screen.getByRole("button", { name: "Edit Home" })).toBeTruthy();
+  });
+
+  // A QUESTION THAT ANSWERS NOTHING is pressed again. Mutation: keep it open over the refusal.
+  test("a Replace the engine refuses goes back to the page, which says why", async () => {
+    engine = { seat: "jane", board: { widgets: [] }, revision: 3 };
+    mount();
+    await settle();
+    await editHome();
+    await addNote();
+    engine = { ...engine, revision: 4 };
+    fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
+    await settle();
+    await settle();
+    refusing = "The note is too long to keep.";
+    fireEvent.click(screen.getByRole("button", { name: "Replace it with mine" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByText(/The note is too long to keep\./).length).toBeGreaterThan(0);
+    expect(within(editBar()).getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(engine.revision).toBe(4);
   });
 
   // DONE IS PRESSED BY A READER WHO CANNOT SAVE: the write gate's reason is

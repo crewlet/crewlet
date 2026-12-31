@@ -6,8 +6,8 @@
 // which seals a value too large to hold whole while it streams, in
 // authenticated chunks (stream.go says why a second format exists). Everything
 // here is about the KEYRING and the two formats; nothing here reads a value.
-// It imports nothing of the engine but internal/envref, internal/redact and
-// internal/words, so internal/config can depend on it.
+// It imports nothing of the engine but internal/envref, internal/keyring,
+// internal/redact and internal/words, so internal/config can depend on it.
 //
 // # Where ${VAR} resolution lives, and why not here
 //
@@ -45,6 +45,7 @@
 package secrets
 
 import (
+	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -54,6 +55,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/keyring"
 )
 
 const (
@@ -145,7 +148,13 @@ type Keyring struct {
 	ActiveID string
 	// Keys maps key id to a 32-byte AES-256 key.
 	Keys map[string][]byte
+	// DerivesFrom names the key that [Keyring.Derive] derives from, one that
+	// stays as others are renewed. Empty is the active one.
+	DerivesFrom string
 }
+
+// Ring implements [keyring.Source]: a Keyring is one that never changes.
+func (k Keyring) Ring() (Keyring, uint64) { return k, 0 }
 
 // Validate reports whether a keyring is usable.
 func (k Keyring) Validate() error {
@@ -158,6 +167,9 @@ func (k Keyring) Validate() error {
 	if _, ok := k.Keys[k.ActiveID]; !ok {
 		return fmt.Errorf("%w: active key %q is not in the keyring", ErrNoKey, k.ActiveID)
 	}
+	if _, ok := k.Keys[k.DerivesFrom]; !ok && k.DerivesFrom != "" {
+		return fmt.Errorf("%w: key %q, which others are derived from, is not in the keyring", ErrNoKey, k.DerivesFrom)
+	}
 	var errs []error
 	for id, key := range k.Keys {
 		if len(key) != keyBytes {
@@ -167,17 +179,17 @@ func (k Keyring) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Derive is a 32-byte key for one purpose, derived from the active key with
-// HKDF-SHA256 (no salt, info naming the purpose): a key every node holding this
-// keyring derives alike, which no other purpose's key and no ciphertext reveals.
-// Nil for a keyring with no usable active key ([Keyring.Validate]).
+// Derive is a 32-byte key for one purpose, derived with HKDF-SHA256 (no salt,
+// info naming the purpose) from the key that [Keyring.DerivesFrom] names: a key
+// every node holding this keyring derives alike, which no other purpose's key
+// and no ciphertext reveals. Nil for a keyring without that key ([Keyring.Validate]).
 //
 // FOR A SECRET THE FLEET MUST SHARE AND NOTHING SEALS: an HMAC that has to be
 // comparable across nodes and restarts, such as the sign-in identity a model's
-// sit-out is kept under. Keyed by the active key, so a rotation changes every
-// value derived from it; a caller that cannot afford that does not derive.
+// sit-out is kept under. Another key there changes every value derived from it;
+// a caller that cannot afford that does not derive.
 func (k *Keyring) Derive(info string) []byte {
-	key, ok := k.Keys[k.ActiveID]
+	key, ok := k.Keys[cmp.Or(k.DerivesFrom, k.ActiveID)]
 	if !ok || len(key) != keyBytes {
 		return nil
 	}
@@ -189,27 +201,38 @@ func (k *Keyring) Derive(info string) []byte {
 	return derived
 }
 
-// keyringCipher is the AES-256-GCM implementation.
-type keyringCipher struct {
-	ring Keyring
-}
-
-// NewCipher builds a Cipher over a keyring.
-func NewCipher(ring Keyring) (Cipher, error) {
+// usable is a copy of ring to seal under, or [Keyring.Validate]'s refusal. A
+// copy of the key material too, so a later mutation of the caller's map cannot
+// silently change which key seals what.
+func usable(ring Keyring) (Keyring, error) {
 	if err := ring.Validate(); err != nil {
-		return nil, err
+		return Keyring{}, err
 	}
-	// Copy the key material so a later mutation of the caller's map
-	// cannot silently change which key seals what.
 	keys := make(map[string][]byte, len(ring.Keys))
 	for id, k := range ring.Keys {
 		keys[id] = append([]byte(nil), k...)
 	}
-	return &keyringCipher{ring: Keyring{ActiveID: ring.ActiveID, Keys: keys}}, nil
+	return Keyring{ActiveID: ring.ActiveID, Keys: keys}, nil
 }
 
-func (c *keyringCipher) aead(id string) (cipher.AEAD, error) {
-	key, ok := c.ring.Keys[id]
+// keyringCipher is the AES-256-GCM implementation.
+type keyringCipher struct {
+	keys *keyring.Derived[Keyring, Keyring]
+}
+
+// NewCipher builds a Cipher over the fleet's keyring as it stands at each use.
+func NewCipher(keys keyring.Source[Keyring]) (Cipher, error) {
+	held, err := keyring.Derive(keys, usable)
+	if err != nil {
+		return nil, err
+	}
+	return &keyringCipher{keys: held}, nil
+}
+
+// aead is the AEAD of the key id names, or [ErrDecrypt] for one the ring does
+// not hold.
+func (k Keyring) aead(id string) (cipher.AEAD, error) {
+	key, ok := k.Keys[id]
 	if !ok {
 		return nil, ErrDecrypt
 	}
@@ -226,13 +249,14 @@ func (c *keyringCipher) aead(id string) (cipher.AEAD, error) {
 
 // Holds reports whether the ring has the key id names.
 func (c *keyringCipher) Holds(id string) bool {
-	_, ok := c.ring.Keys[id]
+	_, ok := c.keys.Get().Keys[id]
 	return ok
 }
 
 // Encrypt seals plaintext under the active key.
 func (c *keyringCipher) Encrypt(plaintext, aad string) (string, error) {
-	gcm, err := c.aead(c.ring.ActiveID)
+	ring := c.keys.Get()
+	gcm, err := ring.aead(ring.ActiveID)
 	if err != nil {
 		return "", fmt.Errorf("%w: active key unusable", ErrNoKey)
 	}
@@ -245,7 +269,7 @@ func (c *keyringCipher) Encrypt(plaintext, aad string) (string, error) {
 	// and keeping it beside the bytes it belongs to removes any way for
 	// the two to be separated.
 	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), []byte(aad))
-	return EnvelopePrefix + c.ring.ActiveID + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+	return EnvelopePrefix + ring.ActiveID + ":" + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
 // Decrypt unseals an envelope under whichever key sealed it.
@@ -254,7 +278,7 @@ func (c *keyringCipher) Decrypt(token, aad string) (string, error) {
 	if !ok {
 		return "", ErrDecrypt
 	}
-	gcm, err := c.aead(id)
+	gcm, err := c.keys.Get().aead(id)
 	if err != nil {
 		return "", ErrDecrypt
 	}

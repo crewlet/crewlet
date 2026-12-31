@@ -147,9 +147,8 @@
 // THE OBVIOUS ALTERNATIVE — wait for this node's applier to reach L and read
 // the live rows — lands at some R ≥ L the applier's runs cannot pin, so a file
 // written during the copy and rewritten before R is named by the restore and by
-// neither read; and it needs an applier, which a node in maintenance or seal
-// mode does not run. A node that dialled an external cluster takes no snapshot
-// and has no L, so it carries what its copy names alone (docs/guides/backup.md).
+// neither read. A node that dialled an external cluster takes no snapshot and
+// has no L, so it carries what its copy names alone (docs/guides/backup.md).
 //
 // One residual is stated rather than hidden: a record a restore's applier reads
 // past that rewrote a file is read here as having rewritten it, so an object
@@ -486,7 +485,7 @@ type Options struct {
 	// does, and a record this node cannot verify refuses the backup rather than
 	// being guessed at (see [objectPass.noteRecord]). A node holding no
 	// replicated estate reads no log and needs none.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
 
 	// Logs is the stream of every state-log domain this build registers
 	// (the engine's register). Required where the node holds the replicated
@@ -589,7 +588,7 @@ type Service struct {
 	tables []objstore.ReferenceTable
 	// ring is the keyring each declaring log's records are opened with
 	// ([Options.Keyring]).
-	ring recordseal.Keyring
+	ring recordseal.Source
 	// logs is every registered domain's stream ([Options.Logs]).
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
@@ -703,9 +702,13 @@ func New(opts Options) (*Service, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	ring := opts.Keyring
+	if ring == nil {
+		ring = recordseal.Keyring{}
+	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -847,11 +850,12 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	// the copy is older, and no node judges the point fresh late.
 	proved := s.clock.Proved()
 	started := s.now()
+	ring, _ := s.ring.Ring()
 	manifest := Manifest{
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
-		Keys:          keyRefs(s.ring),
+		Keys:          keyRefs(ring),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -865,7 +869,8 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		return Manifest{}, err
 	}
 	last := s.lastBackup(ctx, dir)
-	dest, err := s.measure(ctx, dir, files, last, scheduled)
+	stream, still := s.objects.ride()
+	dest, err := s.measure(ctx, dir, files, last, stream, scheduled)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -948,7 +953,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		// brings back are the ones in this file. Copied now, before the
 		// streams, where the backup copies them (`s3`); asked after once
 		// the streams are snapshotted where they ride one (`nats`).
-		if pass, err = s.newObjectPass(dest, path, last.objects); err != nil {
+		if pass, err = s.newObjectPass(dest, path, last.objects, stream); err != nil {
 			return Manifest{}, err
 		}
 		defer pass.dropIndex()
@@ -960,12 +965,11 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	if s.conn != nil {
 		// THE OBJECT STREAM LAST (`nats`), after every log: see
 		// [snapshotStreams].
-		var objectStream string
-		if s.objects != nil {
-			objectStream = s.objects.Stream
-		}
-		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, objectStream)
+		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, stream, s.objects.leftOut(stream))
 		if err != nil {
+			return Manifest{}, err
+		}
+		if err := still(ctx); err != nil {
 			return Manifest{}, err
 		}
 		manifest.Streams = streams

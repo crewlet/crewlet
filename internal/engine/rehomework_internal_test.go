@@ -98,7 +98,7 @@ func TestARetiredSeatsRunsNameTheirWorkletItems(t *testing.T) {
 	got := runItems([]sandbox.PendingRun{
 		{WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1"}},
 		{WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1"}},
-		{WorkItem: &types.WorkItem{Backend: types.WorkJira, ID: "10001"}},
+		{WorkItem: &types.WorkItem{Backend: "desk", ID: "10001"}},
 		{},
 		{WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-2"}},
 	})

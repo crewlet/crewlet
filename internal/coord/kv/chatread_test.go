@@ -581,8 +581,8 @@ func TestAChatReadWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *t
 		answer[u.Handle] = *u.State
 	}
 	if len(answer) != 2 {
-		t.Fatalf("the first answer held %v, want founder and designer: its "+
-			"pass ended before either record, and an answer that trusted it holds "+
+		t.Fatalf("the first answer held %v, want founder and designer: no pass "+
+			"delivered either record, and an answer that trusted one holds "+
 			"neither", answer)
 	}
 	if got := answer["founder"]; got.Cursors[coordtest.ChatID("room-a")] != 8 || got.Revision != newer.Revision {

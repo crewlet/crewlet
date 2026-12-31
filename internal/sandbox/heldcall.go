@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,9 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -94,7 +98,7 @@ const HeldApproversSSH = "ssh"
 // fresh step-up (authz's release.approve).
 const HeldApproversRelease = "release"
 
-// HeldApproversAdmin is [HeldCall.Approvers] for a growth integration's
+// HeldApproversAdmin is [HeldCall.Approvers] for a module's
 // spend, public or admin act: a person holding admin alone, at a fresh
 // step-up, never a lead, a named person or a delegate (ADR-0171; authz's
 // growth.*.approve). Such a call lapses at [HeldCall.LapsesAt].
@@ -171,6 +175,17 @@ func (c *Coordinator) askedWith(claimed PendingRun, words AnswerWords) *AskedRun
 	asked := askedRun(claimed, words)
 	if claimed.HeldCall == nil {
 		return asked
+	}
+	if d := claimed.HeldCall.Delegation; d != nil && words.Choice == HeldDeny &&
+		words.ByKind == string(iam.ActorAgent) && !asked.Withdrawn {
+		// AN AGENT'S REASON IS NO INSTRUCTION, as a person's answer is: its
+		// delegate read the request, and whatever an outsider wrote into it.
+		delegates := make([]string, len(d.Given))
+		for i, v := range d.Given {
+			delegates[i] = v.By
+		}
+		label := provenance.DelegatedAnswer(delegates...)
+		asked.Label = &label
 	}
 	fence := fenceOf(claimed)
 	turnID, launch := claimed.TurnID, claimed.LaunchID
@@ -762,8 +777,30 @@ const MaxHeldResultBytes = MaxAskContextBytes
 // HeldResult is what a held call returned once a person let it be made: its
 // output as the run reads it, and whether the tool reported a failure.
 type HeldResult struct {
+	// Output has no label of the turn that made the call on it: that turn's
+	// fence token is not the one a later prompt is written under.
 	Output string `json:"output"`
 	Failed bool   `json:"failed"`
+
+	// Source is where the words are from, as the tool named it: "" for a tool
+	// that names none, such as an MCP server's.
+	Source provenance.Source `json:"source,omitempty"`
+}
+
+// NewHeldResult is what a call that a person let be made returned in a turn whose
+// fences b marks, cut to [MaxHeldResultBytes].
+func NewHeldResult(b provenance.Boundary, output string, failed bool) HeldResult {
+	bare, source := provenance.Bare(b, output)
+	return HeldResult{Output: textcut.Within(bare, MaxHeldResultBytes), Failed: failed, Source: source}
+}
+
+// Told is the result as a prompt written under b tells it. AN OUTSIDER'S WORDS,
+// FENCED, a failure's too: it stands in a message of the engine's own, where an app's
+// or a server's sentence would otherwise read as one of the engine's.
+func (r HeldResult) Told(b provenance.Boundary) string {
+	label := provenance.VendorAnswer()
+	label.Source = cmp.Or(r.Source, label.Source)
+	return label.Fence(b, r.Output)
 }
 
 // SealResult seals what held call h of run turnID returned.

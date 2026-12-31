@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -52,8 +53,6 @@ providers:
     llm: [scripted, coder]
   - name: Founder
     kind: human
-    contact:
-      slack_user_id: U0FOUNDER
 # TWO UNITS WITH PROJECTS, and they are BELOW the seats deliberately: several
 # fixtures here extend this document by replacing the first "roles:\n" in it,
 # and a unit's own indented roles key would match that one first. Keeping the
@@ -747,6 +746,9 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			"outcome": "delivered",
 			"summary": "Three PRs merged, one incident, zero regressions.",
 		})
+	case offered[mailcheck.Tool]:
+		saw("email_check")
+		reply = checksEmail()
 	default:
 		saw("execute")
 		reply = textReply("Three PRs merged, one incident, zero regressions.")

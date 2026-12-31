@@ -105,7 +105,7 @@
 //   - ONE IS AWAY, and it may be the leader's successor that is. Then the copy that answers
 //     has to show that it reaches the sequence the index ended at: by a direct read, which any
 //     member answers and which states where its copy ends (`multi_last`, though it names one
-//     subject), else by a pass over the leader's copy ([Pass.Prove]).
+//     subject), else by a pass over the leader's copy ([Pass.UpTo]).
 //
 // THE PROCESS'S OWN WRITES are held against either ([Proof.Wrote]): nothing from before one is
 // taken for as long as a leader that was replaced can answer. At first one stands for the word as

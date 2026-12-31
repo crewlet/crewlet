@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,7 +137,7 @@ func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	r.launch(t, "run-b", "ana", "claude-code", "add the logout button\nand its tests", "ENG-1")
 	r.launch(t, "run-c", "bob", "claude-code", "bob's login plan", "ENG-2")
 	r.launchOn(t, "run-q", "qa", "bob", "ENG-1", "")
-	around, err := r.desk.Around(ctx, "run-a")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +181,43 @@ func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	}
 	if !strings.Contains(brief, "a run for `bob`, running") || !strings.Contains(brief, "a run for another requester, running") {
 		t.Errorf("the brief does not say whom each run works for:\n%s", brief)
+	}
+}
+
+// A RUN IS LISTED AS TAKING A MESSAGE WHERE A MEET'S REACHES IT NOW: at work under a harness
+// that reads one between its steps, waiting for a person's answer, or about to go on from a
+// wait by itself. Never one that waits for a permission or for another run, nor one whose
+// end is decided.
+//
+// Mutations, each red: list by its steps alone; or list one whose end is decided.
+func TestARunIsListedAsTakingAMessageWhereAMeetsReachesIt(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want bool
+	}{
+		"at work": {sandbox.PendingRun{Harness: "claude-code", Status: sandbox.StatusRunning}, true},
+		"at work, reading no message as it works": {sandbox.PendingRun{Harness: "quiet",
+			Status: sandbox.StatusRunning}, false},
+		"waiting for an answer": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "Which branch?"}, true},
+		"waiting for a permission": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "May I?",
+			HeldCall: &sandbox.HeldCall{ID: "h-1"}}, false},
+		"waiting for another run": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "Its tests first",
+			WaitsFor: &sandbox.RunWait{Turn: "run-c"}}, false},
+		"waiting on its own calls": {sandbox.PendingRun{Status: sandbox.StatusAwaiting,
+			ParkedCalls: []sandbox.CallWait{{Ask: true}}}, true},
+		"waiting on its own calls, its end decided": {sandbox.PendingRun{Status: sandbox.StatusAwaiting,
+			ParkedCalls: []sandbox.CallWait{{Ask: true}}, Ending: &sandbox.RecordedEnding{}}, false},
+		"just answered": {sandbox.PendingRun{Status: sandbox.StatusAnswered}, true},
+		"just answered, its end decided": {sandbox.PendingRun{Status: sandbox.StatusAnswered,
+			Ending: &sandbox.RecordedEnding{}}, false},
+	} {
+		tc.run.TurnID, tc.run.AgentHandle, tc.run.LaunchID = "run-b", "swe", "job-1"
+		got := r.desk.aroundOf(sandbox.PendingRun{TurnID: "run-a", AgentHandle: "swe"}, tc.run)
+		if got.TakesMessages != tc.want {
+			t.Errorf("%s: the run is listed as taking a message: %v, want %v", name, got.TakesMessages, tc.want)
+		}
 	}
 }
 
@@ -258,13 +297,23 @@ func (s edited) Get(ctx context.Context, turnID string) (sandbox.PendingRun, boo
 
 func (s edited) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
 	runs, err := s.PendingStore.ListActiveForSeat(ctx, handle)
+	return s.kept(runs), err
+}
+
+func (s edited) ListActive(ctx context.Context) ([]sandbox.PendingRun, error) {
+	runs, err := s.PendingStore.ListActive(ctx)
+	return s.kept(runs), err
+}
+
+// kept is runs as the case's edits leave them.
+func (s edited) kept(runs []sandbox.PendingRun) []sandbox.PendingRun {
 	var out []sandbox.PendingRun
 	for _, run := range runs {
 		if run, kept := s.apply(run); kept {
 			out = append(out, run)
 		}
 	}
-	return out, err
+	return out
 }
 
 func newWaitsRig(t *testing.T) *waitsRig {
@@ -299,14 +348,14 @@ func (w *waitsRig) answers() []wokenRun {
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
 // with its end owed (the first lines of its reviewer's account told, whoever it
-// worked for), finishes (its turn over and its end owed, or
-// logged where it could not be owed, its harness's passes after it running), or
-// is gone with nothing on record, the
-// wait's own job is woken once, its holder reading how.
+// worked for), finishes (its turn over and its end owed, or logged where it could
+// not be owed, its harness's passes after it running), or is gone with nothing on
+// record, the wait's own job is woken once, its holder reading how. Of a run that
+// holds an email of the agent's the holder is told how it ended and none of its words.
 //
 // Mutation: answer a wait while its run still holds a slot (answer-early), withhold
-// the report of a run that worked for somebody else, or read a finishing run's end off its row alone,
-// and this goes red.
+// the report of a run that worked for somebody else, tell that of one that holds an email,
+// or read a finishing run's end off its row alone, and this goes red.
 func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	t.Parallel()
 	owed, err := json.Marshal(executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
@@ -317,6 +366,7 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	for name, tc := range map[string]struct {
 		requester string
 		logged    bool
+		held      executorkeep.EmailHeld
 		leave     func(*testing.T, *waitsRig, string)
 		left      types.RunLeft
 		outcome   string
@@ -372,17 +422,33 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 				defer w.mu.Unlock()
 				w.edit["run-t"] = func(*sandbox.PendingRun) bool { return false }
 			}},
+		"ends, holding an email": {requester: "ana", left: types.RunLeftEnded, outcome: "completed",
+			leave: func(_ *testing.T, w *waitsRig, _ string) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.edit["run-t"] = func(run *sandbox.PendingRun) bool {
+					run.Ending, run.OwedEnd, run.Emails = &sandbox.RecordedEnding{ID: "e-1"}, owed, executorkeep.EmailWritten
+					return true
+				}
+			}},
+		"is gone, logged as holding an email": {requester: "ana", logged: true, held: executorkeep.EmailOfMany,
+			left: types.RunLeftEnded, outcome: "completed",
+			leave: func(_ *testing.T, w *waitsRig, _ string) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.edit["run-t"] = func(*sandbox.PendingRun) bool { return false }
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			w := newWaitsRig(t)
-			w.e.runWaits.logged = func(_ context.Context, _, turn string) (executorkeep.Ending, bool) {
+			w.e.runWaits.logged = func(_ context.Context, _, turn string) (executorkeep.Ending, executorkeep.EmailHeld, bool) {
 				if !tc.logged || turn != "run-t" {
-					return executorkeep.Ending{}, false
+					return executorkeep.Ending{}, executorkeep.EmailNone, false
 				}
 				return executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-					CompletedWork: "landed the logout button\non branch logout"}, true
+					CompletedWork: "landed the logout button\non branch logout"}, tc.held, true
 			}
 			waiter := w.launch(t, "run-w", "ana", "claude-code", "fix the login page", "ENG-1")
 			target := w.launch(t, "run-t", tc.requester, "claude-code", "add the logout button", "ENG-1")
@@ -555,7 +621,7 @@ func TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate(t *testing.T) {
 	r.launchOn(t, "run-thread", "pm", "ana", "", "chatlet:c1")
 	r.launchOn(t, "run-linked", "ops", "bob", "ENG-2", "")
 	r.launchOn(t, "run-far", "qa", "ana", "ENG-9", "chatlet:c9")
-	around, err := r.desk.Around(ctx, "run-a")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,6 +645,136 @@ func TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate(t *testing.T) {
 	if brief := prompts.RunsAround(around, provenance.NewBoundary(), prompts.RunsMeet{}); !strings.Contains(brief,
 		"turn `run-item` (seat qa), running, on the same work item as yours") {
 		t.Errorf("the brief does not relate another seat's run:\n%s", brief)
+	}
+}
+
+// A RUN IS SHOWN WHO WORKS ON ANOTHER PART OF ITS GOAL, after the runs on its own work: the
+// runs of other seats on items under the same top-level one, each by which part it is on, its
+// title told where the turn may read the tracker for whom it works for (ADR-0109). The tracker
+// is asked once, about the items being worked on alone; a failed read tells of no such run and
+// costs the listing nothing else. A run shown so can be waited for.
+//
+// Mutations, each red: call one linked to the caller's item a part of its goal; show a run on
+// other work; tell a title whatever the turn may read; or fail the listing with the read.
+func TestARunIsShownWhoWorksOnAnotherPartOfItsGoal(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, turn := sessionsRig(t)
+	r.desk.links = func(context.Context, types.WorkItem) []string { return []string{taskItem("2").Ref()} }
+	var asked []worklet.SameTreeQuery
+	var fails error
+	r.desk.tree = func(_ context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		asked = append(asked, q)
+		return map[string]worklet.TreeTask{"2": {Title: "read the file"}, "5": {Title: "write the parser"}}, fails
+	}
+	r.launchOn(t, "run-part", "qa", "cto", "5", "")
+	r.launchOn(t, "run-bobs", "cto", "bob", "5", "")
+	r.launchOn(t, "run-linked", "qa", "bob", "2", "")
+	r.launchOn(t, "run-far", "qa", "cto", "9", "")
+	r.launchOn(t, "run-own", "swe", "cto", "5", "")
+	type line struct {
+		turn, title string
+		relation    prompts.RunRelation
+	}
+	const linked, part = prompts.RelationLinkedItem, prompts.RelationSameTopLevelItem
+	for name, tc := range map[string]struct {
+		grants []iam.Grant
+		fails  error
+		want   []line
+	}{
+		"work read through Worklet": {grants: []iam.Grant{iam.GrantWorklet}, want: []line{{"run-own", "", ""},
+			{"run-linked", "read the file", linked}, {"run-part", "write the parser", part},
+			{"run-bobs", "write the parser", part}}},
+		"work with no task tracking": {grants: []iam.Grant{iam.GrantDoclet}, want: []line{{"run-own", "", ""},
+			{"run-linked", "", linked}, {"run-part", "", part}, {"run-bobs", "", part}}},
+		"a tracker that cannot say": {grants: []iam.Grant{iam.GrantWorklet}, fails: errors.New("no node answers"),
+			want: []line{{"run-own", "", ""}, {"run-linked", "", linked}}},
+	} {
+		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto", Grants: &tc.grants}
+		asked, fails = nil, tc.fails
+		around, err := r.desk.Around(ctx, turn)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []line
+		for _, run := range around {
+			got = append(got, line{run.Turn, run.ItemTitle, run.Relation})
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the run is shown %+v, want %+v", name, got, tc.want)
+		}
+		if want := []worklet.SameTreeQuery{{Of: "1", Among: []string{"5", "2", "9"}, Fresh: statelog.Freshness{
+			Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}}}; !reflect.DeepEqual(asked, want) {
+			t.Errorf("%s: the tracker is asked %+v, want %+v", name, asked, want)
+		}
+	}
+	fails = nil
+	job := sandboxtest.JobOf(t, r.store, "run-a")
+	if err := r.desk.Wait(ctx, "run-a", job, "run-part", "its parser first", ""); err != nil {
+		t.Errorf("a run on another part of the goal could not be waited for: %v", err)
+	}
+}
+
+// listings is a store counting the listings of its runs.
+type listings struct {
+	sandbox.PendingStore
+	made atomic.Int32
+}
+
+func (l *listings) ListActive(ctx context.Context) ([]sandbox.PendingRun, error) {
+	l.made.Add(1)
+	return l.PendingStore.ListActive(ctx)
+}
+
+func (l *listings) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+	l.made.Add(1)
+	return l.PendingStore.ListActiveForSeat(ctx, handle)
+}
+
+// THE RUNS AROUND A RUN ARE ONE BOUNDED LISTING: every other run of its seat, then at most
+// [sandbox.MaxRunsAround] of other seats', those on its work before those on other parts of
+// its goal however long each has been at it, and all of them off one listing of the runs.
+//
+// Mutations, each red: bound the others by age alone; bound the seat's own; or list the runs
+// a second time.
+func TestTheRunsAroundARunAreOneBoundedListing(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	store := &listings{PendingStore: r.store}
+	r.e.sandbox.Store(&sandboxRuntime{pending: store, coordinator: r.e.sandbox.Load().coordinator})
+	r.desk.tree = func(context.Context, worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		return map[string]worklet.TreeTask{"5": {Title: "write the parser"}}, nil
+	}
+	var want []string
+	launch := func(name, seat, item string, n, shown int) {
+		for i := range n {
+			turn := fmt.Sprintf("%s-%d", name, i)
+			r.launchOn(t, turn, seat, "ana", item, "")
+			if i < shown {
+				want = append(want, turn)
+			}
+		}
+	}
+	r.launchOn(t, "run-a", "swe", "ana", "1", "")
+	launch("own", "swe", "7", sandbox.MaxRunsAround+1, sandbox.MaxRunsAround+1)
+	launch("part", "qa", "5", sandbox.MaxRunsAround, 0)
+	launch("near", "qa", "1", 3, 3)
+	for i := range sandbox.MaxRunsAround - 3 {
+		want = append(want, fmt.Sprintf("part-%d", i))
+	}
+	around, err := r.desk.Around(t.Context(), &turnctx.Turn{RunID: "run-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, run := range around {
+		got = append(got, run.Turn)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the runs around run-a are %v, want %v", got, want)
+	}
+	if made := store.made.Load(); made != 1 {
+		t.Errorf("the runs were listed %d times, want once", made)
 	}
 }
 
@@ -629,7 +825,7 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 		"run-thread": {"run-ticket": prompts.RelationOnWhatYouWrote, "run-reply": prompts.RelationOnWhatYouWrote},
 		"run-other":  {},
 	} {
-		around, err := r.desk.Around(ctx, caller)
+		around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: caller})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -650,7 +846,7 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 	if !strings.Contains(got.Output, `"`+string(prompts.RelationOnWhatYouWrote)+`"`) {
 		t.Errorf("list_runs does not relate the woken runs to the thread's:\n%s", got.Output)
 	}
-	around, err := r.desk.Around(ctx, "run-ticket")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-ticket"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +1102,7 @@ func TestAStoppedRunIsInFlightUntilItsEndIsSaid(t *testing.T) {
 	}
 	shown := func(when, stage string, ended int) {
 		t.Helper()
-		around, err := r.desk.Around(ctx, "run-a")
+		around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -949,14 +1145,17 @@ func TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow(t *testing.T) {
 		ended bool
 		fails error
 	}{
-		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed}}, ended: true},
-		"its row taken":  {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed}), ended: true},
-		"no row":         {err: executordomain.ErrNotFound},
-		"not ended":      {},
-		"not read":       {err: unread, fails: unread},
+		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed,
+			Emails: executorkeep.EmailOfMany}}, ended: true},
+		"its row taken": {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed,
+			Emails: executorkeep.EmailOfMany}), ended: true},
+		"no row":    {err: executordomain.ErrNotFound},
+		"not ended": {},
+		"not read":  {err: unread, fails: unread},
 	} {
-		got, ended, err := endingRead(c.read, c.err)
-		if ended != c.ended || !errors.Is(err, c.fails) || ended && got.CompletedWork != landed.CompletedWork {
+		got, held, ended, err := endingRead(c.read, c.err)
+		if ended != c.ended || !errors.Is(err, c.fails) || ended && (got.CompletedWork != landed.CompletedWork ||
+			held != executorkeep.EmailOfMany) {
 			t.Errorf("%s: the run ended %v as %+v, %v; want %v, %v", name, ended, got, err, c.ended, c.fails)
 		}
 	}
@@ -1022,5 +1221,24 @@ func TestATurnWhoseEndIsNotLoggedYetIsTold(t *testing.T) {
 	}
 	if _, ok := told["run-both"]; !ok {
 		t.Error("the turn the log has by then is not told")
+	}
+}
+
+// A WATCH KEEPS NOTHING OF A WAIT PAST ITS BACKSTOP: a run goes on from a wait under another
+// job, so nothing reads the one it was answered for again.
+//
+// Mutation: drop what is past its backstop only where the wait is read again, and the node
+// keeps one entry for each wait it ever answered.
+func TestAWatchKeepsNothingOfAWaitPastItsBackstop(t *testing.T) {
+	t.Parallel()
+	var w runWaits
+	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	wait := func(job string) sandbox.PendingRun { return sandbox.PendingRun{TurnID: "run-1", LaunchID: job} }
+	if !w.due(wait("job-1"), at) || w.due(wait("job-1"), at.Add(runWaitBackstop-1)) ||
+		!w.due(wait("job-1"), at.Add(runWaitBackstop)) {
+		t.Error("a wait is not answered once in each backstop")
+	}
+	if !w.due(wait("job-2"), at.Add(2*runWaitBackstop)) || len(w.delivered) != 1 {
+		t.Errorf("the watch holds %v, want the newest wait alone", w.delivered)
 	}
 }

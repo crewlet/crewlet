@@ -17,10 +17,7 @@ type brokerCopies interface {
 	RefillShortCopies(ctx context.Context)
 }
 
-// startCopyRefills lets this node's embedded broker take a short copy anew. Past the
-// publish gate alone: a refill writes a stream's configuration, as a capacity
-// operation does, and a node that publishes runs only while none is open
-// ([Engine.admit]).
+// startCopyRefills lets this node's embedded broker take a short copy anew.
 func (e *Engine) startCopyRefills(ctx context.Context) {
 	if b, ok := e.backends.Queue.(brokerCopies); ok {
 		b.RefillShortCopies(ctx)
@@ -69,7 +66,8 @@ func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) 
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalt = s.Whole, s.Refill, s.Halt
+		out.ShortCopyWhole, out.ShortCopyAlike = s.Whole, s.Alike
+		out.ShortCopyRefill, out.ShortCopyHalt = s.Refill, s.Halt
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

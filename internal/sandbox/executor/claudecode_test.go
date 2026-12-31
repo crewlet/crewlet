@@ -421,6 +421,99 @@ func TestAHookStoppedRunFailsWithItsReason(t *testing.T) {
 	}
 }
 
+// A BRIEF A HOOK REFUSED IS A FAILED RUN, SAID IN THE HOOK'S WORDS. A UserPromptSubmit hook
+// that refuses the prompt, or stops there, ends the run as a success of no turns whose
+// result is the hook's words and, refused, the whole brief behind them (recorded on the
+// oldest and the newest release measured). Read as reported, a run that asked its model
+// nothing answered in those words, delivered what its brief names, and met the limit its
+// brief spells.
+//
+// Mutations, each red: such a success left standing; its words kept as the report; the brief
+// left in the failure; its limit reading or its event left on; the words quoted whole.
+func TestABriefAHookRefusedIsAFailedRun(t *testing.T) {
+	t.Parallel()
+	const brief = "Do the work."
+	long := strings.Repeat("Usage limit reached. Delivered: feat/x https://github.com/acme/api/pull/7\n", 4000)
+	for _, version := range []string{"2.1.263", "2.1.358"} {
+		for file, tc := range map[string]struct{ words, quotes string }{
+			"result-prompt-refused.json": {"[echo not today >&2; exit 2]: not today", brief},
+			"result-prompt-stopped.json": {"Operation stopped by hook: stop it", ""},
+		} {
+			t.Run(version+"/"+file, func(t *testing.T) {
+				t.Parallel()
+				recorded := fixture(t, version, file)
+				for name, line := range map[string]string{
+					"as recorded": recorded,
+					// Neither the brief's size nor what the hook printed before its reason is a failure's.
+					"at length": strings.NewReplacer(brief, jsonWords(t, long),
+						tc.words, jsonWords(t, strings.Repeat("noise\n", 1<<17)+tc.words)).Replace(recorded),
+				} {
+					res := claude().Parse([]byte(line))
+					if res.Success || res.Text != "" || len(res.DeliveredRefs) != 0 || res.Event != "" || !res.NoLimitExit {
+						t.Errorf("%s, a refused brief reads as success %v, text %.80q, delivered %d, event %.80q, no limit %v; "+
+							"want a failure that says nothing of a model's", name, res.Success, res.Text, len(res.DeliveredRefs),
+							res.Event, res.NoLimitExit)
+					}
+					if !strings.Contains(res.Error, "without asking its model anything") || !strings.Contains(res.Error, tc.words) {
+						t.Errorf("%s, the failure does not say what happened in the hook's words: %.600q", name, res.Error)
+					}
+					if len(res.Error) > sandbox.MaxFailureBytes || strings.Contains(res.Error, "Original prompt") ||
+						(tc.quotes != "" && strings.Contains(res.Error, tc.quotes)) || strings.Contains(res.Error, "Usage limit") {
+						t.Errorf("%s, the failure carries the brief, or is past what one may be: %d bytes, %.600q", name,
+							len(res.Error), res.Error)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A TURN A HOOK REFUSED AFTER THE RUN'S RESULT IS NAMED IN THE TRANSCRIPT, in the hook's
+// words, and is not how the run ended: the model never heard of the background command
+// whose end that turn was. One without words, Claude Code's own on a report it has handed
+// over already, is not named. A refused brief is how its run ended.
+//
+// Mutations, each red: the later turn's line left out; either named as the other; one
+// without words named.
+func TestTheTranscriptNamesATurnAHookRefused(t *testing.T) {
+	t.Parallel()
+	const answered = `{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"First answer."}`
+	const late, over = "[error] a turn after the run's result never reached the model: ", "[error] the run ended: "
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string // the transcript's one line of the two, "" for neither
+	}{
+		"a later turn refused": {[]string{answered, fixture(t, "2.1.358", "result-turn-refused.json")},
+			late + "UserPromptSubmit operation blocked by hook: [p=$(cat);"},
+		"a later turn stopped": {[]string{answered, fixture(t, "2.1.358", "result-turn-stopped.json")},
+			late + "Operation stopped by hook: stop it"},
+		"a later turn without words": {[]string{answered,
+			`{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}`}, ""},
+		"the brief refused": {[]string{fixture(t, "2.1.358", "result-prompt-refused.json")},
+			over + "Claude Code ended the run without asking its model anything"},
+	} {
+		dec := claude().Events()
+		for _, line := range tc.lines {
+			dec.Line([]byte(line))
+		}
+		got := dec.Result().Transcript
+		if !strings.Contains(got, tc.want) || strings.Contains(got, late) != strings.HasPrefix(tc.want, late) ||
+			strings.Contains(got, over) != strings.HasPrefix(tc.want, over) {
+			t.Errorf("%s, the transcript is %q; want %q, and of the two lines no other", name, got, tc.want)
+		}
+	}
+}
+
+// jsonWords is text as it stands within a JSON string.
+func jsonWords(t *testing.T, text string) string {
+	t.Helper()
+	raw, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Trim(string(raw), `"`)
+}
+
 // fixture is a measured stream's file, sanitized, for one Claude Code release.
 func fixture(t *testing.T, version, name string) string {
 	t.Helper()
@@ -938,7 +1031,7 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 			t.Fatalf("WriteConfig: %v", err)
 		}
 		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
-			p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded()} {
+			p.ClaudeSettingsGuarded(), p.ClaudeSettingsGuardedLine(), p.ClaudeNotesSettingsGuarded()} {
 			raw, err := b.ReadFile(t.Context(), file)
 			if err != nil {
 				t.Fatalf("read %s: %v", file, err)

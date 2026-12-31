@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,8 +8,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -96,6 +97,22 @@ func StageOf(run PendingRun) RunStage {
 	return ""
 }
 
+// Stopped is since when nothing in run acts, zero while something may: from the
+// instant its job asked, while a person or another run is waited for or the answer
+// waits for its resume, which can be days; and from its ending's, since what its
+// harness still does then is the harness's own. A run parked on a call of its own
+// acts as long as the call does, and one whose approved call was made has acted since.
+func Stopped(run PendingRun) time.Time {
+	switch {
+	case run.Ending != nil:
+		return run.Ending.At
+	case run.WaitsOnCall(), run.HeldCall != nil && run.HeldCall.Calling():
+	case slices.Contains(Awaiting, run.Status), run.Status == StatusAnswered:
+		return run.AskedAt
+	}
+	return time.Time{}
+}
+
 // SameRequester reports whether a and b work for one requester, each read as
 // the ceiling composes it ([runPrincipal]): a seat by its handle, a credential
 // by its login, an outsider by the email thread they wrote in, a run's own work as
@@ -108,6 +125,30 @@ func StageOf(run PendingRun) RunStage {
 func SameRequester(a, b PendingRun) bool {
 	pa, pb := requesterOf(a), requesterOf(b)
 	return pa.kind != principalStranger && pa == pb && types.SamePin(a.WorkingFor.Pin(), b.WorkingFor.Pin())
+}
+
+// SameRequesterAs reports whether run works for whom an end says that a turn of seat's worked
+// for, as [SameRequester] compares two runs. Never for a run held to a pin: an end does not
+// say which pin its turn was under.
+func SameRequesterAs(run PendingRun, seat string, worked *executorkeep.WorkedFor) bool {
+	who := RequesterEnded(run)
+	switch {
+	case worked == nil || who.Name == "":
+		return false
+	case worked.Kind == executorkeep.WorkedForOwn:
+		return who == executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: seat}
+	}
+	return worked.Kind == who.Kind && worked.Name == who.Name
+}
+
+// RequesterEnded is whom run works for as the end of a turn for the very same names them, A SEAT'S
+// OWN WORK BY ITS SEAT ([SameRequesterAs]): the zero value where no end could.
+func RequesterEnded(run PendingRun) executorkeep.WorkedFor {
+	p := requesterOf(run)
+	if run.WorkingFor.Pin() != nil || p.kind != principalSeat && p.kind != principalCredential {
+		return executorkeep.WorkedFor{}
+	}
+	return executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
 }
 
 // PinApart reports whether a and b work for one requester under two pins: not
@@ -132,7 +173,8 @@ func requesterOf(run PendingRun) principal {
 }
 
 // WorkedOn is what run's end says of its work: the reference of the item it is
-// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it.
+// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it, with
+// whose words from outside the company came with that ([wordsOver]).
 // One past the log's bounds is left out, never refused with the end.
 func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 	var item string
@@ -142,7 +184,7 @@ func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 		}
 	}
 	p := runPrincipal(run)
-	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name()}
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name(), WordsOf: wordsOver(run)}
 	if !worked.Within() {
 		return item, nil
 	}
@@ -305,33 +347,26 @@ func (c *Coordinator) ReadsNotes(harness string) bool {
 	return ok && reader.ReadsNotes()
 }
 
-// MaxRunsAround bounds the runs of other seats a run is shown on its work
-// ([PendingStore.ListActiveOn]): EIGHT, oldest first. A launch's brief lists
-// each whole on every launch, and eight other seats' runs on one item or
-// conversation is more than a team works one piece of work with; past it the
-// newest are the ones a run is not shown, said as the bound.
+// MaxRunsAround bounds the runs of other seats a run is shown: EIGHT, those on its work
+// first ([RunsOn.Finds]), then those on other parts of its goal, each oldest first. A
+// launch's brief lists each whole on every launch, and eight is more than a team works one
+// piece of work with; past it the farthest and newest are the ones a run is not shown.
 const MaxRunsAround = 8
 
 // RunsOn is the work other seats' runs are found on (ADR-0176's amendment): the
 // caller's work item by reference ([types.WorkItem.Ref]) and the items linked
-// to it, its conversation by its identity, the keys of what its calls created
-// or wrote, as its row holds them ([PendingRun.WroteKeys]), and the seat whose
-// runs are not wanted, the caller's own, which [PendingStore.ListActiveForSeat]
-// lists.
+// to it, its conversation by its identity, and the keys of what its calls created
+// or wrote, as its row holds them ([PendingRun.WroteKeys]).
 type RunsOn struct {
 	Item         string
 	Linked       []string
 	Conversation string
 	Wrote        []string
-	Except       string
 }
 
-// Finds reports whether run, of a seat other than the one excepted, is on the
-// work on names: at work on it ([RunsOn.Works]), or having written its item or
-// conversation.
-func (on RunsOn) Finds(run PendingRun) bool {
-	return run.AgentHandle != on.Except && slices.Contains(Active, run.Status) && (on.Works(run) || on.WrittenBy(run))
-}
+// Finds reports whether run is on the work on names: at work on it ([RunsOn.Works]), or
+// having written its item or conversation.
+func (on RunsOn) Finds(run PendingRun) bool { return on.Works(run) || on.WrittenBy(run) }
 
 // Works reports whether what run itself is on is the work on names: its item or one
 // linked to it, its conversation, or what its caller wrote. Never one that only wrote
@@ -350,18 +385,73 @@ func (on RunsOn) Works(run PendingRun) bool {
 // that on's caller created or wrote: a ticket its calls filed, a thread they
 // posted in.
 func (on RunsOn) OnWritten(run PendingRun) bool {
-	if run.WorkItem != nil && slices.Contains(on.Wrote, writtenKey(types.ItemWritten(*run.WorkItem))) {
+	if run.WorkItem != nil && wroteOne(on.Wrote, types.ItemWritten(*run.WorkItem)) {
 		return true
 	}
-	return slices.Contains(on.Wrote, writtenKey(types.ConversationWritten(run.ConversationKey)))
+	return wroteOne(on.Wrote, types.ConversationWritten(run.ConversationKey))
 }
 
 // WrittenBy reports whether run's calls created or wrote on's item or
 // conversation: the run that filed the ticket on's caller works on.
 func (on RunsOn) WrittenBy(run PendingRun) bool {
 	item := types.WrittenRecord{Kind: types.WrittenItem, ID: on.Item}
-	return slices.Contains(run.WroteKeys, writtenKey(item)) ||
-		slices.Contains(run.WroteKeys, writtenKey(types.ConversationWritten(on.Conversation)))
+	return wroteOne(run.WroteKeys, item) || wroteOne(run.WroteKeys, types.ConversationWritten(on.Conversation))
+}
+
+// Nearness is how a run is on one piece of work, the nearer the greater: what a meet
+// goes by to find the session of a called seat's that is on the work it is about
+// (ADR-0169's amendment), where [RunsOn.Finds] says which runs are worth telling a run of.
+type Nearness int
+
+// The ways a run is on the work, after the zero for one on other work.
+const (
+	NotOnIt Nearness = iota
+	// ByWriting is a run that what was written ties to it ([RunsOn.Near]).
+	ByWriting
+	// OnItsItem is one charged to the work's item, in another conversation.
+	OnItsItem
+	// InItsConversation is one in the work's own conversation.
+	InItsConversation
+)
+
+// Near is how run is on the work on names: in its conversation, on its item, or by what
+// one of the two wrote in the other's conversation or, where they are on no two items of
+// one tracker, on the other's item. A pull request at a code host, a page or a thread is
+// no task, so only what was written says whose work it is; TWO TASKS OF ONE TRACKER ARE
+// TWO PIECES OF WORK, each with sessions of its own, however they are linked and whoever
+// of the two commented on the other.
+func (on RunsOn) Near(run PendingRun) Nearness {
+	conversation, item := types.ConversationWritten(run.ConversationKey), types.WrittenRecord{}
+	if run.WorkItem != nil {
+		item = types.ItemWritten(*run.WorkItem)
+	}
+	mine := types.WrittenRecord{Kind: types.WrittenItem, ID: on.Item}
+	switch {
+	case on.Conversation != "" && run.ConversationKey == on.Conversation:
+		return InItsConversation
+	case item.ID != "" && item == mine:
+		return OnItsItem
+	case wroteOne(on.Wrote, conversation) || wroteOne(run.WroteKeys, types.ConversationWritten(on.Conversation)):
+		return ByWriting
+	case !oneTracker(item.ID, mine.ID) && (wroteOne(on.Wrote, item) || wroteOne(run.WroteKeys, mine)):
+		return ByWriting
+	}
+	return NotOnIt
+}
+
+// wroteOne reports whether keys, as a run's row keeps them ([PendingRun.WroteKeys]),
+// hold r.
+func wroteOne(keys []string, r types.WrittenRecord) bool {
+	key := writtenKey(r)
+	return key != "" && slices.Contains(keys, key)
+}
+
+// oneTracker reports whether a and b, two items' references ([types.WorkItem.Ref]), are
+// of one tracker: false where either names no item.
+func oneTracker(a, b string) bool {
+	of, _, one := strings.Cut(a, ":")
+	other, _, two := strings.Cut(b, ":")
+	return one && two && of == other
 }
 
 // writtenKeyBytes is how much of a written record's digest its key keeps
@@ -400,29 +490,6 @@ func foldWrittenKeys(have []string, records []types.WrittenRecord) ([]string, bo
 	return out, len(out) != len(have)
 }
 
-// ListActiveOn returns the unfinished runs of other seats on the work on
-// names. See the contract on [PendingStore].
-//
-// ONE LISTING of the fleet's runs, the read [CoordStore.ListActive] makes,
-// never one per seat, nor a log read per run: what each run wrote is
-// matched off its row ([PendingRun.WroteKeys]).
-func (s *CoordStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error) {
-	if on.Item == "" && len(on.Linked) == 0 && on.Conversation == "" && len(on.Wrote) == 0 {
-		return nil, nil
-	}
-	runs, err := s.list(ctx, on.Finds)
-	if err != nil {
-		return nil, err
-	}
-	slices.SortFunc(runs, func(a, b PendingRun) int {
-		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.TurnID, b.TurnID)
-	})
-	return runs[:min(len(runs), MaxRunsAround)], nil
-}
-
 // CarrierOf is whom run works for as an ask carries it ([types.WorkingFor],
 // ADR-0109): what handed the run on where something did, else its requester's
 // seat, else its requesting credential at the apps its writes carried, else
@@ -440,4 +507,39 @@ func CarrierOf(run PendingRun) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: run.AgentHandle}
 	}
 	return nil
+}
+
+// WorksFor is [CarrierOf] of a run judged by what its work may have: a stranger's where only its ceiling
+// says that nobody knows who woke it, whom [CarrierOf] names by its own seat.
+func WorksFor(run PendingRun) *types.WorkingFor {
+	if run.WorkingFor == nil && run.CeilingKind == authz.CeilingStranger {
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	}
+	return CarrierOf(run)
+}
+
+// AddWords puts the words of the outsider that of names with r's work ([types.WithWords]), for a turn that
+// came to have them after it began. They stand on r's own carrier, so whatever goes by whom r works for
+// ([CarrierOf]) has them by itself, and on the one that its box pushes for. Whom the work is for stays, and
+// is named now where only r's requester or its seat said it. False where the words are there already, or the
+// work is the outsider's own.
+func (r *PendingRun) AddWords(of string) bool {
+	works := WorksFor(*r)
+	with := types.WithWords(works, r.AgentHandle, of)
+	had, _ := works.OutsidersWords()
+	if has, _ := with.OutsidersWords(); has == had {
+		return false
+	}
+	r.WorkingFor = with
+	if len(r.Repos) > 0 {
+		r.CodeWorkingFor = r.withItsWords(r.CodeWorkingFor)
+	}
+	return true
+}
+
+// withItsWords is w, whom r's box is to push for, with whose words r's work came. A checkout, and a launch that
+// carries one on, can have read that before the words came.
+func (r *PendingRun) withItsWords(w *types.WorkingFor) *types.WorkingFor {
+	of, _ := CarrierOf(*r).OutsidersWords()
+	return types.WithWords(w, r.AgentHandle, of)
 }

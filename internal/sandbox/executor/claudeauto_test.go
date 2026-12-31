@@ -181,7 +181,8 @@ func TestARunsResultNamesTheStepsItsReviewRefused(t *testing.T) {
 		}
 		const force, merge = `{"command":"git push --force origin main"}`, `{"pull_number":12}`
 		const publish = `{"command":"npm publish"}`
-		works := `hook=$(for a; do case $p in --settings) cat "$a" ;; esac; p=$a; done | sed -n "s/.*\"sh '\(.*\)' denied\".*/\1/p")` +
+		works := `hook=$(for a; do case $p in --settings) cat "$a" ;; esac; p=$a; done |` +
+			` sed -n '/"args": \[$/ { n; h; n; /^ *"denied"$/ { x; s/^ *"\(.*\)",$/\1/p; }; }')` +
 			"\n[ -n \"$hook\" ] || exit 9\n" +
 			denied("t1", "Bash", force, `"[Destructive or Unwanted Actions]"`) +
 			denied("t2", "Bash", force, `"[Destructive or Unwanted Actions]"`) +
@@ -254,7 +255,10 @@ func TestAReviewedRunsSettingsHoldWhatAnyRunsDo(t *testing.T) {
 	}
 	var hooks map[string][]struct {
 		Matcher string
-		Hooks   []struct{ Type, Command, Tool string }
+		Hooks   []struct {
+			Command, Tool string
+			Args          []string
+		}
 	}
 	if err := json.Unmarshal(settings["hooks"], &hooks); err != nil {
 		t.Fatalf("its hooks do not read: %v", err)
@@ -264,15 +268,16 @@ func TestAReviewedRunsSettingsHoldWhatAnyRunsDo(t *testing.T) {
 	for _, event := range slices.Sorted(maps.Keys(hooks)) {
 		for _, entry := range hooks[event] {
 			for _, h := range entry.Hooks {
-				at = append(at, strings.TrimSpace(event+" "+entry.Matcher)+": "+strings.ReplaceAll(h.Command+h.Tool, p.WorkDir(), ""))
+				does := strings.Join(append([]string{h.Command + h.Tool}, h.Args...), " ")
+				at = append(at, strings.TrimSpace(event+" "+entry.Matcher)+": "+strings.ReplaceAll(does, p.WorkDir(), ""))
 			}
 		}
 	}
 	if want := []string{
-		"PermissionDenied: sh '/claude-review-hook.sh' denied",
-		"PreToolUse ^mcp__crewlet__: sh '/claude-bridge-guard.sh'",
+		"PermissionDenied: /bin/sh /claude-review-hook.sh denied",
+		"PreToolUse ^mcp__crewlet__: /bin/sh /claude-bridge-guard.sh",
 		"PreToolUse ^(?:mcp__github)__: step_allowed",
-		"PreToolUse ^(?!(?:ExitPlanMode|AskUserQuestion)$): sh '/claude-review-hook.sh' step",
+		"PreToolUse ^(?!(?:ExitPlanMode|AskUserQuestion)$): /bin/sh /claude-review-hook.sh step",
 	}; !slices.Equal(at, want) {
 		t.Errorf("its hooks are\n%s\nwant\n%s", strings.Join(at, "\n"), strings.Join(want, "\n"))
 	}

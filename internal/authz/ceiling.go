@@ -65,6 +65,13 @@ type Ceiling struct {
 	// decides nothing, and rides whatever the turn hands on. Never a
 	// [Ceiling.Principal]: no part of the table is decided for an outsider.
 	Outsider string
+
+	// WordsOf is whose words the turn's work came with, for any kind, "" for
+	// nobody's (internal/events/types' WorkingFor.OutsidersWords), and Seat the
+	// turn's own seat beside it, whom a hand-on of its own work names then. Like
+	// Outsider they DECIDE NOTHING here and ride whatever the turn hands on.
+	WordsOf string
+	Seat    string
 }
 
 // Unbounded reports whether c bounds nothing beyond the agent's own authority: a turn
@@ -147,7 +154,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		// turn nobody woke: the zero must be the closed end.
 		return Decision{Reason: ReasonCeiling}
 	}
-	r, _ := ruleOf(a)
+	r := rules[a]
 	if r.app == "" {
 		// A ROW NAMING NO APP is not this half's to bound: whatever bounds
 		// it for the requester is the relation [DecideWithin] decides.
@@ -191,7 +198,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 // composes a turn's requester only when it is needed asks first: a verb no
 // app gates asks nothing of the requester's apps, so it costs no read of them.
 func NamesApp(a Action) bool {
-	r, _ := ruleOf(a)
+	r := rules[a]
 	return r.app != ""
 }
 

@@ -23,6 +23,7 @@ import {
   PrincipalAvatar,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { artifactSectionPath } from "~/app/routes.ts";
 import { useNavigator } from "~/app/router.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
@@ -500,14 +501,12 @@ export function TrashDialog({
           </Button>
         </>
       }
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>
         It stops opening for everybody it is shared with, at once.{" "}
         {purgeSentence(new Date().toISOString())} After that every version and its data are gone.
       </p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }
@@ -560,12 +559,10 @@ export function PurgeControl({ detail }: { detail: ArtifactDetail }) {
             </Button>
           </>
         }
+        outcome={<KeyedRefused answer={gesture.answer} />}
       >
         <p>This deletes every version and its data for everyone. It cannot be undone.</p>
         <ConfirmField phrase={detail.title} value={typed} onValueChange={setTyped} autoFocus />
-        {gesture.answer && gesture.answer.kind !== "done" && (
-          <p className="artifact-refusal">{gesture.answer.text}</p>
-        )}
       </Modal>
     </>
   );

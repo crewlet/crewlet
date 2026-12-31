@@ -728,6 +728,7 @@ func taskReads() map[string]indexedRead {
 		"a key a search names":       seek(keys, keyedItemsStatement, "ENG-1", "ENG-1"),
 		"an activity page's keys":    seek(key, taskKeysStatement(3), task, other, "t-00003"),
 		"the tasks of runs":          seek(key, turnPlacesStatement(3), "r-1", "r-2", "r-3"),
+		"the tasks in one's tree":    seek(key, sameTreeStatement(3), task, other, "t-00003"),
 		// THE TASKS AN INBOX PAGE IS ABOUT, its ids one JSON array: read
 		// `SELECT value FROM json_each(?)`, the ids are no key to seek and
 		// every task is read.
@@ -1200,6 +1201,8 @@ func historyReads(t *testing.T, db store.ReplicatedHandle) map[string]indexedRea
 			task, "ana", "t-0008", "ana"),
 		"who assigned a seat's ready work": seek(subject, arms(2, readyAssignedArm),
 			task, "ana", "t-0008", "ana"),
+		"whose words are on a seat's ready work": seek(subject, arms(2, readyWordsArm), task, "t-0008"),
+		"who wrote an item's title":              seek(subject, titleWriterStatement, task),
 		"an asker's next record after an ask closed": seek(subject, followUpStatement,
 			task, "ana", record),
 		"what resolved an ask": seek(subject, resolvedStatement,

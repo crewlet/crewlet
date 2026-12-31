@@ -84,7 +84,7 @@ func TestAnExpectationArrivingAfterItsDonorsEndsTheCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectOffers: %v", err)
 	}
-	if len(offers) != 0 || !slices.Equal(declined, []string{"a"}) {
+	if len(offers) != 0 || !slices.Equal(donorsOf(declined), []string{"a"}) {
 		t.Fatalf("offers = %+v, declined = %v: a decline is not an offer, and says who declined",
 			offers, declined)
 	}
@@ -111,7 +111,7 @@ func TestAnExpectationThatFailsLeavesTheWindowToDecide(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectOffers: %v", err)
 	}
-	if len(offers) != 1 || offers[0].Donor != "slow" || !slices.Equal(declined, []string{"empty"}) {
+	if len(offers) != 1 || offers[0].Donor != "slow" || !slices.Equal(donorsOf(declined), []string{"empty"}) {
 		t.Fatalf("offers = %+v, want the slow donor's: a failed listing ended the "+
 			"collection before the window did", offers)
 	}
@@ -271,4 +271,12 @@ func answeringDonor(t *testing.T, nc *nats.Conn, answer Offer, delay time.Durati
 		t.Fatalf("flush: %v", err)
 	}
 	return answered
+}
+
+// donorsOf is who gave each answer.
+func donorsOf(answers []Offer) (out []string) {
+	for _, answer := range answers {
+		out = append(out, answer.Donor)
+	}
+	return out
 }

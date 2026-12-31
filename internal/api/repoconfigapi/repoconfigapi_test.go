@@ -176,11 +176,11 @@ func TestARevokeRemovesTheTrustReadAtItsVersionAndIsAudited(t *testing.T) {
 }
 
 // A REVOKE NAMES THE VERSION IT READ, AND REMOVES NOTHING THAT MOVED. Without
-// If-Match it is `428 bad_if_match`; under a version the trust no longer holds
-// it is `412 version_moved` carrying the trust as it stands; at an address no
-// trust holds it is `404`. None removes anything, and each is audited as
-// refused. Mutation: delete whatever version is there, or drop the version
-// check, and this is red.
+// If-Match it is `428 bad_if_match`, and `400` where that is no version; under
+// a version the trust no longer holds it is `412 version_moved` carrying the
+// trust as it stands; at an address no trust holds it is `404`. None removes
+// anything, and each is audited as refused. Mutation: delete whatever version
+// is there, or drop the version check, and this is red.
 func TestARevokeRemovesNothingButTheVersionItRead(t *testing.T) {
 	t.Parallel()
 	seat := ctoSeat(t)
@@ -194,7 +194,7 @@ func TestARevokeRemovesNothingButTheVersionItRead(t *testing.T) {
 		code   string
 	}{
 		{"no If-Match", path(held.Ref()), nil, http.StatusPreconditionRequired, "bad_if_match"},
-		{"If-Match: *", path(held.Ref()), map[string]string{"If-Match": "*"}, http.StatusPreconditionRequired,
+		{"If-Match: *", path(held.Ref()), map[string]string{"If-Match": "*"}, http.StatusBadRequest,
 			"bad_if_match"},
 		{"a version it no longer holds", path(held.Ref()), map[string]string{"If-Match": `"99"`},
 			http.StatusPreconditionFailed, "version_moved"},

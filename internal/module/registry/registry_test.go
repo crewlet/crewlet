@@ -100,6 +100,54 @@ func TestAnAddressIsReadAsAPersonWritesIt(t *testing.T) {
 	}
 }
 
+func TestAnAddressThatIsLookedUpMayEndWithADigest(t *testing.T) {
+	digest := pack.Digest([]byte("x"))
+	for _, address := range []string{"ghcr.io/acme/crm", "ghcr.io/acme/crm:2.1.0"} {
+		for _, s := range []string{address, address + "@" + digest} {
+			if r, err := registry.ParsePinned(s); err != nil || r.String() != s {
+				t.Errorf("%s reads as %s, %v", s, r, err)
+			}
+		}
+	}
+	for s, says := range map[string]string{
+		"ghcr.io/acme/crm@sha256:00":       "64 hex digits",
+		"ghcr.io/acme/crm@":                "64 hex digits",
+		"ghcr.io/acme/crm@" + digest + "@": "64 hex digits",
+		"user:pw@ghcr.io/acme/crm":         "begin with a registry's host",
+	} {
+		if r, err := registry.ParsePinned(s); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%q reads as %v, %v; want %q", s, r, err, says)
+		}
+	}
+}
+
+// A REGISTRY'S PAGE WRITES THE IMAGE'S DIGEST, and the settings and `crewlet module push` the
+// package's own, so somebody may paste either. The version before it plays no part.
+func TestADigestIsTheImagesOrThePackagesOwn(t *testing.T) {
+	const image = `{"schemaVersion":2,"layers":[{"digest":%q,"size":1}]}`
+	own := pack.Digest([]byte("x"))
+	page := pack.Digest(fmt.Appendf(nil, image, own))
+	at := strings.TrimSuffix(manifests, stripe.Version)
+	s := &shelf{answers: map[string]http.HandlerFunc{at + page: manifest(own, 1)}}
+	for _, digest := range []string{own, page} {
+		pinned := stripe
+		pinned.Digest = digest
+		if got, err := client(t, s).Resolve(t.Context(), pinned); err != nil || got != own {
+			t.Errorf("%s is %s, %v; want the package's %s", digest, got, err, own)
+		}
+	}
+	if slices.ContainsFunc(s.requests(), func(asked string) bool { return strings.HasSuffix(asked, stripe.Version) }) {
+		t.Errorf("asked %v, and the digest names what is wanted", s.requests())
+	}
+
+	other := stripe
+	other.Digest = pack.Digest([]byte("another image"))
+	s.answers[at+other.Digest] = manifest(own, 1)
+	if got, err := client(t, s).Resolve(t.Context(), other); !errors.Is(err, registry.ErrOtherBytes) {
+		t.Errorf("another image than the digest names is %s, %v", got, err)
+	}
+}
+
 // The company document pins the digest, so a fetch asks for that one blob: it
 // needs no manifest, and an author who moves the version changes nothing.
 func TestAPinnedPackageTakesOneRequest(t *testing.T) {
@@ -158,6 +206,29 @@ func TestAnImageThatIsNoModuleIsRefused(t *testing.T) {
 				t.Errorf("%v doesn't name the package", err)
 			}
 		})
+	}
+}
+
+// THERE, AND NO MODULE: a registry says 404 to whoever doesn't take the kind it has, and the
+// image for several platforms that everybody can pull read as one that nobody published. A
+// publish over it read the version as free. Mutation: leave one of the kinds out.
+func TestAnImageForSeveralPlatformsIsThere(t *testing.T) {
+	for _, kind := range []string{"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"} {
+		s := &shelf{answers: map[string]http.HandlerFunc{manifests: func(w http.ResponseWriter, r *http.Request) {
+			if !slices.Contains(r.Header.Values("Accept"), kind) {
+				http.Error(w, `{"errors":[{"code":"MANIFEST_UNKNOWN"}]}`, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", kind)
+			body(`{"manifests":[{"digest":"`+pack.Digest([]byte("x"))+`"}]}`)(w, r)
+		}}}
+		if _, err := client(t, s).Resolve(t.Context(), stripe); err == nil || errors.Is(err, registry.ErrNotFound) ||
+			!strings.Contains(err.Error(), "it is an image for several platforms, not a module") {
+			t.Errorf("%s: a look says %v", kind, err)
+		}
+		if err := client(t, s).Push(t.Context(), stripe, []byte("x"), registry.Login{}); !errors.Is(err, registry.ErrPublished) {
+			t.Errorf("%s: a publish over it says %v", kind, err)
+		}
 	}
 }
 

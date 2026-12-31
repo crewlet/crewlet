@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // AN EMAIL BUDGET IS REFUSED FOR WHAT A TOKEN BUDGET IS REFUSED FOR, IN ITS WORDS, but for
@@ -176,6 +179,31 @@ func TestAnEmailBudgetIsAnsweredByTheNearestThatIsWritten(t *testing.T) {
 	}
 }
 
+// WHOEVER HAS TO RAISE A LIMIT IS TOLD WHERE IT STANDS: at the agent's role where that has a figure
+// for this direction, and otherwise at every agent's, also where the default holds.
+//
+// Mutation: say that a direction without a figure is the role's own.
+func TestTheSettingOfAnEmailBudgetIsNamed(t *testing.T) {
+	t.Parallel()
+	c := parsed(t, "name: Acme\nemail: {seat_budget: {received: {day: 9}}}\n"+
+		"roles: [{name: Dev, email_budget: {sent: {week: 5}, received: {}}}, {name: Ops}]")
+	for _, tc := range []struct {
+		handle, direction, key string
+		own                    bool
+	}{
+		{"", "received", "email.budget.received", true},
+		{"", "sent", "email.budget.sent", true},
+		{"dev", "sent", "email_budget.sent", true},
+		{"dev", "received", "email.seat_budget.received", false},
+		{"ops", "sent", "email.seat_budget.sent", false},
+		{"gone", "sent", "email.seat_budget.sent", false},
+	} {
+		if key, own := c.EmailBudgetKey(tc.handle, tc.direction); key != tc.key || own != tc.own {
+			t.Errorf("%q, %s: %s, own %t; want %s, %t", tc.handle, tc.direction, key, own, tc.key, tc.own)
+		}
+	}
+}
+
 // sameCeilings is whether a and b hold both directions to the same, no limit told from a
 // limit on no window.
 func sameCeilings(a, b config.EmailCeilings) bool {
@@ -183,21 +211,42 @@ func sameCeilings(a, b config.EmailCeilings) bool {
 		(a.Received == nil) == (b.Received == nil) && (a.Sent == nil) == (b.Sent == nil)
 }
 
-// THE SETTINGS NAME THE DEFAULTS THAT APPLY, so nobody plans on a figure that is not the
-// one an agent is held to.
+// THE SETTINGS AND THE PAGES NAME THE DEFAULTS THAT APPLY, so nobody plans on a figure that is not
+// the one an agent is held to.
 //
-// Mutation: change one of config's defaults, or its figure in a description.
+// Mutation: change one of config's defaults, or its figure in a description or on a page.
 func TestTheEmailSettingsNameTheirDefaults(t *testing.T) {
 	t.Parallel()
 	c := parsed(t, "name: Acme\nroles: [{name: Dev}]")
 	company, seat := c.EmailCeilings(), c.SeatEmailCeilings("dev")
+	received, sent, each := company.Received[period.Day], company.Sent[period.Day], seat.Sent[period.Day]
 	for field, says := range map[string]string{
-		"Budget":     fmt.Sprintf("%d received and %d sent a day", company.Received[period.Day], company.Sent[period.Day]),
-		"SeatBudget": fmt.Sprintf("%d sent a day, and no limit on what an agent receives", seat.Sent[period.Day]),
+		"Budget":     fmt.Sprintf("%d received and %d sent a day", received, sent),
+		"SeatBudget": fmt.Sprintf("%d sent a day, and no limit on what an agent receives", each),
 	} {
 		f, _ := reflect.TypeFor[config.Email]().FieldByName(field)
 		if desc := f.Tag.Get("desc"); !strings.Contains(desc, says) {
 			t.Errorf("%s says %q, want it to name %q", field, desc, says)
+		}
+	}
+	for page, says := range map[string][]string{
+		"docs/getting-started/configuration.md": {
+			fmt.Sprintf("| `budget` | %d received and %d sent a day |", received, sent),
+			fmt.Sprintf("| `seat_budget` | %d sent a day |", each),
+		},
+		"docs/guides/email.md": {
+			fmt.Sprintf("receives %d emails a day and sends %d, and each agent sends %d.", received, sent, each),
+			fmt.Sprintf(" of %d, but begins at", received), // what one firm has of it (internal/email/book)
+		},
+	} {
+		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range says {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s doesn't say %q", page, want)
+			}
 		}
 	}
 	if seat.Received != nil {

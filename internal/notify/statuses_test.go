@@ -82,9 +82,6 @@ func TestAnEmptySetIsSafeToCallThrough(t *testing.T) {
 		}); got != nil {
 			t.Errorf("%s set raised an indicator", name)
 		}
-		if got := set.Backends(); len(got) != 0 {
-			t.Errorf("%s set names backends %v", name, got)
-		}
 		set.Stop(context.Background())
 	}
 }
@@ -152,17 +149,5 @@ func TestReleasingOneTurnsHoldLeavesTheOthersUp(t *testing.T) {
 	alongside.End(context.Background(), false)
 	if got := backend.clears(); got != 1 {
 		t.Fatalf("the last hold ending produced %d clears, want one", got)
-	}
-}
-
-// THE SET NAMES ITS BACKENDS, sorted, for the operator surface that shows
-// what a company is wired to.
-func TestTheSetNamesItsBackends(t *testing.T) {
-	t.Parallel()
-	slackDriver, _ := driverFor("slack")
-	chatDriver, _ := driverFor("chat")
-	got := notify.NewStatuses(slackDriver, chatDriver).Backends()
-	if len(got) != 2 || got[0] != "chat" || got[1] != "slack" {
-		t.Fatalf("backends = %v", got)
 	}
 }

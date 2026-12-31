@@ -254,8 +254,8 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 		stop()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w",
-			name, stream, err)
+		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w%s",
+			name, stream, err, jsprovision.ConsumerRefusal(stream, err))
 	}
 	return handle, nil
 }

@@ -230,6 +230,7 @@ export type AssistantTaintSource =
   | "turn_ending"
   | "server_output"
   | "delegated_request"
+  | "delegated_answer"
   | "atlas"
   | "web_page"
   | "browser_page"
@@ -815,7 +816,7 @@ export interface AssistantPlanCard {
   setup?: string;
   kind?: string;
   title: string;
-  /** What the steps came from ("From Google Play's own setup"). */
+  /** What the steps came from ("From Slack's own setup"). */
   from: string;
   /** 1 for the first card, one more for each revision. */
   revision: number;
@@ -845,7 +846,7 @@ interface AssistantPlanSeat {
   handle: string;
   name: string;
   lane: string;
-  /** The lane's vendor, by its own name ("Google Play"). */
+  /** The lane's vendor, by its own name ("SSH"). */
   lane_name: string;
   /** The level the person's words settle, by id and name; absent where none is settled yet. */
   level?: string;
@@ -965,7 +966,7 @@ interface AssistantPlanBrowser {
   url: string;
   /** The plan step whose page takes a file the step downloads. */
   upload?: string;
-  /** The setup form's field there; absent where that page is an agent's identity sheet. */
+  /** The field of that page's form the file goes into. */
   field?: string;
   /** The agent whose own form at an installed integration holds `field`, by handle. */
   seat?: string;

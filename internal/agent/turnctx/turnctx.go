@@ -46,9 +46,10 @@
 //
 // # What a turn's carried state may be
 //
-// [Lookups], [Holds], [CallLog] and [Seen] are shared by every Turn derived
-// from one and start empty or seeded on a resumed segment. None authorizes
-// anything: the node answering each later read judges the asker again. Seen
+// [Lookups], [Holds], [CallLog], [Seen] and [OutsideWords] are shared by every
+// Turn derived from one and start empty or seeded on a resumed segment. None
+// authorizes anything: the node answering each later read judges the asker
+// again, and OutsideWords only takes from what the turn may do. Seen
 // is never written to a row, a log or a trace, so a server's output still
 // reaches no record (ADR-0107). A seat's principal comes from [SeatPrincipal]
 // alone, so what a seat is offered and what its calls are decided as cannot
@@ -78,7 +79,7 @@ import (
 // only grow and authorize nothing; [Turn.Lookups] authorizes
 // nothing either (each read is judged again where answered); [Turn.Budget] only
 // learns that a window is full, so a tool holding it can make a call refuse
-// sooner, never later.
+// sooner, never later; [Turn.OutsideWords] only has later calls refuse more.
 //
 // A goroutine capturing a Turn past the turn is a bug no linter sees, so a Turn
 // is PASSED, never stored in a field that outlives a turn; copy what you need.
@@ -253,13 +254,20 @@ type Turn struct {
 	// asked, in its trigger's own words, redacted and with no fence (the
 	// turn's record of it, [types.TurnCompleted.Ask]), or where the trigger
 	// stated no ask, the line a feed shows the trigger by
-	// ([types.Trigger.Summary]). No model reads it. The executor the turn
-	// launches is listed under it (the run's description and its label), on
+	// ([types.Trigger.Summary]). The executor the turn launches is listed under
+	// it (the run's description and its label), on
 	// the dashboard and in its announcement alike, where [Turn.Task], the
 	// model's brief, would show a person the fence lines and the escapes
 	// that are written for a model alone. A resumed segment carries the line
 	// its run is already listed under.
 	Title string
+
+	// Asked is who asked for this turn's work and for what, for the check of an
+	// email that the turn begins, and for a follow-up that it schedules. Made
+	// once, when the turn begins (internal/agent/builtin's AskedOf), and
+	// carried across every park (execstate.State.Asked): what woke the turn,
+	// and the thread before it, are not read again.
+	Asked types.TurnAsked
 
 	// Requester is the handle of the seat whose message, notice or ask woke
 	// this turn, and empty when no seat did — a schedule, a sender the org
@@ -341,6 +349,12 @@ type Turn struct {
 	// a model says reaches it but the answers its calls were given. Nil has
 	// seen nothing, so every citation is refused.
 	Seen *Seen
+
+	// OutsideWords is whose words from outside the company this turn was shown
+	// since it began; see [OutsideWords]. Read through [Turn.WordsOf], beside
+	// those that its carrier brought. Shared by every Turn derived from this
+	// one, like Calls.
+	OutsideWords *OutsideWords
 
 	// Holds is what this turn has named that an expiry could take from under
 	// it — the scratch repositories its code tools reached — and where its

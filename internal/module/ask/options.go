@@ -120,7 +120,7 @@ type GrantOffer struct {
 }
 
 // Offer has the program say what an agent can be given now. A vendor that won't say is
-// a [*Refused], and [ErrNobody] is that there is nobody to look as.
+// a [*Refused], and [ErrNobody] or [ErrUnread] is that there is nobody to look as, now or yet.
 //
 // WHERE ONE AGENT'S ACCOUNT COULD NOT BE READ, the scope may have more than is listed.
 func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {

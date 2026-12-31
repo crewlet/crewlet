@@ -89,16 +89,18 @@ var browserReads = map[string]browserRead{
 		if len(profiles) != 1 {
 			t.Fatalf("Kimi's agents hold %q, want the run's one profile", profiles)
 		}
-		// EVERY SERVER'S TOOLS, the browser's among them: Kimi names a server's
-		// tool mcp__<server>__<tool>.
-		if profile := readFile(t, box, profiles[0]); !strings.Contains(profile, `"mcp__*"`) {
+		// NO LIST OF WHAT MAY BE CALLED, which is every server's tools, the browser's
+		// among them, and none of them refused: Kimi names a server's tool
+		// mcp__<server>__<tool>.
+		if profile := readFile(t, box, profiles[0]); strings.Contains(profile, "\ntools:") || strings.Contains(profile, "mcp__") {
 			t.Errorf("Kimi's profile does not admit the browser's tools:\n%s", profile)
 		}
-		return jsonServer(t, box, p.KimiMCPConfig(), "mcpServers", browser.ServerName)
+		// The run's script has the home's file hold it, which a box that runs none does not.
+		return jsonServer(t, box, p.LaunchedSettings(), "mcpServers", browser.ServerName)
 	},
 	executor.GrokName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		_ executor.Paths, config string) handedServer {
-		return grokServer(t, box, config)
+		p executor.Paths, _ string) handedServer {
+		return grokServer(t, box, p.LaunchedSettings())
 	},
 	executor.HermesName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		p executor.Paths, _ string) handedServer {
@@ -146,7 +148,7 @@ var browserReads = map[string]browserRead{
 // A BROWSER SERVER IS HANDED TO EACH HARNESS AS A PLAIN COMMAND: every
 // registered runner writes a ready browser's server as node running the shim,
 // its arguments (the helper and the workspace absolute), and no environment,
-// in its own vocabulary: Claude Code's --mcp-config file, Codex's
+// itself or by a script of the run's own ([startedBy]), in its own vocabulary: Claude Code's --mcp-config file, Codex's
 // configuration, Qwen Code's settings, OpenCode's local
 // command, Copilot's --additional-mcp-config file offering every tool, Muse
 // Code's server file as stdio, Kimi's mcp.json beside a profile admitting every
@@ -180,13 +182,32 @@ func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {
 			if err != nil {
 				t.Fatalf("WriteConfig: %v", err)
 			}
-			got := read(t, h, req, box, p, config)
+			got := startedBy(t, box, p, read(t, h, req, box, p, config), server)
 			if got.command != server.Command || !slices.Equal(got.args, server.Args) || got.env {
 				t.Errorf("%s hands the browser as %+v, want %s %q with no environment", h.Name(), got,
 					server.Command, server.Args)
 			}
 		})
 	}
+}
+
+// startedBy is what got comes to: itself, or for a harness handed a script of
+// the run's own, server, where the script's last line is that command in its
+// place and nothing in it sets a variable.
+func startedBy(t *testing.T, box *sandbox.FakeSandbox, p executor.Paths, got handedServer, server sandbox.MCPServer) handedServer {
+	t.Helper()
+	if got.command != "/bin/sh" || len(got.args) != 1 || path.Dir(got.args[0]) != p.MCPServers() {
+		return got
+	}
+	started := "exec"
+	for _, word := range append([]string{server.Command}, server.Args...) {
+		started += " " + shellword.Quote(word)
+	}
+	script := readFile(t, box, got.args[0])
+	if !strings.HasSuffix(script, "\n"+started+"\n") {
+		t.Fatalf("the run's script for the browser is\n%s\nwant it to end in\n%s", script, started)
+	}
+	return handedServer{command: server.Command, args: server.Args, env: strings.Contains(script, "export ")}
 }
 
 // readyBrowserServer is the server a container box's ready ensure hands its

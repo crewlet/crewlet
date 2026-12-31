@@ -22,10 +22,12 @@ type Reading struct {
 	// does not say.
 	At time.Time
 
-	// By is the account that acted.
-	By string
+	// By is the account that acted, and ByName what its owner goes by at the vendor, which
+	// they chose.
+	By     string
+	ByName string `untrusted:"name"`
 
-	// About is what it belongs to, and Chat where in the company's chat it stands, nil
+	// About is what it belongs to, and Chat where in the app's chat it stands, nil
 	// for what is no message there.
 	About string
 	Chat  *Place
@@ -36,10 +38,14 @@ type Reading struct {
 	Text   string
 	Writer string
 
+	// Comment is what a comment is on, and nil for an event that is none.
+	Comment *Comment
+
 	// Work is the item it is about, zero where the message names none.
 	Work WorkItem
 
 	Facts  []Fact
+	Commit string
 	Answer *Answer
 
 	doc module.Doc
@@ -49,7 +55,7 @@ type Reading struct {
 // [module.WorkItem] says where each stands.
 type WorkItem struct{ ID, Key, Project string }
 
-// Place is where in the company's chat a message stands, as [module.ChatPlace] says.
+// Place is where in the app's chat a message stands, as [module.ChatPlace] says.
 type Place struct {
 	Channel, Message string
 
@@ -101,6 +107,13 @@ type Fact struct {
 	Value string
 }
 
+// Comment is the part of its thing that a comment is on, empty for the whole, and whether it is
+// on one that the message doesn't name.
+type Comment struct {
+	Part    string
+	Unnamed bool
+}
+
 // Answer is the module's tool that answers here, and the arguments the message
 // has a value for.
 type Answer struct {
@@ -127,14 +140,17 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		return s
 	}
 	r := Reading{
-		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
-		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
-		doc: d,
+		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), ByName: says(e.ByName),
+		About: says(e.About), Title: says(e.Title), Link: says(e.Link), Text: says(e.Text),
+		Writer: says(e.Writer), Commit: says(e.Commit), doc: d,
 	}
 	if e.Chat != nil {
 		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {
 			r.About = r.Chat.Conversation()
 		}
+	}
+	if c := e.Comment; c != nil {
+		r.Comment = &Comment{Part: says(c.Part), Unnamed: len(c.Unnamed) > 0 && c.Unnamed.Holds(d)}
 	}
 	// BY ITS ID OR NOT AT ALL: a move or a rename changes a key, and one item would
 	// be charged as two.
@@ -219,9 +235,13 @@ func ID(w *module.Webhook, d module.Doc) string {
 	return id
 }
 
-// instant reads a moment, zero for one that is not there or is none.
+// instant reads a moment, zero for one that is not there or is none. A DATE ALONE IS NONE: read as
+// one it is the midnight before whatever happened on that day.
 func instant(v module.Value, d module.Doc) time.Time {
 	text, _ := v.Read(d)
+	if _, err := time.Parse(time.DateOnly, strings.TrimSpace(text)); err == nil {
+		return time.Time{}
+	}
 	at, _ := module.Moment(text)
 	return at
 }

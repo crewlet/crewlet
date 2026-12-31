@@ -9,34 +9,23 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Google Play's `read`, `operate` or
- * `administer`, Crewlet's own; Google Cloud's `viewer`, `operator` or
- * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
- * under the vendor's exact name, which `options` carries. Jira's and
- * Confluence's lists are read live from the vendor, so no list of them lives
- * here. A lane with no levels has permissions, one at a time.
+ * and is drawn under the vendor's exact name, which `options` carries. A list
+ * may be read live from the vendor, so none lives here. A lane with no levels has permissions, one at a time.
  */
 
 import type { GrowthBilledAccount } from "./growth.ts";
-import type { SetupVerdict } from "./setup.ts";
-import type { VendorTextPart } from "./vendortext.ts";
 
 /** How much of one permission is held. Absent from a map means No access. */
 export type PermissionLevel = "read" | "write";
-
-/** "external" on a lane the engine does not provision for the company. */
-type AccessManaged = "external";
 
 /** Who wrote the company document instead of the dashboard: the Kubernetes operator. */
 type AccessManagedBy = "operator";
 
 /**
- * Whether Crewlet minted and sealed a seat's credential, it was provided from
- * outside Crewlet, or Crewlet issues it at use and never seals it (a token
+ * Whether Crewlet minted and sealed a seat's credential, or issues it at use and never seals it (a token
  * that lasts an hour, issued by each node for its own runs).
  */
-type AccessCredentialSource = "minted" | "external" | "issued";
+type AccessCredentialSource = "minted" | "issued";
 
 /** Who turned an account off: this engine, or somebody at the vendor by hand. */
 type AccessDisabledBy = "crewlet" | "hand";
@@ -53,19 +42,17 @@ interface AccessLevel {
   id: string;
   /** The vendor's exact name. */
   name: string;
-  /** A role the company defined at the vendor rather than one the vendor ships. */
-  custom?: boolean;
   /** An administration grant: raising a seat to it asks for a fresh step-up (D10). */
   administers?: boolean;
-  /** What a seat on it then sees, where the name alone does not say (product access only). */
+  /** What a seat on it then sees, where the name alone does not say. */
   note?: string;
   /** Why no seat can be given it yet: offered disabled, with this as the reason. */
   unavailable?: string;
 }
 
 /**
- * One permission a lane's live catalogue offers a seat beside its level (a
- * Google Cloud role), as the company's connection can grant it now.
+ * One permission a lane's live catalogue offers a seat beside its level (one of
+ * a cloud's roles, say), as the company's connection can grant it now.
  */
 export interface AccessGrantEntry {
   /** The vendor's own name for it, which a grant stores ("Origin Write"). */
@@ -123,7 +110,7 @@ export const GRANT_REQUEST_OPTION_PREFIX = "grant-r";
 export interface AccessGrantRequest {
   id: string;
   kind: string;
-  /** The product: an integration's kind, `jira` or `confluence`, or a module's connection. */
+  /** The product: an integration's kind, or a module's connection. */
   lane: string;
   handle: string;
   permission: string;
@@ -158,6 +145,12 @@ export interface AccessOptions {
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
   live: boolean;
+  /**
+   * Levels that `levels` does not list, by the names Crewlet has for them: one
+   * taken away at the vendor, or each one while it does not answer. To be read,
+   * never offered. Absent where there is none.
+   */
+  unlisted_levels?: AccessLevel[];
   /** The permissions a seat holds one by one, on a lane without levels. */
   permissions?: AccessPermission[];
   /** Whether the lane narrows a seat by scope at all, whatever `scope` lists now. */
@@ -166,8 +159,9 @@ export interface AccessOptions {
   scope?: string[];
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
-   * where the two differ (a Jira project's key). Absent where the
-   * identifier is the name.
+   * where the two differ (a project's key). Absent where the
+   * identifier is the name. An entry that an agent has and `scope` does not list
+   * is in it too, by the name it had last.
    */
   scope_names?: Record<string, string>;
   /**
@@ -181,16 +175,19 @@ export interface AccessOptions {
    * the identifier stored, for a picker's headings. Absent where entries stand alone.
    */
   scope_groups?: Record<string, string>;
-  /** The shape a typed entry must have, a regular expression; absent where any text may be one. */
+  /**
+   * The pattern a typed entry must match whole, written for a browser (`inForm`
+   * reads it); absent where any text may be one or only the save judges it.
+   */
   scope_typed?: string;
+  /** That rule in words, as they go on after "It has to be"; absent where there is none. */
+  scope_format?: string;
   /** Whether `scope` is the company document's list rather than what the connection listed. */
   scope_document?: boolean;
   /** What the connection listed itself, where `scope_document` replaced `scope`. */
   scope_listed?: string[];
   /** Why the entries could not be listed, in a person's words; absent where they were. */
   scope_unlisted?: string;
-  /** Whether the vendor did not answer the listing (Crewlet asks again shortly), apart from a refusal. */
-  scope_unanswered?: boolean;
   /** Whether `scope` was read just now, so an empty one means the vendor has none to offer. */
   scope_live?: boolean;
   /** Whether a scope entry outside `scope` may be typed. */
@@ -217,29 +214,6 @@ export interface AccessOptions {
   action_url?: string;
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
-  /**
-   * The `mcp_servers` entry a per-seat tool server for this lane is started
-   * from, where one takes the seat's credential; absent where none does.
-   */
-  tool_server?: string;
-  /**
-   * The lane's access is a SET of levels rather than one (Confluence's space
-   * permissions by operation, on a site without space roles): a seat's level
-   * is the chosen ids, sorted and space-separated.
-   */
-  multiple?: boolean;
-  /**
-   * On a `multiple` lane, the level every other level in a set needs, so a set
-   * naming any level holds this one too: Confluence's View (`read:space`).
-   * The engine refuses a set without it. Absent where no level is required.
-   */
-  required_level?: string;
-  /**
-   * "external" where the engine does not provision this lane for the company:
-   * a seat's switch still binds its tool to the credential, and its access is
-   * managed outside Crewlet.
-   */
-  managed?: AccessManaged;
   /**
    * Every permission a seat may be granted beside its level, from the
    * vendor's live catalogue; absent on a lane that takes no grants.
@@ -277,7 +251,7 @@ export interface AccessDesired {
 /** A seat's credential: the engine-owned variable it is sealed in, and when. Never the value. */
 interface AccessCredential {
   variable: string;
-  /** Further variables the same credential seals (an Atlassian account address, a Slack signing secret). */
+  /** Further variables the same credential seals. */
   others?: string[];
   /** The vendor's own id for it, where a later change deletes it by that. */
   id?: string;
@@ -354,7 +328,6 @@ type AccessVerb =
   | "rotate"
   | "restore"
   | "ungrant"
-  | "approve"
   | "observe";
 
 /** One thing a sync does at the vendor, or one thing a person must do there. */
@@ -385,6 +358,8 @@ interface AccessFailure {
   action_url?: string;
   /** The way a person sets out on for it, in place of `action_url`. */
   trip?: AccessTrip;
+  /** Nobody at the app was asked: what was chosen for the agent can't be applied as it is. */
+  unasked: boolean;
 }
 
 /** A way to the vendor and back, whose address is made for whoever presses its button. */
@@ -402,9 +377,8 @@ interface AccessSync {
   error?: AccessFailure;
 }
 
-/** Whether the seat can use its credential through a tool right now.
- *  `server_off`: every tool server reading the credential is turned off. */
-type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_off" | "off";
+/** Whether the seat can use its credential through a tool right now. */
+type AccessToolState = "builtin" | "waiting" | "off";
 
 /**
  * One seat's lane as one word, computed by the engine once so the Agents tab
@@ -413,14 +387,15 @@ type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_of
 export type AccessLaneStatus =
   | "syncing"
   | "refused"
+  | "trying_again"
   | "changed_at_vendor"
   | "needs_you"
-  | "preparing"
   | "next_sync"
-  | "role_unchecked"
   | "in_sync"
   | "off_account_kept"
   | "off"
+  | "unconnected"
+  | "turning_off"
   | "departed";
 
 /**
@@ -475,144 +450,23 @@ export interface AccessSeatLane {
   identity?: AccessIdentity;
 }
 
-/** The document's choice of who signs a seat's calls. */
+/** Whose account the document has a seat work with. */
 export type AccessIdentityMode = "own" | "company";
 
-/** Where a seat's identity at a vendor stands: one chip set for every vendor. */
-export type AccessIdentityStatus =
-  | "company"
-  | "none"
-  | "preparing"
-  | "ready"
-  | "unchecked"
-  | "wrong_role"
-  | "wrong_team"
-  | "refused"
-  | "replacing";
+/** Whose account the vendor sees now; `none` is a seat whose calls are refused. */
+type AccessIdentityHolds = "own" | "company" | "none";
 
-/** Whose identity signs the seat's calls now; `none` is a seat whose calls are refused. */
-export type AccessIdentityHolds = "own" | "company" | "none";
-
-/** A seat's identity at a vendor, worded by the engine. */
-export interface AccessIdentity {
-  /** The vendor offers the seat an identity of its own; where it does not, the company's is the normal state. */
-  offered: boolean;
-  /** The company chooses in the agent's own setting ([AccessOptions.identity]): nothing is set up or handed in. */
+/** Whose account a seat works with at a vendor, worded by the engine. */
+interface AccessIdentity {
+  /** The company chooses in the agent's own setting ([AccessOptions.identity]). */
   choice?: boolean;
   mode: AccessIdentityMode;
   holds: AccessIdentityHolds;
-  status: AccessIdentityStatus;
-  /** The status in the chip's words, which a status this bundle does not know is drawn by. */
-  status_label: string;
+  /** The seat's own account as the vendor names it. */
   name?: string;
   id?: string;
-  /** The role the vendor holds it at, as last read back. */
-  role?: string;
-  /** The role the seat's level needs, in the vendor's words. */
-  needs?: string;
-  team?: string;
-  checked_at?: string;
-  /** The box's one line: who the vendor sees, and what to do. */
+  /** Who the vendor sees, in one line. */
   said: string;
-  problem?: AccessIdentityProblem;
-  /** Why the vendor cannot give the seat its own now (its limit). */
-  blocked?: string;
-  set_up: boolean;
-  replace: boolean;
-  use_company: boolean;
-  /** The identities no longer used, to revoke at the vendor, oldest first. */
-  retiring?: AccessRetiringIdentity[];
-  guide?: AccessIdentityGuide;
-}
-
-/** What needs a person in the agent's box. */
-interface AccessIdentityProblem {
-  title: string;
-  body: string;
-}
-
-/** An identity no longer used, which a person revokes at the vendor. */
-interface AccessRetiringIdentity {
-  id: string;
-  name?: string;
-  since?: string;
-}
-
-/** The three-step sheet that sets up a seat's own identity, in the vendor's words. */
-export interface AccessIdentityGuide {
-  vendor: string;
-  noun: string;
-  records: string;
-  why: string;
-  company?: string;
-  /** The name to give it, from the one shared name rule, and the vendor's rule under it. */
-  name: string;
-  name_rule: string;
-  name_what: string;
-  role: string;
-  never?: string;
-  steps: AccessGuideStep[];
-  /** The seat's entries to add it to, each with where it stands once checked. */
-  entries?: AccessIdentityEntry[];
-  /** When the vendor can find a new identity, while it is getting ready. */
-  ready_at?: string;
-  /** The vendor's page as a button, only where no step links it. */
-  link?: AccessGuideLink;
-  note?: VendorTextPart[];
-  back: AccessGuideBack;
-  make?: AccessGuideMake;
-  checks: AccessGuideCheck[];
-}
-
-/** Where a seat's identity stands on one scope entry. */
-type AccessEntryState = "missing" | "applying" | "added" | "wrong_role" | "unchecked" | "";
-
-/** One of a seat's scope entries as a check found its identity there. */
-export interface AccessIdentityEntry {
-  id: string;
-  name?: string;
-  group?: string;
-  /** Empty before any check read it. */
-  state: AccessEntryState;
-  role?: string;
-}
-
-interface AccessGuideStep {
-  text: VendorTextPart[];
-  copy?: AccessGuideCopy;
-}
-
-interface AccessGuideCopy {
-  label: string;
-  value: string;
-  rule?: string;
-}
-
-interface AccessGuideLink {
-  label: string;
-  url: string;
-}
-
-/** What a person brings back from the vendor: a token, or nothing. */
-export interface AccessGuideBack {
-  kind: "token" | "nothing";
-  hint?: VendorTextPart[];
-  label?: string;
-  text?: VendorTextPart[];
-}
-
-/** Crewlet making the identity itself, or why it cannot now. */
-interface AccessGuideMake {
-  label: string;
-  does: VendorTextPart[];
-  unavailable?: string;
-  /** What making it does before the check's reads, as its check lists them. */
-  reads?: AccessGuideCheck[];
-}
-
-interface AccessGuideCheck {
-  id: string;
-  label: string;
 }
 
 export interface AccessSeat {
@@ -630,6 +484,12 @@ export interface AccessAnswer {
   name: string;
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
+  /** The company has the integration off, or never set it up: an agent that is on waits for it. */
+  unconnected: boolean;
+  /** Crewlet is disconnecting it: no agent's access there can be changed. */
+  disconnecting: boolean;
+  /** A read of the app is running: read again for its answer. */
+  options_pending: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
@@ -685,13 +545,15 @@ export interface AccessPlanAnswer {
   reviews?: AccessSeatReview[];
 }
 
-/** The control of one seat's lane an `access_not_offered` refusal is about. */
+/** The control of one seat's lane that a refusal is about. */
 export type AccessRefusalField = "level" | "permissions" | "scope" | "grants";
 
 /**
  * An `access_not_offered` refusal's body, beside the envelope's `error` and
  * `message`: the first seat whose draft asks for what the vendor does not
- * offer, on which lane and control, and why.
+ * offer, on which lane and control, and why. A save's `validation_error` names
+ * a `seat`, `lane` and `field` too, where one control of the draft is all that
+ * the document can't hold.
  */
 export interface AccessRefusal {
   seat: string;
@@ -700,8 +562,6 @@ export interface AccessRefusal {
   detail: string;
   /** What the lane offers instead, where it lists them. */
   offered?: string[];
-  /** The level every other level in a set needs, where the refusal is its absence. */
-  required?: string;
 }
 
 /**
@@ -709,22 +569,12 @@ export interface AccessRefusal {
  * link table's own (`cards.SeatActions`). Never a removal: nothing destructive
  * opens from a link.
  */
-export const SEAT_LINK_ACTIONS = ["identity", "grant", "permissions", "scope", "rotate"] as const;
+export const SEAT_LINK_ACTIONS = ["grant", "permissions", "scope", "rotate"] as const;
 
 /** `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}`. */
 export type AccessSeatAction = "rotate" | "remove" | "keep" | "restore" | "retry" | "done";
 
-/**
- * `POST` and `DELETE .../access/seats/{handle}/{lane}/identity`: a seat's own
- * identity, checked and kept, or given up. `verdict` says what was checked and
- * kept, as a Test does; `access` is the tab as it now stands.
- */
-export interface AccessIdentitySaved {
-  verdict: SetupVerdict;
-  access: AccessAnswer;
-}
-
-/** `POST .../access/seats/{handle}/{lane}/install`: a fresh, single-use install link. */
-export interface AccessInstallLink {
+/** `POST .../access/seats/{handle}/{lane}/trip`: a fresh, single-use link to leave from. */
+export interface AccessTripLink {
   url: string;
 }

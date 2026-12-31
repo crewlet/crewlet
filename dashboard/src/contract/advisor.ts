@@ -20,6 +20,7 @@ export const ACCESS_OPTION_PREFIX = "grant-";
 export const PAUSED_SEAT_CLASSES = [
   "models.credential_refused",
   "sandbox.image_unstartable",
+  "sandbox.reaches_port_25",
   "sandbox.sign_in_address",
 ] as const;
 
@@ -35,7 +36,6 @@ export const ADVISOR_PAGES = ["backups", "item", "seat", "node_settings"] as con
  */
 export const OAUTH_REDIRECT_MOVED = "oauth_redirect_moved";
 
-/** Where such a client is registered: `google` (Google Cloud), `mcp` (an MCP server's
- *  vendor) or `module` (an installed module's app). Held both ways to the engine's
- *  `notice.Vendors`. */
-export const OAUTH_CLIENT_VENDORS = ["google", "mcp", "module"] as const;
+/** Where such a client is registered: `mcp` (an MCP server's vendor) or `module` (an
+ *  installed module's app). Held both ways to the engine's `notice.Vendors`. */
+export const OAUTH_CLIENT_VENDORS = ["mcp", "module"] as const;

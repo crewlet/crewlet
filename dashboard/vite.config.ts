@@ -486,7 +486,7 @@ export default defineConfig({
       "/stream": { target: "http://localhost:8000" },
       "/config": { target: "http://localhost:8000" },
       "/secrets": { target: "http://localhost:8000" },
-      // Every model route Settings › Models writes through: a credential, a
+      // Every model route Settings › Models & Fleets writes through: a credential, a
       // test, a retry, a host login's check and a device sign-in
       // (routes/settings/models/api.ts). The models themselves are the
       // socket's questions.
@@ -535,6 +535,10 @@ export default defineConfig({
       // before anybody has signed in (protocol/auth.ts) — the one unguarded
       // answer that says so.
       "/health": { target: "http://localhost:8000" },
+      // Stopping agents' email everywhere and letting it go on
+      // (routes/settings/integrations/email/dialogs.tsx). How it stands is the
+      // socket's question.
+      "/email": { target: "http://localhost:8000" },
       // Removing a dead member from the broker's metadata group (Settings ›
       // Nodes, Broker members). The membership is read over the socket.
       "/fleet": { target: "http://localhost:8000" },

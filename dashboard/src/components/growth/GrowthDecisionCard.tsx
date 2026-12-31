@@ -36,7 +36,8 @@ import type {
 } from "~/contract/growth.ts";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
 import { fmtBytes } from "~/lib/format.ts";
-import { overdelivery, spendCapsNote } from "./words.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
+import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
 export interface GrowthDecisionCardProps {
@@ -92,7 +93,7 @@ export function GrowthDecisionCard({
       changesHeading={headingOf(card, state)}
       note={noteOf(card)}
       approveLabel="Allow once"
-      labels={{ decline: "Deny" }}
+      labels={{ decline: "Deny", stepUpAhead: stepUpAhead("Allowing it") }}
       reply={{
         label: "Note to the agent",
         value: note,
@@ -140,13 +141,15 @@ function posts(card: GrowthCard): boolean {
   return card.act === "public_post" && card.acts.every((act) => act.text !== undefined);
 }
 
+// WHO CAN READ IT IS THE APP'S TO KNOW, and no answer says it: a reply to a review is
+// anybody's to read, a status update only its subscribers'. The question names them.
 function summaryOf(card: GrowthCard, question: string): string {
   if (card.act !== "public_post") return question;
   const n = card.acts.length;
   const product = card.app;
   const together = `allowed or denied ${n === 1 ? "as one" : "together"}`;
   return posts(card)
-    ? `${question} ${n === 1 ? "It is" : `All ${n} are`} published on ${product}, where anyone can read ${n === 1 ? "it" : "them"}, and ${together}.`
+    ? `${question} ${n === 1 ? "It is" : `All ${n} are`} published on ${product} for everybody who can read ${n === 1 ? "it" : "them"} there, and ${together}.`
     : `${question} Customers see ${n === 1 ? "it" : `all ${n}`} on ${product} once ${n === 1 ? "it runs" : "they run"}, and ${n === 1 ? "it is" : "they are"} ${together}.`;
 }
 
@@ -217,7 +220,7 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
     else rows.push(...changeRows(act, currency));
   });
   rows.push(...card.files.map(fileRow));
-  if (card.money && currency) rows.push(moneyRow(card.money, currency, card.product));
+  if (card.money && currency) rows.push(moneyRow(card.money, currency));
   if (card.reason.trim()) {
     rows.push({ kind: "fact", label: "The agent's reason", value: card.reason, block: true });
   }
@@ -434,7 +437,7 @@ function publicRow(act: GrowthCardAct, place: string): ChangeListRow {
       };
 }
 
-function moneyRow(money: GrowthCardMoney, currency: string, product: string): ChangeListRow {
+function moneyRow(money: GrowthCardMoney, currency: string): ChangeListRow {
   const now = BigInt(money.daily_micros);
   const after = BigInt(money.daily_after_micros);
   const delta = BigInt(money.delta_micros);
@@ -471,6 +474,6 @@ function moneyRow(money: GrowthCardMoney, currency: string, product: string): Ch
       lowers
         ? `This change lowers the daily budgets by ${say(-delta)}.`
         : `This change adds ${say(delta)} of the ${say(BigInt(money.per_change_cap_micros))} one change may add.`
-    } ${spendCapsNote(money.overdelivery || overdelivery(product))}`,
+    } ${spendCapsNote(money.overdelivery ?? "")}`,
   };
 }

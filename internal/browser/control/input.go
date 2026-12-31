@@ -47,16 +47,16 @@ const InputClockAllowance = 2 * objstore.AssumedClockSkew
 // InputWireVersion is the shape of the input channel's request and reply.
 const InputWireVersion = 1
 
-// Wires are a node's halves of the input channel, built once from the fleet
+// Wires are a node's halves of the input channel, built once over the fleet's
 // keyring ([NewWires]) and shared by the node's input server and its asker.
-// Immutable and safe for concurrent use.
+// Safe for concurrent use.
 type Wires struct {
 	inputs *signedask.Channel[inputRequest, inputReply]
 }
 
 // NewWires builds a node's halves of the input channel from the fleet keyring,
 // refusing one signedask refuses: no active key, or none at all.
-func NewWires(ring recordseal.Keyring) (*Wires, error) {
+func NewWires(ring recordseal.Source) (*Wires, error) {
 	inputs, err := signedask.New[inputRequest, inputReply](InputChannel, ring, InputClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("control: the signature of a person's input to a seat's browser: %w", err)

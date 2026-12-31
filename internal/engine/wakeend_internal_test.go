@@ -574,7 +574,7 @@ func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 		}
 	}
 	elsewhere := run
-	elsewhere.WorkItem = &types.WorkItem{Backend: types.WorkJira, ID: "t-1"}
+	elsewhere.WorkItem = &types.WorkItem{Backend: "desk", ID: "t-1"}
 	if (&Engine{wakeTasks: &staleTasks{}}).taskLeftFor("swe", "run-1", elsewhere.WorkItem, began, nil) != nil {
 		t.Error("a run on another tracker's item reads the engine's own tracker")
 	}

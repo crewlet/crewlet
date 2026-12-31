@@ -92,13 +92,19 @@ func reaches(t *testing.T, what string, routed []notify.Routed, err error, want 
 // WHAT WAS LOOKED UP NAMES WHO IS WOKEN, and is what they are told. Another event asks for
 // nothing, and nothing is asked before the node knows who the agents are.
 func TestAnEventIsRoutedByWhatWasFetched(t *testing.T) {
+	const commit = "4a6357db00000000000000000000000000000000"
 	f := newFetching(t)
 	f.what = func() (any, string, error) {
-		return module.Decode(`{"note":{"title":"Plan","text":"agent:backend-engineer, look."}}`), "", nil
+		return module.Decode(`{"note":{"title":"Plan","text":"agent:backend-engineer, look.","commit":"` + commit + `"}}`), "", nil
 	}
 	routed, err := f.parse(t, noteEvent, 3)
 	reaches(t, "a note", routed, err,
 		"backend-engineer: Plan: agent:backend-engineer, look.", "engineering-lead: Plan: agent:backend-engineer, look.")
+	for _, r := range routed {
+		if r.Happened == nil || r.Happened.Commit != commit {
+			t.Errorf("a note is told %s as %+v, want the commit that was looked up", r.To.Handle, r.Happened)
+		}
+	}
 	routed, err = f.parse(t, limitEvent, 3)
 	reaches(t, "an event with all its words", routed, err, "engineering-lead: A month's limit was reached: ")
 	known := f.reg

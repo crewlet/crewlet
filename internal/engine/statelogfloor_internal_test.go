@@ -630,7 +630,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		domains := map[string]coord.DomainPosition{
 			running.domain.Name(): {Generation: generation, Seq: trackerSeq,
 				AppliedThrough: trackerSeq, StreamCreatedAt: running.runner.KeyedTo()},
-			days.domain.Name(): {Generation: days.runner.Committed().Generation,
+			days.domain.Name(): {Generation: days.runner.Committed().Generation + 1, // Its own number of it.
 				StreamCreatedAt: days.runner.KeyedTo()},
 		}
 		for _, r := range others {
@@ -670,6 +670,25 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		}
 		return out
 	}
+	// WHO HAS ALL OF THE COMPANY'S DATA goes by the same witnesses, log by log ([stateLog.Holders]): the compacted one is judged there too, by
+	// what it still holds alone, since each node numbers it by itself. unread is the one that nobody could judge.
+	holds := func(lacks, unread string) {
+		t.Helper()
+		rows, _, err := back.Fleet.ReadablePositions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		judged := map[string]bool{}
+		for _, on := range s.Holders(t.Context(), rows) {
+			judged[on.log] = true
+			if has := on.nodes[away]; has != (on.log != lacks && on.log != unread) || (on.unread != nil) != (on.log == unread) {
+				t.Errorf("%s has all of %s: %v (%v), want what it lacks to be in %q and what nobody can judge %q", away, on.log, has, on.unread, lacks, unread)
+			}
+		}
+		if len(judged) != len(registeredDomains()) || !judged[usageName] {
+			t.Errorf("only %v are judged, want every log", judged)
+		}
+	}
 	readmit := GateRequest{Node: away, OpID: statelog.NewOpID(time.Now(), "readmit"), By: gateOperator}
 	refusedIn := func(domain string, seq, floorWant, firstWant uint64) {
 		t.Helper()
@@ -698,6 +717,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	floor(running, at.Seq)
 	floor(days, 1_000_000)
 	refusedIn(running.domain.Name(), 1, at.Seq, 1)
+	holds(running.domain.Name(), "")
 
 	// THE STREAM HAS LOST WHAT IT NEEDS while the published floor says
 	// nothing — a floor at zero is what a floor from another generation
@@ -707,6 +727,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Fatalf("purge: %v", err)
 	}
 	refusedIn(running.domain.Name(), 1, 0, at.Seq)
+	holds(running.domain.Name(), "")
 
 	// CAUGHT UP ON THE TRACKER, BEHIND ON ANOTHER LOG — each in turn: a node
 	// is a replica of every log it runs or of none.
@@ -714,6 +735,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	for _, r := range others {
 		floor(r, 5)
 		refusedIn(r.domain.Name(), 0, 5, logFirstOf(t, r))
+		holds(r.domain.Name(), "")
 		floor(r, 0)
 	}
 
@@ -727,6 +749,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// row has moved on since, and would stop applying the log until it rejoined.
 	holdHeartbeat(t, s)
 	reportIn(at.Generation+1, 1)
+	holds("", running.domain.Name())
 	before := end()
 	_, behindErr := gate.Readmit(t.Context(), readmit)
 	var unjudged *ReadmissionUnjudged
@@ -739,6 +762,15 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Fatalf("the logs moved from %v to %v on an unjudged readmission", before, last)
 	}
 	report(at.Seq - 1)
+	holds("", "")
+	// WHERE THE BROKER GIVES NO ANSWER nobody can say who has all of a log, which is no word that none has.
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	for _, on := range s.Holders(ended, []coord.NodePositions{{NodeID: away}}) {
+		if on.unread == nil {
+			t.Errorf("with no answer %s is read, and has %v", on.log, on.nodes)
+		}
+	}
 
 	// AND ONCE IT HOLDS EVERYTHING THAT MAY BE GONE, IT IS TAKEN BACK — on
 	// every log.
@@ -874,7 +906,11 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 // transfer a log or a floor that does not answer refuses nothing; after it, it does. A floor
 // above the artefact's generation answered, and refuses before a byte is transferred.
 //
-// Mutation: file that floor under what could not be read.
+// PAST THE END OF ANOTHER LOG IT IS REFUSED TOO: the node would hold records the log doesn't,
+// and apply none that is written up to there. A donor holds its own artefact to the same.
+//
+// Mutations: file that floor under what could not be read; take an artefact past the end for one
+// nothing can be compared with; have a donor go by a log that doesn't answer, or by the usage log.
 func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -931,8 +967,35 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 		}
 	}
 
+	if stats, err = s.Domain(tracker).log.Stats(t.Context()); err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	beyond := moved(tracker, func(at *statelog.DomainPosition) { at.Seq = stats.LastSeq + 1 })
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), beyond); err == nil || !strings.Contains(err.Error(), "log ends at") {
+			t.Errorf("%s the transfer, an artefact past the end of the tracker's log answers %v, want a refusal", name, err)
+		}
+	}
+
 	unanswered, cancel := context.WithCancel(t.Context())
 	cancel()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		m    statelog.Manifest
+		left bool
+	}{
+		"its own positions":                  {t.Context(), artefact, false},
+		"past the end of the tracker's log":  {t.Context(), beyond, true},
+		"another record on it":               {t.Context(), other, true},
+		"past the end of the usage log":      {t.Context(), past, false},
+		"past the end of one that is silent": {unanswered, beyond, false},
+	} {
+		if left := s.leftByItsLog(c.ctx, c.m); slices.Equal(left, []string{tracker}) != c.left || !c.left && len(left) != 0 {
+			t.Errorf("%s: a donor takes its artefact for one that %v went on without, want the tracker's log: %v", name, left, c.left)
+		}
+	}
+	theDonorAsksForAnother(t, e, artefact, beyond)
 	if _, err := s.weighOffer(unanswered, s.openLogs(), artefact); err != nil {
 		t.Errorf("before the transfer, logs that do not answer refuse the offer: %v", err)
 	}
@@ -956,6 +1019,61 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
 		if _, err := weigh(t.Context(), s.openLogs(), artefact); err == nil || !strings.Contains(err.Error(), "re-anchor "+at.Stream) {
 			t.Errorf("%s the transfer, a floor above the artefact's generation answers %v, want a refusal", name, err)
+		}
+	}
+}
+
+// theDonorAsksForAnother holds what the engine makes of an artefact its log left: the donor asks its loop for another, or a
+// joiner waits until the old one is stale; the loop takes that one in place of keeping the old for its interval; and the
+// log says it once however often it is asked. good is an artefact every log goes on from.
+//
+// Mutations: decline without asking for another; don't tell the snapshotter; say it at every ask, or never again.
+func theDonorAsksForAnother(t *testing.T, e *Engine, good, left statelog.Manifest) {
+	t.Helper()
+	s := e.core.Load().log
+	// ITS OWN LOOP TAKES THE ASK off this node's channel, so the donor is one with another.
+	aside := &stateLog{nodeID: s.nodeID, fleet: s.fleet, logs: s.logs, snapshotNudge: make(chan struct{}, 1)}
+	donor := aside.donorDeps(t.TempDir(), nil)
+	if by := donor.Left(t.Context(), good); len(by) != 0 || len(aside.snapshotNudge) != 0 {
+		t.Errorf("a good artefact is left by %v, and another was asked for %d time(s)", by, len(aside.snapshotNudge))
+	}
+	if by := donor.Left(t.Context(), left); len(by) != 1 || len(aside.snapshotNudge) != 1 {
+		t.Errorf("an artefact its log left is left by %v, and another was asked for %d time(s), want both once", by, len(aside.snapshotNudge))
+	}
+
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-joining", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 1}}}); err != nil {
+		t.Fatalf("have another node counted, or no snapshot is taken at all: %v", err)
+	}
+	for name, c := range map[string]struct {
+		newest statelog.Manifest
+		taken  bool
+	}{"one its logs go on from": {good, false}, "one its log left": {left, true}} {
+		dir := t.TempDir()
+		c.newest.TakenAt = time.Now().UTC()
+		writeTestSnapshot(t, dir, c.newest)
+		snap, err := e.snapshotterOf(s, dir, 24*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 30*time.Second, "every log to be read to its end", func() bool {
+			_, err = snap.Take(t.Context())
+			why, _ := statelog.Skipped(err)
+			return why != statelog.SkipUnhydrated && why != statelog.SkipLagging
+		})
+		if why, _ := statelog.Skipped(err); (why == statelog.SkipRecent) == c.taken || c.taken && err != nil {
+			t.Errorf("with %s as the newest the loop answers %v, want another taken: %v", name, err, c.taken)
+		}
+	}
+
+	var said leftLogs
+	for i, c := range []struct {
+		standing statelog.CopyStanding
+		news     bool
+	}{{statelog.CopyPastEnd, true}, {statelog.CopyPastEnd, false}, {statelog.CopyDiverged, true}, {statelog.CopyFollows, false},
+		{statelog.CopyDiverged, true}} {
+		if got := said.news("tracker", left, c.standing); got != c.news {
+			t.Errorf("answer %d, that the snapshot stands %q, is news: %v, want %v", i, c.standing, got, c.news)
 		}
 	}
 }

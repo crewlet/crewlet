@@ -27,6 +27,7 @@ import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
+import { inForm } from "../../wrongForm.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { PERMISSION_LEVEL_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
@@ -43,6 +44,8 @@ export interface Lane extends AccessOptions {
   key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
+  /** The app is being asked what it offers now. */
+  reading?: boolean;
 }
 
 /** What the next sync does with what an agent that is off was signed in with ([AccessOptions.signed_in]). */
@@ -61,21 +64,22 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
     // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
     name: laneWords({ ...o, key: o.lane }).name || answer.name,
     levels: o.levels ?? [],
+    reading: answer.options_pending,
   }));
 }
 
-/** Whether the engine leaves a lane's access to the company, outside Crewlet. */
-export function managedOutside(lane: Lane): boolean {
-  return lane.managed === "external";
+/** What is said of a list the app has not given: it is being read, or it could not be. */
+function unreadWords(lane: Lane): string {
+  return lane.reading
+    ? `Reading what ${lane.name} offers`
+    : `Crewlet could not read what ${lane.name} offers`;
 }
 
-/** Whether a seat's credential was provided from outside Crewlet, which Crewlet never rotates. */
-export function providedExternally(lane: Lane, o: AccessObserved): boolean {
-  return o.credential?.source === "external" || managedOutside(lane);
+/** Why a lane that has levels offers none to choose from, or null where it offers some. */
+export function levelsUnread(lane: Lane): string | null {
+  if (!hasLevels(lane) || lane.levels.length > 0) return null;
+  return unreadWords(lane);
 }
-
-/** What the access cell and the details say for a lane managed outside Crewlet. */
-export const MANAGED_OUTSIDE = "Managed outside Crewlet";
 
 /** The menu heading over a lane's levels: where the list was read from. */
 export function levelsHeading(lane: Lane): string {
@@ -104,32 +108,11 @@ export function samePermissions(
   return (lane.permissions ?? []).every((p) => (a?.[p.key] ?? "none") === (b?.[p.key] ?? "none"));
 }
 
-/** The ids a level holds: one, or for a lane of sets, each chosen one. */
-export function levelIds(level: string | undefined): string[] {
-  return (level ?? "").split(" ").filter((id) => id !== "");
-}
-
-/**
- * The level a lane of sets stores for the ids chosen: sorted and
- * space-separated, and holding the level the engine says every other one
- * needs (`required_level`, Confluence's View) whenever it holds any.
- */
-export function joinLevels(lane: Lane, ids: string[]): string {
-  const set = new Set(ids.filter((id) => id !== ""));
-  if (lane.required_level && set.size > 0) set.add(lane.required_level);
-  return [...set].sort().join(" ");
-}
-
-const sameLevel = (lane: Lane, a: string | undefined, b: string | undefined) =>
-  lane.multiple
-    ? [...levelIds(a)].sort().join(" ") === [...levelIds(b)].sort().join(" ")
-    : (a ?? "") === (b ?? "");
-
 /** Whether two desired states ask for the same thing. */
 export function sameDesired(lane: Lane, a: AccessDesired, b: AccessDesired): boolean {
   return (
     a.enabled === b.enabled &&
-    sameLevel(lane, a.level, b.level) &&
+    (a.level ?? "") === (b.level ?? "") &&
     samePermissions(lane, a.permissions, b.permissions) &&
     sameScope(a.scope, b.scope) &&
     sameGrants(a.grants, b.grants) &&
@@ -262,17 +245,14 @@ export function withEnabled(
   return drafted(draft, seat, lane, only ? { enabled: true, scope: only } : { enabled: on });
 }
 
-/**
- * The level picker: one level, or a lane of sets' chosen ones joined
- * ([joinLevels]). Product access only takes no scope, so choosing it clears one.
- */
+/** The level picker: one level. */
 export function withLevel(
   draft: AccessDraft,
   seat: AccessSeat,
   lane: Lane,
   level: string,
 ): AccessDraft {
-  return drafted(draft, seat, lane, productOnly(lane, level) ? { level, scope: [] } : { level });
+  return drafted(draft, seat, lane, { level });
 }
 
 /** The permissions dialog: one permission at one level, No access dropping it. */
@@ -307,18 +287,19 @@ export interface ChangeSummary {
 
 /**
  * The change a draft makes on one lane, said in the head of its card in the
- * review: on, off, or the one part that moved ("Projects changed"). Two parts
- * at once are "Access changed", and the rows under the word say which.
+ * review: on, off, or the one part that moved ("Projects changed"), a level by
+ * its column's name. Two parts at once are "Access changed" as well, and the
+ * rows under the word say which.
  */
 export function changeSummary(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeSummary {
   if (!from.enabled && to.enabled) return { label: "Turned on", tone: "success" };
   if (from.enabled && !to.enabled) return { label: "Turned off", tone: "danger" };
   const parts = [
     identityIn(lane, from) !== identityIn(lane, to) && "Account",
-    !sameLevel(lane, from.level, to.level) && "Level",
+    (from.level ?? "") !== (to.level ?? "") && "Access",
     !samePermissions(lane, from.permissions, to.permissions) && "Permissions",
     !sameGrants(from.grants, to.grants) && "Grants",
-    scopeApplies(lane, to) &&
+    scopeApplies(lane) &&
       !sameScope(from.scope, to.scope) &&
       (laneWords(lane).scope?.noun ?? "Scope"),
   ].filter((part) => part !== false);
@@ -339,81 +320,32 @@ export function takesAccessAway(step: AccessStep): boolean {
 }
 
 /**
- * The vendor's exact name for a level; for a lane of sets, the names chosen
- * in the vendor's order ("View, Add pages"), or "No permissions".
+ * Whether an agent has a level on this lane, whatever its list holds now: it is
+ * empty while the vendor does not answer.
  */
+export function hasLevels(lane: Lane): boolean {
+  return lane.levels.length > 0 || lane.levelled === true;
+}
+
+/** The vendor's exact name for a level, now or when it last had one, or its id where none is known. */
 export function levelName(lane: Lane, id: string | undefined): string {
-  const only = productOnly(lane, id);
-  if (only) return only;
-  if (lane.multiple) {
-    const ids = new Set(levelIds(id));
-    if (ids.size === 0) return "No permissions";
-    const known = lane.levels.filter((l) => ids.has(l.id));
-    const unknown = [...ids].filter((x) => !lane.levels.some((l) => l.id === x));
-    return [...known.map((l) => l.name), ...unknown].join(", ");
-  }
-  return lane.levels.find((l) => l.id === id)?.name ?? id ?? "None";
+  const named = [...lane.levels, ...(lane.unlisted_levels ?? [])].find((l) => l.id === id);
+  return named?.name ?? id ?? "None";
 }
 
-/** A level as its picker's menu names it: one the company defined marked as its own. */
-export function menuName(level: Lane["levels"][number]): string {
-  return level.custom ? `${level.name} (custom)` : level.name;
+/** Whether a seat's scope is offered: only on a lane that narrows by scope. */
+export function scopeApplies(lane: Lane): boolean {
+  return Boolean(lane.scoped);
 }
 
-/** The empty level, where the vendor offers one: the product with no role (Jira, Confluence). */
-export function emptyLevel(lane: Lane) {
-  return lane.levels.find((l) => l.id === "");
-}
-
-/**
- * The empty level's name ("Product access only") where a seat holds it, or
- * null. On a lane of sets it is the empty set.
- */
-export function productOnly(lane: Lane, id: string | undefined): string | null {
-  const empty = emptyLevel(lane);
-  return empty && levelIds(id).length === 0 ? empty.name : null;
-}
-
-/**
- * Whether a seat's scope is offered: only on a lane that narrows by scope,
- * never on one managed outside Crewlet, and not with product access only,
- * unless a list is already held there (which the document refuses), so it
- * can be cleared.
- */
-export function scopeApplies(lane: Lane, want: AccessDesired): boolean {
-  if (!lane.scoped || managedOutside(lane)) return false;
-  return productOnly(lane, want.level) === null || (want.scope ?? []).length > 0;
-}
-
-/** A set of levels for a table cell: two names in the vendor's order, then a count. */
-export function levelSummary(lane: Lane, level: string | undefined): string {
-  const names = levelName(lane, level).split(", ");
-  return names.length <= 2
-    ? names.join(", ")
-    : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-}
-
-/**
- * Why a seat's draft cannot be saved, or null, as the engine would refuse it:
- * a set without the level the engine requires of it (Confluence's View);
- * product access only together with a project or space list, which needs a
- * role; or, where the vendor has no empty level, a seat turned on with no
- * role or permission chosen.
- */
+/** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
-  if (!want.enabled) return null;
-  const ids = levelIds(want.level);
-  const required = lane.multiple ? lane.required_level : undefined;
-  if (required && ids.length > 0 && !ids.includes(required))
-    return `${lane.name} grants nothing else without ${levelName(lane, required)}. Add it to the set.`;
-  const noun = laneWords(lane).scope?.noun.toLowerCase() ?? "scope";
-  if (productOnly(lane, want.level) && (want.scope ?? []).length > 0)
-    return `Product access only on ${lane.name} takes no ${noun}. Choose a role, or clear its ${noun}.`;
-  if (levelIds(want.level).length === 0 && lane.levels.length > 0 && !emptyLevel(lane))
-    return lane.multiple
-      ? `Choose at least one ${lane.name} permission for every agent that is on.`
-      : `Choose a role at ${lane.name} for every agent that is on.`;
-  return null;
+  // HELD WHILE THE LEVELS AREN'T READ TOO, or a sync takes what nobody can.
+  if (!want.enabled || want.level || !hasLevels(lane)) return null;
+  // NOBODY CAN CHOOSE FROM A LIST THAT ISN'T THERE, so the reason says where it is.
+  const unread = levelsUnread(lane);
+  if (unread) return lane.reading ? `${unread}…` : `${unread}.`;
+  return `Choose the access at ${lane.name} for every agent that is on.`;
 }
 
 /**
@@ -433,19 +365,46 @@ export function onlyScope(lane: Lane, want: AccessDesired): string[] | undefined
  * (`scope_required`), the agent `who` turned on with none.
  */
 export function refusedScope(lane: Lane, want: AccessDesired, who: string): string | null {
-  if (!lane.scope_required || !want.enabled || managedOutside(lane)) return null;
+  if (!lane.scope_required || !want.enabled) return null;
   if ((want.scope ?? []).length > 0) return null;
   const singular = laneWords(lane).scope?.singular ?? "entry";
   return `Choose at least one ${singular} for ${who}: an agent in no ${singular} can reach nothing.`;
 }
 
-/**
- * The empty level's note under a seat on a lane of sets that holds it, where
- * the multi-select has no menu row to carry it, or null.
- */
-export function productOnlyNote(lane: Lane, want: AccessDesired): string | null {
-  if (!lane.multiple || !want.enabled || !productOnly(lane, want.level)) return null;
-  return emptyLevel(lane)?.note ?? null;
+/** A choice an agent that is on still needs before its draft can be saved: where it is made, and why. */
+export interface OpenChoice {
+  field: "level" | "scope";
+  words: string;
+}
+
+/** The first choice `who`'s draft still needs, or null. */
+export function openChoice(lane: Lane, want: AccessDesired, who: string): OpenChoice | null {
+  const level = refusedLevel(lane, want);
+  if (level) return { field: "level", words: level };
+  const scope = refusedScope(lane, want, who) ?? goneScope(lane, want, who);
+  return scope ? { field: "scope", words: scope } : null;
+}
+
+/** Whether an entry is on the list no more, where the list was read: a server removed, a project deleted. */
+export function scopeGone(lane: Lane, id: string): boolean {
+  if (!lane.scope_live || lane.scope_open) return false;
+  return !(lane.scope ?? []).some((s) => s.trim() === id.trim());
+}
+
+/** "db-1 is no longer there", for the entries an agent keeps that are gone, or null. */
+export function goneWords(lane: Lane, held: string[] | undefined): string | null {
+  const gone = (held ?? []).filter((id) => scopeGone(lane, id));
+  if (gone.length === 0) return null;
+  const names = andList(gone.map((id) => scopeLabel(lane, id)));
+  return `${names} ${gone.length === 1 ? "is" : "are"} no longer there`;
+}
+
+/** Why `who`, on, can't keep an entry that is gone, or null. One that is off keeps it, and reaches nothing. */
+function goneScope(lane: Lane, want: AccessDesired, who: string): string | null {
+  const gone = want.enabled ? goneWords(lane, want.scope) : null;
+  const words = laneWords(lane).scope;
+  if (!gone || !words) return null;
+  return `${gone}. Edit ${who}'s ${words.noun.toLowerCase()} to go on.`;
 }
 
 /** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */
@@ -463,9 +422,8 @@ export function permissionCount(lane: Lane, p: Permissions | undefined): string 
 
 /** What the vendor holds for a seat, in the vendor's terms. */
 export function accessWords(lane: Lane, o: AccessObserved): string {
-  if (managedOutside(lane)) return MANAGED_OUTSIDE;
   if (lane.permissions) return permissionWords(lane, o.permissions);
-  return laneWords(lane).fixed ?? levelName(lane, o.level);
+  return levelName(lane, o.level);
 }
 
 /** How a person reads one scope entry: the vendor's name for it, else the identifier stored. */
@@ -507,11 +465,15 @@ export function scopeChoices(lane: Lane, held: string[] | undefined): ScopeChoic
 
 /**
  * An entry's secondary text under or beside its name: the identifier where the
- * name differs from it, and the vendor's second identifier (an app's bundle
- * ID). Empty where the name is the identifier and the vendor gives no other.
+ * name differs from it, the vendor's second identifier (an app's bundle ID),
+ * and that it is gone. Empty where the name is the identifier and says it all.
  */
 export function scopeQuiet(lane: Lane, id: string): string {
-  return [scopeLabel(lane, id) === id ? "" : id, lane.scope_details?.[id] ?? ""]
+  return [
+    scopeLabel(lane, id) === id ? "" : id,
+    lane.scope_details?.[id] ?? "",
+    scopeGone(lane, id) ? "No longer there" : "",
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -519,12 +481,13 @@ export function scopeQuiet(lane: Lane, id: string): string {
 /**
  * Whether `text` may be added as an entry a person typed: the lane takes typed
  * entries and the text has the shape the engine holds entries to
- * (`scope_typed`), so a name typed to search is never stored as an ID.
+ * (`scope_typed`), so a name typed to search is never stored as an ID. A shape
+ * the page can't judge is the save's to refuse.
  */
 export function takesTyped(lane: Lane, text: string): boolean {
   const entry = text.trim();
   if (!lane.scope_open || entry === "") return false;
-  return lane.scope_typed ? new RegExp(lane.scope_typed).test(entry) : true;
+  return inForm(lane.scope_typed, entry) !== false;
 }
 
 /** What a scope picker says in place of itself, and where a person makes an entry to offer. */
@@ -543,7 +506,7 @@ export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeU
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
   const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
-  if (!lane.scope_live) return { words: `Crewlet could not read your ${noun}` };
+  if (!lane.scope_live) return { words: unreadWords(lane) };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
   const link = words?.noneLink;
   return link
@@ -575,18 +538,17 @@ export function statusOf(lane: Lane, saved: AccessSeatLane, drafted: boolean): S
 /** Each engine status in the tab's words, keyed by the contract's set so a new one is worded here. */
 const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   departed: () => ({ label: "Agent left", tone: "warning" }),
+  turning_off: () => ({ label: "Turning off", tone: "info" }),
   syncing: () => ({ label: "Syncing", tone: "info", busy: true }),
   refused: () => ({ label: "Refused", tone: "danger" }),
+  trying_again: () => ({ label: "Trying again", tone: "info" }),
   changed_at_vendor: (lane) => ({ label: `Changed at ${lane.name}`, tone: "warning" }),
   needs_you: () => ({ label: "Needs you", tone: "warning" }),
-  // WAITING ON THE VENDOR ALONE: nothing a person can do yet.
-  preparing: () => ({ label: "Getting ready", tone: "info", busy: true }),
   next_sync: () => ({ label: "Next sync", tone: "info" }),
-  // WORKS, ROLE UNVERIFIED: said plainly, never the checked In sync.
-  role_unchecked: () => ({ label: "Role not checked", tone: "info" }),
   in_sync: () => ({ label: "In sync", tone: "success" }),
   off_account_kept: () => ({ label: "Off, account kept", tone: "neutral" }),
   off: () => ({ label: "Off", tone: "neutral", outline: true }),
+  unconnected: (lane) => ({ label: `Waiting for ${lane.name} to be connected`, tone: "neutral" }),
 };
 
 /** Whether a lane's status needs a person's attention. */
@@ -607,8 +569,7 @@ export function boxSettings(saved: AccessSeatLane): string | null {
 }
 
 /**
- * What the details say after a seat's credential variable: who provides it,
- * that Crewlet issues it at use for the lane's period (never sealed, so no
+ * What the details say after a seat's credential variable: that Crewlet issues it at use for the lane's period (never sealed, so no
  * time is a fleet fact), or when it was minted.
  */
 export function credentialNote(
@@ -617,30 +578,15 @@ export function credentialNote(
   now: number,
   words: LaneWords = laneWords(lane),
 ): string {
-  if (providedExternally(lane, o)) return ", provided externally";
   if (o.credential?.source === "issued")
     return words.issued ? `, issued for ${words.issued} at a time, at use` : ", issued at use";
   return o.credential?.minted_at ? `, minted ${ago(o.credential.minted_at, now)}` : "";
 }
 
-/** The details' "Set by Crewlet" value: the settings, and the lane's note on them, or null. */
-export function boxSettingsFact(
-  lane: Lane,
-  saved: AccessSeatLane,
-  words: LaneWords = laneWords(lane),
-): { settings: string; note?: string } | null {
-  const settings = boxSettings(saved);
-  if (!settings) return null;
-  return words.boxNote ? { settings, note: words.boxNote } : { settings };
-}
-
 /** The tool, as one value: whether it works, and what it works through. */
 export function toolWords(lane: Lane, saved: AccessSeatLane): string {
   const through = laneWords(lane).tool;
-  const server = lane.tool_server ? `${lane.tool_server} tool server` : "tool server";
   switch (saved.tool) {
-    case "live":
-      return `Live, ${through}`;
     case "builtin":
       return through;
     case "waiting":
@@ -649,25 +595,11 @@ export function toolWords(lane: Lane, saved: AccessSeatLane): string {
       return saved.tool_reason
         ? `Waiting: ${saved.tool_reason}, ${through}`
         : `Waiting for the credential, ${through}`;
-    case "no_server":
-      return `Not set up: no ${server} is declared`;
-    case "server_off":
-      return `Not running: the ${server} is turned off`;
     case "off":
-      return "None while off";
+      return saved.status === "unconnected"
+        ? `None until ${lane.name} is connected`
+        : "None while off";
   }
-}
-
-/**
- * What agents with an account and no tool lack, and how to give them one, said
- * once above the table after "... nothing to use it with: ". Crewlet sets a box
- * tool's credentials itself, so what is missing is always a tool server.
- */
-export function noToolRemedy(lane: Lane): string {
-  const where = "under Settings › MCP & tools as one instance per agent";
-  return lane.tool_server
-    ? `the company declares no ${lane.tool_server} tool server. Add it ${where}, and each agent's own credential is sent with it.`
-    : `the company declares no tool server for it. Add one ${where}, and each agent's own credential is sent with it.`;
 }
 
 /**
@@ -680,7 +612,11 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
   const applied = !s
     ? "never applied"
     : s.outcome === "failed"
-      ? `refused ${ago(s.at, now)}`
+      ? s.error?.actor === "crewlet"
+        ? `not finished ${ago(s.at, now)}`
+        : s.error?.unasked
+          ? `waiting on a person since ${ago(s.at, now, { since: true })}`
+          : `refused ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;
@@ -728,17 +664,21 @@ export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved):
 
 export type SeatAction = "rotate" | "remove";
 
-/** The actions a seat can take now. One that is not available is not drawn at all. */
+/**
+ * The actions a seat can take now. One that is not available is not drawn at all.
+ * An integration being disconnected keeps the one that takes an account away.
+ */
 export function availableActions(
   lane: Lane,
   saved: AccessSeatLane,
   held: boolean,
   syncing: boolean,
+  disconnecting: boolean,
 ): SeatAction[] {
   if (held || syncing) return [];
   const out: SeatAction[] = [];
   const o = saved.observed;
-  if (lane.rotatable && o.credential && !providedExternally(lane, o)) out.push("rotate");
+  if (lane.rotatable && o.credential && !disconnecting) out.push("rotate");
   // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
   if (!saved.desired.enabled && o.exists && !lane.signed_in) out.push("remove");
   return out;
@@ -755,8 +695,6 @@ export function offSentence(lane: Lane, saved: AccessSeatLane, departed = false)
     return saved.observed.exists
       ? "This agent left the company. Its account is kept, disabled, until you remove it."
       : "This agent left the company and has no account here.";
-  if (managedOutside(lane))
-    return "Off. Turning it on gives it its tool with the credential provided outside Crewlet.";
   return saved.observed.exists
     ? "Off. Its account is disabled and kept, so turning it on again restores it."
     : `Off. ${laneWords(lane).turnOn}`;
@@ -789,7 +727,7 @@ export function widensPermissions(
  * scope is refused (`scope_required`), or null.
  */
 export function emptyScopeHint(lane: Lane, want: AccessDesired): string | null {
-  if (managedOutside(lane) || !want.enabled || (want.scope ?? []).length > 0) return null;
+  if (!want.enabled || (want.scope ?? []).length > 0) return null;
   const words = laneWords(lane).scope;
   if (!lane.scope_required) return null;
   const noun = (words?.noun ?? "scope").toLowerCase();
@@ -809,6 +747,16 @@ export function accessHold(
 ): string | undefined {
   const notAdmin = admin ? undefined : "Admins change an agent's access.";
   return operator ? notAdmin : (managed ?? notAdmin);
+}
+
+/**
+ * Why no agent's access there can be changed while Crewlet disconnects it, in the engine's
+ * own words, or undefined. An agent's own form waits for the same: saving it turns the agent on.
+ */
+export function disconnectHold(
+  data: Pick<AccessAnswer, "disconnecting" | "name"> | null | undefined,
+): string | undefined {
+  return data?.disconnecting ? `Crewlet is disconnecting ${data.name}.` : undefined;
 }
 
 /**

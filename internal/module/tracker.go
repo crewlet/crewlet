@@ -40,7 +40,13 @@ func (a at) tracker() *Tracker {
 // which, and by those that may stand in it too. IT NAMES SOMETHING OF THE COMPANY'S: a link
 // that anybody's at the vendor fits would be drawn as one of the company's own.
 func (a at) companyPage(thing, which string, may ...string) Template {
-	t := a.pageAddress(spot{half: companyHalf, own: append([]string{which}, may...)})
+	return a.ownPage(thing, spot{half: companyHalf}, which, may...)
+}
+
+// ownPage is [at.companyPage] with what else may stand in the address.
+func (a at) ownPage(thing string, s spot, which string, may ...string) Template {
+	s.own = append([]string{which}, may...)
+	t := a.pageAddress(s)
 	if t.IsZero() {
 		return t
 	}
@@ -49,7 +55,7 @@ func (a at) companyPage(thing, which string, may ...string) Template {
 		return t
 	}
 	road, others := strings.Split(t.String(), "/"), len(t.Places())
-	for _, own := range append([]string{which}, may...) {
+	for _, own := range s.own {
 		place := "{" + own + "}"
 		stands := strings.Count(t.String(), place)
 		if others -= stands; stands == 0 && own != which {

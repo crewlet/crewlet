@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -200,58 +199,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"name: Acme\nroles:\n  - goal: ship\n",
 			"roles[0].name", org.ErrMissingName,
 		},
-		// The knowledge base's own rules, which DO run now that it is
-		// served.
-		{
-			"a confluence block naming the instance twice",
-			"name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", cloud_id: abc, token: t, webhook_secret: s}\n",
-			"integrations.confluence", ErrConflict,
-		},
-		{
-			"a confluence block with no org token",
-			"name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", webhook_secret: s}\n",
-			"integrations.confluence.token", ErrMissing,
-		},
-		{
-			"a data centre confluence with nothing to verify a delivery with",
-			"name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", token: t}\n",
-			"integrations.confluence.webhook_secret", ErrMissing,
-		},
-		// The Atlassian tracker's own rules, which DO run now that it is
-		// served.
-		{
-			"a jira block naming the instance twice",
-			"name: Acme\nintegrations:\n  jira: {url: \"https://acme.example.com\", cloud_id: abc, token: t, webhook_secret: s}\n",
-			"integrations.jira", ErrConflict,
-		},
-		{
-			"a jira block naming the instance nowhere",
-			"name: Acme\nintegrations:\n  jira: {token: t, webhook_secret: s}\n",
-			"integrations.jira", ErrMissing,
-		},
-		{
-			"a jira block with no org token",
-			"name: Acme\nintegrations:\n  jira: {url: \"https://acme.example.com\", webhook_secret: s}\n",
-			"integrations.jira.token", ErrMissing,
-		},
-		{
-			"a data centre jira with nothing to verify a delivery with",
-			"name: Acme\nintegrations:\n  jira: {url: \"https://acme.example.com\", token: t}\n",
-			"integrations.jira.webhook_secret", ErrMissing,
-		},
-		{
-			"a jira site url that is not a url",
-			"name: Acme\nintegrations:\n  jira: {cloud_id: abc, site_url: acme.example.com, token: t}\n",
-			"integrations.jira.site_url", ErrUnknownValue,
-		},
-		// The transport resolves a bot's token only when the WHOLE value is
-		// one ${VAR}: a reference inside other text would reach the server as
-		// written, braces and all.
-		{
-			"a Slack bot token with a reference inside it",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        bot_token: \"xoxb-${T}\"\n        signing_secret: \"${S}\"\n",
-			"roles[0].integrations.slack.bot_token", ErrShape,
-		},
 		{
 			"a unit with no name",
 			"name: Acme\nunits:\n  - lead: CEO\n",
@@ -270,16 +217,10 @@ func TestCompanyValidatorRejections(t *testing.T) {
 	}
 }
 
-// The two backend axes: which tracker and which knowledge base a company
-// runs, what an empty value derives to, and the pairs that cannot both be
-// true.
-//
-// A BACKEND BESIDE ITS VENDOR IS THE MIRROR THE DOCTRINE FORBIDS — both would
-// route, both would answer a search, and the company would have two places
-// its work lives with nothing keeping them in step. That is exactly the cache
-// with no invalidation story the no-task-engine decision was written against,
-// so it is refused rather than resolved.
-func TestTheBackendAxesAreExclusiveAndDerived(t *testing.T) {
+// Where a company's work and pages live when it says nothing, and what goes with
+// a knowledge base. A connection named for either is its own test's
+// (connectedtracker_test.go, connectedwiki_test.go).
+func TestWhereACompanysWorkAndPagesLive(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a bare company gets Worklet and Doclet", func(t *testing.T) {
@@ -290,58 +231,6 @@ func TestTheBackendAxesAreExclusiveAndDerived(t *testing.T) {
 		}
 		if got := cfg.KnowledgeBackendFor(); got != KnowledgeDoclet {
 			t.Errorf("knowledge = %q, want doclet", got)
-		}
-	})
-
-	// An Atlassian company that has not read the release note keeps the
-	// backends it had: the derivation is the compatible half of the rename.
-	t.Run("declaring the vendor derives the vendor", func(t *testing.T) {
-		t.Parallel()
-		cfg := mustCompany(t, `
-name: Acme
-integrations:
-  confluence: {url: "https://wiki.example.com", token: "${T}", webhook_secret: "${S}"}
-  jira: {url: "https://jira.example.com", token: "${T}", webhook_secret: "${S}"}
-`)
-		if got := cfg.TrackerBackendFor(); got != TrackerJira {
-			t.Errorf("tracker = %q, want jira", got)
-		}
-		if got := cfg.KnowledgeBackendFor(); got != KnowledgeConfluence {
-			t.Errorf("knowledge = %q, want confluence", got)
-		}
-	})
-
-	t.Run("Worklet or Doclet beside its vendor is refused", func(t *testing.T) {
-		t.Parallel()
-		err := rejects(t, `
-name: Acme
-knowledge: {backend: doclet}
-integrations:
-  confluence: {url: "https://wiki.example.com", token: "${T}", webhook_secret: "${S}"}
-`, "knowledge.backend")
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
-		}
-		err = rejects(t, `
-name: Acme
-tracker: {backend: worklet}
-integrations:
-  jira: {url: "https://jira.example.com", token: "${T}", webhook_secret: "${S}"}
-`, "tracker.backend")
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
-		}
-	})
-
-	t.Run("a vendor backend without its block is refused", func(t *testing.T) {
-		t.Parallel()
-		if err := rejects(t, "name: Acme\nknowledge: {backend: confluence}\n",
-			"knowledge.backend"); !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
-		}
-		if err := rejects(t, "name: Acme\ntracker: {backend: jira}\n",
-			"tracker.backend"); !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
 		}
 	})
 
@@ -356,11 +245,8 @@ integrations:
 		}
 	})
 
-	// A NARROWING ON DOCLET IS ORDINARY, and this is the case
-	// the rule it replaces got wrong: a scope used to require
-	// integrations.confluence, because presence was the only signal there
-	// was. With a backend named explicitly, a curated floor over the
-	// company's own pages needs no vendor at all.
+	// A NARROWING ON DOCLET IS ORDINARY: a curated floor over the
+	// company's own pages needs no app.
 	t.Run("a scope narrows Doclet", func(t *testing.T) {
 		t.Parallel()
 		cfg := mustCompany(t, "name: Acme\nknowledge:\n  scope: [HANDBOOK, ENG]\n")
@@ -400,7 +286,7 @@ name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {accounts: {desk: acc-founder}}
     token_budget: {day: 100}
 `, "Founder")
 		if !strings.Contains(err.Error(), "token_budget") {
@@ -463,7 +349,7 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 	t.Parallel()
 	for name, doc := range map[string]string{
 		"on the engine's own chat": "name: Acme\nroles:\n  - name: Founder\n    kind: human\n",
-		"on a vendor's": "name: Acme\n" + slackBlock +
+		"on a vendor's": "name: Acme\n" + onVendorChat +
 			"roles:\n  - name: Founder\n    kind: human\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -486,60 +372,34 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 // A HUMAN SEAT NOBODY CAN MENTION IS SAID SO ONLY WHERE THAT IS TRUE: on a
 // vendor chat surface this company talks on, and only when the seat names no
 // account there. On the engine's own chat the person reads the rooms as their
-// seat, and the contact block as a whole is the wrong question: an Atlassian account
-// silenced it on a Slack company where no mention reaches the person.
-//
-// Each vendor's rows are built from [chatVendors], so another surface is
-// covered by being added there.
+// seat, and the contact block as a whole is the wrong question: an account at a tracker
+// silenced it on a company whose chat has no mention that reaches the person.
 //
 // Mutations: fire on every backend and the chatlet and `none` rows warn; judge
 // the contact block as a whole and the row with another app's account goes quiet.
 func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	t.Parallel()
 	const person = "roles:\n  - name: Founder\n    kind: human\n"
-	declaring := map[string]string{
-		"slack": slackBlock,
-	}
-	type row struct {
+	lounge := []string{"Acme Lounge", "`accounts.lounge`"}
+	rows := map[string]struct {
 		doc  string
 		says []string // nil: the seat is not advised about
-	}
-	rows := map[string]row{
-		"the engine's own chat": {doc: "name: Acme\n" + person},
-		"no chat at all, beside a vendor block": {
-			doc: "name: Acme\nchat: {backend: none}\n" + slackBlock + person,
+	}{
+		"the engine's own chat": {"name: Acme\n" + person, nil},
+		"no chat at all, beside a vendor's": {
+			"name: Acme\nchat: {backend: none}\n" + connectsChat + person, nil,
 		},
-	}
-	for _, vendor := range chatVendors {
-		block, ok := declaring[vendor.name]
-		if !ok {
-			t.Fatalf("no document in this test declares the chat vendor %q", vendor.name)
-		}
-		rows[vendor.name+": no contact at all"] = row{
-			doc:  "name: Acme\n" + block + person,
-			says: []string{vendor.title, "`" + vendor.contactKey + "`"},
-		}
-		rows[vendor.name+": an account there"] = row{
-			doc: "name: Acme\n" + block + person +
-				"    contact: {" + vendor.contactKey + ": founder}\n",
-		}
-		rows[vendor.name+": an account there, by reference"] = row{
-			doc: "name: Acme\n" + block + person +
-				"    contact: {" + vendor.contactKey + ": \"${FOUNDER_ID}\"}\n",
-		}
-		rows[vendor.name+": only an account that is no chat's"] = row{
-			doc:  "name: Acme\n" + block + person + "    contact: {atlassian_account_id: founder}\n",
-			says: []string{vendor.title},
-		}
-		for _, other := range chatVendors {
-			if other.name != vendor.name {
-				rows[vendor.name+": only an account on "+other.name] = row{
-					doc: "name: Acme\n" + block + person +
-						"    contact: {" + other.contactKey + ": founder}\n",
-					says: []string{vendor.title},
-				}
-			}
-		}
+		"Chatlet, beside a vendor's": {"name: Acme\n" + connectsChat + person, nil},
+		"no contact at all":          {"name: Acme\n" + onVendorChat + person, lounge},
+		"an account there": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {lounge: u-founder}}\n", nil,
+		},
+		"an account there, by reference": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {lounge: \"${FOUNDER_ID}\"}}\n", nil,
+		},
+		"only an account that is no chat's": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {desk: founder}}\n", lounge,
+		},
 	}
 	for name, tc := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -608,52 +468,14 @@ func TestEntriesOnOneStateDirMayDriveDifferentHarnesses(t *testing.T) {
 
 // A DISABLED BLOCK SKIPS ITS OWN REQUIRED FIELDS.
 //
-// `google_cloud: {enabled: false}` is an operator who turned the integration off
+// `ssh: {enabled: false}` is an operator who turned the integration off
 // and left the block behind — which is how a block gets turned off, since
 // deleting it would lose the settings. Its rule that provisioning is
 // complete is a requirement of RUNNING it, so applying it to a block that is not running
 // would fail a config whose author already agreed with us.
 func TestADisabledIntegrationSkipsItsOwnRules(t *testing.T) {
 	t.Parallel()
-	mustCompany(t, "name: Acme\nintegrations:\n  google_cloud: {enabled: false, provisioning: {}}\n")
-}
-
-// FORGE IS A JIRA CLOUD CONFIG, NOT A REFUSAL. forge_app_id is the Atlassian
-// Cloud delivery path, and Jira Cloud rides it — so the config that names a
-// cloud id and an app id is the CORRECT one and must load. It carries no
-// webhook secret on purpose: a relayed Cloud event is verified by its
-// invocation token, and there is no HMAC anywhere on that path.
-func TestJiraCloudRidesTheForgeRoute(t *testing.T) {
-	t.Parallel()
-	cfg := mustCompany(t, `
-name: Acme
-integrations:
-  jira: {cloud_id: "acme-cloud", site_url: "https://acme.atlassian.net", token: "${T}"}
-  forge_app_id: an-app
-`)
-	jira := cfg.Integrations.Jira
-	if got := jira.BaseURL(); got != "https://api.atlassian.com/ex/jira/acme-cloud" {
-		t.Errorf("base url = %q", got)
-	}
-	// THE TWO BASES ARE DIFFERENT PLACES, and that is the point of
-	// site_url: the gateway is where the engine reads, and it is not
-	// somewhere a browser can go.
-	if got := jira.ShareableBaseURL(); got != "https://acme.atlassian.net" {
-		t.Errorf("shareable base = %q", got)
-	}
-}
-
-// A DATA CENTRE JIRA WITH A SECRET IS A COMPLETE CONFIG, and its shareable
-// base defaults to the instance url — there is only one address.
-func TestJiraDataCentreNeedsNoSeparateSiteURL(t *testing.T) {
-	t.Parallel()
-	cfg := mustCompany(t,
-		"name: Acme\nintegrations:\n  jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}\n")
-	jira := cfg.Integrations.Jira
-	if jira.BaseURL() != "https://jira.example.com" ||
-		jira.ShareableBaseURL() != "https://jira.example.com" {
-		t.Errorf("base = %q, shareable = %q", jira.BaseURL(), jira.ShareableBaseURL())
-	}
+	mustCompany(t, "name: Acme\nintegrations:\n  ssh: {enabled: false, provisioning: {}}\n")
 }
 
 // THE TWO COALESCING CEILINGS ARE ENFORCED, AND THE WINDOW'S IS THE
@@ -697,44 +519,6 @@ func TestTheCoalescingCeilingsAreTheOnesTheContractEnforces(t *testing.T) {
 	}
 }
 
-// A COMPANY USING SLACK PER SEAT STILL DECLARES SLACK.
-//
-// Every agent carries its own Slack app under `role.integrations.slack`, and
-// the company-level `slack:` block is working-indicator settings a company may
-// never write. Asked of the block alone the answer is "no" — and the one
-// caller of this deletes the surface's fleet status row on "no", which is where
-// the engine records the public base Slack's Request URLs were set against.
-// Slack serves no way to read that URL back, so that row is the only warning an
-// operator ever gets that a moved address has stranded every agent's app.
-func TestSlackIsDeclaredByASeatWithNoCompanyBlock(t *testing.T) {
-	t.Parallel()
-	company := &Company{
-		Name: "Acme",
-		Roles: []Role{{
-			Name: "SRE Lead",
-			Integrations: RoleIntegrations{Slack: &RoleSlack{
-				BotToken:      "${SLACK_BOT_TOKEN}",
-				SigningSecret: "${SLACK_SIGNING_SECRET}",
-			}},
-		}},
-	}
-	if !company.DeclaresIntegration("slack") {
-		t.Fatal("a company whose seats hold Slack apps was reported as not " +
-			"declaring Slack, which deletes the only record of the address " +
-			"those apps deliver to")
-	}
-}
-
-// AND A COMPANY USING IT NOWHERE DOES NOT, or the row would never be cleaned
-// up and a later reconnect would inherit an address from the company before it.
-func TestSlackIsNotDeclaredWithoutABlockOrASeat(t *testing.T) {
-	t.Parallel()
-	company := &Company{Name: "Acme", Roles: []Role{{Name: "SRE Lead"}}}
-	if company.DeclaresIntegration("slack") {
-		t.Fatal("a company using Slack nowhere was reported as declaring it")
-	}
-}
-
 // A SURFACE THIS BUILD DOES NOT KNOW IS DECLARED, because the only caller
 // deletes on false and a rolling upgrade puts a newer node's surface in front
 // of an older reader. Erasing a peer's status row every tick, and watching it
@@ -745,115 +529,6 @@ func TestAnUnknownSurfaceIsTreatedAsDeclared(t *testing.T) {
 	if !company.DeclaresIntegration("a-surface-from-a-newer-build") {
 		t.Fatal("an unknown surface answered false, so an older node would " +
 			"delete a newer node's status row")
-	}
-}
-
-// AN INSTANCE NOBODY HAS NAMED IS NOT A DATA CENTER INSTANCE.
-//
-// A block with neither `url` nor `cloud_id` has an unknown deployment, and the
-// problem that says so is the only one outstanding. The signing-secret rule
-// fired anyway, because "not Cloud" was tested as "no cloud_id and a url that
-// is not a Cloud host", and an empty url is not one. An operator who chose
-// Atlassian Cloud was told a secret was "required for a Data Center instance".
-func TestAnUnidentifiedAtlassianInstanceAsksOnlyToBeNamed(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		in   Integrations
-		path string
-	}{
-		{"jira", Integrations{Jira: &Jira{Token: "${JIRA_TOKEN}"}}, "integrations.jira"},
-		{
-			"confluence",
-			Integrations{Confluence: &Confluence{Token: "${CONFLUENCE_TOKEN}"}},
-			"integrations.confluence",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var err error
-			if tc.in.Jira != nil {
-				err = tc.in.Jira.validate(field(tc.path), false, atlassianhost.Unknown)
-			} else {
-				err = tc.in.Confluence.validate(field(tc.path), false, atlassianhost.Unknown)
-			}
-			if err == nil {
-				t.Fatal("a block naming no instance was accepted")
-			}
-			got := err.Error()
-			if !strings.Contains(got, "nowhere to search") &&
-				!strings.Contains(got, "url or cloud_id") &&
-				!strings.Contains(got, "give url") {
-				t.Fatalf("the refusal does not ask for the instance: %s", got)
-			}
-			if strings.Contains(got, "required for a Data Center instance") {
-				t.Fatalf("a block whose deployment is unknown was told a signing "+
-					"secret is required for a DATA CENTER instance, which is a "+
-					"deployment nobody has named and which Cloud is exempt from: %s", got)
-			}
-		})
-	}
-}
-
-// AND A DATA CENTER INSTANCE STILL HAS TO HAVE ONE, or the guard above would
-// be a way to lose the rule entirely: that route verifies a delivery with
-// nothing else and answers 503 to every one without it.
-func TestANamedDataCentreInstanceStillNeedsASigningSecret(t *testing.T) {
-	t.Parallel()
-	jira := &Jira{URL: "https://jira.example.com", Token: "${JIRA_TOKEN}"}
-	err := jira.validate(field("integrations.jira"), false, atlassianhost.Unknown)
-	if err == nil || !strings.Contains(err.Error(), "required for a Data Center instance") {
-		t.Fatalf("a Data Center instance was not asked for a signing secret: %v", err)
-	}
-}
-
-// AND A CLOUD SITE IS STILL EXEMPT, on the route that names it by host.
-func TestACloudSiteIsNotAskedForASigningSecret(t *testing.T) {
-	t.Parallel()
-	jira := &Jira{URL: "https://acme.atlassian.net", Token: "${JIRA_TOKEN}"}
-	if err := jira.validate(field("integrations.jira"), false, atlassianhost.Unknown); err != nil {
-		t.Fatalf("a Cloud site was refused: %v", err)
-	}
-}
-
-// CONNECTING ATLASSIAN ON CLOUD IS NOT REFUSED FOR THE SITE IT IS ABOUT TO
-// DISCOVER.
-//
-// This is the whole Connect Atlassian flow, and it could not succeed. The
-// setup form asks for neither the site url nor the cloud id on Cloud — both
-// are declared Hidden, because the organization key reads every site this
-// company has — and validation demanded one of them anyway. So the write was
-// refused, and the pass that would have discovered and recorded the site never
-// ran, because the write is what starts it. The operator was told to fill in a
-// field that is not on the screen.
-func TestConnectingAtlassianOnCloudIsNotRefusedForAnUndiscoveredSite(t *testing.T) {
-	t.Parallel()
-	in := Integrations{
-		Atlassian: &Atlassian{
-			OrgID:  "f1240761-c455-41b5-a7f5-4a64f9c6e729",
-			APIKey: "${ATLASSIAN_API_KEY}",
-		},
-		Jira:       &Jira{Email: "ops@example.com", Token: "${ATLASSIAN_TOKEN}"},
-		Confluence: &Confluence{Email: "ops@example.com", Token: "${ATLASSIAN_TOKEN}"},
-	}
-	if err := in.validate(field("integrations")); err != nil {
-		t.Fatalf("connecting Atlassian on Cloud was refused: %v", err)
-	}
-}
-
-// AND WITHOUT AN ORGANIZATION TO DISCOVER IT, THE SITE IS STILL REQUIRED.
-//
-// Atlassian.IsCloud answers true for an absent block, which is right for
-// "which deployment is this" and wrong for "will anything supply the address":
-// a company with no organization block has nothing to discover a site WITH.
-func TestAConfluenceBlockWithNoOrganizationStillNeedsASite(t *testing.T) {
-	t.Parallel()
-	in := Integrations{
-		Confluence: &Confluence{Email: "ops@example.com", Token: "${CONFLUENCE_TOKEN}"},
-	}
-	err := in.validate(field("integrations"))
-	if err == nil || !strings.Contains(err.Error(), "nowhere to search") {
-		t.Fatalf("a Confluence block nothing can locate was accepted: %v", err)
 	}
 }
 
@@ -891,29 +566,5 @@ func TestTheKitVersionVariableIsReserved(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "newest artifact kit this build embeds") {
 		t.Errorf("the refusal must say where the value comes from; got:\n%v", err)
-	}
-}
-
-// A SEAT'S SLACK BLOCK NAMES NO CREDENTIAL (D4): the engine seals the bot
-// token and the signing secret under names it derives, so a block that is
-// only on or off is valid, and one that still names a token is held to one
-// whole ${VAR} or a literal.
-func TestASlackBlockNeedsNoCredentials(t *testing.T) {
-	t.Parallel()
-	if _, err := ParseCompany([]byte("name: Acme\nintegrations:\n  slack: {}\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        enabled: true\n")); err != nil {
-		t.Errorf("a Slack block with no credentials was refused: %v", err)
-	}
-	rejects(t, "name: Acme\nintegrations:\n  slack: {}\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        enabled: true\n        bot_token: \"xoxb-${REST}\"\n",
-		"roles[0].integrations.slack.bot_token")
-}
-
-// THE APP-CONFIGURATION TOKEN IS A WHOLE ${VAR}: its refresh token works once,
-// and each rotation is sealed back under the name it points at.
-func TestTheSlackConfigurationTokenIsAReference(t *testing.T) {
-	t.Parallel()
-	rejects(t, "name: Acme\nintegrations:\n  slack: {app_config_token: xoxe-1-literal}\n",
-		"integrations.slack.app_config_token")
-	if _, err := ParseCompany([]byte("name: Acme\nintegrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n")); err != nil {
-		t.Errorf("a reference was refused: %v", err)
 	}
 }

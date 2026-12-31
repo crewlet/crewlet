@@ -214,6 +214,80 @@ func TestAFileHoldingRemovalsIsNamedPastTheBound(t *testing.T) {
 	}
 }
 
+// NOTHING LEFT OUT OF A HARNESS'S CONFIGURATION HOLDS THE TURN'S REMOVALS, whatever for:
+// a folder a program writes in may hold a picture or a log at every take, and a seat whose
+// take always names one would never delete a note. Past the bound none takes a named one's
+// place either. A file of any other kind goes by its reason.
+//
+// Mutations, each red: name a file without its kind's mark; let the reason alone decide;
+// give a marked one a named one's place.
+func TestNothingLeftOutOfTheConfigurationHoldsRemovals(t *testing.T) {
+	t.Parallel()
+	for _, why := range LeftOutReasons {
+		for _, kind := range FileKinds {
+			f := FileChange{Path: "a.md", Kind: kind}.Left(why, 3)
+			if f.Holds() != (kind != FileConfig && why.HoldsRemovals()) || f.Path != "a.md" || f.Why != why || f.Size != 3 {
+				t.Errorf("a %s file left out for %s is %+v, holding removals: %v", kind, why, f, f.Holds())
+			}
+		}
+	}
+	var l LeftOuts
+	for i := range LeftOutNamedMax {
+		l.Add(fmt.Sprintf("projects/%d", i), LeftOtherKey)
+	}
+	last := l.Files[LeftOutNamedMax-1]
+	l.Name(FileChange{Path: ".claude/hooks/a.png", Kind: FileConfig}.Left(LeftNotText, 0))
+	if l.HoldRemovals() || l.More != 1 || l.Files[LeftOutNamedMax-1] != last {
+		t.Errorf("past the bound the naming is %+v, want %+v last and one more counted", l, last)
+	}
+}
+
+// A SEAT'S NOTES KEEP ROOM IN ITS SET, whichever came first: its harness's configuration
+// takes half at most, that and its skills three quarters, by files, bytes and keyed entries
+// each, and its notes and instructions may fill all of it. A set already past a part, as one
+// kept before that part was made smaller, takes every file the part is not of.
+//
+// Mutations, each red: let configuration, or skills, fill the set; count either's room apart
+// from the other's; hold them by two of the three; hold a note, or a skill, to a part that is
+// not its own; count what went out of the set as in it still.
+func TestASeatsNotesKeepRoomInItsSet(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ half, quarter, more Room }{
+		"files":   {Room{Files: HarnessSetMaxFiles / 2}, Room{Files: HarnessSetMaxFiles / 4}, Room{Files: 1}},
+		"bytes":   {Room{Bytes: HarnessSetMaxBytes / 2}, Room{Bytes: HarnessSetMaxBytes / 4}, Room{Bytes: 1}},
+		"entries": {Room{Entries: HarnessSetMaxEntries / 2}, Room{Entries: HarnessSetMaxEntries / 4}, Room{Entries: 1}},
+	} {
+		var set SetRoom
+		fits := func(kind FileKind, of Room, want bool, where string) {
+			t.Helper()
+			if got := set.Fits(kind, of); got != want {
+				t.Errorf("by its %s, a %s file of %+v fits %s: %v, want %v", name, kind, of, where, got, want)
+			}
+		}
+		fits(FileConfig, c.half, true, "an empty set")
+		set.Add(FileConfig, c.half, 1)
+		fits(FileConfig, c.more, false, "beside half a set of configuration")
+		fits(FileMemory, c.half, true, "beside half a set of configuration")
+		fits(FileSkill, c.quarter, true, "beside half a set of configuration")
+		set.Add(FileConfig, c.more, 1)
+		fits(FileSkill, c.more, true, "beside more configuration than its part")
+		set.Add(FileConfig, c.more, -1)
+		set.Add(FileSkill, c.quarter, 1)
+		fits(FileSkill, c.more, false, "beside three quarters of configuration and skills")
+		set.Add(FileSkill, c.more, 1)
+		fits(FileMemory, c.more, true, "beside more skills than their part")
+		set.Add(FileSkill, c.more, -1)
+		fits(FileInstructions, c.quarter, true, "beside three quarters of configuration and skills")
+		set.Add(FileConfig, c.half, -1)
+		fits(FileConfig, c.half, true, "where the configuration went")
+		fits(FileSkill, c.half, true, "where the configuration went")
+		set.Add(FileSkill, c.half, 1)
+		fits(FileConfig, c.more, false, "beside three quarters of skills")
+		set.Add(FileMemory, c.quarter, 1)
+		fits(FileMemory, c.more, false, "a full set")
+	}
+}
+
 // WHAT IS BESIDE A SKILL'S CHANGE IS NEVER NIL, which an apply reads as a build
 // that does not say: a skill of one file, and a skill-kind file in no skill
 // (Hermes's .usage.json), name none. A capture of no such file names nil.

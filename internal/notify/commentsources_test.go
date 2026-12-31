@@ -12,11 +12,16 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// parserMethod is a notification parser's one method, as every source spells it.
-var parserMethod = regexp.MustCompile(`(?s)\) Parse\([^{]*\[\]notify\.Routed, error\) \{`)
+// parserMethod is a notification parser's one method, as every source spells it: a connected
+// module's is this package's own.
+var parserMethod = regexp.MustCompile(`(?s)\) Parse\([^{]*\[\](notify\.)?Routed, error\) \{`)
 
-// eventStated is a source stating what happened, on a commit or on none.
-var eventStated = regexp.MustCompile(`notify\.Happening(At)?\(`)
+// commentDeclared is a source declaring a comment, and eventStated one stating what
+// happened, on a commit or on none.
+var (
+	commentDeclared = regexp.MustCompile(`(notify\.|= )Commented\(|&types\.NotificationComment\{\}`)
+	eventStated     = regexp.MustCompile(`(notify\.|= )Happening(At)?\(`)
+)
 
 // EVERY SOURCE SAYS WHETHER ITS WAKES CAN BE COMMENTS, AND WHETHER IT STATES ITS
 // EVENTS. Only a declared comment ([types.ExternalNotification.Comment]) or a
@@ -30,8 +35,9 @@ var eventStated = regexp.MustCompile(`notify\.Happening(At)?\(`)
 func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
-		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true,
-		"gitlet": true, "jira": true, "slack": true, "worklet": true,
+		"artifactsdomain": true, "chatlet": true, "doclet": true, "gitlet": true, "worklet": true,
+		// EVERY CONNECTED MODULE'S, by what its file says of each event.
+		"notify": true,
 		// EVENTS ALONE, whoever wrote what they quote.
 		"accessreview": false, "alarmwake": false, "atlaswake": false,
 		// AN EMAIL IS READ BY NO RUN UNDER WAY: it waits for that of its own thread.
@@ -49,8 +55,7 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 		}
 		pkg := filepath.Base(filepath.Dir(path))
 		parses[pkg] = parses[pkg] || parserMethod.Match(source)
-		declares[pkg] = declares[pkg] || strings.Contains(string(source), "notify.Commented(") ||
-			strings.Contains(string(source), "&types.NotificationComment{}")
+		declares[pkg] = declares[pkg] || commentDeclared.Match(source)
 		if eventStated.Match(source) {
 			states[pkg] = true
 		}
@@ -72,8 +77,8 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	// WHAT IS NO SOURCE'S IS LEFT OUT: the engine says what none stated of a message
 	// one run gives another.
 	maps.DeleteFunc(states, func(pkg string, _ bool) bool { return !parses[pkg] })
-	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "confluence": true,
-		"doclet": true, "gitlet": true, "jira": true, "worklet": true}
+	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "doclet": true,
+		"gitlet": true, "notify": true, "worklet": true}
 	if !maps.Equal(states, stating) {
 		t.Errorf("the sources that state their events are %v, want %v", states, stating)
 	}

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -70,8 +71,21 @@ var errHookUnread = errors.New("what the run leaves running could not be read")
 var errHookUncounted = errors.New("what the run made under its cap could not be counted")
 
 // hookLook is what the run's main agent left running now, from its harness's
-// own record.
+// own record, with what of it ended untold ([heldWork.untold]).
 type hookLook func(ctx context.Context) ([]heldWork, error)
+
+// reported is a look's work as the engine is told of it, said the last note heard.
+func reported(work []heldWork, said int) *holdReport {
+	r := &holdReport{Work: []heldWork{}, Said: said}
+	for _, w := range work {
+		if w.untold {
+			r.Untold = append(r.Untold, w.ID)
+		} else {
+			r.Work = append(r.Work, w)
+		}
+	}
+	return r
+}
 
 // stopAsk is what a Stop hook's ask runs on, a value so its suite can run it on
 // a stand-in engine and process table.
@@ -83,11 +97,45 @@ type stopAsk struct {
 	// waits, and the take that is served it.
 	due  func(ctx context.Context, cfg takeConfig, bound time.Duration) (bool, error)
 	take func(ctx context.Context, cfg takeConfig, boundary string) (answer, token string, err error)
+	// endWait bounds [stopAsk.stays].
+	endWait time.Duration
 }
 
 // hookAsk is a Stop hook's ask in a box.
 var hookAsk = stopAsk{holder: newHolder, beat: startBeat(selfCommand), stopBeat: stopBeat,
-	due: noteDue, take: take}
+	due: noteDue, take: take, endWait: hookEndWait}
+
+// hookEndWait is how long a hook that marked its run's end waits for the script to end
+// the harness: past the longest the script itself waits after the mark, for a memory
+// Grok Build is still to save (internal/sandbox/executor's grokCaptureWait, 4 minutes).
+const hookEndWait = 5 * time.Minute
+
+// stays keeps a harness in this hook, its run's end marked, until the script ends it: one
+// that opens a turn once its hook returns, on work that ended, would go on past the end.
+func (a stopAsk) stays(ctx context.Context, f flags) {
+	if endMarked(f) {
+		sleep(ctx, a.endWait)
+	}
+}
+
+// endMarked reports whether the engine ended the run ([markEnded]).
+func endMarked(f flags) bool {
+	_, err := os.Stat(f.ended)
+	return f.ended != "" && err == nil
+}
+
+// keepSaid keeps a turn's last words in -out, a JSON string, for the run's script, until
+// the run's end is marked: a later turn's are none of the ended run's.
+func keepSaid(f flags, said string) error {
+	if f.out == "" || endMarked(f) {
+		return nil
+	}
+	raw, err := json.Marshal(said)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(f.out, raw)
+}
 
 // hookHoldWired reports whether f asks at the finish.
 func hookHoldWired(f flags) bool { return f.holdFile != "" }
@@ -194,8 +242,8 @@ func owned(path string, mark []byte, outlived error) func() error {
 	}
 }
 
-// ask reports the run's work, read by look, and the requests the run has left
-// where left reads them (nil for a run with no cap), until the engine's word,
+// ask reports the run's work, read by look, and the requests steps says the run has
+// left, none said for a run with no cap, until the engine's word,
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
 // or `none`, the last also for every failure, so the finish goes on as one
 // that asks nothing; or [doNote], a note that came meanwhile, or by the end of
@@ -205,7 +253,7 @@ func owned(path string, mark []byte, outlived error) func() error {
 // ([stopAsk.rest]): one its run outlived would write the next job's tries, note
 // and beat, and end that job's harness.
 func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Writer, name string, look hookLook,
-	left func(context.Context) (*int, error)) (holdWord, int) {
+	steps *capSteps) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
 	none := holdWord{Do: "none"}
 	budget := time.Duration(f.hookSeconds)*time.Second - hookHoldMargin
@@ -231,17 +279,19 @@ func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Wri
 	defer cancel()
 	look = readHookTurns(f.say).dated(look)
 	src := newHoldSource()
-	left = oneAtATime(left)
-	h.stepsLeft = counted(src, left)
+	h.stepsLeft = counted(src, steps.told)
 	if f.asking != "" {
 		h.mine = owned(f.asking, procMark(os.Getpid(), f.askingNonce), errHookOutlived)
 	}
-	go watchHook(ctx, look, said, src, h.pace)
-	stop := a.watchNotes(firing, cfg, left, src, h.pace, logger)
+	// NO LOOK OUTLASTS THE ASK: what one reads on is its caller's again.
+	var watching sync.WaitGroup
+	defer func() { cancel(); watching.Wait() }()
+	watching.Go(func() { watchHook(ctx, look, said, steps.told, src, h.pace) })
+	stop := a.watchNotes(firing, cfg, steps.left, src, h.pace, logger)
 	word, err := h.hold(ctx, src, true, nil)
 	note := stop()
 	if note.answer == "" && word.Do != "say" && h.outlived() == nil {
-		note = a.takeHeld(firing, cfg, left, logger)
+		note = a.takeHeld(firing, cfg, steps.left, logger)
 	}
 	switch {
 	case note.answer != "" && h.outlived() == nil:
@@ -374,11 +424,14 @@ func (a stopAsk) given(ctx context.Context, f flags, said int, stderr io.Writer)
 	}
 }
 
-// watchHook says what look reads to src, looking every waitFirst rising to
-// waitMost while it reads, and backing off while it cannot: the last report
-// stands meanwhile. One that never read in [hookFirstLook] ends src, and so does
-// one that says the hook is to let its harness go on ([errHookLets]).
-func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pace pacing) {
+// watchHook says what look reads to src, and once left counts no step more
+// ([holdReport.spent]), looking every waitFirst rising to waitMost while it reads,
+// and backing off while it cannot: the last report stands meanwhile. One that never
+// read in [hookFirstLook] ends src, and so does one that says the hook is to let its
+// harness go on ([errHookLets]).
+func watchHook(ctx context.Context, look hookLook, said int, left func(context.Context) (*int, error), src *holdSource,
+	pace pacing) {
+
 	var wait, failed time.Duration
 	start, read := time.Now(), false
 	for {
@@ -400,7 +453,7 @@ func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pa
 			read, failed = true, 0
 			wait = next(wait, pace.waitFirst, pace.waitMost)
 			pause = wait
-			src.set(&holdReport{Work: work, Said: said})
+			src.set(reported(work, said).spent(ctx, left))
 		}
 		if !sleep(ctx, pause) {
 			return
@@ -408,14 +461,11 @@ func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pa
 	}
 }
 
-// counted is left (nil for none) giving the ask up, by ending src, where it
-// never counted within [hookFirstLook], as a look that never read does
-// ([watchHook]): the hold client asks again after a count that failed, and a
-// record never written would rest the agent until the hook's limit.
+// counted is left giving the ask up, by ending src, where it never counted within
+// [hookFirstLook], as a look that never read does ([watchHook]): the hold client asks
+// again after a count that failed, and a record never written would rest the agent
+// until the hook's limit.
 func counted(src *holdSource, left func(context.Context) (*int, error)) func(context.Context) (*int, error) {
-	if left == nil {
-		return nil
-	}
 	var first time.Time
 	read := false
 	return func(ctx context.Context) (*int, error) {
@@ -464,7 +514,7 @@ type recordTail struct {
 
 // read hands each whole line past the last read to each.
 func (t *recordTail) read(each func(line []byte)) error {
-	f, err := os.Open(t.path)
+	f, err := openRegular(t.path)
 	if err != nil {
 		return err
 	}
@@ -520,7 +570,7 @@ func lastBytes(b []byte, n int) []byte {
 
 // lastLine is the last whole line of the file at path, "" for none.
 func lastLine(path string) string {
-	f, err := os.Open(path) //nolint:gosec // a harness's record in the box
+	f, err := openRegular(path)
 	if err != nil {
 		return ""
 	}

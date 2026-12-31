@@ -40,11 +40,11 @@ func keptRecords(p Paths) []keptRecord {
 		// The sessions the box holds, the database its last OpenCode run used,
 		// the login a harness keeps in a database of its own
 		// ([CredentialDocument]), where each harness last kept its memory
-		// ([Paths.memoryStated]), and which of it lies in a checkout
+		// ([Paths.memoryStated]), and which directories are a repository's
 		// ([Paths.memoryCheckouts]).
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
 		p.HermesLastWord(), // what a save dropped
-		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
+		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts(),
 		p.memoryLaunchLast(), // for the revert of a box whose launch failed ([setAsideRecord])
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),

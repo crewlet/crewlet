@@ -29,9 +29,9 @@
 //     the monotonic counter and the placement hint, for both lease buckets,
 //     save the taker leases and browser controls, which count on ONE record a
 //     class (coord.CounterResource): one per process start or launch would
-//     never be removed. It survives the lease key's expiry, which is the
-//     entire fencing invariant. Gaps in the counter are harmless; resets are
-//     not. A single node's in-process leases mint from it too, because their
+//     never be removed. It survives the lease key's expiry. A token is the
+//     time, or one above the last ([Epochs.advance]); gaps are harmless.
+//     A single node's in-process leases mint from it too, because their
 //     tokens outlive that process ([Epochs], epochs.go).
 //
 // # Per-key TTL cannot be used for this
@@ -82,7 +82,7 @@
 // committed, and after the lease key expires a zombie from that tenure fences
 // straight through the next one. But advancing the counter first also means
 // every LOSER of the ownership CAS has advanced it, so the winner of a
-// fleet-wide stampede holds whatever it happened to reserve rather than 1.
+// fleet-wide stampede holds whatever it happened to reserve.
 //
 // Both are satisfied by winning ownership in a CLAIMING state first (owner
 // set, epoch 0), then advancing the counter, then committing the token into the
@@ -186,15 +186,18 @@
 // copy. One whose volume failed is written no more and goes on delivering what held
 // then, as live: a seat reads as held by a node long gone. So a pass has a consumer
 // that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
-// it delivers, a removal's marker too, the leader held while the listing ran. Nothing is
-// mended in a pass: one that did not come to its end is thrown away for another, and
-// after [passesMost] every key the index names is read by itself ([answerUnder]).
+// it delivers, a removal's marker too, the leader held as the listing ran. One that did
+// not come to its end is thrown away for another, and after [passesMost] every key the
+// index names is read by itself ([answerUnder]).
 //
 // A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
 // cut off, and the others elect another after four; for as long as its disk hangs where
-// that is why. So the index is taken only from a leader that heard from a majority within
-// the last three seconds, and until it hears from EVERY member a pass must reach the
-// index's last revision ([jsapi.Index], [jsapi.Pass]), which an older leader's copy doesn't.
+// that is why, taken out of the group meanwhile too, when no answer names it any more. So the
+// index is taken only from a leader that heard from a majority within the last three seconds,
+// and a pass ALWAYS SHOWS THAT ITS COPY REACHES the index's last revision ([jsapi.Pass]),
+// which an older leader's doesn't: by the bucket's newest message, read beside the keys asked
+// for, or by a heartbeat. One both deliver to is lost too ([jsapi.ErrLedBefore]). LEFT IS A
+// KEY READ BY ITSELF after passes lost to something else: its answer may be the older one's.
 //
 // ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
 // the pass, so a lease delivered RELEASED or lapsed is asked for again
@@ -214,7 +217,9 @@
 // the pages overlap ([jsapi.Leader.Subjects]), since a key removed before a
 // page boundary shifts the next page back across it. Each named key the pass
 // did not deliver is read by itself from the leader ([certify],
-// [leaderReader]). While a group has no leader, every member answers from its
+// [leaderReader]), and is absent by an index at least as late as the first
+// ([leaderReader.gone]): keys age and are removed all the time, so a listing
+// does not begin again for one. While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
@@ -348,6 +353,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -442,6 +448,9 @@ type Config struct {
 	// and every read are never refused (package doc, "Two clients"). Nil
 	// gates nothing.
 	Carrier func() error
+
+	// Clock is what the leases' tokens are made of ([EpochsConfig.Clock]).
+	Clock fleettime.Clock
 }
 
 func (c *Config) normalize() error {
@@ -459,7 +468,7 @@ func (c *Config) normalize() error {
 	if err := buckets.normalize(); err != nil {
 		return err
 	}
-	c.BucketPrefix, c.Replicas = buckets.BucketPrefix, buckets.Replicas
+	c.BucketPrefix, c.Replicas, c.Clock = buckets.BucketPrefix, buckets.Replicas, buckets.Clock
 	return nil
 }
 
@@ -468,7 +477,7 @@ func (c *Config) normalize() error {
 // opened from the same deployment name the same bucket (see [OpenEpochs]).
 func (c *Config) buckets() EpochsConfig {
 	return EpochsConfig{Clustered: c.Clustered, Replicas: c.Replicas, BucketPrefix: c.BucketPrefix,
-		Reach: c.Reach}
+		Reach: c.Reach, Clock: c.Clock}
 }
 
 // lane is one lease bucket and the rule its records expire by, over both
@@ -706,9 +715,9 @@ func openDuties(ctx context.Context, js jetstream.JetStream, cfg Config) (jetstr
 // in force, and the facts returned are in force once this returns; holds names
 // what the bucket keeps, for the error and the log.
 //
-// WHAT IT WRITES BACK IT READS OF THE LEADER ALONE: an update replaces the whole
-// configuration, and facts may be a member's word ([jsapi.SettingsOf]), older than what
-// others have set since.
+// WHAT IT WRITES BACK IS READ ANEW BEFORE EACH REQUEST ([jsapi.ChangeSettings]): facts may
+// be a member's word, older than what others have set since. A request on its way as they set
+// something can still take that back.
 func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	bucket jetstream.KeyValue, facts bucketFacts, want jetstream.KeyValueConfig,
 	holds string) (jetstream.KeyValue, bucketFacts, error) {
@@ -720,42 +729,43 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	}
 	raise := fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL",
 		want.Bucket, facts.age, want.TTL, holds)
-	info, err := jsapi.LookupStreamWith(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream)
+	raised, from := bucket, time.Duration(0)
+	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
+		func(ctx context.Context, held jetstream.StreamConfig) error {
+			if facts = factsOf(held); facts.age == 0 || facts.age >= want.TTL {
+				return nil // a peer's start raised it since, or a request of this one's did
+			}
+			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
+			// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
+			// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and
+			// mark a request on its way as they are lifted may bring back, for the
+			// leader to lift: nobody repeats this write, and nodes that start together
+			// lift a mark only later in their start.
+			want.Replicas, want.Metadata = facts.count, facts.metadata
+			from = facts.age
+			//metaterm:bound a metadata write's (jsapi.ChangeSettings)
+			updated, err := js.UpdateKeyValue(ctx, want)
+			if err != nil {
+				return err
+			}
+			// The age in force is now the one written; the update carried the stream
+			// and replica count forward.
+			raised, facts.age = updated, want.TTL
+			return nil
+		})
 	if jsprovision.Leaderless(err) {
 		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
-			"what else it is set to, so start this node again once more of its members are up: %w", raise, facts.stream, err)
+			"what else it is set to, or nobody leads the brokers' metadata, so start this node again once more "+
+			"of its members are up: %w", raise, facts.stream, err)
 	}
 	if err != nil {
 		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
 	}
-	if facts = factsOf(info.Config); facts.age == 0 || facts.age >= want.TTL {
-		return bucket, facts, nil
+	if from > 0 {
+		log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
+			"holds", holds, "from", from, "to", facts.age)
 	}
-	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
-	// node's: they are the whole fleet's to change (coord.FleetSettings).
-	want.Replicas, want.Metadata = facts.count, facts.metadata
-	// Its own budget and re-ask: a replicated stream-config write against the
-	// same metadata group as every create on this boot, which nats.go's
-	// five-second default would otherwise bound.
-	writeCtx, cancelWrite := context.WithTimeout(ctx,
-		jsprovision.Clustered(clustered).Budget())
-	defer cancelWrite()
-	var updated jetstream.KeyValue
-	err = jsprovision.Place(writeCtx, jsprovision.Clustered(clustered).AskTerm(),
-		func(ctx context.Context) error {
-			var e error
-			updated, e = js.UpdateKeyValue(ctx, want)
-			return e
-		}, nil)
-	if err != nil {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
-	}
-	log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
-		"holds", holds, "from", facts.age, "to", want.TTL)
-	// The age in force is now the one written; the update carried the stream and
-	// replica count forward.
-	facts.age = want.TTL
-	return updated, facts, nil
+	return raised, facts, nil
 }
 
 // bucketFacts is what one status read tells the boot path about a bucket:
@@ -1077,7 +1087,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 		// On [coord.CounterResource]'s counter: a taker lease names a process and
 		// a browser control a launch, so each shares its class's one rather than
 		// leave a counter record per start or launch.
-		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred)
+		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred, acquiredAt)
 		if err != nil {
 			// A counter value taken is a harmless gap; the claiming record left
 			// behind would hold the resource for its TTL.

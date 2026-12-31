@@ -200,22 +200,6 @@ func TestTheChatletIndicatorSaysTheCompanysPhrases(t *testing.T) {
 	}
 }
 
-// SLACK SHOWS IT WHEN AND IN THE WORDS THE COMPANY SAYS, as Chatlet does: one
-// setting for whichever chat it is on.
-//
-// Mutations: run Slack in the default mode; leave the company's words out.
-func TestSlacksIndicatorIsTheCompanysToo(t *testing.T) {
-	t.Parallel()
-	got := slackConfig(config.Chat{TypingStatus: config.StatusAddressed,
-		StatusPhrases: config.StatusPhrases{Execute: []string{"is on it..."}}}, nil)
-	if got.Status != notify.StatusAddressed {
-		t.Errorf("Slack shows an agent working %q, want the company's `addressed`", got.Status)
-	}
-	if words := got.Phrases.Pick("execute", "turn-1", 0); words != "is on it..." {
-		t.Errorf("Slack says %q, want the company's own words", words)
-	}
-}
-
 // AN APPLY THAT CHANGES THE MODE TAKES EFFECT, one that changes nothing keeps
 // the driver — and its live indicators — and one that leaves Chatlet takes
 // the indicator away.
@@ -226,23 +210,23 @@ func TestTheChatletIndicatorFollowsTheAppliedRevision(t *testing.T) {
 	e.SetChatLive(t.Context(), hub)
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAddressed))
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
-	first := e.notify.chatStatus
+	first := shownOn(e, chatlet.Source)
 
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAddressed))
-	if e.notify.chatStatus != first {
+	if shownOn(e, chatlet.Source) != first {
 		t.Error("an apply that changed nothing the indicator reads rebuilt its " +
 			"driver, which takes down every indicator a running turn holds")
 	}
 
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAlways))
-	if got := e.notify.chatStatus.Mode(); got != notify.StatusAlways {
+	if got := shownOn(e, chatlet.Source).Mode(); got != notify.StatusAlways {
 		t.Errorf("after a revision set `typing_status: always` the driver is %q", got)
 	}
 
-	vendor := chatletCompany("")
-	vendor.Config.Chat.Backend = config.ChatVendor
-	e.applyChatStatus(t.Context(), vendor)
-	if e.notify.chatStatus != nil {
+	elsewhere := chatletCompany("")
+	elsewhere.Config.Chat.Backend = config.ChatNone
+	e.applyChatStatus(t.Context(), elsewhere)
+	if shownOn(e, chatlet.Source) != nil {
 		t.Error("a company that left Chatlet kept a Chatlet indicator driver")
 	}
 	if s := e.beginWorkingStatus(t.Context(), "swe", "turn-1",
@@ -258,7 +242,7 @@ func TestANodeWithNoHubBuildsNoChatletIndicator(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
 	e.applyChatStatus(t.Context(), chatletCompany(""))
-	if e.notify.chatStatus != nil {
+	if shownOn(e, chatlet.Source) != nil {
 		t.Error("an engine with no hub built a Chatlet indicator driver")
 	}
 }
@@ -278,14 +262,14 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	e.epoch.current.Store(chatletCompany(""))
 	// THE BOOT: startNotifications' own call, with no hub yet.
 	e.applyChatStatus(t.Context(), e.Company())
-	if e.notify.chatStatus != nil {
+	if shownOn(e, chatlet.Source) != nil {
 		t.Fatal("an engine with no hub yet built a Chatlet indicator driver")
 	}
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
 
 	first := newRecordingHub()
 	e.SetChatLive(t.Context(), first)
-	if e.notify.chatStatus == nil {
+	if shownOn(e, chatlet.Source) == nil {
 		t.Fatal("attaching the hub after the boot built no indicator for the boot " +
 			"company, so its seats show nothing until its first apply")
 	}
@@ -298,9 +282,9 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	endWorkingStatus(t.Context(), s, false)
 
 	second := newRecordingHub()
-	was := e.notify.chatStatus
+	was := shownOn(e, chatlet.Source)
 	e.SetChatLive(t.Context(), second)
-	if e.notify.chatStatus == was {
+	if shownOn(e, chatlet.Source) == was {
 		t.Fatal("a replaced hub kept the driver built over the old one")
 	}
 	s = e.beginWorkingStatus(t.Context(), "swe", "turn-2",
@@ -312,7 +296,7 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	endWorkingStatus(t.Context(), s, false)
 
 	e.SetChatLive(t.Context(), nil)
-	if e.notify.chatStatus != nil {
+	if shownOn(e, chatlet.Source) != nil {
 		t.Error("a detached hub left its indicator driver behind")
 	}
 }

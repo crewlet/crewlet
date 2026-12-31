@@ -12,14 +12,18 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
+// allTurns is what a turn is told of that sees every email of its agent's.
+var allTurns = executordomain.HeadSight{Emails: allEmails}
+
 // EVERY TURN OF THE SEAT THAT ENDED WHILE A RUN WAITED IS TOLD ONCE, WHOEVER ASKED:
 // those of its conversation, those that read it as served and those on its work
 // item, each once however many ways it is one of them, in the order they ended.
 // Not one that ended before the run's turn began, one of another conversation and
 // item, or another seat's; and each since the last brief is counted apart.
 //
-// Mutation: drop a way of the three, count a turn once per way, or read past the
-// position with >=, and a case goes red.
+// Mutation: drop a way of the three, count a turn once per way, read past the
+// position with >=, or leave whose words came with a turn off the row of one that
+// kept no session, and a case goes red.
 func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -33,7 +37,7 @@ func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 		}
 		return turn
 	}
-	bob := &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}
+	bob := &forBob
 	before := ended("ana", "chat:a", "", nil)
 	after := n.session("ana", before).EndedAtPosition.Packed()
 	inConversation := ended("ana", "chat:a", "", bob)
@@ -44,7 +48,7 @@ func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 	ended("ana", "chat:d", "worklet:t-2", nil)
 	ended("ben", "chat:a", "worklet:t-1", nil)
 
-	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
+	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", Seen: allTurns,
 		ConversationKey: "chat:a", WorkItem: "worklet:t-1", After: after, Briefed: briefed},
 		statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
@@ -82,7 +86,7 @@ func TestOnlyTheNewestEndedTurnsAreHandedOver(t *testing.T) {
 		turns = append(turns, turn)
 	}
 	first := n.session("ana", turns[0]).EndedAt
-	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
+	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", Seen: allTurns,
 		ConversationKey: "chat:a", At: first.Add(-1)}, statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +98,10 @@ func TestOnlyTheNewestEndedTurnsAreHandedOver(t *testing.T) {
 	}
 }
 
-// launched runs a turn of ana's as a launch does: it reads its conversation's head,
+// forBob is whom a turn worked for that came with an outsider's words.
+var forBob = executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob", WordsOf: string(bobsThread)}
+
+// launched runs a turn of ana's for bob as a launch does: it reads its conversation's head,
 // keeps a session naming the turns that read handed out, and ends, so its end takes
 // their rows. Its landing names it.
 func (n *writeNode) launched(conversation, item string, served ...string) string {
@@ -109,7 +116,7 @@ func (n *writeNode) launched(conversation, item string, served ...string) string
 	n.recorded(c)
 	if _, err = n.writer.End(n.t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
 		ConversationKey: conversation, Ask: "asked " + turn, WorkItem: item, Served: served,
-		WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"},
+		WorkedFor: &forBob,
 		Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Delivered: true,
 			CompletedWork: "landed " + turn}}); err != nil {
 		n.t.Fatalf("end %s: %v", turn, err)
@@ -140,13 +147,14 @@ func turnsOf(sessions []executordomain.Session) []string {
 }
 
 // EACH OF SEVERAL TURNS IN A ROW IS TOLD, though each one's end took the row of the
-// one before it: with its words, its item and whom it worked for, by the
-// conversation it ran in, the item it was on where that chat went on to another,
+// one before it: with its words, its item, whom it worked for and whose words came
+// with that, by the conversation it ran in, the item it was on where that chat went on to another,
 // and the conversation it served; and a read of one taken names the turn that
 // carries its conversation on. The conversation itself still reads its last alone.
 //
 // Mutation: keep nothing of a row an end takes, or of what it served; read either
-// kept table by one way less; or name no turn that carries it on: it goes red.
+// kept table by one way less; name no turn that carries it on; or leave whose words
+// came with a turn off its row, or off what is kept of it: it goes red.
 func TestEachOfSeveralTurnsInARowIsTold(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -157,7 +165,7 @@ func TestEachOfSeveralTurnsInARowIsTold(t *testing.T) {
 	last := n.launched("chat:s", "")
 	fourth := n.launched("chat:a", "")
 
-	told := n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:a", After: after})
+	told := n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Seen: allTurns, ConversationKey: "chat:a", After: after})
 	if got, want := turnsOf(told), []string{first, second, third, fourth}; !slices.Equal(got, want) {
 		t.Fatalf("the conversation's run is told %v, want each of %v", got, want)
 	}
@@ -165,15 +173,18 @@ func TestEachOfSeveralTurnsInARowIsTold(t *testing.T) {
 		t.Errorf("the conversation reads %s and %d more endings, want its last turn alone", h.Session.Turn, len(h.Endings))
 	}
 	if s := told[0]; s.AskExcerpt != "asked "+first || s.Ending.CompletedWork != "landed "+first ||
-		!s.Ending.Delivered || s.WorkItem != "worklet:t-1" || s.WorkedFor == nil || s.WorkedFor.Name != "bob" ||
+		!s.Ending.Delivered || s.WorkItem != "worklet:t-1" || s.WorkedFor == nil || *s.WorkedFor != forBob ||
 		s.EndedAt.IsZero() || s.HasObject() {
 		t.Errorf("a turn whose row went is told as %+v", s)
 	}
-	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:z",
+	if s := told[3]; s.WorkedFor == nil || *s.WorkedFor != forBob {
+		t.Errorf("a turn whose row stands says that it worked for %+v, want %+v", s.WorkedFor, forBob)
+	}
+	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Seen: allTurns, ConversationKey: "chat:z",
 		WorkItem: "worklet:t-1", After: after})); !slices.Equal(got, []string{first}) {
 		t.Errorf("a run on the item is told %v, want %s", got, first)
 	}
-	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:s",
+	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Seen: allTurns, ConversationKey: "chat:s",
 		After: after})); len(got) != 3 || got[0] != first || got[2] != last {
 		t.Errorf("a run of the conversation the turn served is told %v, want %s first and %s last", got, first, last)
 	}

@@ -16,7 +16,6 @@ export type SetupRequirementKind =
   | "handle"
   | "email"
   | "toggle"
-  | "add_identity"
   | "consent"
   | "redirect";
 
@@ -26,15 +25,9 @@ export interface SetupStep {
   title?: string;
   where?: string;
   text: VendorTextPart[];
-  /** Permissions, roles or scopes to grant there, in the app's own words. */
-  grants?: string[];
-  /** What the person sees once the step worked. */
-  result?: VendorTextPart[];
-  /** What people hit at this step, each with its fix. */
-  trouble?: SetupTrouble[];
-  /** The field the step produces a value for. */
   /** The step's id in its guide, for good. */
   id: string;
+  /** The field the step produces a value for. */
   yields?: string;
   /** The form's fields the step is answered with, each a step of a setup plan. */
   asks?: string[];
@@ -49,29 +42,6 @@ export interface SetupStep {
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */
   done: boolean;
-}
-
-/** One way a step goes wrong: what the person sees, and the fix. */
-export interface SetupTrouble {
-  sign: VendorTextPart[];
-  fix: VendorTextPart[];
-}
-
-/** The one risk an app's credential carries, said once per form. */
-export interface SetupCaution {
-  title: string;
-  body: string;
-}
-
-/** An identity a person adds at the vendor; `seat` names the agent when `level` is "seat". */
-interface SetupIdentityStep {
-  email: string;
-  role: { id: string; name: string };
-  where: VendorTextPart[];
-  level: "company" | "seat";
-  seat?: string;
-  /** Whether the engine saw the identity hold the role. */
-  state: "present" | "missing" | "unknown";
 }
 
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
@@ -103,16 +73,20 @@ export interface SetupRequirement {
   asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
-  /** One value across every surface of the tool, asked once (Atlassian's account). */
-  shared?: boolean;
-  /** The form it is asked in where a tool has more than one: "sign_in" is the Google sign-in client. */
-  group?: string;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
   resolved_value?: string;
+  /** What a person does before they can sign in at a `consent`, absent once they can. */
+  before?: string;
+  /** The fields whose address this credential is sent to: another address takes it again. */
+  sent_to?: string[];
+  /** On an address: the agents, by name, whose own stored keys go there and follow it. */
+  keys_of?: string[];
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
+  /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
+  check_when?: { field: string; in: string[] };
   /** When the app proves a credential no Test can check ahead. */
   check_note?: string;
   /** The other fields one check of this credential is made with. */
@@ -128,8 +102,6 @@ export interface SetupRequirement {
   public?: SetupPublicView;
   /** The field whose block, run at the app, prints this value: needed to finish, never to save. */
   printed_by?: string;
-  /** An `add_identity` step: the email to add at the vendor, at which role and where. */
-  identity?: SetupIdentityStep;
   /** A `redirect` step: the address to register at the vendor. */
   redirect?: SetupRedirectStep;
   /** Written from its default without being asked. */
@@ -141,6 +113,8 @@ export interface SetupRequirement {
   /** `with` is what else choosing one settles: words that say `{field.name}` say it. */
   choices?: { value: string; label: string; hint?: string; with?: Record<string, string> }[];
   format?: string;
+  /** `format` as a regular expression (flag `u`) the whole value has to match; absent where only the save can judge. */
+  pattern?: string;
   /** The one form a value has to take at the app; absent is a token. */
   shape?: string;
   /** A value that spans lines (a PEM key, a list): a box that keeps line breaks. */
@@ -198,7 +172,7 @@ export interface SetupSSHServer {
   read_allowlist?: string[];
   /** Whether the engine itself reads the server for the atlas. Off when absent. */
   inventory?: boolean;
-  /** Every agent naming it, on or off: it is not removed while one does. */
+  /** Every agent that is on and names it: it is not removed while one does. */
   granted_to: string[];
   last_test?: SetupSSHTest;
 }
@@ -248,6 +222,8 @@ interface SetupModule {
   /** What a person does at the app once connected, the address its events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What the app could also be for the company, and the setting that makes it that. */
+  can_be?: { as: string; setting: string }[];
 }
 
 /** A value the engine keeps for a connection that nobody typed. */
@@ -268,6 +244,21 @@ interface SetupSeatModule {
   /** What to do there once the agent is on, the address its own events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What saving the form turns the agent on with, of one that is off. */
+  turns_on?: SetupTurnsOn;
+}
+
+/** What an agent that is off is turned on with by a save of its own form. */
+interface SetupTurnsOn {
+  /** One sentence: "Saving turns Ada on at Read.", or why it can't where `held`. */
+  says: string;
+  /**
+   * What of it the Agents tab has to choose, after "To choose": "another level". Where
+   * `held`, what it has to choose first, after "Choose": "Ada's projects".
+   */
+  choose: string;
+  /** The agent can't be on without what nobody has chosen yet, so nothing is saved until then. */
+  held?: boolean;
 }
 
 export interface SetupToolState {
@@ -277,31 +268,17 @@ export interface SetupToolState {
   requirements: SetupRequirement[];
   /** The SSH integration's servers, on its own answer alone. */
   ssh?: SetupSSHServers;
-  /** What connecting does; Atlassian's organization says it for Jira and Confluence. */
+  /** What connecting does. */
   summary?: string;
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
-  caution?: SetupCaution;
   /** The connection itself needs nothing more; an agent's own step is `agents_waiting`'s. Not a health claim. */
   satisfied: boolean;
   /** The agents with a step of their own left before they can act here, by handle. */
   agents_waiting: string[];
-  /** Every box the dialog draws is answered, the seats' included. */
-  form_complete: boolean;
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack). */
-  seats_required?: boolean;
-  /** What a person clicks at the app to delete one agent's app. */
-  manage_path?: string;
-  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
-  held_by?: "doclet" | "worklet" | (string & {});
-  /** What a person calls it. */
-  held_by_title?: string;
-  /** What this surface would be to the company, whose place that is. */
-  held_as?: "tracker" | "knowledge";
-  needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
@@ -320,21 +297,13 @@ export interface SetupSeatState {
   satisfied: boolean;
   inbound_path?: string;
   public_url?: string;
-  /** The variables this seat's own credentials live in: names, never values. */
-  secrets?: string[];
-  /** The app definition this agent's app is created from, ready to paste. */
-  manifest?: string;
-  /** Why there is no manifest, where there could have been one. */
-  manifest_note?: string;
   detail?: string;
-  /** Where a person deletes what the engine cannot (its Slack app). */
-  manage_url?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */
-export type VerifyOutcome = "works" | "refused" | "unreachable" | "unchecked";
+export type VerifyOutcome = "works" | "partly" | "refused" | "unreachable" | "unchecked";
 
 /** One thing a Test read: a term and its value. */
 export interface SetupVerdictFact {
@@ -348,25 +317,18 @@ export interface SetupVerdictFact {
 export interface SetupVerdictWarning {
   title?: string;
   action: string;
+  /** Where at the vendor it is done, as a finding's. Absent where nobody said. */
+  action_url?: string;
 }
 
-/** A Test's answer: one sentence beside the control, the facts it read and the warnings it raises. */
+/** A Test's answer: one sentence, the facts it read and the warnings it raises. */
 export interface SetupVerdict {
   outcome: VerifyOutcome;
   summary: string;
   facts?: SetupVerdictFact[];
   warnings?: SetupVerdictWarning[];
-  /** The step a refused check stopped at, by its id; the steps after it did not run. */
-  failed_at?: string;
-  /** What each step that ran found, by its id. */
-  steps?: SetupVerdictStep[];
-}
-
-/** What one step of a check found: why it failed or what it read, and the vendor's answers in a machine's line. */
-export interface SetupVerdictStep {
-  id: string;
+  /** What a program or a network said of the failure, word for word. */
   said?: string;
-  detail?: string;
 }
 
 /** A consent sign-in (`POST /setup/integrations/{kind}/consent`, `GET /setup/consent-sign-ins/{id}`). */
@@ -380,6 +342,22 @@ export interface SetupConsentSignIn {
   /** Where the browser goes to consent: on the start's answer alone. */
   authorize_url?: string;
 }
+
+/**
+ * A check's answer, sent before the app is asked: the first look at the integration that
+ * began no earlier than `since` is the check, which has ended once its row's
+ * `last_attempt_at` is one.
+ */
+export interface SetupCheckAsked {
+  since: string;
+}
+
+/**
+ * The longest a check is at work after its answer: `setupapi.CheckBound`, held to it
+ * by `internal/api/setupapi.TestTheDashboardFollowsACheckToItsEnd`. The wait for
+ * whoever holds the integration, then the look itself, each five minutes at most.
+ */
+export const CHECK_BOUND_MS = 600_000;
 
 /** A consent grant given up with its integration's block, on a forced disconnect's answer (`oauth`). */
 export interface SetupConsentRevocation {

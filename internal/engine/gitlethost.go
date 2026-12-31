@@ -171,8 +171,8 @@ func (e *Engine) roleNeeded(role placement.NodeRole) bool {
 // the company hosts code and this node has the gitlet role. A gitlet role on a
 // company that hosts none serves nothing, and code.backend: gitlet on a node without
 // the role is served by the fleet's Gitlet nodes.
-func (e *Engine) hostsGit(built builtWith) bool {
-	return built.runsCode() && e.profile.Roles.Has(placement.RoleGitlet)
+func (e *Engine) hostsGit(built config.CodeBackend) bool {
+	return built == config.CodeGitlet && e.profile.Roles.Has(placement.RoleGitlet)
 }
 
 // gitOptions is the git pool a Gitlet node of boot runs beside budget's lines
@@ -375,11 +375,9 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// raises this node's floors past what it landed) and asking the router who
 	// maintains each repository. BUILT here, after the host whose cache it
 	// builds in; STARTED only by [Engine.startNativeDuties], once the runtime is
-	// published and only where the node's mode publishes: a pass reads through
-	// that runtime, and a node restarted to write nothing must store no
-	// compactions. Stopped before the host in [native.stopGitletHost],
-	// where a stop of one never started ends nothing. The cache's installer of
-	// what is published runs under the host's own Start.
+	// published, which a pass reads through. Stopped before the host in
+	// [native.stopGitletHost], where a stop of one never started ends nothing.
+	// The cache's installer of what is published runs under the host's own Start.
 	var compactions gitletcompact.Estate = seam
 	if e.compactorEstate != nil {
 		compactions = e.compactorEstate(compactions)
@@ -616,8 +614,9 @@ func (e *Engine) codeReading(ctx context.Context, now time.Time, out *statelog.R
 		backlog, err := n.codeReader.ChecksBacklog(ctx, now)
 		if err != nil {
 			log.WarnContext(ctx, "code_checks_backlog_unread", "error", err.Error(),
-				"detail", "this evaluation raises no code_checks_backlog; the next reads the rows again")
+				"detail", "an alarm code_checks_backlog stands or doesn't as it did; the next evaluation reads the rows again")
 		}
+		out.CodeChecksUnread = err != nil
 		out.CodeChecksBacklog = backlog.Behind
 		out.CodeChecksBacklogMore = backlog.More
 		out.CodeChecksBacklogOldest = backlog.Oldest

@@ -39,8 +39,9 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Callout, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
+import { Button, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { ShieldUserGlyph } from "@crewlethq/icons/glyphs";
 import { refusalText } from "~/lib/refusal.ts";
 import { openedByIssuer } from "~/lib/session.ts";
@@ -101,8 +102,7 @@ function useSignedInSession(): SessionAnswer | null {
 }
 
 export function StepUpHost() {
-  // ASKING, and who asked where it was not the person's own press ("" for them).
-  const [asking, setAsking] = useState<{ requestedBy: string } | null>(null);
+  const [asking, setAsking] = useState(false);
   // THE ANSWER THE TRANSPORT IS WAITING ON. A ref rather than state, because
   // settling it is a side effect of closing the dialog, not something to
   // render — and it must be settled whichever way the dialog goes, the host
@@ -111,10 +111,10 @@ export function StepUpHost() {
 
   useEffect(() => {
     const uninstall = setStepUpConfirmer(
-      (requestedBy) =>
+      () =>
         new Promise<boolean>((resolve) => {
           settle.current = resolve;
-          setAsking({ requestedBy: requestedBy ?? "" });
+          setAsking(true);
         }),
     );
     return () => {
@@ -129,10 +129,10 @@ export function StepUpHost() {
   const done = (confirmed: boolean) => {
     settle.current?.(confirmed);
     settle.current = null;
-    setAsking(null);
+    setAsking(false);
   };
 
-  return <StepUpDialog requestedBy={asking.requestedBy} onDone={done} />;
+  return <StepUpDialog onDone={done} />;
 }
 
 /** The step-up ceremony's state: the person's answers, its wait, and the engine's refusal. */
@@ -279,21 +279,11 @@ function IssuerFields({ c }: { c: Ceremony }) {
           />
         )}
       </FormField>
-      <CeremonyRefusal c={c} />
     </>
   );
 }
 
-function CeremonyRefusal({ c }: { c: Ceremony }) {
-  if (!c.refusal) return null;
-  return (
-    <Callout variant="danger" role="alert">
-      {c.refusal}
-    </Callout>
-  );
-}
-
-/** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
+/** The ceremony's fields: the account, the password, and the code where one is held. */
 function CeremonyFields({ c }: { c: Ceremony }) {
   if (c.issuer !== null) return <IssuerFields c={c} />;
   return (
@@ -341,7 +331,6 @@ function CeremonyFields({ c }: { c: Ceremony }) {
           )}
         </FormField>
       )}
-      <CeremonyRefusal c={c} />
     </>
   );
 }
@@ -361,14 +350,7 @@ function CeremonyButtons({ c, onCancel }: { c: Ceremony; onCancel: () => void })
   );
 }
 
-function StepUpDialog({
-  requestedBy,
-  onDone,
-}: {
-  /** Who asked, said in one line; "" for the person's own press. */
-  requestedBy: string;
-  onDone: (confirmed: boolean) => void;
-}) {
+function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
   const c = useCeremony(onDone);
   return (
     <Modal
@@ -382,12 +364,8 @@ function StepUpDialog({
       stackBody
       onSubmit={() => void c.confirm()}
       footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
+      outcome={<Refused>{c.refusal}</Refused>}
     >
-      {requestedBy ? (
-        <Text as="p" variant="caption" tone="secondary">
-          {requestedBy}
-        </Text>
-      ) : null}
       <CeremonyFields c={c} />
     </Modal>
   );

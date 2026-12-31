@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
-	"slices"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -77,10 +77,10 @@ func (f *lostWatch) WatchSeatAccess(ctx context.Context) (<-chan coord.SeatAcces
 	return f.innerFleet.WatchSeatAccess(ctx)
 }
 
-// AN ACCOUNT WITHDRAWN WHILE NOBODY LISTENED IS GONE once the node listens
-// again, and until then the node keeps what it knew. It keeps what it knew of a
-// record nobody can read as well. A record of one of the engine's own
-// integrations is not this watch's.
+// AN ACCOUNT WITHDRAWN WHILE NOBODY LISTENED IS GONE once the node listens again, and until then
+// the node keeps what it knew. It keeps what it knew of a record nobody can read as well. One
+// that waits for a person is known as not on yet, and one that somebody turned off there as lost.
+// A record of one of the engine's own integrations is not this watch's.
 func TestAnAccountWithdrawnWhileTheWatchWasLostIsForgotten(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -90,10 +90,15 @@ func TestAnAccountWithdrawnWhileTheWatchWasLostIsForgotten(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		signedIn := func(kind, handle, id string) {
+		applied := &seataccess.Desired{Enabled: true}
+		waits := seataccess.LaneRecord{Observed: seataccess.Observed{Exists: true}} // for a person to let it in
+		on := seataccess.LaneRecord{Observed: seataccess.Observed{Exists: true, Enabled: true}, Applied: applied}
+		off := seataccess.LaneRecord{Observed: seataccess.Observed{Exists: true}, Applied: applied} // by somebody there
+		signedIn := func(kind, handle, id string, lane seataccess.LaneRecord) {
 			t.Helper()
 			rec := seataccess.Record{Kind: integration.Kind(kind), Handle: handle,
-				Account: &seataccess.Account{ID: id, Also: []string{"old-" + id}, Name: handle}}
+				Account: &seataccess.Account{ID: id, Also: []string{"old-" + id}, Name: handle},
+				Lanes:   map[seataccess.Lane]seataccess.LaneRecord{seataccess.Lane(kind): lane}}
 			if err := ledger.Put(t.Context(), rec); err != nil {
 				t.Fatal(err)
 			}
@@ -105,25 +110,31 @@ func TestAnAccountWithdrawnWhileTheWatchWasLostIsForgotten(t *testing.T) {
 			defer e.notify.rebuilding.Unlock()
 			for _, handle := range []string{"ada", "ben"} {
 				got, is := e.notify.accounts["desk"][handle]
-				if expect, wanted := want["desk"][handle]; is != wanted || got.Name != expect.Name || !slices.Equal(got.IDs, expect.IDs) {
+				if expect, wanted := want["desk"][handle]; is != wanted || !reflect.DeepEqual(got, expect) {
 					t.Errorf("%s is known as %+v (%t), want %+v", handle, got, is, expect)
 				}
 			}
-			if own := e.notify.accounts["google_cloud"]; len(own) > 0 {
+			if own := e.notify.accounts["ssh"]; len(own) > 0 {
 				t.Errorf("an integration of the engine's own is among them: %+v", own)
 			}
 		}
 		is := func(handle, id string) notify.Account {
-			return notify.Account{IDs: []string{id, "old-" + id}, Name: handle}
+			return notify.Account{IDs: []string{id, "old-" + id}, Name: handle, On: true}
 		}
+		waiting, lost := is("ada", "U-1"), is("ada", "U-1")
+		waiting.On, lost.On, lost.Lost = false, false, true
 
-		signedIn("desk", "ada", "U-1")
-		signedIn("google_cloud", "ada", "77")
+		signedIn("desk", "ada", "U-1", waits)
+		signedIn("ssh", "ada", "77", on)
 		e.startModuleAccounts(t.Context())
 		defer e.stopModuleAccounts()
+		known(notify.Accounts{"desk": {"ada": waiting}})
+		signedIn("desk", "ada", "U-1", on)
 		known(notify.Accounts{"desk": {"ada": is("ada", "U-1")}})
-		signedIn("desk", "ben", "U-2")
-		signedIn("desk", "ada", "U-3")
+		signedIn("desk", "ada", "U-1", off)
+		known(notify.Accounts{"desk": {"ada": lost}})
+		signedIn("desk", "ben", "U-2", on)
+		signedIn("desk", "ada", "U-3", on)
 		both := notify.Accounts{"desk": {"ada": is("ada", "U-3"), "ben": is("ben", "U-2")}}
 		known(both)
 

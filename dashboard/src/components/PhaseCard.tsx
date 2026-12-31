@@ -118,6 +118,7 @@ import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { failureWords, indexOrg, seatPath, staleness } from "~/lib/seats.ts";
 import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import { useNow } from "~/lib/clock.ts";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useIsCurrent } from "~/app/router.tsx";
 import { pathOf } from "~/app/frame/objects.ts";
 import { PromptRecord } from "~/components/PromptDoc.tsx";
@@ -562,7 +563,9 @@ function DeclinedNote({ fate, rescued }: { fate: Declined; rescued: boolean }) {
  * habits rather than a document's (`MODEL_WORDS`): every newline is the line
  * break it meant, and a "## Summary" is a styled line rather than an `h2` in
  * the turn page's outline — a transcript item is not a section of the page,
- * the rule a tool row's `headingLevel="none"` keeps one level up. `.prose`'s
+ * the rule a tool row's `headingLevel="none"` keeps one level up. A link it
+ * wrote is its words and its address, live only to a place of the company's:
+ * it may have it from anybody it read. `.prose`'s
  * measure and leading stay; `.md` hands line breaking to the renderer.
  *
  * Memoised on the text, because a live phase re-renders on every streamed
@@ -1155,7 +1158,9 @@ export function PhaseCard({
       </header>
 
       {open && (
-        <div className="phase-body">
+        // ALL OF ITS BODY where the turn held an email: the prompt, the rounds
+        // and why it failed can each repeat it.
+        <div className="phase-body" {...emailWords(record.emails)}>
           {record.failed && record.error && <Callout variant="danger">{record.error}</Callout>}
           {record.notes && <Callout variant="neutral">{record.notes}</Callout>}
           {record.stepMarks.length > 0 && <StepMarks record={record} drafts={!!issueDrafts} />}

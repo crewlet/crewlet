@@ -493,6 +493,28 @@ func TestAScheduleWhoseFiresRarelyMoveWorkIsTheOwnersCost(t *testing.T) {
 			t.Errorf("with the code host at %s, post-release's frequent note = %+v, want its fires counted only if judged", access, f)
 		}
 	}
+	// SO DOES ONE THAT KEEPS WORK OR PAGES AT AN APP, which may hold it to no
+	// permission; one that has only an app's tools is judged.
+	for _, app := range []struct {
+		name, file string
+		judged     bool
+	}{{"tracker", moduletest.Backlog(), false}, {"wiki", moduletest.Shelf, false}, {"desk", moduletest.Desk, true}} {
+		vendor := liveShape(t)
+		vendor.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: moduletest.Digest}}
+		vendor.Integrations.Connections = map[string]config.Connection{"desk": {}}
+		if err := vendor.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: app.file}); err != nil {
+			t.Fatal(err)
+		}
+		for role := range vendor.EachRole() {
+			if role.Seat().Handle() == "sre" {
+				role.Integrations.Connections = map[string]config.RoleConnection{"desk": {}}
+			}
+		}
+		answer = advisor.ReadWithEvidence(advisor.Inputs{Company: vendor, Revision: "r1"}, ev)
+		if got := of(advisor.ClassScheduleUnproductive, "health-check") != nil; got != app.judged {
+			t.Errorf("on at a %s, the health check judged = %v, want %v", app.name, got, app.judged)
+		}
+	}
 	ev.FiresUnread = true
 	unread := advisor.ReadWithEvidence(advisor.Inputs{Company: c, Revision: "r1"}, ev)
 	for i, f := range unread.Findings {

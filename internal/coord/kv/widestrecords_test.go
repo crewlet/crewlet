@@ -3,13 +3,13 @@ package kv
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -67,10 +67,6 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		Preferred: widestLeaseName(), Protocol: math.MinInt, Meta: meta}
 	part := widestText(coord.MaxSessionClaimPartBytes)
 	node := strings.Repeat("n", coord.MaxNodeIDBytes)
-	s3 := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
-		Endpoint: "http://" + strings.Repeat("😀", config.MaxExternalURLLength-len("http://")),
-		Bucket:   strings.Repeat("😀", config.MaxS3BucketLength),
-		Prefix:   strings.Repeat("😀", config.MaxS3PrefixLength)}}
 	return []widestRecord{
 		{"a rate window", counterHolding, counterKey("valve", time.Hour, widestInstant),
 			must(encodeRate(rateRecord{Count: math.MinInt}))},
@@ -96,6 +92,9 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			must(json.Marshal(ledgerRecord{Detail: widestText(coord.MaxLedgerDetailBytes), At: widestInstant}))},
 		{"a seen-through mark", ledgerHolding, seenKey("scope", "room"),
 			[]byte(strings.Repeat("m", coord.MaxSeenMarkBytes))},
+		{"a seat's runs that are over", ledgerHolding, runsOverKey(party), must(json.Marshal(coord.RunsOver{
+			Dropped: widestInstant, Runs: slices.Repeat([]coord.RunOver{{WordsOf: widestText(coord.MaxRunOverWordsBytes),
+				Began: widestInstant, Ended: widestInstant}}, coord.MaxRunsOver)}))},
 		{"an apply status", applyStatusHolding, encodeKey(node), must(json.Marshal(applyRecord{
 			Epoch: math.MinInt64, RevisionID: name, Applied: math.MinInt64, Serving: name, Boots: name,
 			Status: name, Error: coord.TruncateApplyError(widestText(6 * 4 * coord.MaxApplyErrorLength)),
@@ -105,7 +104,6 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a mailbox record", chatterHolding, encodeKey(uuid.NewString()), must(encodeMailbox(
 			coord.MailboxRecord{Handle: party, Absent: true, AbsentSince: coord.StoredOn[coord.InMailboxes](widestInstant),
 				Retiring: true, RetiringSince: coord.StoredOn[coord.InMailboxes](widestInstant)}))},
-		{"the agreed object store", objectsHolding, objectBackendKey, []byte(s3.Identity())},
 		{"a lease", leaseHolding, encodeResource(lease.Resource), must(encodeValue(lease))},
 		{"an epoch", epochsHolding, encodeResource(lease.Resource), must(encodeValue(resourceValue{
 			Resource: lease.Resource, Epoch: math.MinInt64, Preferred: lease.Preferred}))},
@@ -119,11 +117,10 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 // the key it is written to: each field at the bound its writer holds it to,
 // every byte of text one JSON writes as six. A lease names three names at
 // their bound beside a Meta at its own and is 11,242 bytes; an apply status's
-// error is cut to 2,000 bytes JSON may write as 12,000; the agreed object
-// store is 13,292 bytes. Each class is a small value read at the term.
+// error is cut to 2,000 bytes JSON may write as 12,000. Each class is a small
+// value read at the term.
 //
-// Mutation: raise coord.MaxLeaseNameBytes to 4096, or config.MaxS3PrefixLength
-// to 2048, and this is red.
+// Mutation: raise coord.MaxLeaseNameBytes to 4096, and this is red.
 func TestEveryFleetRecordsWidestFitsItsClass(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}

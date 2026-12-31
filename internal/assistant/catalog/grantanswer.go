@@ -95,14 +95,14 @@ func grantAnswerPreview(ctx context.Context, read proposal.Read, req exec.Reques
 	switch {
 	case !listed && view.LookupNote != "":
 		return proposal.Preview{}, fmt.Errorf("%w: %s cannot be granted now: %s", ErrInvalidArguments,
-			name, view.LookupNote)
+			seataccess.SaidName(name), view.LookupNote)
 	case !listed:
 		return proposal.Preview{}, fmt.Errorf("%w: %s's catalogue no longer offers %s; answer "+
 			"the question Not now, and the agent asks again for what it offers", ErrInvalidArguments,
-			view.Integration, name)
+			view.Integration, seataccess.SaidName(name))
 	case entry.Grantable != "Yes":
 		return proposal.Preview{}, fmt.Errorf("%w: %s cannot be granted yet: %s", ErrInvalidArguments,
-			name, missingWords(entry))
+			seataccess.SaidName(name), missingWords(entry))
 	}
 	c.add("grant", "Grant", name+" "+where)
 	lasts := "For good, until somebody removes it on the Agents tab"
@@ -145,13 +145,14 @@ func lookedUp(view seataccess.LaneView, permission string) (seataccess.LookupEnt
 	return seataccess.LookupEntry{}, false
 }
 
-// missingWords is why an entry cannot be granted yet, and what to add where.
+// missingWords is why an entry cannot be granted yet, and what to add where, in quotes:
+// a model reads it in a refusal of the engine's, and the app worded both.
 func missingWords(e seataccess.LookupEntry) string {
-	words := e.Grantable
+	words := seataccess.SaidName(e.Grantable)
 	if e.Missing != "" {
-		words += "; a person adds " + e.Missing + " to the company's connection"
+		words += "; a person adds " + seataccess.SaidName(e.Missing) + " to the company's connection"
 		if e.ActionURL != "" {
-			words += " at " + e.ActionURL
+			words += " at " + seataccess.SaidID(e.ActionURL)
 		}
 		words += " first"
 	}

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
@@ -120,62 +119,17 @@ func TestPlanDecidesTheOpsEveryVendorShares(t *testing.T) {
 	}
 }
 
-// REMOVE IS REFUSED WHILE THE SEAT IS ON (D1), on any lane of the account.
-func TestPlanRefusesARemoveWhileAnyLaneIsOn(t *testing.T) {
+// REMOVE IS REFUSED WHILE THE SEAT IS ON (D1).
+func TestPlanRefusesARemoveWhileTheSeatIsOn(t *testing.T) {
 	t.Parallel()
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	_, err := seataccess.Plan(v, seataccess.SeatInput{
+	_, err := seataccess.Plan(seataccesstest.NewVendor(robotsKind, "APP_KEY"), seataccess.SeatInput{
 		Seat: sre,
-		Want: map[seataccess.Lane]seataccess.Desired{
-			seataccess.LaneJira: {}, seataccess.LaneConfluence: on("a"),
-		},
-		Have: map[seataccess.Lane]seataccess.Observed{
-			seataccess.LaneJira: held("a"), seataccess.LaneConfluence: held("a"),
-		},
-		Ask: seataccess.Ask{Remove: true},
+		Want: map[seataccess.Lane]seataccess.Desired{robots: on("a")},
+		Have: map[seataccess.Lane]seataccess.Observed{robots: held("a")},
+		Ask:  seataccess.Ask{Remove: true},
 	})
 	if !errors.Is(err, seataccess.ErrStillOn) {
 		t.Fatalf("Plan = %v, want ErrStillOn", err)
-	}
-}
-
-// ONE ACCOUNT, TWO LANES: the second lane is granted on the account the first
-// creates, and the credential is revoked only once both are off.
-func TestPlanTreatsAtlassianAsOneAccountOverTwoLanes(t *testing.T) {
-	t.Parallel()
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	plan, err := seataccess.Plan(v, seataccess.SeatInput{
-		Seat: sre,
-		Want: map[seataccess.Lane]seataccess.Desired{
-			seataccess.LaneJira: on("a"), seataccess.LaneConfluence: on("b"),
-		},
-	})
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
-	}
-	if got := ops(plan[seataccess.LaneJira]); !slices.Equal(got, []seataccess.Op{seataccess.OpCreate}) {
-		t.Errorf("jira ops = %v, want one create", got)
-	}
-	if got := ops(plan[seataccess.LaneConfluence]); !slices.Equal(got, []seataccess.Op{seataccess.OpEnable}) {
-		t.Errorf("confluence ops = %v, want the product granted on the new account", got)
-	}
-
-	oneOff, err := seataccess.Plan(v, seataccess.SeatInput{
-		Seat: sre,
-		Want: map[seataccess.Lane]seataccess.Desired{seataccess.LaneJira: {}, seataccess.LaneConfluence: on("a")},
-		Have: map[seataccess.Lane]seataccess.Observed{
-			seataccess.LaneJira: held("a"), seataccess.LaneConfluence: held("a"),
-		},
-		Record: &seataccess.Record{
-			Account:    &seataccess.Account{ID: "acct-1", State: seataccess.AccountActive},
-			Credential: &seataccess.Credential{Variable: "ATLASSIAN_TOKEN_SRE"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
-	}
-	if got := ops(oneOff[seataccess.LaneJira]); !slices.Equal(got, []seataccess.Op{seataccess.OpDisable}) {
-		t.Errorf("one product off: jira ops = %v, want a disable and no revoke", got)
 	}
 }
 

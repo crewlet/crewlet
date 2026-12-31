@@ -241,7 +241,7 @@ func TestTheTrustSweepReadsGitletOnlyWhereThisNodeServesIt(t *testing.T) {
 			e := &Engine{}
 			if tc.serves {
 				e.router = &estate.Router{}
-				e.remote.Store(&remoteNative{built: builtWith{code: config.CodeGitlet}})
+				e.remote.Store(&remoteNative{built: config.CodeGitlet})
 			}
 			if tc.company != nil {
 				e.epoch.current.Store(&Company{Config: tc.company})

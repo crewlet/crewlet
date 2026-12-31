@@ -193,7 +193,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: at}
 	e.closeStopped(ctx, tel, stop, at)
 	e.observe(ctx, tel.stamp(turnStoppedEvent(run.AgentHandle, tel.role, tel.agentID,
-		run.TurnID, run.WorkKey, stop.pause, tel.trace)))
+		run.TurnID, run.WorkKey, run.EmailsHeld(), stop.pause, tel.trace)))
 	return nil
 }
 

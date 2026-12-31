@@ -10,9 +10,9 @@ import (
 // TrackerConnection is the connection whose app is the company's tracker, and false for a
 // company that keeps its work in a tracker of the engine's own or nowhere.
 //
-// NAMED AND NEVER FOUND, unlike the chat ([Company.VendorChat]): a tracker may be connected
-// for its tools alone, beside Worklet, and an update of a module that takes the job up must
-// not move the company's work.
+// NAMED AND NEVER FOUND, as the wiki and the chat are: an app may be connected for its tools
+// alone, beside the engine's own, and an update of a module that takes a job up must not move
+// the company's work, its pages or its people.
 func (c *Company) TrackerConnection() (string, bool) {
 	b := c.Tracker.Backend
 	return string(b), b != "" && !b.Own()
@@ -24,6 +24,22 @@ func (c *Company) TrackerConnection() (string, bool) {
 func (c *Company) KnowledgeConnection() (string, bool) {
 	b := c.Knowledge.Backend
 	return string(b), b != "" && !b.Own()
+}
+
+// ChatConnection is the connection whose app the company talks on, named as
+// [Company.TrackerConnection] is, and false for a company on Chatlet or on no chat.
+func (c *Company) ChatConnection() (string, bool) {
+	b := c.Chat.Backend
+	return string(b), b != "" && !b.Own()
+}
+
+// VendorChat is the connection of [Company.ChatConnection] with what a person calls it.
+func (c *Company) VendorChat() (VendorApp, bool) {
+	name, named := c.ChatConnection()
+	if !named {
+		return VendorApp{}, false
+	}
+	return c.vendorApp(name), true
 }
 
 // VendorKnowledge is the connection of [Company.KnowledgeConnection] with what a person
@@ -45,6 +61,15 @@ func (c *Company) VendorTracker() (VendorApp, bool) {
 	return c.vendorApp(name), true
 }
 
+// VendorApp is somebody else's app that does a job of the company's: its chat, its tracker
+// or its knowledge base.
+type VendorApp struct {
+	// Name is the app's own, which its wakes and what its tools deliver are
+	// filed under: a connection's where it is one. Title is how a sentence
+	// names it to a person.
+	Name, Title string
+}
+
 // vendorApp is the connection of that name: by its name alone where nobody read its module.
 func (c *Company) vendorApp(name string) VendorApp {
 	if d, read := c.Connected(name); read {
@@ -61,26 +86,54 @@ func (c *Company) ableTo(does func(*module.Definition) bool) []string {
 	})
 }
 
-// Use is what the company uses a connection for, in a sentence, and the setting that says so.
-type Use struct{ As, Setting string }
+// Use is a job a connection's app does for the company, in a sentence, and the setting that
+// gives it one.
+type Use struct {
+	As      string `json:"as"`
+	Setting string `json:"setting"`
+}
+
+// uses is each job a company gives one app: whether a module's app can do it, and which
+// connection has it.
+var uses = []struct {
+	Use
+	can func(*module.Definition) bool
+	has func(*Company) (string, bool)
+}{
+	{Use{"work tracker", "tracker.backend"}, keepsWork, (*Company).TrackerConnection},
+	{Use{"knowledge base", "knowledge.backend"}, keepsPages, (*Company).KnowledgeConnection},
+	{Use{"chat", "chat.backend"}, talks, (*Company).ChatConnection},
+}
 
 // UsesOf is what the company uses the connection of that name for. One that is used can't
 // go: the setting would name nothing.
 func (c *Company) UsesOf(connection string) []Use {
 	var out []Use
-	if name, on := c.TrackerConnection(); on && name == connection {
-		out = append(out, Use{As: "work tracker", Setting: "tracker.backend"})
-	}
-	if name, on := c.KnowledgeConnection(); on && name == connection {
-		out = append(out, Use{As: "knowledge base", Setting: "knowledge.backend"})
+	for _, u := range uses {
+		if name, on := u.has(c); on && name == connection {
+			out = append(out, u.Use)
+		}
 	}
 	return out
 }
 
-// keepsWork reports a module whose app can be a company's tracker, and keepsPages one whose
-// app can be its knowledge base.
+// UsesLeft is what else the company could use that connection for: the jobs of d, its module,
+// that it has not given to it.
+func (c *Company) UsesLeft(connection string, d *module.Definition) []Use {
+	var out []Use
+	for _, u := range uses {
+		if name, on := u.has(c); u.can(d) && (!on || name != connection) {
+			out = append(out, u.Use)
+		}
+	}
+	return out
+}
+
+// keepsWork reports a module whose app can be a company's tracker, keepsPages one whose app
+// can be its knowledge base, and talks one whose app can be its chat.
 func keepsWork(d *module.Definition) bool  { return d.Jobs.Tracker != nil }
 func keepsPages(d *module.Definition) bool { return d.Jobs.Knowledge != nil }
+func talks(d *module.Definition) bool      { return d.Jobs.Chat != nil }
 
 // judgeNamed holds a setting that names a connection to one whose module does the job. own
 // are the setting's other words, and job is the job in a sentence: "keeps work".
@@ -92,15 +145,15 @@ func (c *Company) judgeNamed(p *problems, at Path, name string, own []string, jo
 	if read && does(d) || !read && c.connects(name) {
 		return
 	}
-	instead := "write " + words.Or(own) + ", since the company is connected to no app that " + job
+	instead := "Write " + words.Or(own) + ", since the company is connected to no app that " + job
 	if able := c.ableTo(does); len(able) > 0 {
-		instead = "write " + words.Or(own) + ", or name a connection to an app that " + job + ": " + words.Or(able)
+		instead = "Write " + words.Or(own) + ", or name a connection to an app that " + job + ": " + words.Or(able)
 	}
 	if read {
 		p.addSaying(at, ErrConflict, d.Title+" is no app that "+job+".",
-			"%s is a connection to %s, which is no app that %s; %s", name, d.Title, job, instead)
+			"%s is a connection to %s, which is no app that %s. %s", name, d.Title, job, instead)
 		return
 	}
 	p.addSaying(at, ErrUnknownValue, "This company is not connected to anything called "+name+".",
-		"%q is no connection of the company's; %s", name, instead)
+		"%q is no connection of the company's. %s", name, instead)
 }

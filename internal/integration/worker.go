@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -32,15 +31,22 @@ const Interval = 15 * time.Second
 // WakeSettle is how long a config apply waits before the tick it brings
 // forward runs.
 //
-// A COALESCING WINDOW. One action is routinely several applies (saving
-// Atlassian writes three blocks), each marking the loop stale; ticking per
-// apply would query the third-party apps three times for one Save.
+// A COALESCING WINDOW. One action is routinely several applies, each marking the
+// loop stale; ticking per apply would query the third-party apps once for each
+// within one Save.
 //
 // It is also the floor under a pass that writes the document on every run:
 // that marks the loop stale from inside its own tick, so with no window the
 // loop would spin against the app. A pass is expected to converge
 // ([Worker.MarkStale] says why), but the failure must stay survivable.
 const WakeSettle = 750 * time.Millisecond
+
+// AtOnce is how many surfaces the loop visits at one time.
+//
+// ONE APP THAT DOES NOT ANSWER HOLDS ITS OWN PLACE, for as long as its pass may take
+// (setup.PassDeadline), and no other's look. Four of the eight program runs a node has at
+// once (internal/module/host), so that the passes leave the agents' messages and tools theirs.
+const AtOnce = 4
 
 // Reconciler is one surface's convergence step.
 //
@@ -79,19 +85,26 @@ type Paced interface {
 	DueBy(now time.Time) time.Time
 }
 
-// nextAttempt is when a surface is due again: its cadence's wait, or sooner
-// where its reconciler names a lapse before that ([Paced]), never in the past.
+// nextAttempt is when a surface is due again, sooner where its reconciler names a
+// lapse before its cadence's wait is over ([Paced]).
 func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
-	next := now.Add(wait)
 	if paced, ok := r.(Paced); ok {
-		if due := paced.DueBy(now); !due.IsZero() && due.Before(next) {
-			next = due
-			if next.Before(now) {
-				next = now
-			}
-		}
+		return DueAt(now, wait, paced.DueBy(now))
 	}
-	return next
+	return now.Add(wait)
+}
+
+// DueAt is when a surface is due again: after wait, or at lapse where that is sooner,
+// never in the past. The zero lapse is nothing that lapses.
+func DueAt(now time.Time, wait time.Duration, lapse time.Time) time.Time {
+	next := now.Add(wait)
+	switch {
+	case lapse.IsZero() || lapse.After(next):
+		return next
+	case lapse.Before(now):
+		return now
+	}
+	return lapse
 }
 
 // ErrNotConfigured reports a surface whose block has left the company.
@@ -105,20 +118,8 @@ func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
 //
 // So registration is static, every reconciler reads the LIVE config on each
 // pass, and one that finds its own block gone says so. The loop then forgets
-// its status, as it does for a kind nothing registered.
+// its status.
 var ErrNotConfigured = errors.New("integration: this surface is not configured")
-
-// ErrCredentialRejected reports a pass that failed because the third-party app
-// REFUSED the credential, rather than because it could not be reached.
-//
-// A third-party app wraps this around its own error when it can tell the
-// difference (an auth probe that came back 401 or 403), and [Observe] then
-// reports the surface as the operator's to fix instead of folding it in with
-// the transport faults that clear on their own. Without it every refusal read
-// as "the engine is working on it", which is the one thing that is certainly
-// not happening: the credential will be refused identically on every pass
-// until a person changes it.
-var ErrCredentialRejected = errors.New("integration: the third-party app refused this credential")
 
 // ErrDisconnectUnavailable reports a node that cannot complete a disconnect
 // RIGHT NOW, as distinct from one that failed to.
@@ -169,52 +170,10 @@ type Guard func(ctx context.Context, kind Kind) (
 // declines this one duty and a peer takes it. Nil admits.
 type AdmitsFunc func() bool
 
-// Reject marks err as a credential refusal when the third-party app answered with an
-// authentication or authorization status, and returns it untouched otherwise.
-//
-// The POLICY lives here and the extraction stays with each third-party app:
-// which statuses mean "your credential is no good" is one rule, while digging
-// the number out of a refusal depends on that app's error type. Written per
-// integration the rule drifts (401 alone vs 401-or-403), and a surface that
-// forgot 403 sits in "the engine is working on it" forever.
-//
-// 401 and 403 only. A 429 clears, a 404 is usually the wrong host or project
-// rather than the wrong key, and a 5xx is the app's own problem: genuine waits.
-func Reject(err error, status int) error {
-	if err == nil || (status != http.StatusUnauthorized && status != http.StatusForbidden) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrCredentialRejected, err)
-}
-
-// Refusal says how to describe a failed credential check.
-//
-// A REFUSAL IS A CLAIM, and it is only true when the third-party app actually
-// made it. Three reconcilers had "was refused" written into the sentence, so
-// every other way a check can fail — a 404 from a path this build got wrong, a
-// 500, a timeout, a name that does not resolve — reported a working credential
-// as rejected and sent an operator to rotate a key that was fine.
-//
-// Pass the error AFTER [Reject] has classified it; the wording follows the
-// classification rather than guessing at it a second time.
-func Refusal(err error) string {
-	if errors.Is(err, ErrCredentialRejected) {
-		return "was refused"
-	}
-	return "could not be verified"
-}
-
-// kind is the surface a registration is for.
-//
-// The reconciler answers when there is one, because a reconciler that
-// disagreed with a hand-written kind would converge one surface under
-// another's status row. [Registration.Only] answers when there is not.
-func (r Registration) kind() Kind {
-	if r.Reconciler != nil {
-		return r.Reconciler.Kind()
-	}
-	return r.Only
-}
+// kind is the surface a registration is for, in its reconciler's own answer: one
+// that disagreed with a kind written beside it would converge one surface under
+// another's status row.
+func (r Registration) kind() Kind { return r.Reconciler.Kind() }
 
 // Disconnector removes a surface: what it holds at the third-party app, and then its
 // block in the company document.
@@ -243,18 +202,25 @@ type TeardownRequest struct {
 	// By is who asked ([State.RequestedBy]), and every write the teardown
 	// makes is recorded under them.
 	By iam.Actor
+
+	// Stands is nil while the disconnect is still asked for, and [ErrMoved]
+	// once the connection it was asked of ended another way (somebody
+	// disconnected it anyway): what stands under its name since is not its to
+	// take away. A request with none is of a caller that holds the only word.
+	Stands func(context.Context) error
+}
+
+// Still asks Stands.
+func (r TeardownRequest) Still(ctx context.Context) error {
+	if r.Stands == nil {
+		return nil
+	}
+	return r.Stands(ctx)
 }
 
 // Registration is one reconciler and what is specific to its cadence.
 type Registration struct {
 	Reconciler Reconciler
-
-	// Only names the surface for a registration with no reconciler.
-	//
-	// Ignored when Reconciler is set, which is the authority on its own
-	// kind. It exists for the teardown-only case: a surface the loop can
-	// REMOVE but must never converge, because converging it would mint.
-	Only Kind
 
 	// Disconnector removes this surface, or nil for a build that cannot.
 	//
@@ -269,18 +235,25 @@ type Registration struct {
 	// known for a connection's once the connection is gone ([State.Module]).
 	Module string
 
-	// Ingress says who keeps that connection's address current, as [Kind.Ingress]
-	// does for a surface this build has itself. Empty is a module that can't be read
-	// now, and its row keeps the address it has.
+	// Ingress says who keeps that connection's address current. Empty is a module
+	// that can't be read now, and its row keeps the address it has.
 	Ingress Ingress
+
+	// RestsOn is the surface this one comes after and is never visited beside, "" for
+	// none: what a module's product rests on, whose guard its visit takes too.
+	RestsOn Kind
 }
 
-// ingress is who keeps the address of kind, the surface r is for.
-func (r Registration) ingress(kind Kind) Ingress {
+// row is the surface whose row r is visited in ([Worker.sweep]).
+func (r Registration) row() Kind { return cmp.Or(r.RestsOn, r.kind()) }
+
+// ingress is who keeps the address of the surface r is for: nobody where the
+// surface is this build's own, since none of those has one.
+func (r Registration) ingress() Ingress {
 	if r.Module != "" {
 		return r.Ingress
 	}
-	return kind.Ingress()
+	return IngressNone
 }
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
@@ -321,18 +294,6 @@ type Options struct {
 	// is claimed so a shedding node's lease lapses and a peer can take it.
 	// See [AdmitsFunc]; nil admits.
 	Admits AdmitsFunc
-
-	// Configured reports whether the company document still declares a
-	// surface, and is consulted for TEARDOWN-ONLY kinds alone.
-	//
-	// A surface with a reconciler answers better: its pass returns
-	// [ErrNotConfigured] (and knows `enabled: false` counts), and consulting
-	// both would give a paused integration two disagreeing authorities.
-	// A teardown-only kind (Slack) has no pass, and its setup-form row would
-	// outlive the `slack:` block, so a reconnect inherits a stale address.
-	//
-	// Nil means this node cannot say, and nothing is forgotten on a guess.
-	Configured func(Kind) bool
 
 	// Interval overrides [Interval]. Zero takes it.
 	Interval time.Duration
@@ -391,7 +352,6 @@ type Worker struct {
 	claim       DutyFunc
 	guard       Guard
 	admits      AdmitsFunc
-	configured  func(Kind) bool
 	endpoint    func() string
 	settled     func() time.Duration
 	interval    time.Duration
@@ -427,9 +387,21 @@ type Worker struct {
 	// whatever its cadence says. See [Worker.MarkStale].
 	stale atomic.Bool
 
-	// owed holds the surfaces whose sweep found another writer at work, looked at
-	// on the next tick whatever their cadence. See [Worker.takeOwed].
+	// owed holds the surfaces a sweep was to look at and did not: another writer
+	// was at work there, or this worker still was. The next one looks at them
+	// whatever their cadence. See [Worker.takeOwed].
 	owed sync.Map
+
+	// places bounds the rows at work ([AtOnce]), visits counts them, and visiting
+	// holds what each one rests on and its surfaces, so no sweep begins a visit
+	// beside them.
+	places   chan struct{}
+	visits   sync.WaitGroup
+	visiting sync.Map
+
+	// claiming has one claim of the duty made at a time: two would race to renew
+	// one lease, and the later could read as the duty lost.
+	claiming sync.Mutex
 
 	// shed remembers that the last tick was declined on posture, so the
 	// refusal is logged on the TRANSITION rather than every fifteen seconds
@@ -484,23 +456,12 @@ func New(opts Options) (*Worker, error) {
 	seen := map[Kind]bool{}
 	surfaces := slices.Clone(opts.Registrations)
 	for _, reg := range surfaces {
-		// A REGISTRATION MUST DO ONE OF THE TWO THINGS. Most do both:
-		// converge a surface and, when asked, remove it. A surface this
-		// build has no pass for can only be removed: Slack's apps are
-		// created from the command line, so there is nothing to converge,
-		// and it registers a Disconnector alone, which is what
-		// [Registration.Only] names.
-		if reg.Reconciler == nil && reg.Disconnector == nil {
+		if reg.Reconciler == nil {
 			return nil, errors.New(
-				"integration: a registration neither converges a surface nor " +
-					"removes one, so the loop would have nothing to do with it")
+				"integration: a registration has no reconciler, so nothing says which " +
+					"surface it is for; give Registration.Reconciler that surface's pass")
 		}
 		kind := reg.kind()
-		if kind == "" {
-			return nil, errors.New(
-				"integration: a teardown-only registration has no Only kind; " +
-					"with no reconciler to ask, it has to name its own surface")
-		}
 		if !kind.Valid() {
 			return nil, fmt.Errorf(
 				"integration: %q is not a surface this build converges; "+
@@ -518,19 +479,6 @@ func New(opts Options) (*Worker, error) {
 			"integration: reconcilers are registered but there is nowhere to " +
 				"record what they find; give Options.Store a coordination store")
 	}
-	// The registration order is the caller's, and the caller's is the
-	// config's. Sorted into the canonical order instead, so two nodes with
-	// the same company converge their surfaces in the same sequence and a
-	// status listing does not reshuffle when the duty moves.
-	//
-	// [ConvergeOrder], NOT [Kinds]: the second is the order an operator
-	// READS them and the first is the order they depend on each other in.
-	// Atlassian creates the account Jira and Confluence authenticate as, so
-	// visiting the products first asks about an account one pass away from
-	// existing — which the card drew as a 401 an operator had to act on.
-	slices.SortFunc(surfaces, func(a, b Registration) int {
-		return slices.Index(ConvergeOrder, a.kind()) - slices.Index(ConvergeOrder, b.kind())
-	})
 
 	interval := opts.Interval
 	if interval <= 0 {
@@ -551,13 +499,12 @@ func New(opts Options) (*Worker, error) {
 	return &Worker{
 		surfaces: surfaces, connections: opts.Connections, store: opts.Store,
 		schedule: opts.Schedule.WithDefaults(), claim: opts.ClaimDuty,
-		guard:      opts.Guard,
-		admits:     opts.Admits,
-		configured: opts.Configured,
-		endpoint:   opts.Endpoint,
-		settled:    opts.SettledInterval,
-		interval:   interval, settle: settle, now: now, spread: spread,
-		wake: make(chan struct{}, 1),
+		guard:    opts.Guard,
+		admits:   opts.Admits,
+		endpoint: opts.Endpoint,
+		settled:  opts.SettledInterval,
+		interval: interval, settle: settle, now: now, spread: spread,
+		wake: make(chan struct{}, 1), places: make(chan struct{}, AtOnce),
 	}, nil
 }
 
@@ -579,7 +526,7 @@ func (w *Worker) Start(ctx context.Context) {
 	go w.run(ctx, w.stopped)
 }
 
-// Stop ends the loop, waiting for a tick already in flight.
+// Stop ends the loop, waiting for the visits at work.
 func (w *Worker) Stop() {
 	w.mu.Lock()
 	stop, stopped := w.stop, w.stopped
@@ -594,6 +541,7 @@ func (w *Worker) Stop() {
 
 func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
+	defer w.visits.Wait()
 	log.InfoContext(ctx, "integration_reconciler_started",
 		"interval", w.interval, "surfaces", len(w.surfaces))
 
@@ -602,7 +550,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	// is not fatal for the same reason the control plane's first tick is
 	// not: a node that cannot reach the coordination store still runs the
 	// company it booted with.
-	w.Tick(ctx)
+	w.sweep(ctx)
 
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
@@ -612,7 +560,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 			log.InfoContext(ctx, "integration_reconciler_stopping")
 			return
 		case <-ticker.C:
-			w.Tick(ctx)
+			w.sweep(ctx)
 		case <-w.wake:
 			// A CONFIG APPLY. The cadence is for asking a third-party app
 			// again; this is the answer changing here, so it does not
@@ -621,7 +569,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 				log.InfoContext(ctx, "integration_reconciler_stopping")
 				return
 			}
-			w.Tick(ctx)
+			w.sweep(ctx)
 		}
 	}
 }
@@ -649,12 +597,26 @@ func (w *Worker) settleWake(ctx context.Context) bool {
 	}
 }
 
-// Tick runs one pass over whatever is due.
-//
-// Exported so the loop can be driven directly by a test and by an operator's
-// explicit "reconcile now", without either having to wait out an interval or
-// start a goroutine.
+// Tick runs one sweep and waits for its visits, for a caller that drives the loop
+// itself.
 func (w *Worker) Tick(ctx context.Context) {
+	w.sweep(ctx)
+	w.visits.Wait()
+}
+
+// look is a visit a sweep makes: forced, whatever the surface's cadence says.
+type look struct {
+	reg    Registration
+	forced bool
+}
+
+// sweep begins a visit at every surface that is due, [AtOnce] of them at a time.
+//
+// THE NEXT SWEEP DOES NOT WAIT FOR THE SLOWEST VISIT, which an app that does not answer
+// draws out to minutes: a saved setting would show nowhere meanwhile, and no lapse be taken.
+// It passes over a surface still being visited and looks at every other. Only with every
+// place taken does it wait, for the first of them to be free.
+func (w *Worker) sweep(ctx context.Context) {
 	// POSTURE FIRST, BEFORE THE CLAIM. A node whose configuration the fleet
 	// has already replaced must not converge a third-party app to it — see
 	// [AdmitsFunc]. Asked ahead of the duty deliberately: declining without
@@ -675,7 +637,7 @@ func (w *Worker) Tick(ctx context.Context) {
 	}
 
 	if w.claim != nil {
-		held, err := w.claim(ctx)
+		held, err := w.claimDuty(ctx)
 		if err != nil {
 			// UNKNOWN IS NOT LOST. A coordination store that could not
 			// answer must not be read as "the duty is mine": that is
@@ -710,10 +672,12 @@ func (w *Worker) Tick(ctx context.Context) {
 		// longer the current one.
 		w.unconfigured.Clear()
 	}
+	// WHAT RESTS ON ONE SURFACE IS ONE ROW: visited one after another in one place, that
+	// surface first. No two of them may be at work together (setup.Runner.Hold), so in
+	// places of their own they would turn each other away until the next sweep.
+	var rows [][]look
+	rowOf := map[Kind]int{}
 	for _, reg := range w.registered(states) {
-		if ctx.Err() != nil {
-			return
-		}
 		kind := reg.kind()
 		state, known := states[kind]
 		if !known {
@@ -738,31 +702,88 @@ func (w *Worker) Tick(ctx context.Context) {
 		// A SURFACE THE COMPANY DOES NOT HAVE IS NOT ASKED AGAIN until
 		// the document that would give it one changes. Its pass is the
 		// only thing that can say so, and saying so forgets the row that
-		// would otherwise pace it — see [Worker.unconfigured].
-		if !stale {
+		// would otherwise pace it — see [Worker.unconfigured]. A look owed for
+		// a document that changed is made: the answer may be the old one's.
+		if !forced {
 			if _, absent := w.unconfigured.Load(kind); absent {
 				continue
 			}
 		}
-		// STILL OURS? The duty was claimed once, before this loop, and its
-		// TTL is derived from the deadline one pass may take — while the
-		// loop below makes network calls to every configured surface in
-		// turn. A sweep across eight vendors outlives that TTL easily, and
-		// a duty that lapsed mid-tick is a second node already sweeping the
-		// surfaces this one has not reached.
-		//
-		// RE-CLAIMED HERE, past the not-due check, so the cost lands only
-		// on a tick with work to do: a claim is one round trip on a
-		// connection the process already holds, and a tick that reconciles
-		// nothing makes none. For the same owner it doubles as the renew,
-		// so the holder keeps the duty by using it.
-		if !w.stillHoldsDuty(ctx) {
+		if _, at := w.visiting.Load(reg.row()); at {
+			if forced {
+				w.owed.Store(kind, struct{}{})
+			}
+			continue
+		}
+		i, begun := rowOf[reg.row()]
+		if !begun {
+			i = len(rows)
+			rowOf[reg.row()], rows = i, append(rows, nil)
+		}
+		if kind == reg.row() {
+			rows[i] = slices.Insert(rows[i], 0, look{reg, forced})
+			continue
+		}
+		rows[i] = append(rows[i], look{reg, forced})
+	}
+	for i, looks := range rows {
+		if !w.begin(ctx, looks) {
+			w.owe(slices.Concat(rows[i:]...))
 			return
 		}
-		w.visit(ctx, reg, forced, now)
 	}
+}
 
-	w.forgetDeparted(ctx, states)
+// begin has looks, a row's, made one after another beside the rows at work, once there is a
+// place for them, and reports whether the sweep may go on.
+//
+// THE DUTY IS CLAIMED AGAIN BEFORE EACH, since its TTL covers one pass and a wait for a
+// place may take as long: one that lapsed is a second node already sweeping the surfaces
+// this one has not reached. For the same owner a claim is the renewal too, and a sweep with
+// nothing due makes none.
+func (w *Worker) begin(ctx context.Context, looks []look) bool {
+	select {
+	case w.places <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	if ctx.Err() != nil || !w.stillHoldsDuty(ctx) {
+		<-w.places
+		return false
+	}
+	at := []Kind{looks[0].reg.row()}
+	for _, l := range looks { // each one's own too: a save may take it off the row
+		at = append(at, l.reg.kind())
+	}
+	for _, kind := range at {
+		w.visiting.Store(kind, struct{}{})
+	}
+	w.visits.Go(func() {
+		defer func() {
+			for _, kind := range at {
+				w.visiting.Delete(kind)
+			}
+			<-w.places
+		}()
+		for i, l := range looks {
+			if i > 0 && (ctx.Err() != nil || !w.stillHoldsDuty(ctx)) {
+				w.owe(looks[i:])
+				return
+			}
+			w.visit(ctx, l.reg, l.forced)
+		}
+	})
+	return true
+}
+
+// owe keeps the forced of looks for the next sweep: what asked for them was spent when this
+// one took them up.
+func (w *Worker) owe(looks []look) {
+	for _, l := range looks {
+		if l.forced {
+			w.owed.Store(l.reg.kind(), struct{}{})
+		}
+	}
 }
 
 // registered is every surface a tick looks at: this build's own, then the
@@ -791,13 +812,14 @@ func (w *Worker) registered(states map[Kind]State) []Registration {
 //
 // Everything that decides the work happens INSIDE the guard: the row is
 // re-read and routed (converge, tear down, nothing) from THAT row, not the
-// snapshot [Worker.Tick] filtered on. Folding into an earlier row overwrites
+// snapshot [Worker.sweep] filtered on. Folding into an earlier row overwrites
 // an operator's disconnect; routing on it hands a disconnect landing between
 // load and guard a CONVERGE pass, which finds the block still present and
 // reports the surface healthy. The due check is repeated too: a dashboard
-// pass meanwhile has moved NextAttemptAt, sparing the app a repeated ask.
-func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now time.Time) {
-	kind := reg.kind()
+// pass meanwhile has moved NextAttemptAt, sparing the app a repeated ask. And the clock
+// is read here: a sweep's own reading may be a wait for a place old.
+func (w *Worker) visit(ctx context.Context, reg Registration, forced bool) {
+	kind, now := reg.kind(), w.now().UTC()
 	bounded, release, held, err := w.hold(ctx, kind)
 	switch {
 	case err != nil:
@@ -838,21 +860,13 @@ func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now t
 		return
 	}
 	if !found {
-		state = State{Kind: kind}
+		state = State{Kind: kind, Version: state.Version}
 	}
 	if !forced && !state.Due(now) {
 		return
 	}
 	if state.TearingDown() {
 		w.tearDown(ctx, bounded, reg, state, now)
-		return
-	}
-	if reg.Reconciler == nil {
-		// TEARDOWN-ONLY. There is nothing to converge here, so a due
-		// surface with no disconnect in flight has nothing for this tick
-		// to do. Its row is not necessarily empty — the setup form stamps
-		// an address on exactly this class of surface — but only
-		// [Worker.forgetDeparted] has anything to say about that.
 		return
 	}
 	w.reconcile(ctx, bounded, reg, state, now)
@@ -874,6 +888,13 @@ func (w *Worker) hold(ctx context.Context, kind Kind) (
 	return w.guard(ctx, kind)
 }
 
+// claimDuty claims the singleton, one claim at a time ([Worker.claiming]).
+func (w *Worker) claimDuty(ctx context.Context) (bool, error) {
+	w.claiming.Lock()
+	defer w.claiming.Unlock()
+	return w.claim(ctx)
+}
+
 // stillHoldsDuty re-claims the singleton before a unit of work.
 //
 // UNKNOWN STOPS THE SWEEP, exactly as it stops the tick that began it: a
@@ -884,7 +905,7 @@ func (w *Worker) stillHoldsDuty(ctx context.Context) bool {
 	if w.claim == nil {
 		return true
 	}
-	held, err := w.claim(ctx)
+	held, err := w.claimDuty(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "integration_duty_unknown", "error", err,
 			"detail", "stopping this sweep rather than risking a second node "+
@@ -901,8 +922,8 @@ func (w *Worker) stillHoldsDuty(ctx context.Context) bool {
 // spreadWait scatters a wait by up to a tenth of itself, so surfaces that
 // settled together do not stay together.
 //
-// Surfaces are stamped from one clock reading with one settled interval, so
-// integrations converging on the same tick stay due together for ever: a
+// Surfaces visited in one sweep are stamped within moments of each other with one
+// settled interval, so without it they stay due together for ever: a
 // burst of every vendor's API at once instead of a trickle.
 //
 // A TENTH, and only downward, because the interval is also a promise:
@@ -959,7 +980,15 @@ func (w *Worker) tearDown(
 	by, _ := state.RequestedBy.Actor()
 	removed, err := reg.Disconnector.Disconnect(bounded, TeardownRequest{
 		RemoveSeats: state.RemoveSeats, By: by,
+		Stands: func(ctx context.Context) error { return w.stands(ctx, state) },
 	})
+	if errors.Is(err, ErrMoved) {
+		// NO STATUS IS DUE NOW, so the next tick sets up again whatever this
+		// teardown took at the app from the connection that is there now.
+		log.InfoContext(ctx, "integration_teardown_over", "integration", kind.String(),
+			"detail", "the connection it was asked of ended meanwhile, and what is there now stays")
+		return
+	}
 	if errors.Is(err, ErrDisconnectUnavailable) {
 		// NOT YET, which is not the same as failed. Nothing is written,
 		// for the reason the nil-disconnector case above states: an
@@ -991,15 +1020,30 @@ func (w *Worker) tearDown(
 
 	log.WarnContext(ctx, "integration_teardown_failed",
 		"integration", kind.String(), "attempts", state.Attempts, "error", err)
-	state.NextAttemptAt = now.Add(w.spread(w.scheduleNow().Next(state.Report, state.Attempts)))
+	state.Again(now.Add(w.spread(w.scheduleNow().Next(state.Report, state.Attempts))))
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := w.store.RecordPass(ctx, state); err != nil {
-		// The third-party app work that DID land is durable; what is lost is the
-		// record of the attempt, so the next tick tries again over a
-		// teardown that is safe to repeat.
+		// The third-party app work that DID land is durable; what is lost is
+		// the record of the attempt, so the next tick tries again over a
+		// teardown that is safe to repeat. Where the disconnect ended without
+		// this pass ([ErrMoved]) there is no status, which is due: the next
+		// tick sets up again what this one took from the connection there now.
 		log.WarnContext(ctx, "integration_status_unrecorded",
 			"integration", kind.String(), "error", err)
 	}
+}
+
+// stands is nil while the recorded status is the one state was read as, and
+// [ErrMoved] once it is not.
+func (w *Worker) stands(ctx context.Context, state State) error {
+	now, _, err := w.store.LoadIntegration(ctx, state.Kind)
+	if err != nil {
+		return fmt.Errorf("integration: whether the %s disconnect still stands: %w", state.Kind, err)
+	}
+	if now.Version != state.Version {
+		return ErrMoved
+	}
+	return nil
 }
 
 // currentEndpoint is the public base in force, or empty where this node
@@ -1013,10 +1057,9 @@ func (w *Worker) currentEndpoint() string {
 
 // reconcile runs one surface and records what it found.
 //
-// Both halves run under the guard [Worker.visit] holds, which is what makes
-// the status write safe: coord.Integrations is last-write-wins with no
-// compare-and-set, and the lease held across the read, the pass and the write
-// is the whole of why no second writer can lose an update here.
+// Both halves run under the guard [Worker.visit] holds, so no second writer
+// loses an update here. What takes the status away waits for no guard, and the
+// record is of the status the pass began from or none ([ErrMoved]).
 func (w *Worker) reconcile(
 	ctx, bounded context.Context, reg Registration, state State, now time.Time,
 ) {
@@ -1038,7 +1081,7 @@ func (w *Worker) reconcile(
 	// against the base it was given. Which surfaces that applies to is
 	// [StampEndpoint]'s to decide, because the dashboard's pass writes these
 	// same rows and the two must not disagree.
-	StampEndpoint(&state, reg.ingress(kind), w.currentEndpoint())
+	StampEndpoint(&state, reg.ingress(), w.currentEndpoint())
 	switch {
 	case forget:
 		// AND IT IS NOT ASKED AGAIN until the company document moves.
@@ -1059,7 +1102,7 @@ func (w *Worker) reconcile(
 			"integration", kind.String(), "attempts", state.Attempts, "error", err)
 	}
 
-	state.NextAttemptAt = nextAttempt(reg.Reconciler, now, w.spread(w.scheduleNow().Next(state.Report, state.Attempts)))
+	state.Again(nextAttempt(reg.Reconciler, now, w.spread(w.scheduleNow().Next(state.Report, state.Attempts))))
 
 	if err := w.store.RecordPass(ctx, state); err != nil {
 		// The pass still happened, and its work at the third-party app is durable.
@@ -1106,65 +1149,4 @@ func StampEndpoint(state *State, by Ingress, current string) {
 		// A module's next version may take no events any more.
 		state.Endpoint = ""
 	}
-}
-
-// forgetDeparted drops the row of a TEARDOWN-ONLY surface the company
-// document no longer declares.
-//
-// Narrow on purpose: a surface with a reconciler is forgotten by its own pass
-// ([ErrNotConfigured]; it knows `enabled: false` counts), and two authorities
-// would flap a paused integration. This answers only for Slack, which has no
-// pass and whose setup-form row would leak its address into a reconnect.
-// Never forgotten here: a surface with a reconciler; a surface being torn
-// down (a failed teardown holds [PhaseDisconnecting] while the block may be
-// gone, and forgetting would abandon it with webhooks live); a kind this
-// build does not know, so an older node in a rolling upgrade never erases a
-// newer peer's status.
-func (w *Worker) forgetDeparted(ctx context.Context, states map[Kind]State) {
-	if w.configured == nil {
-		// This node cannot say what the document declares, and a guess
-		// here deletes the one warning an operator gets about a moved
-		// address.
-		return
-	}
-	for _, reg := range w.surfaces {
-		kind := reg.kind()
-		state, recorded := states[kind]
-		switch {
-		case !recorded, reg.Reconciler != nil,
-			state.TearingDown(), w.configured(kind):
-			continue
-		}
-		w.forget(ctx, kind)
-	}
-}
-
-// forget removes one departed surface's row, under the surface's own guard.
-//
-// GUARDED AND RE-READ like every other write about a surface: the row is
-// deleted only if it still says what the tick's snapshot said. Between the two,
-// somebody may have pressed Disconnect — which writes an intent under this same
-// guard — and deleting over the top of that is the abandoned teardown above.
-func (w *Worker) forget(ctx context.Context, kind Kind) {
-	_, release, held, err := w.hold(ctx, kind)
-	if err != nil || !held {
-		// Nothing is written on "somebody else is here" or on "the store
-		// could not say". The row has waited this long; it waits a tick.
-		return
-	}
-	defer release()
-
-	state, found, err := w.store.LoadIntegration(ctx, kind)
-	switch {
-	case err != nil, !found, state.TearingDown():
-		return
-	}
-	if err := w.store.ForgetIntegration(ctx, kind); err != nil {
-		log.WarnContext(ctx, "integration_status_not_forgotten",
-			"integration", kind.String(), "error", err)
-		return
-	}
-	log.InfoContext(ctx, "integration_status_forgotten",
-		"integration", kind.String(),
-		"detail", "this surface has left the company document")
 }

@@ -10,6 +10,7 @@
  * colour a state, both of which are presentation.
  */
 
+import type { EmailShareOf } from "~/contract/email.ts";
 import type { BudgetState } from "~/contract/spend.ts";
 import type { BudgetWindow } from "~/protocol/types.ts";
 
@@ -27,6 +28,12 @@ export const PERIOD_WORDS: Readonly<Record<BudgetWindow["period"], string>> = {
   day: "today",
   week: "this week",
   month: "this month",
+};
+
+/** Who has a part of a limit on email together, as a sentence starts with them. */
+export const EMAIL_WRITERS: Readonly<Record<EmailShareOf, string>> = {
+  outsiders: "People outside the company",
+  new: "Writers no agent has answered yet",
 };
 
 /**

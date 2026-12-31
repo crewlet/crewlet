@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE VERBS. internal/email/book says what each decides, and nothing here adds a rule.
@@ -90,8 +92,11 @@ func (l *Log) Write(ctx context.Context, d email.Draft, file *objstore.Object) (
 func (l *Log) Said(ctx context.Context, id uuid.UUID) (standing email.Standing, said bool, err error) {
 	err = l.certain(ctx, wholeLog, func(v *view) error {
 		row, lost := v.email(id)
+		if lost != nil {
+			return lost // no row, and so no word: an empty one would have said its own
+		}
 		standing, said = book.Said(row)
-		return lost
+		return nil
 	})
 	return standing, said, err
 }
@@ -194,6 +199,27 @@ func (l *Log) Used(ctx context.Context) (used []email.Used, err error) {
 	return used, err
 }
 
+// wayInRow is the last email that SPF proves, which none of ours is. It reads back from the newest until it
+// meets one, however many that takes, so it is asked only as a person looks at how email stands.
+const wayInRow = `SELECT at FROM email_messages ` + newestOfAll + ` AND spf != 0 ORDER BY at DESC, id DESC LIMIT 1`
+
+// WayIn is when the last email came that a mail server outside is seen to have brought
+// ([email.Message.SPF]), and zero where the book has none.
+func (l *Log) WayIn(ctx context.Context) (last time.Time, err error) {
+	err = l.read(ctx, asItStands, func(v *view) (err error) {
+		var at int64
+		switch err = v.tx.QueryRowContext(ctx, wayInRow).Scan(&at); {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("emaildomain: look for the last email from outside: %w", err)
+		}
+		last = store.DecodeTime(at)
+		return nil
+	})
+	return last, err
+}
+
 // How fresh the rows of an answer are. At wholeLog they hold every record that was there
 // when it was asked, which costs one more.
 var (
@@ -217,6 +243,9 @@ func (l *Log) read(ctx context.Context, fresh statelog.Query, fn func(v *view) e
 // stand. What an email says does not, so it is read where nobody can say what they are.
 func (l *Log) judge(ctx context.Context, fn func(v *view, limits book.Limits) error) error {
 	limits, err := l.limits(ctx)
+	if err == nil {
+		limits.Space, err = l.room(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -255,7 +284,7 @@ func (v *view) email(id uuid.UUID) (book.Row, error) {
 	return rows[0], nil
 }
 
-// anything is whether the book holds an email or an address nobody writes to.
+// anything is whether the book holds an email or an address nobody writes to first.
 const anything = `SELECT EXISTS(SELECT 1 FROM email_messages) OR EXISTS(SELECT 1 FROM email_blocked)`
 
 // Holds is whether the rows of log hold anything that the company's keys were needed for,
@@ -271,18 +300,12 @@ func Holds(ctx context.Context, log *statelog.Reader) (held bool, err error) {
 	return held, nil
 }
 
-// theTable is whether a copy of the estate has a table.
-const theTable = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
-
-// HeldIn is [Holds] of a copy of the estate that no node runs on. One that an earlier Crewlet
-// took has no table for it. Also of a node's own rows while it recovers their log, which refuses every other read.
+// HeldIn is [Holds] of a copy of the estate that no node runs on, and of a node's own rows while it recovers
+// their log, which refuses every other read.
 func HeldIn(ctx context.Context, db interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }) (held bool, err error) {
-	if err = db.QueryRowContext(ctx, theTable, ObjectReferences.Table).Scan(&held); err == nil && held {
-		err = db.QueryRowContext(ctx, anything).Scan(&held)
-	}
-	if err != nil {
+	if err = db.QueryRowContext(ctx, anything).Scan(&held); err != nil {
 		return false, fmt.Errorf("emaildomain: look for an email in a copy: %w", err)
 	}
 	return held, nil

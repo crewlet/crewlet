@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -31,6 +32,11 @@ import (
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
+
+// saidWithin is how long a case waits for a node to say what keeps it from adopting. The
+// node asks every log first and may take [statelog.WeighBudget] over that; the rest is for
+// the pass that asks, on a loaded machine.
+const saidWithin = statelog.WeighBudget + 20*time.Second
 
 // A NODE WHOSE ROWS HOLD WHAT ONE LOG LOST KEEPS THEM WHEN A PEER RE-ANCHORS
 // ANOTHER LOG.
@@ -55,24 +61,33 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 }
 
 // keepsWhatOnlyThisNodeHolds is the case above, with B's alarm kept as alarmKept says.
+//
+// WHERE IT IS, SO IS A READ'S BARRIER ALONE, on the email log: nothing on B tells one from a
+// record that wrote rows. It wrote none, so no donor is asked for it once that log is decided.
+//
+// Mutations: ask a donor for a barrier; keep no log that B's rows name no record of.
 func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	t.Helper()
 	d := stageRestoredBroker(t)
 	pages, tracker := doclet.Domain{}.Name(), worklet.Domain{}.Name()
 	pagesLog, advisorLog := doclet.Domain{}.Stream().Name, advisordomain.Domain{}.Stream().Name
+	emailLog := emaildomain.Domain{}.Stream().Name
 	const onlyOnB = "written before the restore, on B alone"
 	held := func(e *Engine) int {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
 	}
 
 	// THE ADVISOR'S LOG: A raises more alarms on the broker it left than B will, which the
-	// copy lacks, or the restored broker has that log as A left it.
+	// copy lacks, or the restored broker has that log as A left it, and the email log too, on
+	// which this company has nothing but barriers.
 	if alarmKept {
-		restored := streamDir(t, d.a.Stream.StoreDir, advisorLog)
-		if err := os.RemoveAll(restored); err != nil {
-			t.Fatalf("remove the restored advisor's log: %v", err)
+		for _, stream := range []string{advisorLog, emailLog} {
+			restored := streamDir(t, d.a.Stream.StoreDir, stream)
+			if err := os.RemoveAll(restored); err != nil {
+				t.Fatalf("remove the restored %s: %v", stream, err)
+			}
+			copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, stream))
 		}
-		copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, advisorLog))
 	} else {
 		loseAlarmsOfA(t, d)
 	}
@@ -92,6 +107,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
+	readsEndOf(t, eb, emaildomain.Domain{}.Name())
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -142,11 +158,11 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 			t.Logf("B last said %+v (%v) of why it adopts nothing; A re-anchored %v", halt, stands, reanchored)
 		}
 	}()
-	waitUntil(t, 20*time.Second, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
+	waitUntil(t, saidWithin, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
 		func() bool {
 			halt, stands = on.Halted(time.Now())
-			return stands && halt.Cause == statelog.StopUndecided &&
-				strings.Contains(halt.Kept, pagesLog) && strings.Contains(halt.Kept, advisorLog) == alarmKept
+			return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, pagesLog) &&
+				strings.Contains(halt.Kept, advisorLog) == alarmKept && (!alarmKept || strings.Contains(halt.Kept, emailLog))
 		})
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of its %d pages once its heartbeat asked", n, written)
@@ -154,7 +170,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 
 	// A REANCHOR OF EACH SUCH LOG IS THE DECISION: one lifts that log alone, and after
 	// the last nothing keeps B out.
-	rows, err := back.Fleet.Positions(t.Context())
+	rows, _, err := back.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -168,12 +184,21 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		return func(l statelog.LostRows) bool { return l.Stream == stream }
 	}
 	tail := slices.IndexFunc(need.kept, names(pagesLog))
-	if err != nil || tail < 0 || need.kept[tail].From == 0 || slices.ContainsFunc(need.kept, names(advisorLog)) != alarmKept {
-		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base, and its alarm %v", need.kept, err, alarmKept)
+	if err != nil || tail < 0 || need.kept[tail].From == 0 || slices.ContainsFunc(need.kept, names(advisorLog)) != alarmKept ||
+		alarmKept && !slices.ContainsFunc(need.kept, names(emailLog)) {
+		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base, and its alarm and its barrier: %v",
+			need.kept, err, alarmKept)
 	}
 	for len(need.kept) > 0 {
 		was, stream := len(need.kept), need.kept[0].Stream
-		domain := b.running()[slices.IndexFunc(b.running(), func(r *runningLog) bool { return r.spec.Name == stream })].domain.Name()
+		running := b.running()[slices.IndexFunc(b.running(), func(r *runningLog) bool { return r.spec.Name == stream })]
+		domain := running.domain.Name()
+		var wrote bool
+		if _, wrote, err = statelog.NewestConsumed(t.Context(), b.estate().Reader(), running.domain); err != nil ||
+			wrote && stream == emailLog {
+			t.Fatalf("B's rows name a record of %s: %v (%v), want barriers alone on the email log: the premise fails",
+				stream, wrote, err)
+		}
 		pos := rows[i].Domains[domain]
 		pos.Generation++
 		rows[i].Domains[domain] = pos
@@ -182,9 +207,9 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		}
 		if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != was-1 ||
 			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) ||
-			need.want.Holding[domain].Seq == 0 {
-			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept and its newest "+
-				"record asked for", need, err, stream)
+			(need.want.Holding[domain].Seq != 0) != wrote {
+			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept, and its newest "+
+				"record asked for where B's rows name one: %v", need, err, stream, wrote)
 		}
 	}
 }
@@ -197,14 +222,39 @@ func (d divergedBroker) left() config.Bootstrap {
 }
 
 // loseAlarmsOfA has A write alarms on the broker it left, so that it lost more of the
-// advisor's log than a node that raises one or two by itself.
-func loseAlarmsOfA(t *testing.T, d divergedBroker) {
+// advisor's log than a node that raises one or two by itself, and a read's barrier on the
+// log of each domain in read.
+func loseAlarmsOfA(t *testing.T, d divergedBroker, read ...string) {
 	t.Helper()
 	left := d.left()
 	e, back := bootNode(t, &left, d.cfg)
 	raiseAlarmsOn(t, e, d.a.Node.ID, 8)
+	for _, domain := range read {
+		readsEndOf(t, e, domain)
+	}
 	e.Stop(context.Background())
 	back.Close(context.Background())
+}
+
+// readUnasked is each domain whose log's end a node reads with nobody asking, as the object
+// store's collector does. A case in which B has to adopt has A lose a barrier on each, since
+// one that B alone lost keeps it out, whenever B's collector ran. The tracker isn't among
+// them: every case has A lose edits of it.
+func readUnasked() []string {
+	domains := maps.Clone(pinnedDomains())
+	delete(domains, worklet.Domain{}.Name())
+	return slices.Sorted(maps.Keys(domains))
+}
+
+// readsEndOf leaves a read's barrier on e's log of domain, as a node that reads its end
+// does, and waits until the node's rows are as far.
+func readsEndOf(t *testing.T, e *Engine, domain string) {
+	t.Helper()
+	running := e.core.Load().log.Domain(domain)
+	seq := barrierOn(t, running)
+	waitUntil(t, 10*time.Second, running.spec.Name+"'s barrier to be consumed", func() bool {
+		return running.runner.Committed().Seq >= seq
+	})
 }
 
 // raiseAlarmsOn has e write n alarms of node's to the advisor's log.
@@ -251,7 +301,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
 	tracker, trackerLog := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
-	loseAlarmsOfA(t, d)
+	loseAlarmsOfA(t, d, readUnasked()...)
 
 	// B'S TAIL, on a broker of its own that starts from the same copy.
 	alone := d.b
@@ -266,8 +316,9 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
 		})
 	}
-	// And an alarm, as a node alone for long enough raises by itself.
+	// And an alarm, as a node alone for long enough raises by itself, and a read's barrier.
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
+	readsEndOf(t, eb, emaildomain.Domain{}.Name())
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -289,7 +340,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what only B held, and nobody decided that", got, last)
 	}
 	b.publishPositions(t.Context())
-	waitUntil(t, 20*time.Second, "B to say what keeps it from adopting", func() bool {
+	waitUntil(t, saidWithin, "B to say what keeps it from adopting", func() bool {
 		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
 	})
@@ -424,6 +475,97 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 		exec(`INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position, readmitted_at)
 			VALUES (?, ?, 1, ?, 2, ?)`, s.nodeID, running.spec.Name, store.EncodeTime(c.rowAt), store.EncodeTime(c.rowAt))
 		asks(c.when, from+3, c.want)
+	}
+}
+
+// WHAT THE REANCHOR SAYS THIS NODE DOES BY ITSELF IS WHAT THE JOIN DOES, over the one store and log that both read: nobody decided,
+// a reanchor named its rows, whoever made that is evicted since, while it ran or for good, and the node is evicted itself.
+//
+// Mutations: judge the reanchor's writer by its row's eviction alone, on either side; leave this node's own eviction out on either.
+func TestTheReanchorSaysWhatTheJoinWillDo(t *testing.T) {
+	t.Parallel()
+	const byY, evicted = "node-y", "evicted"
+	for name, tc := range map[string]struct {
+		named, evictsY, ran, evicted bool
+		want                         string // who decided, "" for nobody
+	}{
+		"nobody decided":                        {},
+		"a reanchor named its rows":             {named: true, want: byY},
+		"and its node was evicted while it ran": {named: true, evictsY: true, ran: true, want: byY},
+		"and its node is gone":                  {named: true, evictsY: true},
+		"this node is evicted":                  {evicted: true, want: evicted},
+		"it is evicted, and so is who named it": {named: true, evictsY: true, evicted: true, want: evicted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running := s.Domain(worklet.Domain{}.Name())
+			quietHeartbeat(s)
+			from := running.runner.Committed().Generation
+			stored := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+			mine := statelog.GivenUp{Node: s.nodeID, Generation: from, Seq: 900, StoredAt: stored}
+			var given []statelog.GivenUp
+			if tc.named {
+				given = append(given, mine)
+			}
+			// Before the rows are said to end off the log, so that the applier has stopped at it by then.
+			appendGeneration(t, running, from+1, []uint32{from}, byY, nil, given...)
+			waitUntil(t, 20*time.Second, "the applier to stop at the later generation", func() bool {
+				_, stopped := running.runner.Halted(time.Now())
+				return stopped
+			})
+			if tc.evictsY {
+				appendEviction(t, running, "op-evict-y", byY)
+			}
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read the log's end: %v", err)
+			}
+			if tc.ran { // its row goes on past the eviction, which names no place
+				if err = e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: byY, Domains: map[string]coord.DomainPosition{
+					running.domain.Name(): {StreamCreatedAt: stats.CreatedAt, Generation: from + 1, Seq: stats.LastSeq, CheckpointStoredAt: stored},
+				}}); err != nil {
+					t.Fatalf("write %s's row: %v", byY, err)
+				}
+			}
+			if tc.evicted {
+				appendEviction(t, running, "op-evict", s.nodeID)
+			}
+			cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: stored}
+			if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, stored_at)
+					VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
+					stream_created_at = excluded.stream_created_at, stored_at = excluded.stored_at`, running.spec.Name, cp.At.Generation, cp.At.Seq,
+					store.EncodeTime(stats.CreatedAt), store.EncodeTime(stored), store.EncodeTime(stored)); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+					running.spec.Name, cp.At.Packed(), store.EncodeTime(stored))
+				return err
+			}); err != nil {
+				t.Fatalf("have the rows end off the log: %v", err)
+			}
+
+			asked, err := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
+			if err != nil {
+				t.Fatalf("ask as the join does: %v", err)
+			}
+			in, err := e.reanchorInputs(t.Context(), running)
+			if err != nil {
+				t.Fatalf("read what a reanchor needs: %v", err)
+			}
+			if in.OwnTail == nil {
+				t.Fatal("the premise: the reanchor sees no record of this node's own that the log lacks")
+			}
+			said := strings.Join(in.TailGivenUp.By, " ")
+			if in.TailGivenUp.Evicted {
+				said = evicted
+			}
+			if adopts := asked == nil; adopts != (tc.want != "") || said != tc.want {
+				t.Errorf("the join adopts by itself: %v, and the reanchor says that was decided by %q, want %q", adopts, said, tc.want)
+			}
+		})
 	}
 }
 

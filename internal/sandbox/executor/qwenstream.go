@@ -43,14 +43,36 @@ const (
 	// (qwen_helper.mjs, block). It comes before Qwen Code's notice of the
 	// block, which starts with qwenBlockedNotice.
 	qwenKeptEvent = "crewlet_qwen_kept"
-	// qwenEngineEndEvent is the engine's end of a held run, as the helper
-	// starts to stop what the run left running (qwen_helper.mjs, holdSettle).
-	qwenEngineEndEvent = "crewlet_qwen_engine_end"
+	// qwenStandsEvent says that what the agent has answered stands: the engine
+	// ended the run, or a scheduled prompt opened a turn the run does not take,
+	// which the helper cancels (qwen_helper.mjs, holdSettle and fires).
+	qwenStandsEvent = "crewlet_qwen_stands"
 )
 
 // qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
 // UserPromptSubmit hook kept a prompt from the model (measured on 0.28.4).
 const qwenBlockedNotice = "\u2717 **UserPromptSubmit blocked**"
+
+// qwenOwnWords is how each notice begins that Qwen Code puts in the frame of its agent's
+// words with no _meta to tell it by: that it compacted the conversation or met a limit of
+// tokens, that a hook kept a prompt or a call, who read an image or a recording for the
+// model, that a scheduled turn failed, and, between turns, that it gave up telling of a
+// task's end and which jobs a cancel ended. EACH IS A CHUNK OF ITS OWN and worded alike in
+// 0.28.4, 0.33.1 and 0.34.0 (read in their code; three of them recorded), and none is
+// known by where it comes: 0.33.1 sends a reply's last words after its request's end.
+var qwenOwnWords = regexp.MustCompile("^(?:" + strings.Join([]string{
+	`IMPORTANT: This conversation .+\. A compressed context will be sent for future messages \(`,
+	`Session token limit exceeded: \d`,
+	`Cron jobs and loop wakeups disabled for the rest of this session`,
+	`\x{2717} \*\*(?:UserPromptSubmit|PreToolUse) blocked\*\*`,
+	`Routing this image turn to `,
+	`Vision bridge (?:\(|cancelled|failed)`,
+	`Converted \d+ (?:image|audio file)\(s\)`,
+	`Sent \d+ audio file\(s\) to `,
+	`\[(?:cron|loop) error\] `,
+	`Background result retained after repeated start failures`,
+	`Session ending\. \d+ active loops? cancelled:`,
+}, "|") + ")")
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
 const qwenEndTurn = "end_turn"
@@ -206,11 +228,12 @@ func qwenTaskOf(task, call string) bool {
 // transcript, read whole or followed ([Decoder]).
 //
 // THE ANSWER IS THE LAST REPLY'S TEXT: the message chunks since the last call
-// or note, less a reply the chat file shows started over (qwenagain.go). A
-// thought is never the answer nor in the transcript, as Claude Code's thinking
-// is not. A subagent's update (`_meta.parentToolCallId`) is passed over but for
-// its request, which the run's count and spend take: a subagent the run starts
-// with the agent tool ([qwenDenied]) is the run's.
+// or note, less what Qwen Code says there for itself ([qwenOwnWords]) and a reply
+// the chat file shows started over (qwenagain.go). A thought is never the answer
+// nor in the transcript, as Claude Code's thinking is not. A subagent's update
+// (`_meta.parentToolCallId`) is passed over but for its request, which the run's
+// count and spend take: a subagent the run starts with the agent tool
+// ([qwenDenied]) is the run's.
 type qwenEvents struct {
 	undecidedLines
 	subagentLedger
@@ -257,10 +280,15 @@ type qwenEvents struct {
 	// cut is the newest hook to keep a note drained into the brief's turn,
 	// which the block ended there before its agent finished, while no reply of
 	// the main agent's has followed to carry the work on: the run is no
-	// success. A reply after the engine's end (engineEnded) is teardown, the
-	// turn telling of a sub-agent that end stopped, and carries nothing on.
-	cut         string
-	engineEnded bool
+	// success. Once the answer stands, only a reply to a prompt of the run's
+	// own does: a turn Qwen Code opens itself carries nothing on.
+	cut string
+	// stands is whether what the agent answered stands: the helper said so
+	// ([qwenStandsEvent]) or ended the run. past is whether the turn under way is
+	// one Qwen Code opened itself since, of a run that had answered
+	// ([qwenEvents.replyAsked]): none of the turn's words or calls touches that
+	// answer, and the helper leaves out how it ended (qwen_helper.mjs, afterEnd).
+	stands, past bool
 
 	// requests is the steps the stream shows, spawned those of them a subagent made.
 	requests, spawned int
@@ -321,6 +349,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
 		}
 		d.resetAnswer()
+		d.past = false // a turn a person's note joins answers that
 		d.transcript.handed(looseString(ev.Message))
 	case qwenWindowEvent:
 		if n := looseInt(ev.ContextWindow); n > 0 && (d.window == 0 || n < d.window) {
@@ -347,8 +376,8 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenScheduledEvent:
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
-	case qwenEngineEndEvent:
-		d.engineEnded = true
+	case qwenStandsEvent:
+		d.stands = true
 	case qwenKeptEvent:
 		if d.noted != nil {
 			d.resetAnswer()
@@ -369,7 +398,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.limit = bytes.Clone(line)
 		}
 	case qwenEndEvent:
-		d.endSaid = true
+		d.endSaid, d.stands = true, true
 		d.stop, d.briefed = looseString(ev.StopReason), looseString(ev.BriefReason)
 		d.errText = qwenErrorText(ev.Error)
 		if !d.following {
@@ -405,7 +434,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
 		d.noted = nil
-		if !d.engineEnded {
+		if !d.stands || qwenAsked(d.prompt) {
 			d.cut = ""
 		}
 	}
@@ -434,8 +463,13 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 				d.transcript.add(activityline.Words(activityline.TagError, strings.TrimPrefix(chunk, qwenTurnFailed)))
 				return
 			}
+			if !wireObject(u.Meta) && qwenOwnWords.MatchString(chunk) {
+				d.flushSaid()
+				d.transcript.add(chunk)
+				return
+			}
 			d.said.WriteString(chunk)
-			if !d.following {
+			if !d.following && !d.past {
 				if d.fresh && strings.TrimSpace(chunk) != "" {
 					d.resetAnswer()
 					d.fresh = false
@@ -445,7 +479,9 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 	case "tool_call":
 		d.flushSaid()
-		d.resetAnswer()
+		if !d.past {
+			d.resetAnswer()
+		}
 		id := looseString(u.ToolCallID)
 		if id == "" {
 			return
@@ -612,6 +648,15 @@ func (d *qwenEvents) noticed(source string, task json.RawMessage) {
 	d.mainAsks()
 }
 
+// qwenAsked reports whether prompt is one the run asked Qwen Code, which numbers them
+// (`<session>########2`); a turn it opens itself, on a task's end or a scheduled fire,
+// has a name there (`…########notification<uuid>`, `…########cron<ms>`, measured on
+// 0.28.4 and 0.33.1).
+func qwenAsked(prompt string) bool {
+	_, number, ok := strings.Cut(prompt, "########")
+	return ok && number != "" && strings.Trim(number, "0123456789") == ""
+}
+
 // commandEnded reads how a command a call left running ended, which two notices
 // say and neither with its code: the first may come BEFORE THE CALL RETURNS, for
 // a command that fails at once, and then the second settles it (measured on
@@ -663,17 +708,21 @@ type qwenNoted struct {
 	dropped int
 }
 
-// replyAsked notes a request of the main agent's for prompt. One that follows
-// words of the same prompt with no call or note between asks again for a reply
+// replyAsked notes a request of the main agent's for prompt, the turn's own. One that
+// follows words of the same prompt with no call or note between asks again for a reply
 // that was cut short, and what it says is a transcript entry of its own.
 func (d *qwenEvents) replyAsked(prompt string) {
 	d.flushSaid()
-	at := d.answer.Len()
-	if prompt != d.prompt {
-		d.prompt, d.replies, d.from = prompt, nil, at
-		return
+	at, opens := d.answer.Len(), prompt != d.prompt
+	if opens {
+		d.prompt = prompt
+		d.past = d.stands && !qwenAsked(prompt) && strings.TrimSpace(d.answer.String()) != ""
 	}
-	if at > d.from {
+	switch {
+	case d.past:
+	case opens:
+		d.replies, d.from = nil, at
+	case at > d.from:
 		d.replies = append(d.replies, at)
 	}
 }

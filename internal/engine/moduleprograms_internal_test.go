@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -55,8 +56,9 @@ type standInHost struct {
 	asktest.Program
 
 	mu       sync.Mutex
-	prepared []host.Program
-	comes    error // what preparing one comes to
+	prepared []host.Program // for somebody who waited
+	ahead    []host.Program // before anybody did
+	comes    error          // what preparing one comes to
 	holds    int64
 	closed   bool
 }
@@ -68,6 +70,13 @@ func (s *standInHost) Prepare(_ context.Context, p host.Program) error {
 	return s.comes
 }
 
+func (s *standInHost) PrepareAhead(_ context.Context, p host.Program) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ahead = append(s.ahead, p)
+	return s.comes
+}
+
 func (s *standInHost) Holds() int64 { return s.holds }
 
 func (s *standInHost) Close() {
@@ -76,11 +85,11 @@ func (s *standInHost) Close() {
 	s.closed = true
 }
 
-// did is what it was told to compile, and whether it was ended.
+// did is what it was told to compile ahead, and whether it was ended.
 func (s *standInHost) did() ([]host.Program, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.prepared), s.closed
+	return slices.Clone(s.ahead), s.closed
 }
 
 // on puts the stand-in in the place of e's own.
@@ -239,6 +248,10 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 	e.refreshSecrets(t.Context())
 	if now, _ := e.LookupSecret(signer); err == nil || !strings.Contains(err.Error(), "An owner has to let it go") || now != secret {
 		t.Errorf("a webhook that stays leaves the secret %q, and says %v", now, err)
+	}
+	stays, _ := integration.ObserveTeardown(integration.State{}, "desk", err, time.Now())
+	if want := "Acme Desk's webhook is still there: An owner has to let it go. Look at Acme Desk, then disconnect again."; stays.LastProblem != want {
+		t.Errorf("the page says %q, want %q", stays.LastProblem, want)
 	}
 	held, sent = false, nil
 	if _, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
@@ -426,6 +439,7 @@ func TestAModuleWhoseProgramCannotRunIsNotInstalled(t *testing.T) {
 		"one that never runs":           {comes: unloadable, module: m, prepared: 1, says: "its program can't run on this node, so nothing was changed: it needs threads, which no program has"},
 		"one that runs":                 {module: m, prepared: 1, kept: 1},
 		"a node that could not try":     {comes: errors.New("the disk is full"), module: m, prepared: 1, kept: 1},
+		"one that takes its time":       {comes: &host.RunError{Reason: host.NotReady}, module: m, prepared: 1, kept: 1},
 		"one the company has already":   {comes: unloadable, module: m, runs: true, kept: 1},
 		"a module that brings no other": {comes: unloadable, module: silent, kept: 1},
 	} {
@@ -536,18 +550,18 @@ func TestAModulesProgramIsReadyBeforeItIsAsked(t *testing.T) {
 	s.on(e)
 	e.prepareModules(cfg)
 	e.stopPrograms()
-	if len(s.prepared) != 1 || s.prepared[0].Module != "desk" || !s.closed {
-		t.Fatalf("prepared %+v, closed %v", s.prepared, s.closed)
+	if len(s.ahead) != 1 || s.ahead[0].Module != "desk" || !s.closed {
+		t.Fatalf("prepared %+v, closed %v", s.ahead, s.closed)
 	}
-	file, err := s.prepared[0].Open(t.Context())
+	file, err := s.ahead[0].Open(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := io.ReadAll(file); err != nil || string(got) != string(program) {
 		t.Errorf("its file holds %q, %v", got, err)
 	}
-	if d, _ := cfg.Module("desk"); s.prepared[0].SHA256 != d.Program.SHA256 || s.prepared[0].Protocol != protocol.Version {
-		t.Errorf("it is named %s, protocol %d", s.prepared[0].SHA256, s.prepared[0].Protocol)
+	if d, _ := cfg.Module("desk"); s.ahead[0].SHA256 != d.Program.SHA256 || s.ahead[0].Protocol != protocol.Version {
+		t.Errorf("it is named %s, protocol %d", s.ahead[0].SHA256, s.ahead[0].Protocol)
 	}
 	(&Engine{}).stopPrograms() // one a failed boot left without a host
 }
@@ -588,10 +602,10 @@ func TestWhatANodeKeepsForItsCompanysOwnRefusesNothing(t *testing.T) {
 		t.Errorf("a revision is refused for it: %v", err)
 	}
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
-	without := e.migrationBudget(nats)
+	without := e.budgetWith(nats)
 	without.Programs, without.Assistant, without.Email = false, false, 0
 	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs, assistant: kept.assistant, email: kept.email})
-	if err := e.objectsFit(nats); err != nil {
+	if err := e.memoryHolds(nats); err != nil {
 		t.Errorf("a move of the files is refused for it: %v", err)
 	}
 }

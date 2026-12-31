@@ -156,6 +156,32 @@ func (c *Company) Connections() []string {
 	return slices.Sorted(maps.Keys(c.Integrations.Connections))
 }
 
+// Continues reports whether the integration of that name is the one prior had.
+// WHAT MAKES IT THE SAME ONE IS WHAT IT IS TO: the installed module, its
+// product and the connection it rests on. Other answers (a new key, another
+// account) are a change of that connection; another app under its name is one
+// that ended and one that was made.
+func (c *Company) Continues(prior *Company, name string) bool {
+	if !slices.Contains(c.ConnectionNames(), name) || !slices.Contains(prior.ConnectionNames(), name) {
+		return false
+	}
+	return c.ConnectionOf(name) == prior.ConnectionOf(name) &&
+		c.Integrations.Connections[name].Base == prior.Integrations.Connections[name].Base
+}
+
+// ConnectionNames is every integration the company has under its name: its
+// connections, and the engine's own SSH. None of a company that isn't there.
+func (c *Company) ConnectionNames() []string {
+	if c == nil {
+		return nil
+	}
+	names := c.Connections()
+	if c.Integrations.SSH != nil {
+		names = append(names, "ssh")
+	}
+	return names
+}
+
 // form is one half of a module's form as somebody filled it in: the company's,
 // or one agent's.
 type form struct {
@@ -163,6 +189,7 @@ type form struct {
 	module            *module.Definition
 	path              Path
 	connection, agent string
+	app               string // what a person reads for the connection
 	space             module.Space
 	values            map[string]any
 	part              RoleConnection // an agent's
@@ -252,7 +279,7 @@ func (c *Company) space(connection string) module.Space {
 func (c *Company) forms(of func(connection string) (*module.Definition, bool)) iter.Seq[form] {
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
-			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
+			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, app: module.ConnectionName(d.Title, c.ConnectionOf(name), name), space: c.space(name), on: true,
 				path: entry(field("integrations"), name), values: d.Company.WithUnits(c.Integrations.Connections[name].Settings, c.UnitsName)}) {
 				return
 			}
@@ -267,8 +294,8 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 				if d.Agent != nil {
 					asks = &d.Agent.Party
 				}
-				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
-					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, part: part}) {
+				if !yield(form{Party: asks, module: d, connection: name, app: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
+					space: c.space(name), agent: role.IdentityKey(), on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, part: part}) {
 					return
 				}
 			}
@@ -300,7 +327,8 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(entry(at(f.path, "settings"), fault.Setting), ErrShape, "%s", fault.Says)
 		}
 		if f.agent != "" && f.on && f.module.Agent == nil && len(f.module.Tools) == 0 {
-			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
+			none := f.app + " gives an agent nothing to use, so none is turned on there"
+			p.addSaying(f.path, ErrConflict, none+".", none)
 		}
 		f.judgeAccess(&p)
 		if f.agent == "" {
@@ -342,16 +370,22 @@ func (f form) judgeAccess(p *problems) {
 		p.add(at(f.path, "scope"), ErrUnknownValue, "%s has no scope: every agent there reaches the same, so leave scope out", f.module.Title)
 	default:
 		if len(f.part.Scope) > maxScope {
-			p.add(at(f.path, "scope"), ErrOutOfRange, "%d entries; the most is %d", len(f.part.Scope), maxScope)
+			p.addSaying(at(f.path, "scope"), ErrOutOfRange,
+				fmt.Sprintf("%d are chosen for one agent at %s, and the most is %d. Take some out.", len(f.part.Scope), f.app, maxScope),
+				"%d entries; the most is %d", len(f.part.Scope), maxScope)
 		}
 		for i, entry := range f.part.Scope {
 			switch here := idx(at(f.path, "scope"), i); {
 			case strings.TrimSpace(entry) == "" || len(entry) > maxScopeEntry:
-				p.add(here, ErrShape, "must name one %s, in at most %d characters", reach.One, maxScopeEntry)
+				p.addSaying(here, ErrShape,
+					fmt.Sprintf("Each entry chosen at %s names one %s, in at most %d characters.", f.app, reach.One, maxScopeEntry),
+					"must name one %s, in at most %d characters", reach.One, maxScopeEntry)
 			case slices.Contains(f.part.Scope[:i], entry):
 				p.add(here, ErrConflict, "%q is here twice", entry)
 			case reach.Shape != nil && !reach.Shape.Pattern.MatchString(entry):
-				p.add(here, ErrShape, "%q is no %s: %s", entry, reach.One, reach.Shape.Says)
+				p.addSaying(here, ErrShape,
+					fmt.Sprintf("%q is no %s at %s: it has to be %s.", entry, reach.One, f.app, reach.Shape.Says),
+					"%q is no %s: %s", entry, reach.One, reach.Shape.Says)
 			}
 		}
 	}
@@ -399,12 +433,18 @@ const (
 	maxScopeEntry = 256
 )
 
-// scopeRequired is [SeatScopeRequired], with what a connected module says of itself.
-func (c *Company) scopeRequired(lane string) bool {
-	if d, ofModule := c.Connected(lane); ofModule {
-		return d.Reach() != nil && d.Reach().Required
+// scopeRequired is [SeatScopeRequired], with what a connected module says of itself, and how a
+// person reads it: the app's name, and what one entry is.
+func (c *Company) scopeRequired(lane string) (app, one string, required bool) {
+	d, ofModule := c.Connected(lane)
+	if !ofModule {
+		return "SSH", "host", SeatScopeRequired(lane)
 	}
-	return SeatScopeRequired(lane)
+	reach := d.Reach()
+	if reach == nil || !reach.Required {
+		return "", "", false
+	}
+	return module.ConnectionName(d.Title, c.ConnectionOf(lane), lane), reach.One, true
 }
 
 // judgeLevel holds an agent's level to those its module has. One whose program lists
@@ -451,7 +491,7 @@ func (f form) judgePermissions(p *problems) {
 		}
 	}
 	for _, fault := range f.module.Lacking(f.part.Permissions) {
-		p.add(at(here, fault.Setting), ErrConflict, "%s", fault.Says)
+		p.addSaying(at(here, fault.Setting), ErrConflict, fault.Says+".", "%s", fault.Says)
 	}
 }
 
@@ -464,16 +504,15 @@ func (f form) judgePermissions(p *problems) {
 // agent's handle, and an app's item as a task of Worklet's.
 var takenNames = func() map[string]string {
 	names := map[string]string{
-		"google": "google is the page that the engine's own Google integrations share",
-		"store":  "store is where the Integrations page lists what there is to install",
+		"store": "store is where the Integrations page lists what there is to install",
 	}
 	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "email",
 		"native", "page", "work"} {
 		names[own] = own + " is what the engine calls something of its own"
 	}
 	// A setting names a connection beside these words ([Company.TrackerConnection]).
-	for _, word := range []string{string(TrackerWorklet), string(KnowledgeDoclet), string(TrackerNone)} {
-		names[word] = word + " is what a company writes for a tracker or a knowledge base that is no connection"
+	for _, word := range []string{string(TrackerWorklet), string(KnowledgeDoclet), string(ChatChatlet), string(TrackerNone)} {
+		names[word] = word + " is what a company writes for a tracker, a knowledge base or a chat that is no connection"
 	}
 	return names
 }()

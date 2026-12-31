@@ -758,10 +758,12 @@ async function settle() {
 // launched one nobody can reply into, so there was no reply path at all.
 // `answer_executor` names the run by its turn, and a `pending` outcome (the
 // answer is on the seat's inbox, the owning node resumes the run) closes the
-// dialog like an applied one.
+// dialog like an applied one. THE QUESTION IS NAMED BY THE JOB THAT ASKED IT: the
+// run went on in a meet beside it since, under another.
 //
 // Mutation: drop the Answer button from the banner, and there is nothing to
-// press; send `run_id` for `turn_id`, and the write names no run.
+// press; send `run_id` for `turn_id`, and the write names no run; name the
+// question by the job the run holds.
 test("a parked run's page answers it by its turn", async () => {
   const { posted } = mountPage({
     executors: {
@@ -769,7 +771,8 @@ test("a parked run's page answers it by its turn", async () => {
         run({
           status: "awaiting_clarification",
           question_waits: true,
-          launch_id: "q1",
+          launch_id: "job-2",
+          asked_in: "q1",
           question: "Which retry ceiling?",
           audience: "requester",
           audience_handles: ["jane"],
@@ -812,6 +815,7 @@ test("a parked run's question heads the banner and its dialog reads the context 
           status: "awaiting_clarification",
           question_waits: true,
           launch_id: "q1",
+          asked_in: "q1",
           question: "Which retry ceiling?",
           question_context:
             "The API allows **five**. See https://evil.example.net/c?q=secret and " +
@@ -861,7 +865,13 @@ test("a parked run's question past the title's cap is clamped, never split", asy
   mountPage({
     executors: {
       runs: [
-        run({ status: "awaiting_clarification", question_waits: true, launch_id: "q1", question }),
+        run({
+          status: "awaiting_clarification",
+          question_waits: true,
+          launch_id: "q1",
+          asked_in: "q1",
+          question,
+        }),
       ],
     },
     turn: { turn_id: "turn-1", events: [] },
@@ -912,6 +922,7 @@ async function answering(asking: Partial<ExecutorRow>) {
           status: "awaiting_clarification",
           question_waits: true,
           launch_id: "q1",
+          asked_in: "q1",
           audience_handles: ["jane"],
           ...asking,
         }),
@@ -1026,6 +1037,7 @@ test("a held run's put question is answered beside what the run is doing", async
           status: "running",
           question_waits: true,
           launch_id: "q1",
+          asked_in: "q1",
           question: "Which branch?",
         }),
       ],
@@ -1047,7 +1059,13 @@ test("a held run's put question is answered beside what the run is doing", async
 test("an answer to a question the run moved on from says so and draws the new one", async () => {
   let refused = false;
   const parked = (launch: string, question: string) =>
-    run({ status: "awaiting_clarification", question_waits: true, launch_id: launch, question });
+    run({
+      status: "awaiting_clarification",
+      question_waits: true,
+      launch_id: launch,
+      asked_in: launch,
+      question,
+    });
   mountPage({
     executors: () => ({
       runs: [
@@ -1607,6 +1625,7 @@ function delegatedRun(escalated: boolean): ExecutorRow {
     status: "awaiting_clarification",
     question_waits: true,
     launch_id: "q1",
+    asked_in: "q1",
     question: "Run `systemctl restart api` on web-1?",
     audience_handles: ["jane"],
     held_call: {
@@ -1842,6 +1861,7 @@ test("a run's box card names its browser in its reader's words", async () => {
           status: "awaiting_clarification",
           question_waits: true,
           launch_id: "job-1",
+          asked_in: "job-1",
           browser: "ready",
         }),
       ],
@@ -1896,6 +1916,7 @@ test("the page keeps its browser, dimmed, when the run starts waiting on a perso
               status,
               question_waits: status === "awaiting_clarification",
               launch_id: "job-1",
+              asked_in: "job-1",
               browser: "ready",
               question: "Which one?",
             }),
@@ -2135,7 +2156,12 @@ test("status moves that land while the turn's read is out cost one read after it
   const page = mountPage({
     executors: () => ({
       runs: [
-        run({ status, question_waits: status === "awaiting_clarification", launch_id: "job-1" }),
+        run({
+          status,
+          question_waits: status === "awaiting_clarification",
+          launch_id: "job-1",
+          asked_in: "job-1",
+        }),
       ],
     }),
     turn: () => {
@@ -2269,6 +2295,7 @@ function pushedRun(launch: string, status: string): ExecutorEntry {
     started_at: "2026-06-15T12:00:00Z",
     question_context: "",
     launch_id: launch,
+    asked_in: launch,
   };
 }
 
@@ -2613,22 +2640,26 @@ test("a push naming the next launch before the stream ends closes it and says th
 
 /**
  * WHAT A RUN'S MEMORY TAKE LEFT OUT IS NAMED ON ITS RAIL, file by file in
- * words, and a take that left nothing out draws nothing.
+ * words, a setting by its name, and a take that left nothing out draws nothing.
  *
  * Mutation: render nothing for a named file, and an apply no data node took
  * is read only in a node's log; drop the size, and a store lost whole reads
- * like a note.
+ * like a note; drop the setting's name, and one setting reads as the whole file.
  */
 test("a run's rail names what the take of its memory left out", () => {
   const files = [
     { path: "notes.md", why: "unapplied", size: null },
     { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
+    { path: ".claude/settings.json", entry: "env.HOME", why: "overrules_launch", size: null },
+    { path: ".claude/settings.json", entry: "model", why: "overrules_launch", size: null },
   ];
   const { container } = render(
     <MemoryLeftOutSummary run={run({ memory_left_out: { files, more: 2 } })} />,
   );
   expect(container.textContent).toContain("state.sqlite: 38 MiB, a database that could not be");
   expect(container.textContent).toContain("notes.md: it could not be applied");
+  expect(container.textContent).toContain("env.HOME in .claude/settings.json: it would decide how");
+  expect(container.textContent).toContain("model in .claude/settings.json: it would decide how");
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   cleanup();
   render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);

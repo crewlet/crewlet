@@ -50,6 +50,11 @@ type Page struct {
 	// [NormalizeTitle] is what the claim and every comparison use.
 	Title string `json:"title" untrusted:"name"`
 
+	// TitleFromOutside says an agent wrote Title at work that came with an outsider's
+	// words ([types.WorkingFor.OutsidersWords]), so whoever changes the page next, the
+	// title is no word of theirs ([Notify.TitleFromOutside]).
+	TitleFromOutside bool `json:"title_from_outside,omitempty"` //wiregate:absent-is-false an older build says of no title that it is
+
 	// Body is markdown, the canonical and only format.
 	//
 	// ONE FORMAT, deliberately: a knowledge base that stored storage-format

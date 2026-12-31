@@ -200,19 +200,15 @@ func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
 	seat := &org.Role{Name: "SWE", DeclaredHandle: "swe", LLM: org.ProviderKeys{"only"}}
 	organization := &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}
 	models := runnable(t, []phase.Entry{{Key: "only", Provider: billingModel()}}, seat)
-	// IN NORMAL MODE, as [New] starts a node unless told otherwise: the mode
-	// is what decides whether this node hands out a writer at all, a routed
-	// one included ([Engine.writers]), and the charge is a write.
-	e := withSessions(t, &Engine{backends: &Backends{Queue: q, Fleet: coordmem.NewFleet()},
-		router: router, mode: statelog.ModeNormal})
-	e.remote.Store(&remoteNative{tracker: true})
+	e := withSessions(t, &Engine{backends: &Backends{Queue: q, Fleet: coordmem.NewFleet()}, router: router})
+	e.remote.Store(&remoteNative{})
 	e.epoch.current.Store(&Company{
 		Org: organization, Models: models, Tools: tools.NewRegistry(),
 		Config: &config.Company{Name: "Acme", TurnEngine: config.TurnEngine{
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
+	e.notify.registry = notify.NewRegistry(organization)
 	return e, served
 }
 

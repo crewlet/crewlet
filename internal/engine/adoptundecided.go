@@ -38,7 +38,7 @@ import (
 // From the stats just read, every log at once ([askEveryLog]). Kept is what those that
 // answered in time say, enough to keep the node out; unread names the others.
 func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
-	stats map[string]jetstream.LogStats, fleet map[string]uint32) error {
+	stats map[string]jetstream.LogStats, fleet map[string]fleetGeneration) error {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost, inside := make([]*statelog.LostRows, len(domains)), make([]*statelog.LostRows, len(domains))
@@ -49,8 +49,13 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 		if askErr != nil || !found {
 			return false, askErr
 		}
-		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
-			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
+		untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp)
+		if askErr != nil || untold != nil {
+			lost[i], need.untold = untold, untold // of one log, so of one ask alone
+			return untold != nil, askErr
+		}
+		if passedByAReanchor(domain, cp.At, found, fleet[name].newest) {
+			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name].newest)
 			return false, askErr
 		}
 		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {
@@ -194,7 +199,7 @@ func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *je
 
 // asksFor is the newest record of the rows at cp, which a donor has to hold before this node
 // adopts over the reanchor to generation fleet, nil where there is none or an operator
-// decided about them: by a reanchor ([statelog.DecidedBy]), or by evicting this node.
+// decided about them ([statelog.WhoGaveUp]).
 func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
 	cp statelog.Checkpoint, fleet uint32) (*statelog.AskedRecord, error) {
 
@@ -211,23 +216,13 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 		return nil, err
 	}
 	standing, spec := statelog.StandingOf(log, verifier), domain.Stream()
-	out, err := s.evictedForGood(ctx, domain, spec, standing)
-	if err != nil || out {
+	decided, err := statelog.WhoGaveUp(ctx, domain, spec, enc, s.estate().Reader(), standing, s.nodeID, cp, newest,
+		func(ctx context.Context, node string) (bool, error) {
+			gone, goneErr := s.goneOn(ctx, domain, spec, standing, []string{node}, false)
+			return gone[node], goneErr
+		})
+	if err != nil || decided.Made() {
 		return nil, err
-	}
-	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest)
-	if err != nil {
-		return nil, err
-	}
-	// A record of a node since evicted decides nothing: its generation is abandoned.
-	evicted, err := s.goneOn(ctx, domain, spec, standing, writers, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, writer := range writers {
-		if !evicted[writer] {
-			return nil, nil
-		}
 	}
 	asked := statelog.AskedRecord{ConsumedRecord: newest}
 	if newest.Generation > 0 {
@@ -238,41 +233,18 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	return &asked, nil
 }
 
-// evictedForGood is whether an eviction of this node is in force, which gives its rows up.
-//
-// NOT ONE THESE ROWS HOLD THE READMISSION OF: a restore can take the readmission off the
-// log and leave the eviction, and what was written since is what the restore lost.
+// evictedForGood is [statelog.Standings.EvictedForGood] of this node.
 func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
 	standing statelog.StandingLog) (bool, error) {
 
-	evicted, err := s.evictedOn(ctx, domain, spec, standing, []string{s.nodeID})
-	if err != nil || !evicted[s.nodeID] {
-		return false, err
+	if !domain.ClaimsIdentity() {
+		return false, nil
 	}
 	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
 	if err != nil {
 		return false, err
 	}
-	at, err := standings.EvictedAt(ctx, s.nodeID)
-	if err != nil || at.IsZero() {
-		// The rows alone know of it, and of no readmission.
-		return err == nil, err
-	}
-	lister, lists := domain.(evictionLister)
-	if !lists {
-		return true, nil
-	}
-	rows, err := lister.Evictions(ctx, s.estate().Reader())
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows {
-		// The row keeps microseconds, so the same eviction is a little older there.
-		if row.NodeID == s.nodeID && row.Back && (at.Before(row.At) || statelog.SameRecord(at, row.At)) {
-			return false, nil
-		}
-	}
-	return true, nil
+	return standings.EvictedForGood(ctx, s.nodeID)
 }
 
 // notHeld is the records asked about on the logs named, as an operator reads them. A log
@@ -290,12 +262,28 @@ func (n joinNeed) notHeld(names []string) []statelog.LostRows {
 	return out
 }
 
+// toDecide is what of kept an operator has to give up, or say that it goes on.
+func (n joinNeed) toDecide() []statelog.LostRows {
+	return slices.DeleteFunc(slices.Clone(n.kept), func(l statelog.LostRows) bool { return n.untold != nil && l == *n.untold })
+}
+
 // sayUndecided logs what keeps this node from adopting: which records, and why they do.
 func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) {
+	if need.untold != nil {
+		log.WarnContext(ctx, "statelog_adoption_awaits_email_stop",
+			"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", need.untold.String(),
+			"detail", "this node needs a peer's snapshot, and its rows are what shows that the log of the agents' emails lost these "+
+				"records. It keeps them until email is stopped for it (`email_stopped`), which its heartbeats do, and then asks again. "+
+				"Nobody has to do anything for that")
+	}
+	kept := need.toDecide()
+	if len(kept) == 0 {
+		return
+	}
 	log.ErrorContext(ctx, "statelog_adoption_undecided",
-		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
+		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(kept),
 		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
 			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
-			statelog.EvictOrMoveAside+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
+			statelog.EvictOrMoveAside+". "+statelog.AsksOnce+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

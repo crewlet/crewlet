@@ -193,7 +193,7 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		EnrolmentOnly:     m.EnrolmentOnly,
 		Undated:           m.Undated,
 		Issuer:            m.Issuer,
-	}, s.limits().Idle)
+	}, s.limits().Idle), nil
 }
 
 // issue signs one bearer issued now, its idle deadline idle later.
@@ -203,17 +203,13 @@ func (s *Signer) Mint(m Mint) (string, error) {
 // rotation drain: every live session moves to the new key the first time it is
 // used, so by the time the old key is dropped the sessions still on it are the
 // ones that have been idle longer than the re-issue window.
-func (s *Signer) issue(b Bearer, idle time.Duration) (string, error) {
-	key, held := s.keys[s.activeTag]
-	if !held {
-		return "", fmt.Errorf("%w: the active key is not in this signer's "+
-			"keyring", ErrNoKeyring)
-	}
-	b.KeyTag = s.activeTag
+func (s *Signer) issue(b Bearer, idle time.Duration) string {
+	keys := s.keys.Get()
+	b.KeyTag = keys.Active
 	b.IssuedAt = s.clock.Started()
 	b.IdleExpiresAt, b.idle = b.IssuedAt.Deadline(idle), idle
 	payload := b.payload()
-	return payload + "." + sign(key, payload), nil
+	return payload + "." + sign(keys.ByTag[keys.Active], payload)
 }
 
 // payload is everything the signature covers, which is the whole bearer bar
@@ -270,7 +266,7 @@ func (s *Signer) parse(cookie string) (Bearer, error) {
 		return Bearer{}, fmt.Errorf("%w: %d fields at version %q",
 			ErrMalformed, len(parts), firstField(parts))
 	}
-	key, held := s.keys[parts[1]]
+	key, held := s.keys.Get().ByTag[parts[1]]
 	if !held {
 		return Bearer{}, fmt.Errorf("%w: signed under a key this node does "+
 			"not hold", ErrMalformed)

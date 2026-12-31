@@ -63,19 +63,32 @@ func (g *listingGate) hold(ctx context.Context) {
 	})
 }
 
-func (f *aheadRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (f *aheadRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if err := f.listed(ctx); err != nil {
+		return nil, nil, err
+	}
+	rows, unread, err := f.wrappedFleet.ReadablePositions(ctx)
+	return f.shifted(rows), unread, err
+}
+
+// listed holds a listing whose context is held, and answers a blind register's error.
+func (f *aheadRegister) listed(ctx context.Context) error {
 	if gate, held := ctx.Value(listingHeld{}).(*listingGate); held {
 		gate.hold(ctx)
 	}
 	if f.blind.Load() || ctx.Value(listingBlind{}) != nil {
-		return nil, fmt.Errorf("%w: the case's register is blind", coord.ErrUnavailable)
+		return fmt.Errorf("%w: the case's register is blind", coord.ErrUnavailable)
 	}
-	rows, err := f.wrappedFleet.Positions(ctx)
+	return nil
+}
+
+// shifted is rows as a broker ahead by the case's lead stored them.
+func (f *aheadRegister) shifted(rows []coord.NodePositions) []coord.NodePositions {
 	ahead := time.Duration(f.ahead.Load())
 	for i := range rows {
 		rows[i].StoredAt = coord.StoredOn[coord.InPositions](rows[i].StoredAt.Shown().Add(ahead))
 	}
-	return rows, err
+	return rows
 }
 
 // A BROKER MEMBER OVER AN HOUR OFF THE FLEET'S CLOCK FIRES `clock_skew` ON A

@@ -98,14 +98,13 @@ const (
 	// costs only unread records.
 	MaxClaimTTL = 30 * time.Minute
 
-	// SetupOnceRetention is how long a setup-callback state stays valid:
-	// internal/api/setupapi's manifestTTL IS this constant, and a Slack
-	// install link lives as long. It only sizes the state's life; its spent
-	// claim is a [SpendClaims] one, held for [MaxSpendClaimTTL].
+	// SetupOnceRetention is the longest a setup state is honoured: a person's
+	// trip to an app (internal/api/trips) lasts ten minutes of it. It only
+	// sizes the state's life; its spent claim is a [SpendClaims] one, held for
+	// [MaxSpendClaimTTL].
 	//
-	// Fifteen minutes spans the task (a GitHub round trip and two clicks); the
-	// vendor bounds it above: GitHub expires a manifest conversion's one-time
-	// code at an hour.
+	// Fifteen minutes spans a round trip to an app and two clicks; what bounds
+	// it above is the one-time code the app sends back, dead within an hour.
 	SetupOnceRetention = 15 * time.Minute
 
 	// MaxSpendClaimTTL is the longest TTL a [SpendClaims] claim may ask for,
@@ -212,14 +211,15 @@ const (
 	// age would reap it and leak the box for ever. The run's own reaper
 	// and its terminal delete are what end it.
 
-	// FollowRetention is how long a seat's chat thread-follow survives with no
-	// activity, enforced by the bucket's age: every re-assert (a mention, a
-	// collective address, the seat posting) rewrites the record, so the age is
+	// FollowRetention is how long a seat's follow of a conversation survives
+	// with no activity, enforced by the bucket's age: every re-assert (the seat
+	// named, one of many, or acting itself) rewrites the record, so the age is
 	// a last-activity stamp.
 	//
-	// Ninety days: Slack surfaces a quarter-old thread only through search.
-	// Dropping a stale follow costs at most one missed non-mention reply, healed by the next mention, while keeping every follow
-	// grows without bound on a record read for every inbound chat message.
+	// Ninety days: a chat surfaces a quarter-old thread only through search.
+	// Dropping a stale follow costs at most one missed non-mention reply,
+	// healed by the next mention, while keeping every follow grows without
+	// bound on records read for every event of a conversation.
 	FollowRetention = 90 * 24 * time.Hour
 
 	// StatusFreshness bounds how old a node's apply status may be and
@@ -305,9 +305,8 @@ type Claims interface {
 	Release(ctx context.Context, key string) error
 }
 
-// SpendClaims records that a one-time setup state was issued and spent: a
-// GitHub App manifest's state, a Slack install link's nonce, the state of a
-// person's trip to an app (internal/api/trips). A [Claims] claim
+// SpendClaims records that a one-time setup state was issued and spent: the
+// state of a person's trip to an app (internal/api/trips). A [Claims] claim
 // in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
 // its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
 // that cannot learn whether a state was spent refuses it.
@@ -1258,6 +1257,9 @@ type SandboxRuns interface {
 	// lifetime.
 	SessionClaims
 
+	// OutsidersRuns is what stays of a run that came with an outsider's words.
+	OutsidersRuns
+
 	// ValueCrossing is how long a change of a run's value at what one key
 	// holds ([MaxValueBytes]) takes to cross this store's connection, for the
 	// read its decision is taken on and every send of the write:
@@ -1414,6 +1416,11 @@ type Secrets interface {
 	// moved or went away since the caller read it — and the caller
 	// re-reads and re-decides rather than writing over what it never saw.
 	UpdateSecret(ctx context.Context, rec SecretRecord, version uint64) (bool, error)
+
+	// DeleteSecretAt removes a value only while the row is still at version,
+	// reporting whether it did, a lost race as UpdateSecret's: for whoever
+	// deletes what it read, and never what was sealed there since.
+	DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error)
 }
 
 // Integrations is the fleet's record of where each external surface got to,
@@ -1422,18 +1429,23 @@ type Secrets interface {
 // values are opaque, internal/integration's vocabulary, and never age: an
 // expired status would re-provision a surface the loop had agreed with.
 //
-// Last write wins: every writer holds the surface's provisioning lease across
-// its re-read of the status and its write, so no second writer loses an
-// update. Every read RAISES on an unreachable store rather than answering
-// empty: "never reconciled" and "cannot be read" send the loop opposite ways.
+// A STATUS IS WRITTEN ONLY OVER THE ONE READ. Writers hold the surface's
+// provisioning lease, but what takes a status away (a connection that ended, or
+// one made anew under its name) waits for no lease: a pass still running would
+// write the old one back. Every read RAISES on an unreachable store rather than
+// answering empty: "never reconciled" and "cannot be read" send the loop
+// opposite ways.
 type Integrations interface {
 	// IntegrationStatuses returns every recorded status, keyed by the
 	// surface it describes, and never a surface's findings.
 	IntegrationStatuses(ctx context.Context) (map[string][]byte, error)
 
-	// IntegrationStatus returns one surface's status, false where none is
-	// recorded.
-	IntegrationStatus(ctx context.Context, kind string) ([]byte, bool, error)
+	// IntegrationStatus returns one surface's status, nil where none is
+	// recorded, and the version it was read as. NOTHING HAS ONE TOO, which
+	// every deletion moves on: a pass that began before the first status was
+	// written would else find nothing again, once the connection it is of
+	// ended and another was made.
+	IntegrationStatus(ctx context.Context, kind string) (value []byte, version uint64, err error)
 
 	// IntegrationFindings returns every recorded findings record, keyed by
 	// surface.
@@ -1443,14 +1455,17 @@ type Integrations interface {
 	// where none is recorded.
 	IntegrationFindingsOf(ctx context.Context, kind string) ([]byte, bool, error)
 
-	// PutIntegrationStatus records one surface's status, replacing any
-	// prior one, and leaves its findings record as it is.
-	PutIntegrationStatus(ctx context.Context, kind string, value []byte) error
+	// PutIntegrationStatus records one surface's status over what was read as
+	// version, reporting whether it wrote, and leaves its findings record as
+	// it is. False is a status written or deleted since.
+	PutIntegrationStatus(ctx context.Context, kind string, value []byte, version uint64) (bool, error)
 
 	// RecordIntegrationPass records what a pass found: its findings, or
 	// none (nil removes the record), and then the status naming them, so
-	// a status never names findings a reader cannot find written.
-	RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte) error
+	// a status never names findings a reader cannot find written. It writes
+	// over version as PutIntegrationStatus does, and leaves nothing behind
+	// where it does not.
+	RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte, version uint64) (bool, error)
 
 	// DeleteIntegrationStatus drops a surface's status and its findings once
 	// its block has left the company document. It removes the RECORDS and
@@ -1760,12 +1775,12 @@ type Fleet interface {
 	CompanyExports
 	OAuthGrants
 	OAuthSignIns
-	GoogleIdentities
 	OperatorLimitsRecords
 	OperatorLimitsWatch
 	EmailStops
 	NodesAwayRecords
 	FleetSettingsRecords
+	FleetKeyRecords
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
@@ -1775,8 +1790,7 @@ type Fleet interface {
 	FloorRegister
 	FeedMarkRegister
 	BackupRegister
-	AdmissionRecords
-	NodeRetirements
+	NodeRemovals
 	CaptureStampRecords
 	RecordReadsRegister
 	ClockRegister
@@ -1787,51 +1801,6 @@ type Fleet interface {
 	SaveAllowances
 	Deliveries
 	StoreClocks
-}
-
-// ErrObjectBackendMoved is a move of the fleet's object backend from a store
-// that is not the recorded one: another migration moved it, or the caller
-// read a record that changed. The answer is to read the record again, never
-// to retry the write.
-var ErrObjectBackendMoved = errors.New("coord: the fleet's object backend is not the one the move names")
-
-// ObjectStores is what the whole fleet has to agree on about the object store
-// (ADR-0026): which backend its files are in, and what its collector last
-// found.
-//
-// Two nodes naming different backends in Tier A would split the company's
-// files with nothing failing, and each side's collector would delete nothing
-// the other wrote. So the first node to open the store records its backend,
-// create-only and with no age, and every later node compares its own against
-// it and refuses to boot on a mismatch.
-//
-// No lock (ADR-0027): an object's key is minted for its one upload, so no
-// writer re-uses an object the collector could be deleting.
-type ObjectStores interface {
-	// AgreeObjectBackend records identity as the fleet's object backend
-	// unless one is recorded, and answers the recorded one: identity
-	// itself, or what the first node recorded. An error is UNKNOWN — the
-	// caller must not open a backend it could not check.
-	AgreeObjectBackend(ctx context.Context, identity string) (string, error)
-
-	// MoveObjectBackend replaces the recorded backend `from` with `to`,
-	// conditional on `from` being what is recorded: the one write that
-	// moves the fleet's files to another store, made by `crewlet objects
-	// migrate --to s3` once every object is copied, inside a maintenance
-	// window. It answers [ErrObjectBackendMoved] where another backend is
-	// recorded, and nil where `to` already is (the move was made, and a
-	// retry of it is the same move). An error is UNKNOWN.
-	MoveObjectBackend(ctx context.Context, from, to string) error
-
-	// RecordObjectCollection stores what the collector last found, an
-	// opaque value its owner (internal/engine) encodes, replacing the last
-	// one: the duty moves between nodes, and every node's status surface
-	// reads the latest report whoever wrote it.
-	RecordObjectCollection(ctx context.Context, value []byte) error
-
-	// ObjectCollection reads the last report, false when none was ever
-	// written.
-	ObjectCollection(ctx context.Context) ([]byte, bool, error)
 }
 
 // TrashReaps is where the trash reaper's last report is kept (internal/
@@ -1868,11 +1837,11 @@ func FollowersFilter(backend, channel, thread string) string {
 		KeySeparator)
 }
 
-// Follows is which chat threads each seat is following.
+// Follows is which conversations of a module's connection each seat is in.
 //
-// Company-wide: no chat backend exposes per-bot thread state, and one node
-// claims each inbound message, so a follow in a node's own database is
-// invisible to the node claiming the next reply (ADR-0003). The seat is its
+// Company-wide: no app says which conversations a seat is in, and one node
+// claims each delivery, so a follow in a node's own database is invisible to
+// the node claiming the next one (ADR-0003). The seat is its
 // handle (ADR-0013); which reason is stronger is internal/notify's vocabulary.
 //
 // Retention is the bucket's age: every re-assert rewrites the record, so the
@@ -1894,19 +1863,14 @@ type Follows interface {
 	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 		choose func(held string, following bool) string) (string, error)
 
-	// Following reports why a seat follows a thread, and whether it does at this instant.
+	// Followers is every seat that follows a thread at this instant, and why:
+	// a module's event reaches the company once and not each seat. No channel
+	// or no thread is nobody.
 	//
-	// THREE ANSWERS, not two. A reason and true is a follow; an empty
-	// reason and false is definitively not following; an error is UNKNOWN
-	// and says nothing about either. The caller decides what to do with
-	// the third — internal/notify fails closed, because a missed thread
-	// reply is quiet and self-healing where a spurious wake is a burst of
-	// turns that cannot be taken back.
-	Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error)
-
-	// Followers is every seat that follows a thread at this instant, and why: what a module's
-	// event asks, which reaches the company once and not each seat. No
-	// channel or no thread is nobody. An error is UNKNOWN, as Following's is.
+	// AN ERROR IS UNKNOWN and says nothing about who follows. The caller
+	// decides what to do with it: internal/notify wakes nobody, because a
+	// missed reply is quiet and self-healing where a spurious wake is a burst
+	// of turns that cannot be taken back.
 	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 

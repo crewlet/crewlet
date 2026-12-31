@@ -51,23 +51,24 @@ func TestAMeetsSeatWithNoRoomForItsRunIsKeptOutForThat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder := r.e.meetHolder(t.Context(), uuid.New(), caller)
+	holder := r.e.meetHolder(uuid.New(), caller, nil)
 	busy, err := r.rt.coordinator.BoxBudget().Admit(t.Context(), needs, nil, nil)
 	if err != nil {
 		t.Fatalf("the premise: another run has room: %v", err)
 	}
 	none := declined("swe", meet.ReasonNoRoom)
-	if answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
+	if _, answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
 		t.Errorf("on a full node swe stands as %+v, settled %v; want %+v", answer, settled, none)
 	}
-	if answer := holder.claim(t.Context(), "swe"); answer != none {
+	work := topicOfCall(caller, holder.conversation)
+	if answer := holder.claim(t.Context(), "swe", work); answer != none {
 		t.Errorf("on a full node swe's claim is answered %+v, want %+v", answer, none)
 	}
 	busy.Release()
-	if answer, settled := holder.standing(t.Context(), "swe", ""); settled {
+	if _, answer, settled := holder.standing(t.Context(), "swe", ""); settled {
 		t.Errorf("once there is room swe stands as %+v, want it left to be asked", answer)
 	}
-	if answer := holder.claim(t.Context(), "swe"); answer.State != meet.StateCalled {
+	if answer := holder.claim(t.Context(), "swe", work); answer.State != meet.StateCalled {
 		t.Errorf("once there is room swe's claim is answered %+v, want it called", answer)
 	}
 	for refused, want := range map[error]meet.Reason{
@@ -79,6 +80,37 @@ func TestAMeetsSeatWithNoRoomForItsRunIsKeptOutForThat(t *testing.T) {
 		if got := claimRefusal(fmt.Errorf("sandbox: claiming: %w", refused)); got != want {
 			t.Errorf("a claim refused with %v keeps the seat out for %q, want %q", refused, got, want)
 		}
+	}
+}
+
+// A COLLEAGUE'S RUN THAT WAITS FOR A PERSON GOES ON IN A MEET ONLY WHERE ITS NODE HAS ROOM for
+// the job that takes the meet's message, asked as the call is answered: joined with none, the
+// meet would wait on a run that stands in line for as long as the node is full. No slot of its
+// seat is held for it then.
+//
+// Mutation: join it on its seat's free slot alone.
+func TestAPausedRunIsMetOnlyWhereItsNodeHasRoomForItsJob(t *testing.T) {
+	t.Parallel()
+	r, needs := newRoomMeetRig(t)
+	waitHeld(t, r.e, "swe")
+	r.atWork(t, sandbox.PendingRun{TurnID: "asks", AgentHandle: "swe", ConversationKey: "chatlet:c1"})
+	r.waitsForPerson(t, "asks")
+	r.recount(t, "swe")
+	caller, err := r.e.callerRun(t.Context(), "lead-turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, err := r.rt.coordinator.BoxBudget().Admit(t.Context(), needs, nil, nil)
+	if err != nil {
+		t.Fatalf("the premise: another run has room: %v", err)
+	}
+	none := declined("swe", meet.ReasonNoRoom)
+	if got := r.answered(t, caller, meetInvite{Seat: "swe"}); got != none || r.reserved("swe") != 0 {
+		t.Errorf("on a full node swe is answered %+v with %d slots held, want %+v with none", got, r.reserved("swe"), none)
+	}
+	busy.Release()
+	if got := r.answered(t, caller, meetInvite{Seat: "swe"}); got.State != meet.StateJoined || got.TurnID != "asks" {
+		t.Errorf("once there is room swe is answered %+v, want it joined in the run that asks", got)
 	}
 }
 
@@ -182,7 +214,7 @@ func TestALaterMessageOfAMeetTakesItsRoomAsItIsDecidedOrItsAgentLeaves(t *testin
 			var inTurn sandbox.BoxRoom
 			r = newRoomRigOn(t, 1, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
 				r.e.meets = meet.NewStore(r.e.backends.Fleet)
-				r.e.notify.registry = notify.NewRegistry(r.e.Company().Org, nil)
+				r.e.notify.registry = notify.NewRegistry(r.e.Company().Org)
 				if tc.unread {
 					opts.Pending = uncountedRuns{opts.Pending}
 				}

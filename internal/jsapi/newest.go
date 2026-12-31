@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nuid"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // THE NEWEST MESSAGE OF EVERY SUBJECT, FROM THE LEADER'S OWN COPY.
@@ -26,6 +29,12 @@ import (
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.
 var ErrPassLost = errors.New("jsapi: a pass of the leader's copy did not come to its end")
 
+// ErrLedBefore is a pass lost ([ErrPassLost]) to a server that led before and does not know
+// that it leads no more. IT ANSWERS WHATEVER THE LEADER IS ASKED, and shows itself in a pass by
+// one of two signs: the copy read ends before [Pass.UpTo], or what arrives counts back, because
+// both made the consumer and deliver to the one inbox ([deliveries]).
+var ErrLedBefore = errors.New("a server that led before answers too")
+
 // ErrOtherCopy is a server that made a pass's consumer an ordinary one, which any member's
 // copy may serve. Another pass would be no better.
 var ErrOtherCopy = errors.New("jsapi: the server does not read a pass from the stream leader's own copy")
@@ -38,14 +47,15 @@ type Pass struct {
 	HeadersOnly bool
 	// Term is how long the leader is given to make the consumer.
 	Term time.Duration
-	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]):
-	// a consumer that has less behind it has something to deliver yet, whatever it says
-	// ([deliveries]).
+	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]).
+	// THE COPY READ ALWAYS SHOWS THAT IT REACHES IT ([ErrLedBefore]), by a delivery from there
+	// or past it, or by a heartbeat: a server that led before may still answer as the leader,
+	// from a copy that ends sooner, and nothing it says of its group tells.
 	UpTo uint64
-	// Prove has the copy read show that it reaches UpTo, for a caller whose stream's leader
-	// has not heard from every member ([Index.Settled]): one that led before may still answer
-	// as the leader, from a copy that ends sooner.
-	Prove bool
+	// Mark is the subject of the stream's newest message ([Index.Newest]), or empty. It is read
+	// beside the filters, so the copy shows its end by that message and not by a beat
+	// ([passBeat]) later; visit is handed what the filters cover alone.
+	Mark string
 	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
 	// consumer is taken for lost: across a link, the crossing of the largest message too.
 	Quiet time.Duration
@@ -64,11 +74,18 @@ type Delivery struct {
 }
 
 // passBeat is how often a pass's consumer that stands still says so, and how far it is: what
-// ends a pass whose last messages were removed before their turn, and one that must show its
-// copy's end (Pass.Prove). A narrow one waits for it for as long as a member is away, so it is
-// THE SHORTEST THE SERVER TAKES (nats-server consumer.go, NewJSConsumerSmallHeartbeatError).
-// One that is delivering beats too, now and then, and is not cut by it ([deliveries]).
+// ends a pass whose last messages were removed before their turn, and one whose copy no
+// message shows the end of (Pass.Mark). A caller waits for it, so it is THE SHORTEST THE
+// SERVER TAKES (nats-server consumer.go, NewJSConsumerSmallHeartbeatError). One that is
+// delivering beats too, now and then, and is not cut by it ([deliveries]).
 const passBeat = 100 * time.Millisecond
+
+// passStays is how long the leader keeps a pass's consumer once nobody listens to it. Its own
+// five to six seconds are for a client that connects again and reads on; a pass whose reader is
+// gone is over or lost. A listing of some of a bucket's keys makes two ([Leader.IndexAndNewest]),
+// so kept that long, what a fleet lists would stand on the leader by the dozen. A second is
+// longer than word of a new listener takes to a leader on another member.
+const passStays = time.Second
 
 // Newest hands visit the newest message of every subject under p's filters as the leader
 // holds them, in stream order.
@@ -80,12 +97,57 @@ const passBeat = 100 * time.Millisecond
 // NOTHING IS MENDED UNDER WAY: a delivery missing, or silence for p.Quiet, is [ErrPassLost],
 // and what visit was handed until then is nothing to go by.
 func (l *Leader) Newest(ctx context.Context, p Pass, visit func(Delivery)) error {
+	// Filters that overlap are refused, so a mark they cover is none of its own.
+	if p.Mark == "" || slices.ContainsFunc(p.Filters, func(filter string) bool { return server.SubjectMatchesFilter(p.Mark, filter) }) {
+		return l.over(ctx, server.DeliverLastPerSubject, p, visit)
+	}
+	p.Filters = append(slices.Clone(p.Filters), p.Mark)
+	return l.over(ctx, server.DeliverLastPerSubject, p, func(d Delivery) {
+		if d.Subject != p.Mark {
+			visit(d)
+		}
+	})
+}
+
+// IndexAndNewest is [Leader.Index] with [Index.Newest]: asked beside it, so it costs no round
+// trip of its own, and waited for past it no longer than the beat it spares ([Pass.Mark]).
+func (l *Leader) IndexAndNewest(ctx context.Context, filter string, visit func(map[string]uint64) error) (Index, error) {
+	beside, stop := context.WithCancel(ctx)
+	defer stop()
+	newest := make(chan string, 1)
+	go func() { newest <- l.newestSubject(beside) }()
+	index, err := l.Index(ctx, filter, visit)
+	if err != nil {
+		return Index{}, err
+	}
+	late := time.NewTimer(passBeat)
+	defer late.Stop()
+	select {
+	case index.Newest = <-newest:
+	case <-late.C:
+	}
+	return index, nil
+}
+
+// newestSubject is the subject of the stream's newest message, or empty where nothing says.
+//
+// READ AS A PASS IS, its headers alone: a read of the last message ([Leader.Last]) answers
+// with its value too, megabytes for a listing of a few bytes, and across a link for longer
+// than the pass behind it is waited for ([Pass.Quiet]).
+func (l *Leader) newestSubject(ctx context.Context) (subject string) {
+	_ = l.over(ctx, server.DeliverLast, Pass{HeadersOnly: true, Term: jsprovision.ReadTerm, Quiet: jsprovision.ReadTerm},
+		func(d Delivery) { subject = d.Subject }) // Without it the pass is shown its copy's end by a beat.
+	return subject
+}
+
+// over is a pass that begins as policy says ([Leader.Newest]).
+func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, visit func(Delivery)) error {
 	inbox, next, stop, err := openInbox(l.nc())
 	if err != nil {
 		return l.lost(ctx, fmt.Errorf("listen for it: %w", err))
 	}
 	defer stop()
-	pending, err := l.pass(ctx, inbox, p)
+	pending, err := l.pass(ctx, inbox, policy, p)
 	if err != nil {
 		return err
 	}
@@ -100,14 +162,17 @@ func (l *Leader) Newest(ctx context.Context, p Pass, visit func(Delivery)) error
 // what cut it short. resume tells the server to go on ([beat]).
 //
 // A BEAT SHORT OF p.UpTo IS NO END, until a second one from the same place: a consumer held
-// back waits for our word to go on and for its next beat at once, and where both are there
-// the beat can win (nats-server consumer.go, loopAndGatherMsgs, in v2.15.4). It says then
-// what one with nothing left says, and delivers next. One that has looked past its last
-// message stands at the end of its copy, whatever its filters.
+// back that goes on can beat before it delivers (nats-server consumer.go, loopAndGatherMsgs,
+// in v2.15.4), and says then what one with nothing left says. One that has looked past its
+// last message stands at the end of its copy, whatever its filters.
+//
+// A NUMBER THAT GOES BACK IS A SECOND SERVER'S ([ErrLedBefore]): each counts from one and in
+// order, so the later one's first word, a delivery or a beat, names fewer than have arrived.
+// One that goes forward is a delivery lost, and says nothing of who leads.
 func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.Context) (*nats.Msg, error),
 	resume func(subject string) error, visit func(Delivery)) error {
 
-	reached := !p.Prove
+	reached := p.UpTo == 0
 	var short *uint64 // where the last beat short of p.UpTo stood, which every delivery moves
 	for read := uint64(0); read < pending || !reached; {
 		msg, err := waited(ctx, p.Quiet, next)
@@ -124,7 +189,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 			case end >= p.UpTo:
 				return nil
 			case short != nil && *short == end:
-				return fmt.Errorf("its copy ends at %d, before %d", end, p.UpTo)
+				return fmt.Errorf("%w: the copy read ends at %d, before %d", ErrLedBefore, end, p.UpTo)
 			}
 			short = &end
 			continue
@@ -133,9 +198,10 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 		if err != nil {
 			return err
 		}
-		if read++; meta.Sequence.Consumer != read {
-			return fmt.Errorf("delivery %d arrived where %d was next", meta.Sequence.Consumer, read)
+		if number := meta.Sequence.Consumer; number != read+1 {
+			return miscounted(number <= read, "delivery %d arrived where %d was next", number, read+1)
 		}
+		read++
 		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
 			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
 		reached = reached || meta.Sequence.Stream >= p.UpTo
@@ -150,6 +216,15 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 // their bytes all the same.
 func garbled(msg *nats.Msg) bool {
 	return msg.Header == nil && msg.Size() > len(msg.Subject)+len(msg.Reply)+len(msg.Data)
+}
+
+// miscounted is a count that is not what arrived: back, a second server's ([ErrLedBefore]).
+func miscounted(back bool, format string, counts ...any) error {
+	err := fmt.Errorf(format, counts...)
+	if back {
+		return fmt.Errorf("%w: %w", ErrLedBefore, err)
+	}
+	return err
 }
 
 // lost is err as [ErrPassLost], or ctx's own end where that is what it was.
@@ -176,7 +251,7 @@ func waited[T any](ctx context.Context, bound time.Duration, wait func(context.C
 // alone answers, from its own copy, and says `direct` in the config it hands back. An answer
 // without it is refused ([ErrOtherCopy]), and TestAListingIsNeverAnsweredFromACopyThatStopped
 // (coord/kv) goes red where a server says so and reads another copy.
-func (l *Leader) pass(ctx context.Context, inbox string, p Pass) (pending uint64, err error) {
+func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPolicy, p Pass) (pending uint64, err error) {
 	name := l.api.OwnConsumer("pass", nuid.Next())
 	//metaterm:bound asked once within the pass's own term (Pass.Term)
 	subject, err := l.api.Subject(fmt.Sprintf(server.JSApiConsumerCreateT, l.stream) + "." + name)
@@ -184,8 +259,9 @@ func (l *Leader) pass(ctx context.Context, inbox string, p Pass) (pending uint64
 		return 0, err
 	}
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
-		DeliverPolicy: server.DeliverLastPerSubject, AckPolicy: server.AckNone, MaxDeliver: 1,
-		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, MemoryStorage: true, Replicas: 1}
+		DeliverPolicy: policy, AckPolicy: server.AckNone, MaxDeliver: 1,
+		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
+		MemoryStorage: true, Replicas: 1}
 	if len(p.Filters) == 1 {
 		config.FilterSubject = p.Filters[0]
 	} else {
@@ -235,7 +311,7 @@ func beat(msg *nats.Msg, read uint64, resume func(subject string) error) (end ui
 		return 0, false, fmt.Errorf("read its heartbeat: %w", err)
 	}
 	if last != read {
-		return 0, false, fmt.Errorf("its consumer delivered %d messages, and %d arrived", last, read)
+		return 0, false, miscounted(last < read, "its consumer delivered %d messages, and %d arrived", last, read)
 	}
 	if end, err = strconv.ParseUint(msg.Header.Get(server.JSLastStreamSeq), 10, 64); err != nil {
 		return 0, false, fmt.Errorf("read its heartbeat: %w", err)

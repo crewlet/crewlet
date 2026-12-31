@@ -53,6 +53,9 @@ type EraseCheck struct {
 	// they are counted up to 10,000.
 	Emails int  `json:"emails"`
 	More   bool `json:"more"`
+	// Unanswered is to how many of them somebody still waits for an answer, also one that has left
+	// and not arrived. Their writers get none then, and no word that there is none.
+	Unanswered int `json:"unanswered"`
 	// Agents are whose they are, by their handles. Always a list.
 	Agents []string `json:"agents"`
 	// Oldest and Newest are when the first and the last of them came or was written.
@@ -82,10 +85,10 @@ var Stays = []string{
 	"Their sealed files leave the store within a day or two, and their sealed records leave the email log " +
 		"after a week at the earliest.",
 	"That an address wants no email, or doesn't exist, stays known as a hash that nobody can read back, " +
-		"so that no agent writes there again.",
+		"so that no agent writes there first any more.",
 }
 
-// erasing is one of the four things an erase can name.
+// erasing is one of the things an erase can name.
 type erasing struct {
 	verb   string
 	filter email.Filter
@@ -185,12 +188,15 @@ func (s *Service) readErase(w http.ResponseWriter, r *http.Request) (erasing, bo
 	}
 	var body struct {
 		Address   *string `json:"address"`
+		Thread    *string `json:"thread"`
+		ID        *string `json:"id"`
 		OlderThan *string `json:"older_than"`
 		Waiting   bool    `json:"waiting"`
 		All       bool    `json:"all"`
 	}
 	const one = `name one thing to erase, and nothing else: {"address": "jane@example.com"}, ` +
-		`{"older_than": "2026-01-31T00:00:00Z"}, {"waiting": true} for what waits to go out, or {"all": true}`
+		`{"thread": "..."} for one conversation, {"id": "..."} for one email, {"older_than": "2026-01-31T00:00:00Z"}, ` +
+		`{"waiting": true} for what waits to go out, or {"all": true}`
 	if err := httpjson.DecodeStrict(raw, &body); err != nil {
 		return refuse(one)
 	}
@@ -201,6 +207,20 @@ func (s *Service) readErase(w http.ResponseWriter, r *http.Request) (erasing, bo
 			return refuse("`address` has to be one email address, such as jane@example.com")
 		}
 		named = append(named, erasing{AuditEraseAddress, email.Filter{Address: address}, false})
+	}
+	if body.Thread != nil {
+		id, ok := oneOf(*body.Thread)
+		if !ok {
+			return refuse("`thread` has to be the one of a conversation, as a list of emails shows it")
+		}
+		named = append(named, erasing{AuditEraseThread, email.Filter{Thread: id}, false})
+	}
+	if body.ID != nil {
+		id, ok := oneOf(*body.ID)
+		if !ok {
+			return refuse("`id` has to be the one of an email, as a list of emails shows it")
+		}
+		named = append(named, erasing{AuditEraseOne, email.Filter{ID: id}, false})
 	}
 	if body.OlderThan != nil {
 		before, err := time.Parse(time.RFC3339, strings.TrimSpace(*body.OlderThan))
@@ -219,6 +239,13 @@ func (s *Service) readErase(w http.ResponseWriter, r *http.Request) (erasing, bo
 		return refuse(one)
 	}
 	return named[0], true
+}
+
+// oneOf reads the id of one email or one conversation. ONE OF NOTHING BUT ZEROS IS NONE: a filter
+// takes it for one that names nothing, and every email of the company would go.
+func oneOf(text string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(strings.TrimSpace(text))
+	return id, err == nil && id != uuid.Nil
 }
 
 // isOff is whether the company has no email at this moment, answering the refusal where it has, or
@@ -256,6 +283,9 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 			if !slices.Contains(found.Agents, m.Agent) {
 				found.Agents = append(found.Agents, m.Agent)
 			}
+			if isWaitedFor(m) {
+				found.Unanswered++
+			}
 		}
 		if len(shown) > 0 {
 			last := shown[len(shown)-1]
@@ -269,6 +299,15 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 	}
 	slices.Sort(found.Agents)
 	return found, nil
+}
+
+// isWaitedFor is whether somebody waits for an answer to m, or for m itself, where that is the
+// answer or the sentence that there is none. THE FIRST TRY ENDS THE BOOK'S PROMISE, and an email
+// that another server put off, as many do with a sender they don't know, has not arrived. The
+// writer of a stray waits for nothing.
+func isWaitedFor(m email.Message) bool {
+	return !m.AnswerBy.IsZero() && !m.Stray ||
+		m.State == email.StateWaiting && (m.Kind == email.KindSentence || m.Kind == email.KindAnswer && m.Tries > 0)
 }
 
 // failedErase answers an erase that the book did not make, or not whole, after gone emails went.

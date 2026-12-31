@@ -1,5 +1,5 @@
 # A made-up service that counts what a company uses, with a program. It holds all
-# a definition says of one.
+# a definition says of one, and nothing of when a delivery is from, which its service doesn't say.
 format: 1
 name: meter
 version: 0.2.0
@@ -72,6 +72,7 @@ webhook:
       title: [fetched.note.title, note.id]
       text: fetched.note.text
       facts: {From: header.X-Meter-Region, Lines: "fetched.note.lines[0].count"}
+      commit: fetched.note.commit
 
 tools:
   usage:

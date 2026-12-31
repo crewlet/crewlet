@@ -84,7 +84,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, within)
 		defer cancel()
 		latest := map[string]jetstream.KeyValueEntry{}
-		return latest, certify(ctx, read, "the bucket", latest, []string{key}, read.led)
+		return latest, certify(ctx, read, "the bucket", latest, []string{key}, 0)
 	}
 
 	// Connected: a read sent through a member that is not the leader is
@@ -155,7 +155,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 	var last error
 	for {
 		ictx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		names, _, err := keysUnder(ictx, cutClient, onCut, jetstream.AllKeys)
+		names, _, err := keysUnder(ictx, cutClient, onCut, jetstream.AllKeys, false)
 		cancel()
 		if errors.Is(err, jsapi.ErrLeaderless) {
 			// AND A CALLER THAT WAITS ELECTIONS OUT KNOWS IT FOR ONE.
@@ -457,7 +457,7 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	// EVERY MEMBER THERE, the leader is soon the only one that can answer as one.
 	indexed := func() jsapi.Index {
 		t.Helper()
-		_, index, err := keysUnder(ctx, f.js, f.budgets, jetstream.AllKeys)
+		_, index, err := keysUnder(ctx, f.js, f.budgets, jetstream.AllKeys, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -470,11 +470,6 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	if away == leads(older) {
 		away = (led + 2) % len(c.Servers)
 	}
-	c.StopMember(away)
-	for indexed().Settled {
-		time.Sleep(50 * time.Millisecond) //fixedwait:liveness
-	}
-
 	read, err := newLeaderReader(f.js, f.budgets)
 	if err != nil {
 		t.Fatal(err)
@@ -488,15 +483,25 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 		return answerUnder(ctx, f.js, read, kv, []string{jetstream.AllKeys}, "the budgets", false)
 	}
 
-	// A PASS OVER THE OLDER COPY is lost, and the first that is not one is the answer.
-	kv := &olderPasses{settledBucket: f.budgets.(settledBucket), older: older.budgets.(settledBucket), answers: passesMost + 2}
-	found, err := listed(ctx, kv)
-	if err != nil {
-		t.Fatalf("a listing whose first passes read an older copy: %v", err)
+	// A PASS OVER THE OLDER COPY is lost, and the first that is not one is the answer: with every
+	// member heard from too, since a server that was taken out of the group is no member.
+	fromOlder := func(when string) {
+		t.Helper()
+		kv := &olderPasses{settledBucket: f.budgets.(settledBucket), older: older.budgets.(settledBucket), answers: passesMost + 2}
+		found, err := listed(ctx, kv)
+		if err != nil {
+			t.Fatalf("%s: a listing whose first passes read an older copy: %v", when, err)
+		}
+		if got := scopesOf(t, found.latest); !maps.Equal(got, want) || kv.passes != kv.answers+1 {
+			t.Errorf("%s: listed %v after %d passes, want %v after the %d over an older copy", when, got, kv.passes, want, kv.answers)
+		}
 	}
-	if got := scopesOf(t, found.latest); !maps.Equal(got, want) || kv.passes != kv.answers+1 {
-		t.Errorf("listed %v after %d passes, want %v after the %d over an older copy", got, kv.passes, want, kv.answers)
+	fromOlder("every member there")
+	c.StopMember(away)
+	for indexed().Settled {
+		time.Sleep(50 * time.Millisecond) //fixedwait:liveness
 	}
+	fromOlder("one away")
 
 	// A LISTING NO PASS PROVES ENDS: with its caller, or where that one has no deadline, when a
 	// read of the leader would, and says then what its last pass came to.
@@ -518,20 +523,22 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	// A BROKER THAT MAKES NO SUCH PASS has every key read by itself, once as many were asked
 	// for as anywhere: else nothing was listed there for as long as a member is away.
 	refused := failing(f.budgets, 1<<30, jsapi.ErrOtherCopy)
-	if found, err = listed(ctx, refused); err != nil {
+	if found, err := listed(ctx, refused); err != nil {
 		t.Errorf("no pass is the leader's: %v", err)
 	} else if got := scopesOf(t, found.latest); !maps.Equal(got, want) || refused.passes.Load() != passesMost {
 		t.Errorf("no pass is the leader's: listed %v after %d, want %v after %d", got, refused.passes.Load(), want, passesMost)
 	}
 
-	// WHAT A PASS MISSED was written over since, and is read as the group holds it: from a copy
-	// that reaches the index's end, whichever that is.
+	// WHAT A PASS MISSED was written over since or is gone, so an answer that is no newer than
+	// the index's end is the older leader's. One that is gone is so by this leader's index.
+	index := indexed()
 	putBudget(ctx, t, f.budgets, "b", 2)
-	missing := losing(f.budgets, encodeKey("b"))
-	if found, err = listed(ctx, missing); err != nil {
-		t.Errorf("a pass that missed b: %v", err)
-	} else if got := scopesOf(t, found.latest); got["b"] != 2 || got["a"] != 1 || missing.passes.Load() != 1 {
-		t.Errorf("a pass that missed b: listed %v after %d, want a at 1 and b at 2 after one", got, missing.passes.Load())
+	for scope, proven := range map[string]bool{"a": false, "b": true, "gone": true} {
+		latest := map[string]jetstream.KeyValueEntry{}
+		err = certify(ctx, read, "the budgets", latest, []string{encodeKey(scope)}, index.Last)
+		if proven && err != nil || !proven && !errors.Is(err, errUnproven) {
+			t.Errorf("a missed %s = %v, want it proven %t", scope, err, proven)
+		}
 	}
 }
 
@@ -593,7 +600,7 @@ func removeEveryMessage(ctx context.Context, t *testing.T, f *FleetStore, scope 
 	for {
 		_, purged := f.js.Conn().RequestWithContext(ctx, "$JS.API.STREAM.PURGE."+bucketStream(f.budgets),
 			[]byte(`{"filter":"`+bucketSubjects(f.budgets)+encodeKey(scope)+`"}`))
-		names, _, err := keysUnder(ctx, f.js, f.budgets, encodeKey(scope))
+		names, _, err := keysUnder(ctx, f.js, f.budgets, encodeKey(scope), false)
 		if err == nil && len(names) == 0 {
 			return
 		}

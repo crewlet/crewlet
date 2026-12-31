@@ -9,20 +9,18 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/atlas"
-	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// checkReads is the one constructor of a check's reads, for a plan as the
-// person ([reads.Person]) and a watch as its seat, one atlas read shared per
-// returned func; held asks each prober whether it holds each probe.
-func (e *Engine) checkReads() func(ctx context.Context, seat string, held bool) (reads.Reads, error) {
-	c, env, deps := e.runningConfig(), e.resolver(), e.checkReadDeps()
+// checkReads is the one constructor of a check's reads, for a plan and for a
+// watch, one atlas read shared per returned func; held asks each prober whether
+// it holds each probe.
+func (e *Engine) checkReads() func(ctx context.Context, held bool) (reads.Reads, error) {
+	c, deps := e.runningConfig(), e.checkReadDeps()
 	read := deps.Atlas
 	var once sync.Once
 	var atlasHeld reads.AtlasValues
@@ -31,38 +29,32 @@ func (e *Engine) checkReads() func(ctx context.Context, seat string, held bool) 
 		once.Do(func() { atlasHeld, atlasErr = read(ctx) })
 		return atlasHeld, atlasErr
 	}
-	return func(ctx context.Context, seat string, held bool) (reads.Reads, error) {
+	return func(ctx context.Context, held bool) (reads.Reads, error) {
 		if held {
-			return reads.For(ctx, c, env, seat, deps)
+			return reads.For(ctx, c, deps)
 		}
-		return reads.ForRuns(ctx, c, env, seat, deps)
+		return reads.ForRuns(ctx, c, deps)
 	}
 }
 
-// AssistantCheckReads is what a plan's checks read with as the person, built
-// by the constructor a watch's are.
+// AssistantCheckReads is what a plan's checks read with, built by the
+// constructor a watch's are.
 func AssistantCheckReads(e *Engine) assistant.CheckReads {
 	return func(ctx context.Context, held bool) (check.Bounds, map[string]check.Prober, error) {
-		r, err := e.checkReads()(ctx, reads.Person, held)
+		r, err := e.checkReads()(ctx, held)
 		return r.Bounds, r.Probers, err
 	}
 }
 
-// watchRunReads is a tick's reads per seat, one atlas read every seat shares.
-func (e *Engine) watchRunReads() func(ctx context.Context, seat string) (reads.Reads, error) {
+// watchRunReads is a tick's reads, one atlas read every watch shares.
+func (e *Engine) watchRunReads() func(ctx context.Context) (reads.Reads, error) {
 	build := e.checkReads()
-	return func(ctx context.Context, seat string) (reads.Reads, error) { return build(ctx, seat, false) }
+	return func(ctx context.Context) (reads.Reads, error) { return build(ctx, false) }
 }
 
 // checkReadDeps is what this node hands a check's reads.
 func (e *Engine) checkReadDeps() reads.Deps {
-	var play *googleplay.Product
-	for _, p := range e.growthProducts() {
-		if gp, ok := p.(*googleplay.Product); ok {
-			play = gp
-		}
-	}
-	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas, Connections: e.connectionChecks}
+	return reads.Deps{Atlas: e.checkAtlas, Connections: e.connectionChecks}
 }
 
 // connectionChecks is what each of the company's connections lets a check look
@@ -90,7 +82,7 @@ func (e *Engine) connectionChecks(on map[string]connection.OnAtlas) map[string]c
 }
 
 // checkAtlas is what this node's atlas copy holds of the company's targets,
-// from each integration's own live claims (an agent's report binds nothing),
+// from each connection's own live claims (an agent's report binds nothing),
 // read stale: a value a pass behind binds nothing new.
 func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 	reader := e.AtlasReader()
@@ -98,18 +90,6 @@ func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 		return reads.AtlasValues{}, nil
 	}
 	var out reads.AtlasValues
-	for _, src := range collect.Registered() {
-		live, err := reader.LiveOf(ctx, atlas.IntegrationSource(string(src.Kind())),
-			statelog.Freshness{Level: statelog.ReadStale})
-		if err != nil {
-			return reads.AtlasValues{}, fmt.Errorf("engine: read %s's atlas claims: %w", src.Kind(), err)
-		}
-		for _, c := range live.Claims {
-			if !c.Denied && c.Facet.Kind == atlas.FacetExists {
-				atlasTarget(&out, c.Subject)
-			}
-		}
-	}
 	return out, e.connectionTargets(ctx, reader, &out)
 }
 
@@ -175,12 +155,4 @@ func (e *Engine) OnAtlas(ctx context.Context, c *connection.Connection) (connect
 // atlasLive reads one voice's live claims off this node's copy of the atlas.
 type atlasLive interface {
 	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
-}
-
-// atlasTarget adds what one entry an integration holds binds: a host name any
-// vendor serves the company at.
-func atlasTarget(out *reads.AtlasValues, r atlas.Ref) {
-	if r.Kind == atlas.KindHostname {
-		out.Addresses = append(out.Addresses, r.Key)
-	}
 }

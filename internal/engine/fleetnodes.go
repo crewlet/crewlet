@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/signedask"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -86,7 +85,7 @@ func NodeOrderWait() time.Duration { return nodeJudgeWait + nodeReplyMargin }
 // nodeOrderWire is the orders' envelopes: one per node, both halves.
 type nodeOrderWire = signedask.Channel[nodeRequest, nodeReply]
 
-func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
+func newNodeOrderWire(ring recordseal.Source) (*nodeOrderWire, error) {
 	wire, err := signedask.New[nodeRequest, nodeReply](nodeOrderChannel, ring, nodeOrderClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the envelopes of the orders to nodes: %w", err)
@@ -106,10 +105,10 @@ type nodeRequest struct {
 	// To is the process the order is for (incarnation.New).
 	To string `json:"to"`
 
-	Op    NodeOp                   `json:"op"`
-	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
-	Now   bool                     `json:"now,omitempty"`
-	Force bool                     `json:"force,omitempty"`
+	Op      NodeOp `json:"op"`
+	Now     bool   `json:"now,omitempty"`
+	Force   bool   `json:"force,omitempty"`
+	Removes bool   `json:"removes,omitempty"`
 
 	// Change is what to change, for [nodeChangesSettings], and Trusted whether By may change what only a person may,
 	// for that and for [nodeKeepsSettings].
@@ -131,13 +130,13 @@ type nodeRequest struct {
 func (r nodeRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 func (r nodeRequest) order() NodeOrder {
-	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force,
+	return NodeOrder{Op: r.Op, Now: r.Now, Force: r.Force, Removes: r.Removes,
 		By: iam.Actor{Name: r.By, Kind: r.ByKind, OperatorID: r.OperatorID}}
 }
 
 // orderRequest is the request that says o ([nodeRequest.order]).
 func orderRequest(o NodeOrder) nodeRequest {
-	return nodeRequest{Op: o.Op, Mode: o.Mode, Now: o.Now, Force: o.Force,
+	return nodeRequest{Op: o.Op, Now: o.Now, Force: o.Force, Removes: o.Removes,
 		By: o.By.Name, ByKind: o.By.Kind, OperatorID: o.By.OperatorID}
 }
 
@@ -429,8 +428,7 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 	return stop, nil
 }
 
-// serveNodeOrders has this node take the orders other nodes pass it, in every mode: one
-// started for maintenance has to be told to come back.
+// serveNodeOrders has this node take the orders other nodes pass it.
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
 		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings, change: e.changeSettings,
@@ -509,10 +507,6 @@ type AwayNode struct {
 	Reason coord.AwayReason `json:"reason"`
 	State  coord.AwayState  `json:"state"`
 
-	// Mode is what a restart's next start runs as, empty for one that runs as its
-	// command line says.
-	Mode string `json:"mode,omitempty"`
-
 	// By, ByKind and OperatorID are who asked, and empty where nobody did: the node
 	// was stopped or started by what runs it, or its engine failed.
 	By         string        `json:"by,omitempty"`
@@ -555,8 +549,8 @@ type AwayFailure struct {
 }
 
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
-	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
-		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
+	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, By: n.By,
+		ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
 		Overdue: !n.Standing(now), Warning: lastCopiesWarning(n)}
 	if f := n.Failed; f != nil {
 		out.Failed = &AwayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since, NextTry: f.NextTry}
@@ -607,6 +601,12 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
+	if order.Op == NodeStart || order.Op == NodeRestart {
+		// NOBODY STARTS WHAT IS TO STAY OUT: it would end as it starts.
+		if err := f.staysOut(ctx, node); err != nil {
+			return coord.NodeAway{}, err
+		}
+	}
 	if node == f.e.id {
 		judged, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 		defer cancel()
@@ -617,6 +617,21 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 		return coord.NodeAway{}, err
 	}
 	return reply.result()
+}
+
+// staysOut is [Engine.staysOut] within placeWait. One that nobody can tell it of is no reason to leave a node down.
+func (f *FleetNodes) staysOut(ctx context.Context, node string) error {
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	err := f.e.staysOut(ctx, node)
+	if removed, is := errors.AsType[*NodeRemoved](err); is {
+		return removed
+	}
+	if err != nil {
+		log.WarnContext(ctx, "node_removal_unread", "node", node, "error", err.Error(),
+			"detail", "whether somebody removed the node couldn't be read, and it finds that out as it starts")
+	}
+	return nil
 }
 
 // passOn has the process that answers for node, another one than this, answer what.
@@ -647,7 +662,7 @@ func (w whereabouts) doesAlready(order NodeOrder) *coord.NodeAway {
 	switch n := w.entry(); {
 	case order.Op == NodeStop:
 		return w.stopped
-	case order.Op == NodeStart && order.Mode == "" && n != nil && n.State == coord.AwayGone && n.Failed == nil:
+	case order.Op == NodeStart && n != nil && n.State == coord.AwayGone && n.Failed == nil:
 		return n
 	}
 	return nil

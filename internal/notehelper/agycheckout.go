@@ -15,8 +15,10 @@ import (
 // the next start as a root, and this turn through the request's injected
 // system message ([agyNestedContext]). The launch claimed every checkout the
 // run started with (the runner's script writes them into the state's
-// handed file), so a firing hands only what was cloned since. Every failure
-// exits 0 with nothing on stdout, its trouble on stderr.
+// handed file), so a firing hands only what was cloned since. A SUB-AGENT'S
+// FIRING HANDS NOTHING, as a checkout is handed once, and its main agent's next
+// request would find it handed. Every failure exits 0 with nothing on stdout,
+// its trouble on stderr.
 func runAgyNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
 	var in agyHookInput
@@ -25,7 +27,7 @@ func runAgyNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr 
 		fmt.Fprintln(stderr, "notehelper: the hook's input is not the JSON object Antigravity CLI hands a hook")
 		return exitDone
 	}
-	if in.Event != "PreInvocation" {
+	if in.Event != "PreInvocation" || in.Conversation != in.Root {
 		return exitDone
 	}
 	c, err := readNested(f.config)

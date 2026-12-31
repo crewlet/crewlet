@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -163,7 +165,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// set internal/browser holds and the admission rule reads.
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
-		{"Chat", "backend", strs(ChatBackends)},
 		{"Chat", "typing_status", strs(WorkingStatuses)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
@@ -698,8 +699,7 @@ chat:
   typing_status: addressed
   status_phrases: {execute: ["is working on it"]}
 integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
+  ssh: {provisioning: {certificate_authority: "${SSH_CA}", source_addresses: [203.0.113.7/32]}}
 mcp_servers:
   - name: tracker
     shared: false
@@ -718,7 +718,6 @@ roles:
   - name: Founder
     kind: human
     manages: [ceo]
-    contact: {slack_user_id: U0FOUNDER}
   - name: CEO
     handle: ceo
     llm: {default: default, intake: sub}
@@ -734,7 +733,7 @@ units:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, jira: {enabled: true, project_role: "10101"}}
+        integrations: {ssh: {enabled: false, level: operate}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
@@ -1044,13 +1043,6 @@ units:
 			name: "a unit id written as a reference", tier: TierCompany, editorCatches: true,
 			yaml: "name: Acme\nunits:\n  - {name: Core, id: \"${UNIT_ID}\"}\n",
 		},
-		// A token has no pattern for the schema to hang the rule on, so the
-		// refusal of a reference inside other text is the validator's alone.
-		{
-			name: "a Slack bot token with a reference inside it", tier: TierCompany, validatorOnly: true,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: " +
-				"{bot_token: \"xoxb-${SLACK_CEO}\", signing_secret: \"${S}\"}}}\n",
-		},
 		// The company's root is the one position a null is refused at: an
 		// empty company document is refused by name.
 		{name: "a company that is YAML null", tier: TierCompany, yaml: "~\n", editorCatches: true},
@@ -1111,27 +1103,23 @@ units:
 			name: "a week ceiling seven days already reach", tier: TierCompany,
 			yaml: "name: Acme\ntoken_budget: {day: 100, week: 700}\n",
 		},
-		// EVERY VENDOR BLOCK IS SERVED NOW, so what these cases pin is
-		// the other direction: neither layer may refuse a config the
-		// engine boots on. The schema because it would underline a
-		// working file, the validator because the engine runs it.
+		// THE OTHER DIRECTION: neither layer may refuse a config the engine
+		// boots on. The schema because it would underline a working file, the
+		// validator because the engine runs it.
 		//
-		// The knowledge base, and its own read scope beside it — a scope
-		// with no backend is a validator rule a JSON Schema cannot
-		// express, because it turns on a block's mere presence.
+		// A connected app as the knowledge base, with its read scope, and one
+		// as the tracker: the names are the company's own, so no enum holds
+		// them.
 		{
-			name: "a confluence knowledge base", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", token: t, webhook_secret: s}\nknowledge:\n  scope: [HANDBOOK]\n",
+			name: "a knowledge base in a connected app", tier: TierCompany,
+			yaml: "name: Acme\n" + onVendorChat + "knowledge: {backend: lounge, scope: [HANDBOOK]}\n",
 		},
-		// The hosted chat surface, which IS served. Neither layer may
-		// refuse it: the schema because it would underline a working
-		// file, the validator because the engine boots on it.
 		{
-			name: "a slack workspace and its working indicator", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  slack: {}\nchat: {typing_status: addressed}\n",
+			name: "a tracker in a connected app", tier: TierCompany,
+			yaml: "name: Acme\n" + onVendorChat + "tracker: {backend: lounge}\n",
 		},
-		// GITLET, a branch rule gating its merges with
-		// every field of its gate: neither layer may refuse it.
+		// GITLET, a branch rule gating its merges with every field of its gate:
+		// neither layer may refuse it.
 		{
 			name: "a merge gate on a protected branch", tier: TierCompany,
 			yaml: "name: Acme\nroles:\n  - {name: Dev, handle: dev}\ncode:\n  backend: gitlet\n  merge_by_floor: maintainers\n" +
@@ -1159,34 +1147,6 @@ units:
 			yaml: "name: Acme\nroles:\n  - {name: Dev, handle: dev}\ncode:\n  backend: gitlet\n  repos:\n" +
 				"    - name: web\n      owner: {seat: dev}\n      protect:\n        - {branch: main, checks: [unit, unit]}\n",
 		},
-		// The Atlassian tracker, which IS served: a Cloud site named by its
-		// cloud id, delivering through the Forge app. Neither layer may
-		// refuse it — the schema because it would underline a working file,
-		// the validator because the engine boots on it.
-		{
-			name: "a jira cloud site behind a forge app", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  jira: {cloud_id: acme-cloud, token: \"${T}\"}\n  forge_app_id: acme-forge\n",
-		},
-		// The url-or-cloud-id rule is a validator one: a JSON Schema can
-		// express "one of these two" only by restructuring the object, and
-		// the restructured shape gives an author a worse message than the
-		// error does.
-		{
-			name: "a jira block naming its instance twice", tier: TierCompany, validatorOnly: true,
-			yaml: "name: Acme\nintegrations:\n  jira: {url: \"https://jira.example.com\", cloud_id: acme-cloud, token: t, webhook_secret: s}\n",
-		},
-		// The per-seat half: the engine names a seat's Slack credentials
-		// (D4), so a block naming both, one or neither is a working config.
-		{
-			name: "a per-seat Slack app", tier: TierCompany,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: {enabled: false, bot_token: \"${T}\", signing_secret: \"${S}\"}}}\n",
-		},
-		{
-			// D4: the engine names a seat's Slack credentials, so a block
-			// naming only one, or neither, is a working config.
-			name: "a per-seat Slack app naming one credential", tier: TierCompany,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: {enabled: false, bot_token: \"${T}\"}}}\n",
-		},
 		{
 			// validatorOnly, and for one reason: the schema cannot express
 			// "this setting needs that backend" — the rule turns on a value
@@ -1212,9 +1172,9 @@ units:
 				"    default_channel_private: true\n",
 		},
 		{
-			name: "a chat backend that is a product name", tier: TierCompany,
-			editorCatches: true,
-			yaml:          "name: Acme\nchat: {backend: slack}\n",
+			// NO LIST AN EDITOR COULD HOLD: a chat may be a connection, by its name.
+			name: "a chat backend the company is not connected to", tier: TierCompany, validatorOnly: true,
+			yaml: "name: Acme\nchat: {backend: lounge}\n",
 		},
 		// A UNIT CHANNEL IS AN ADDRESS, and the pattern is on the field, so
 		// an editor catches the `#` an author renders it with before the
@@ -1233,15 +1193,6 @@ units:
 			name: "a message horizon below the floor", tier: TierCompany,
 			validatorOnly: true,
 			yaml:          "name: Acme\nchat:\n  chatlet: {message_retention_days: 14}\n",
-		},
-		// CHATLET BESIDE THE VENDOR IT WOULD DUPLICATE, which turns on
-		// a block's mere presence — the same shape of rule the knowledge
-		// and tracker axes leave to the validator alone.
-		{
-			name: "Chatlet beside a Slack workspace", tier: TierCompany,
-			validatorOnly: true,
-			yaml: "name: Acme\nchat: {backend: chatlet}\nintegrations:\n" +
-				"  slack: {}\n",
 		},
 		{
 			name: "unknown bootstrap key", tier: TierBootstrap, editorCatches: true,
@@ -1630,8 +1581,26 @@ func validateTier(tier Tier, doc string, env map[string]string) error {
 		_, err := ParseBootstrap([]byte(doc), NewResolver(MapSource(env)))
 		return err
 	}
-	_, err := ParseCompany([]byte(doc))
-	return err
+	company, err := ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		return err
+	}
+	if err := company.AttachModules(context.Background(), ableApp{}); err != nil {
+		return err
+	}
+	return company.Validate()
+}
+
+// ableApp is the made-up chat as an app that keeps work and pages too, so a document may
+// name its connection for each.
+type ableApp struct{ loungePackage }
+
+func (a ableApp) Definition(ctx context.Context, name string, m Module) (*module.Definition, error) {
+	d, err := a.loungePackage.Definition(ctx, name, m)
+	if err == nil {
+		d.Jobs.Tracker, d.Jobs.Knowledge = &module.Tracker{}, &module.Knowledge{}
+	}
+	return d, err
 }
 
 func schemaDoc(t *testing.T, tier Tier) map[string]any {

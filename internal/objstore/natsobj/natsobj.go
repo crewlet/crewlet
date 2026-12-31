@@ -39,11 +39,11 @@
 // (store.objects.nats_max_bytes, `crewlet fleet set`). Unset, the engine
 // derives the figure a bucket is created with: the smaller of a quarter of the
 // broker's limit and what the state logs' five eighths and a 1 GiB coordination
-// floor leave. A full bucket answers [objstore.ErrFull] inside an
-// [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
-// read-only for good once `crewlet objects migrate --to s3` has moved the
-// fleet off it. The bucket advertises no presign: every byte goes through the
-// node.
+// floor leave. One that the company's files have left keeps [AtRest] once it is
+// emptied, until they are to come back (internal/objstore/move), and [Open] leaves
+// it at that. A full bucket answers [objstore.ErrFull] inside an
+// [objstore.Full] naming [FullRemedy]. The bucket advertises no presign: every
+// byte goes through the node.
 //
 // # The bucket's own format, written and read through the stream
 //
@@ -335,6 +335,19 @@ const (
 // them.
 const MessageBytes = 128 << 10
 
+// RoomFor is the most of the bucket's reservation that so many objects, of so many
+// bytes between them, take: what has to be free of it for all of them to go in.
+//
+// A 512th OF THEIR BYTES beside them, for what the broker stores with each piece
+// (its subject, [objectHeader] and its own record, 161 bytes to a [MessageBytes]), and
+// A KIBIBYTE FOR EACH OBJECT: its last piece, which may be all but empty, and the
+// metadata that names it, half a KiB between them.
+func RoomFor(objects int, bytes int64) int64 { return bytes + bytes/512 + int64(objects)<<10 }
+
+// AtRest is how much the bucket may hold while the company's files are elsewhere and nothing of theirs is left in it, so that the broker has the
+// rest of its reservation for others. NO BUCKET THAT FILES GO INTO HAS SO LITTLE: store.objects.nats_max_bytes takes a gibibyte at least.
+const AtRest = 1 << 20
+
 // putHeldBytes is what a put holds beside its buffer, its publisher and its
 // state, which its buffer is charged with: a put of a few bytes is a put all
 // the same.
@@ -536,11 +549,29 @@ const deliveryOverhead = 4 << 10
 // existing bucket is never reconfigured, and how many copies it is kept in is
 // the whole fleet's to say (coord.FleetSettings), so no node refuses it for them.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	return open(ctx, js, cfg, cfg.timing())
+}
+
+// timing is how long what a node of that kind asks of the broker may take.
+func (cfg Config) timing() jsprovision.Timing {
 	timing := jsprovision.Clustered(cfg.Clustered).Timing()
 	if cfg.AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return open(ctx, js, cfg, timing)
+	return timing
+}
+
+// Bind opens the bucket to read what is in it, however little it may hold. IT MAKES NONE AND CHANGES NOTHING: where there is none it answers
+// [jetstream.ErrStreamNotFound], and [Config.MaxBytes] isn't read.
+func Bind(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	if err := checkLink(cfg); err != nil {
+		return nil, err
+	}
+	timing := cfg.timing()
+	if _, err := jsapi.SettingsOf(ctx, timing, js, Stream); err != nil {
+		return nil, fmt.Errorf("natsobj: look up the %s bucket: %w", Bucket, err)
+	}
+	return bound(js, cfg, timing)
 }
 
 // open is [Open] at timing, which only this package's own tests set to
@@ -611,6 +642,11 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	if err := checkCeiling(ctx, ceiling, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
 	}
+	return bound(js, cfg, timing)
+}
+
+// bound is the bucket that js reaches, which is there.
+func bound(js jetstream.JetStream, cfg Config, timing jsprovision.Timing) (*Backend, error) {
 	leader, err := jsapi.NewLeader(js, Stream)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's leader: %w", Stream, err)
@@ -692,38 +728,45 @@ func (s ofStream) CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConf
 // in store.objects.nats_max_bytes: a node doesn't start beside one that has
 // none, so nobody could carry out what the whole fleet is set to. It answers the
 // ceiling in force then. Only that changes: everything else the bucket's
-// stream holds is written back as it was read, FROM THE LEADER ALONE: a member's
-// word ([jsapi.SettingsOf]) may be older than what others have set. The broker
-// grants the reservation in full or refuses it, and a refusal stops the boot with
-// the broker's reason, as a create the broker cannot grant does.
+// stream holds is written back as it was READ RIGHT BEFORE THE REQUEST
+// ([jsapi.ChangeSettings]). One on its way as others set something can still take
+// that back. The broker grants the reservation in full or refuses it, and a refusal
+// stops the boot with the broker's reason, as a create the broker cannot grant does.
 func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, maxBytes int64) (int64, error) {
-	info, err := jsapi.LookupStreamWith(ctx, timing, js, Stream)
+	ceiling, asked := int64(0), false
+	err := jsapi.ChangeSettings(ctx, timing, js, Stream, func(ctx context.Context, held jetstream.StreamConfig) error {
+		if held.MaxBytes > 0 {
+			ceiling = held.MaxBytes // a peer's start bounded it since, or a request of this one's did
+			return nil
+		}
+		// ALSO WHILE A COPY IS TAKEN ANEW (internal/shortcopy), whose mark a request on
+		// its way as it is lifted may bring back, for the leader to lift: nobody repeats
+		// this write, and nodes that start together lift a mark only later in their
+		// start, so none would end a wait for that.
+		held.MaxBytes, asked = maxBytes, true
+		//metaterm:bound a metadata write's (jsapi.ChangeSettings)
+		stream, err := js.UpdateStream(ctx, held)
+		if err != nil {
+			return err
+		}
+		ceiling = stream.CachedInfo().Config.MaxBytes
+		return nil
+	})
+	bound := fmt.Sprintf("bound the %s bucket at %d bytes (store.objects.nats_max_bytes)", Bucket, maxBytes)
 	if jsprovision.Leaderless(err) {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes (store.objects.nats_max_bytes): the stream "+
-			"%s has no leader at the moment to say what else it is set to, so start this node again once more of "+
-			"its members are up: %w", Bucket, maxBytes, Stream, err)
+		return 0, fmt.Errorf("natsobj: %s: the stream %s has no leader at the moment to say what else it is set to, "+
+			"or nobody leads the brokers' metadata, so start this node again once more of its members are up: %w",
+			bound, Stream, err)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
-			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
+		return 0, fmt.Errorf("natsobj: %s: %w", bound, err)
 	}
-	held := info.Config
-	if held.MaxBytes > 0 {
-		return held.MaxBytes, nil // a peer's start bounded it since
+	if asked {
+		log.InfoContext(ctx, "natsobj_bucket_bounded", "bucket", Bucket, "max_bytes", ceiling,
+			"detail", "the bucket held no byte ceiling and store.objects.nats_max_bytes "+
+				"names one, so this node gave it that reservation")
 	}
-	held.MaxBytes = maxBytes
-	var stream jetstream.Stream
-	if err = timing.Write(ctx, func(ctx context.Context) (failed error) {
-		stream, failed = js.UpdateStream(ctx, held)
-		return failed
-	}, nil); err != nil {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
-			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
-	}
-	log.InfoContext(ctx, "natsobj_bucket_bounded", "bucket", Bucket, "max_bytes", maxBytes,
-		"detail", "the bucket held no byte ceiling and store.objects.nats_max_bytes "+
-			"names one, so this node gave it that reservation")
-	return stream.CachedInfo().Config.MaxBytes, nil
+	return ceiling, nil
 }
 
 // createBucket creates the bucket at replicas copies, or reads back the one a
@@ -803,7 +846,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 // ([objstore.Full.Remedy]): three gestures, each an operator's.
 const FullRemedy = "an operator makes room: gives the bucket more (crewlet fleet " +
 	"set store.objects.nats_max_bytes=…), moves the files to a bucket of its own " +
-	"(crewlet objects migrate -to s3), or lets the collector remove what nothing names"
+	"(crewlet fleet set store.objects.backend=s3 …), or lets the collector remove what nothing names"
 
 // Usage answers how much of the bucket's reservation its objects take, from
 // the stream's own state and configuration: the ceiling the BROKER enforces,
@@ -819,36 +862,6 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 		return objstore.Usage{}, fmt.Errorf("natsobj: read the %s stream's usage: %w", Stream, err)
 	}
 	return objstore.Usage{Bytes: int64(info.State.Bytes), MaxBytes: info.Config.MaxBytes}, nil
-}
-
-// Seal makes the bucket read-only for good: the broker refuses every put and
-// every delete after it, and every object stays readable.
-//
-// IT IS THE FENCE A MOVE TO ANOTHER STORE CLOSES BEHIND ITSELF. `crewlet
-// objects migrate --to s3` seals the bucket once its final pass has copied
-// every object and before it moves the fleet's record, so a node still
-// running on this bucket (one not yet restarted onto the new store) has its
-// uploads refused rather than stored where no node will look for them. A
-// sealed stream cannot be unsealed, which is the point: the bucket is kept
-// for an operator to read and delete, never to write again. Sealing a sealed
-// bucket is not an error.
-func (b *Backend) Seal(ctx context.Context) error {
-	info, err := b.info(ctx)
-	if err != nil {
-		return fmt.Errorf("natsobj: read the %s stream before sealing it: %w", Stream, err)
-	}
-	if info.Config.Sealed {
-		return nil
-	}
-	cfg := info.Config
-	cfg.Sealed = true
-	if err := b.timing.Write(ctx, func(ctx context.Context) error {
-		_, updateErr := b.js.UpdateStream(ctx, cfg)
-		return updateErr
-	}, nil); err != nil {
-		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
-	}
-	return nil
 }
 
 // info is the bucket's stream info as the stream's LEADER states it, never as a

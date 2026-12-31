@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -151,14 +153,13 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 	}
 }
 
-// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT
-// ([kimiRequests]): each agent's steps, the larger of its stream's and its
-// record's, and every sub-agent's; never a compaction's request, which is
-// spend. The driver, its records written as the session works, says its cap
-// as the count reaches it and not one request sooner. A record behind its
-// stream (a compacted run's, its last step's beginning cut off) counts the
-// steps the stream shows, and nothing for its compaction. The run's Turns, the
-// calls its tokens are spread over, count every agent's compactions beside.
+// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT ([kimiRequests]): each
+// agent's steps, the larger of its stream's and its record's, and every sub-agent's; never a
+// compaction's request, which is spend. The driver says it cut the run as the count passes its
+// cap, or at the cap as the next request would be past it, whichever it reads first, and never
+// within it. A record behind its stream (a compacted run's, its last step's beginning cut off)
+// counts the steps the stream shows, and nothing for its compaction. The run's Turns, the calls
+// its tokens are spread over, count every agent's compactions beside.
 //
 // Mutation: count a compaction at any end, a sub-agent's too, leave the
 // stream's steps out of the live count, the sub-agents out of the driver's, or
@@ -198,17 +199,21 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 			for agent, body := range c.records {
 				grown[agent] = string(body)
 			}
-			for _, turnCap := range []int{c.want, c.want + 1} {
+			for _, turnCap := range []int{c.want - 1, c.want} {
 				probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, idleWhenSent: true,
 					events: kimiMainFrames(c.stream), grows: []map[string]string{grown}}
 				cmd, stdout := kimiDriverRun(t, probe, "")
 				if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
 					t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
 				}
-				said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.want)
-				if capped := strings.Contains(stdout.String(), said); capped != (turnCap == c.want) ||
-					strings.Count(stdout.String(), `"crewlet.turn_cap"`) > 1 {
-					t.Errorf("at a cap of %d the driver said:\n%s\nwant %s only at a cap of %d", turnCap, stdout, said, c.want)
+				cuts := 0
+				for _, requests := range []int{turnCap, turnCap + 1} {
+					cuts += strings.Count(stdout.String(), fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, requests))
+				}
+				want := map[bool]int{true: 1}[turnCap < c.want]
+				if cuts != want || strings.Count(stdout.String(), `"crewlet.turn_cap"`) != want {
+					t.Errorf("at a cap of %d the driver said:\n%s\nwant the run of %d requests cut %d times, at its cap or one past it",
+						turnCap, stdout, c.want, want)
 				}
 			}
 		})
@@ -309,6 +314,69 @@ func TestAKimiRecordCountsItsStepsAlone(t *testing.T) {
 		strings.ReplaceAll(kimiStepNeedle, `"`, `\"`) + `"}}`))
 	if c.requests() != 2 {
 		t.Errorf("a record of two steps and a compaction counts %d, want the 2 steps", c.requests())
+	}
+}
+
+// A STEP OF A TURN KIMI'S DRIVER MAY REFUSE COUNTS ONLY ONCE THE TURN IS SEEN TO GO ON: at
+// its answer, its next step or its end, never as it begins, nor where its turn was
+// cancelled in its request. The live watch keeps the most it ever counted, so one
+// counted for a moment ended a run that had answered as past its cap. Every other
+// turn's counts as it begins, whatever its prompt's text says, and a line too long to
+// decode is judged by its two ends.
+//
+// Mutations, each red: count each as it begins; count a cancelled one; wait for a
+// turn of the run's own; take a compaction's usage for the step's; look for whose a turn
+// is in its text, or at one end alone.
+func TestAKimiStepOfATurnThatMayBeRefusedCountsOnceItGoesOn(t *testing.T) {
+	t.Parallel()
+	const compacts = `{"type":"usage.record","agentId":"main","usageScope":"session","time":1}` + "\n"
+	const wake = `"origin":{"kind":"task"`
+	at := time.UnixMilli(1)
+	hold, hand := "crewlet-hold-1", "crewlet-checkouts-1"
+	second := kimiWholeStep(kimiMain, 1, 2, "end_turn")
+	cut := kimiStepEnds(kimiMain, 1, 1, "interrupted") + kimiTurnEnds(kimiMain, 1, "cancelled")
+	for _, c := range []struct {
+		name  string
+		lines []string
+		// counts is the count after each of lines.
+		counts []int
+	}{
+		{"a task's end, answered", []string{kimiTaskTurn(1, "bash-1", "completed"), kimiStepBegins(kimiMain, 1, 1), compacts,
+			kimiStepEnds(kimiMain, 1, 1, "end_turn"), kimiTurnEnds(kimiMain, 1, "completed")}, []int{0, 0, 0, 1, 1}},
+		{"a task's end, cancelled", []string{kimiTaskTurn(1, "bash-1", "completed"), kimiStepBegins(kimiMain, 1, 1), cut,
+			kimiTurnOpens(2, "crewlet-note-1", kimiFromClient, at), kimiStepBegins(kimiMain, 2, 1)}, []int{0, 0, 0, 0, 1}},
+		{"a task's end, its step's usage not recorded", []string{kimiTaskTurn(1, "bash-1", "completed"), kimiStepBegins(kimiMain, 1, 1),
+			kimiStepBegins(kimiMain, 1, 2), kimiTurnEnds(kimiMain, 1, "completed")}, []int{0, 0, 1, 2}},
+		{"a cron job's fire", []string{kimiTurnOpens(1, kimiCronFire, kimiFromCron, at), kimiStepBegins(kimiMain, 1, 1), second}, []int{0, 0, 2}},
+		{"the engine's note", []string{kimiTurnOpens(1, hold, kimiFromClient, at), kimiStepBegins(kimiMain, 1, 1), cut}, []int{0, 0, 0}},
+		{"a checkout's hand", []string{kimiTurnOpens(1, hand, kimiFromClient, at), kimiStepBegins(kimiMain, 1, 1), cut}, []int{0, 0, 0}},
+		{"a person's note", []string{kimiTurnOpens(1, "crewlet-note-1", kimiFromClient, at), kimiStepBegins(kimiMain, 1, 1), cut}, []int{0, 1, 1}},
+		{"a note that quotes one", []string{strings.Replace(kimiTurnOpens(1, "crewlet-note-1", kimiFromClient, at), `"input":[]`,
+			`"input":[{"type":"text","text":`+strconv.Quote(wake)+`}]`, 1), kimiStepBegins(kimiMain, 1, 1)}, []int{0, 1}},
+	} {
+		k, got := &kimiWireCount{}, []int(nil)
+		for _, lines := range c.lines {
+			for line := range strings.Lines(lines) {
+				k.Line([]byte(line))
+			}
+			got = append(got, k.requests())
+		}
+		if !slices.Equal(got, c.counts) {
+			t.Errorf("%s: it counts %v, want %v", c.name, got, c.counts)
+		}
+	}
+	for _, c := range []struct {
+		prompt string
+		counts int
+	}{{kimiTaskTurn(1, "bash-1", "completed"), 0}, {kimiTurnOpens(1, "crewlet-note-1", kimiFromClient, at), 1}} {
+		long := strings.Replace(c.prompt, `"input":[]`, `"input":[{"type":"text","text":"`+strings.Repeat("x", 32<<10)+`"}]`, 1)
+		k := &kimiWireCount{}
+		k.Skipped(LongLine{Size: int64(len(long)), Bound: 1, Head: []byte(long[:4<<10]), Tail: []byte(long[len(long)-16<<10:])})
+		k.Line([]byte(kimiStepBegins(kimiMain, 1, 1)))
+		if k.requests() != c.counts {
+			t.Errorf("a turn on a prompt too long to decode, ending %s: it counts %d, want %d", c.prompt[strings.Index(c.prompt, `"origin"`):],
+				k.requests(), c.counts)
+		}
 	}
 }
 

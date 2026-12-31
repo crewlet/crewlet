@@ -14,7 +14,7 @@ import (
 // The split is the point. Whether an account somebody disabled by hand may be
 // re-enabled, whether remove is allowed, whether a changed role is drift or an
 // edit: those are decided here, once, so no vendor can answer them
-// differently. How a role is changed at Jira is Jira's.
+// differently. How a role is changed at a vendor is that vendor's.
 type Op string
 
 const (
@@ -45,13 +45,12 @@ const (
 	OpMint Op = "mint"
 
 	// OpDisable is off on one lane (D1): the account is disabled at the
-	// vendor (or, at Atlassian, the lane's product access removed) and kept.
+	// vendor and kept.
 	OpDisable Op = "disable"
 
 	// OpRevoke revokes the account's credential at the vendor and clears its
 	// sealed value, once every lane of the kind is off. Planned once per
-	// account, after the last lane's disable, so a kind with two products
-	// keeps its token while either is on.
+	// account, after the last lane's disable.
 	OpRevoke Op = "revoke"
 
 	// OpRemove is the separate, confirmed removal, allowed only when the seat
@@ -104,7 +103,6 @@ const (
 	VerbRemove  StepVerb = "remove"
 	VerbRotate  StepVerb = "rotate"
 	VerbRestore StepVerb = "restore"
-	VerbApprove StepVerb = "approve"
 
 	// VerbUngrant takes a grant off the account: removed, or lapsed.
 	VerbUngrant StepVerb = "ungrant"
@@ -120,7 +118,7 @@ const (
 func StepVerbs() []StepVerb {
 	return []StepVerb{
 		VerbCreate, VerbGrant, VerbMint, VerbEnable, VerbRerole, VerbScope,
-		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore, VerbApprove,
+		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore,
 		VerbUngrant, VerbObserve,
 	}
 }
@@ -129,8 +127,8 @@ func StepVerbs() []StepVerb {
 // at.
 func (v StepVerb) Valid() bool { return slices.Contains(StepVerbs(), v) }
 
-// StepActor is who takes a step: this engine, or a person at the vendor (a Slack
-// install, an app registration only a person can delete). The values are the
+// StepActor is who takes a step: this engine, or a person at the vendor (an
+// approval, an app registration only a person can delete). The values are the
 // wire's (`by` on a plan step).
 type StepActor string
 
@@ -204,10 +202,6 @@ type Ask struct {
 	// Brought is that what the seat signs in with came with them, sealed by now. What the
 	// ledger says of a credential is of the one before it.
 	Brought bool
-
-	// Identity is a person keeping or giving up the seat's own identity on
-	// Lane ([IdentityAsk]); nil where they asked nothing of it.
-	Identity *IdentityAsk `json:"-"`
 }
 
 // Zero reports an ask for nothing.
@@ -248,6 +242,10 @@ type Failure struct {
 	Actor     StepActor `json:"actor"`
 	ActionURL string    `json:"action_url,omitempty"`
 	Trip      *Trip     `json:"trip,omitempty"`
+
+	// Unasked is that nobody at the app was asked: what the document says of
+	// the agent can't be applied as it is, so a retry can't mend it.
+	Unasked bool `json:"unasked"`
 }
 
 // SyncResult is what the last sync did for one seat's lane. The wire shape is
@@ -283,22 +281,5 @@ func (r *Refusal) Error() string {
 // and was never answered. A create that ends so leaves its [Record.Tried].
 var ErrUnanswered = errors.New("nobody knows whether the change was made")
 
-// vendorRefused is a vendor client's error that may be the vendor's definite
-// answer refusing a call (a 4xx about the account, never a 5xx or a rate
-// limit), declared by each vendor's own type as it declares VendorUnavailable.
-type vendorRefused interface{ VendorRefusal() *Refusal }
-
-// RefusalOf is err as a refusal a person fixes: a [*Refusal], or a vendor's
-// definite answer in its own words. False is a fault: no answer, or Crewlet's.
-func RefusalOf(err error) (*Refusal, bool) {
-	if r, ok := errors.AsType[*Refusal](err); ok {
-		return r, true
-	}
-	var v vendorRefused
-	if errors.As(err, &v) {
-		if r := v.VendorRefusal(); r != nil {
-			return r, true
-		}
-	}
-	return nil, false
-}
+// RefusalOf is err as a refusal a person fixes. False is a fault: no answer, or Crewlet's own.
+func RefusalOf(err error) (*Refusal, bool) { return errors.AsType[*Refusal](err) }

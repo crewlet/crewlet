@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -46,7 +48,7 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 	if err != nil {
 		return nil, err
 	}
-	by.Stands, by.Walks = s.standsOn(domain), &s.goneWalks
+	by.Stands, by.Walks, by.Against = s.standsOn(domain), &s.goneWalks, &s.against
 	for _, node := range nodes {
 		if out[node], err = standings.Gone(ctx, node, by, below); err != nil {
 			return nil, err
@@ -59,18 +61,52 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 // eviction asks it on its way to the log and may not wait on a listing of the register.
 func (s *stateLog) standsOn(domain statelog.Domain) statelog.PeerReader {
 	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
-		row, _, err := s.fleet.PositionsOf(ctx, node)
-		if err != nil {
-			return statelog.PeerStands{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
-		}
-		at, runs := row.Domains[domain.Name()]
-		if !runs {
-			return statelog.PeerStands{}, nil
-		}
-		return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
-			Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
-			OpenerStoredAt: at.OpenerStoredAt}, nil
+		row, err := s.rowOf(ctx, node)
+		return standingIn(row, domain), err
 	}
+}
+
+func (s *stateLog) rowOf(ctx context.Context, node string) (coord.NodePositions, error) {
+	row, _, err := s.fleet.PositionsOf(ctx, node)
+	if err != nil {
+		return coord.NodePositions{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
+	}
+	return row, nil
+}
+
+// lastStandsOn is [stateLog.standsOn] for the record of a gate, with what else the row says ([statelog.PeerStands.Row]). Of a row
+// that can't be read, it is what this node knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]),
+// and an error where it knows of none on this log: after a restart it may know that of some logs alone. An eviction that
+// named nothing would let this node past whatever the row says once it reads again.
+func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
+	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
+		row, err := s.rowOf(ctx, node)
+		at := standingIn(row, domain)
+		if said, runs := row.Domains[domain.Name()]; runs {
+			at.Row = &statelog.RowSaid{Stood: statelog.RowStood(said.Stood), Asks: said.Asks, LogDiverged: said.LogDiverged}
+		}
+		if errors.Is(err, coord.ErrPositionsUnreadable) {
+			if last := s.lastSaid([]string{node}); len(last) > 0 {
+				if _, runs := last[0].Domains[domain.Name()]; runs {
+					at = standingIn(last[0], domain)
+					at.SaidAt = last[0].At.UTC()
+					return at, nil
+				}
+			}
+		}
+		return at, err
+	}
+}
+
+// standingIn is where row has its node on domain's log, zero where it names no place there.
+func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerStands {
+	at, runs := row.Domains[domain.Name()]
+	if !runs {
+		return statelog.PeerStands{}
+	}
+	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
+		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
+		OpenerStoredAt: at.OpenerStoredAt}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
@@ -146,7 +182,8 @@ func (s *stateLog) gatedOn(ctx context.Context, running *runningLog) ([]string, 
 	return standings.Gated(ctx)
 }
 
-// gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).
+// gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]) of a node it was let past
+// already: whether that one came back meanwhile, which a row that can't be read doesn't say.
 func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
 	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
@@ -168,7 +205,7 @@ func (d *runningLog) evictionsOf(s *stateLog) func(context.Context) ([]statelog.
 }
 
 // readersOf is what every other node that counts on running's log says it reads there: each the
-// register holds or that is live, but for those evicted from it. Not the trim's counted set,
+// register holds, by a row that can't be read too, or that is live, but for those evicted from it. Not the trim's counted set,
 // which goes on counting an evicted node for its fence window.
 func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.LogReaders, error) {
 	name := running.domain.Name()
@@ -176,13 +213,13 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx)
+	rows, unread, err := readRegister(ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the position register: %w", err)
 	}
 	c := e.core.Load()
 	ids := map[string]bool{}
-	for _, row := range nodes.Positions {
+	for _, row := range withUnread(rows, unread) {
 		if _, runs := row.Domains[name]; runs {
 			ids[row.NodeID] = true
 		}
@@ -208,99 +245,156 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 	return statelog.Readers(counted, says), nil
 }
 
-// fleetGenerations is the generation the FLEET is on for each domain, for a
-// node whose own rows cannot say or may have been left behind: the MAXIMUM of
-// every live node's published position and the trim's published floor, since a
-// re-anchor moves the fleet one node at a time. An absent domain reads as zero, a
-// company that never re-anchored. One that cannot be judged is in unread.
+// fleetGenerations is the generation the FLEET is on for each domain ([stateLog.fleetGenerationOf]), for
+// a node whose own rows, at above, cannot say or may have been left behind.
 //
-// ONLY WHAT STANDS ON THE LIVE STREAM counts past the caller's own generation
-// (above): a log built again starts its numbers again, so a row at 2 of the
-// deleted one is past nothing there. Evicted nodes' rows and floors are left out
-// too (this file's top comment), and answered in given, which a passed verdict's
-// remedy turns on ([statelog.Runner.RecheckPassed]).
-func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositions,
-	floors publishedFloors, logs map[string]*jetstream.DomainLog,
-	above map[string]uint32) (newest, given map[string]uint32, unread map[string]error) {
+// THE LOGS AT ONCE: one that says how it stands and answers no read of a record would else hold back what
+// is asked about every log after it, for as long as a lookup lasts.
+func (s *stateLog) fleetGenerations(ctx context.Context, register registerRows,
+	floors publishedFloors, logs map[string]*jetstream.DomainLog, stats statsOf,
+	above map[string]uint32) map[string]fleetGeneration {
 
-	newest, given, unread = map[string]uint32{}, map[string]uint32{}, map[string]error{}
-	for _, domain := range registeredDomains() {
-		name := domain.Name()
-		floor, published, err := floors.row(name)
-		if err != nil {
-			unread[name] = fmt.Errorf("engine: establish which generation %s is on: %w",
-				name, err)
-			continue
-		}
-		var ahead []standsAt
-		stands := func(node string, at coord.DomainPosition) {
-			if at.Generation > above[name] {
-				ahead = append(ahead, standsAt{node, at})
-			} else {
-				newest[name] = max(newest[name], at.Generation)
-			}
-		}
-		for _, row := range rows {
-			if at, runs := row.Domains[name]; runs {
-				stands(row.NodeID, at)
-			}
-		}
-		if published {
-			stands(floor.By, floorStands(floor))
-		}
-		if len(ahead) == 0 {
-			continue
-		}
-		log, held := logs[name]
-		if !held {
-			unread[name] = fmt.Errorf("engine: %s's log is not open, so whether "+
-				"the nodes ahead of this one on it are evicted cannot be read", name)
-			continue
-		}
-		stats, err := log.Stats(ctx)
-		if err != nil {
-			unread[name] = fmt.Errorf("engine: read which stream of %s the nodes ahead of "+
-				"this one stand on: %w", name, err)
-			continue
-		}
-		var others []string
-		ahead = slices.DeleteFunc(ahead, func(a standsAt) bool {
-			return !sameStream(a.at.StreamCreatedAt, stats.CreatedAt)
+	domains := registeredDomains()
+	read := make([]fleetGeneration, len(domains))
+	var all sync.WaitGroup
+	for i, domain := range domains {
+		all.Go(func() {
+			read[i] = s.fleetGenerationOf(ctx, domain, register, floors, logs[domain.Name()], stats, above[domain.Name()])
 		})
-		for _, a := range ahead {
-			if a.node != "" && a.node != s.nodeID {
-				others = append(others, a.node)
-			}
-		}
-		// THROUGH THE DOMAIN'S VERIFIER, since the standing is decoded from a
-		// record's body; derived from the keyring, not a running log, because the
-		// join asks this before any log has started.
-		verifier, err := s.verifierFor(domain)
-		if err != nil {
-			unread[name] = err
-			continue
-		}
-		evicted, err := s.goneOn(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier), others, false)
-		if err != nil {
-			unread[name] = err
-			continue
-		}
-		for _, a := range ahead {
-			if evicted[a.node] {
-				given[name] = max(given[name], a.at.Generation)
-			} else {
-				newest[name] = max(newest[name], a.at.Generation)
-			}
-		}
 	}
-	return newest, given, unread
+	all.Wait()
+	of := make(map[string]fleetGeneration, len(domains))
+	for i, domain := range domains {
+		of[domain.Name()] = read[i]
+	}
+	return of
 }
 
-// standsAt is where a node's row, or a floor it published, stands on a log.
+// fleetGeneration is the generation the fleet is on for one domain, zero for a company that never
+// re-anchored, and given the highest an evicted node's row or floor stands at. err is why neither is known.
+type fleetGeneration struct {
+	newest, given uint32
+	err           error
+
+	// over is the nodes whose rows stand past this node's, no evicted one's, and said who shows newest
+	// where only what a row said that can't be read now does.
+	over []string
+	said statelog.PeerSaid
+}
+
+// fleetGenerationOf is the MAXIMUM of every live node's published position and the trim's published
+// floor, since a re-anchor moves the fleet one node at a time. log is nil where it is not open.
+//
+// ONLY WHAT STANDS ON THE LIVE STREAM counts past the caller's own generation (above), and stats,
+// asked of such a log alone, says which stream that is ([statsSeen] for a caller that a log without
+// a leader may not hold up): a row at 2 of a deleted log is past nothing on the next one. Evicted
+// nodes' rows and floors are left out too (this file's top comment), and answered in given, which a
+// passed verdict's remedy turns on ([statelog.Runner.RecheckPassed]). A node whose row can't be read
+// counts by what it last said and by the generations it opened on the log ([stateLog.openedBy]).
+func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain, register registerRows,
+	floors publishedFloors, log *jetstream.DomainLog, stats statsOf, above uint32) (of fleetGeneration) {
+
+	name := domain.Name()
+	floor, published, err := floors.row(name)
+	if err != nil {
+		return fleetGeneration{err: fmt.Errorf("engine: establish which generation %s is on: %w", name, err)}
+	}
+	var ahead []standsAt
+	stands := func(node string, at coord.DomainPosition, by standsBy) {
+		if at.Generation > above {
+			ahead = append(ahead, standsAt{node, at, by})
+		} else {
+			of.newest = max(of.newest, at.Generation)
+		}
+	}
+	for _, row := range register.read {
+		if at, runs := row.Domains[name]; runs {
+			stands(row.NodeID, at, byItsRow)
+		}
+	}
+	for _, row := range register.last {
+		if at, runs := row.Domains[name]; runs {
+			stands(row.NodeID, at, byItsLastWord)
+		}
+	}
+	if published {
+		stands(floor.By, floorStands(floor), byRecord)
+	}
+	if len(ahead) == 0 && (len(register.unread) == 0 || !domain.ClaimsIdentity()) {
+		return of
+	}
+	if log == nil {
+		return fleetGeneration{err: fmt.Errorf("engine: %s's log is not open, so whether "+
+			"the nodes ahead of this one on it are evicted cannot be read", name)}
+	}
+	live, err := stats(ctx, name)
+	if err != nil {
+		return fleetGeneration{err: fmt.Errorf("engine: read which stream of %s the nodes ahead of "+
+			"this one stand on: %w", name, err)}
+	}
+	// THROUGH THE DOMAIN'S VERIFIER, since the standing is decoded from a
+	// record's body; derived from the keyring, not a running log, because the
+	// join asks this before any log has started.
+	verifier, err := s.verifierFor(domain)
+	if err != nil {
+		return fleetGeneration{err: err}
+	}
+	standing := statelog.StandingOf(log, verifier)
+	opened, err := s.openedBy(ctx, domain, standing, live, above, register.unread)
+	if err != nil {
+		return fleetGeneration{err: err}
+	}
+	ahead = slices.DeleteFunc(append(ahead, opened...), func(a standsAt) bool {
+		return !sameStream(a.at.StreamCreatedAt, live.CreatedAt)
+	})
+	var others []string
+	for _, a := range ahead {
+		if a.node != "" && a.node != s.nodeID {
+			others = append(others, a.node)
+		}
+	}
+	evicted, err := s.goneOn(ctx, domain, domain.Stream(), standing, others, false)
+	if err != nil {
+		return fleetGeneration{err: err}
+	}
+	for _, a := range ahead {
+		if evicted[a.node] {
+			of.given = max(of.given, a.at.Generation)
+			continue
+		}
+		of.newest = max(of.newest, a.at.Generation)
+		if a.by != byRecord && a.node != s.nodeID {
+			of.over = append(of.over, a.node)
+		}
+	}
+	// ONLY WHERE NOTHING THAT CAN BE READ SAYS IT TOO.
+	says := func(a standsAt) bool { return !evicted[a.node] && a.at.Generation == of.newest }
+	if i := slices.IndexFunc(ahead, says); i >= 0 && !slices.ContainsFunc(ahead, func(a standsAt) bool {
+		return says(a) && a.by != byItsLastWord
+	}) {
+		of.said = register.said(ahead[i].node)
+		if !s.against.Eviction(domain.Stream().Name, of.said.Peer).IsZero() {
+			of.said.WentOn = of.newest
+		}
+	}
+	return of
+}
+
+// standsAt is where a node's row, a floor it published or a generation it opened stands on a log.
 type standsAt struct {
 	node string
 	at   coord.DomainPosition
+	by   standsBy
 }
+
+// standsBy is what says so: a row that reads, what one that can't be read now said, or a record, on the log or of a floor.
+type standsBy int
+
+const (
+	byItsRow standsBy = iota
+	byItsLastWord
+	byRecord
+)
 
 // floorStands is a published floor as the position of the node that wrote it: the
 // generation its rows stood at, on the stream it was trimming.
@@ -309,10 +403,14 @@ func floorStands(floor coord.TrimFloor) coord.DomainPosition {
 }
 
 // passedHolders is what holds the generation a passed verdict on running names, as one
-// beat read the register ([stateLog.fleetGenerations]).
-func (s *stateLog) passedHolders(running *runningLog, newest, given uint32) statelog.GenerationHolders {
-	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs, Log: running.log,
+// beat read the register ([stateLog.fleetGenerationOf]). A log that this beat didn't hear,
+// unheard saying why, is not asked again.
+func (s *stateLog) passedHolders(running *runningLog, fleet fleetGeneration, unheard error) statelog.GenerationHolders {
+	return statelog.GenerationHolders{Fleet: fleet.newest, Evicted: fleet.given, Said: fleet.said, Runs: s.runs, Log: running.log,
 		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
+			if unheard != nil {
+				return nil, unheard
+			}
 			enc, err := generationEncoder(running.domain)
 			if err != nil {
 				return nil, err

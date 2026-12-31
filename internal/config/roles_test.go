@@ -112,8 +112,6 @@ name: Acme
 providers:
   sandbox:
     fake: true
-integrations:
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
   - {name: tracker, command: tracker-mcp, args: [serve], shared: false, tools: {default: allow}}
 roles:
@@ -130,9 +128,6 @@ roles:
       node: node-2
       labels: {zone: eu}
     project: ENGP
-    integrations:
-      slack: {enabled: false, bot_token: "${SLACK_SWE}", signing_secret: "${SLACK_SWE_SIGNING}"}
-      jira: {enabled: true}
     sandbox:
       max_turns: 40
       hold_check_seconds: 900
@@ -149,18 +144,13 @@ roles:
 	if seat.Handle() != "swe" {
 		t.Fatalf("handle = %q", seat.Handle())
 	}
-	if seat.Slack.BotToken != "${SLACK_SWE}" || seat.Slack.SigningSecret != "${SLACK_SWE_SIGNING}" {
-		t.Fatalf("slack = %+v", seat.Slack)
-	}
 	if seat.Project != "ENGP" {
-		t.Fatalf("jira project = %q", seat.Project)
+		t.Fatalf("project = %q", seat.Project)
 	}
-	// The identity this seat did NOT author must stay empty: the two are
-	// read from separate blocks, and a seat that names one must not come
-	// out carrying the other from somewhere else.
+	// The identity this seat did NOT author must stay empty: a seat that
+	// names a project must not come out carrying a space from somewhere else.
 	if seat.Space != "" {
-		t.Fatalf("a seat that named no Confluence identity got %q",
-			seat.Space)
+		t.Fatalf("a seat that named no space got %q", seat.Space)
 	}
 	if seat.Placement.Node != "node-2" || seat.Placement.Labels["zone"] != "eu" {
 		t.Fatalf("placement = %+v", seat.Placement)
@@ -195,15 +185,12 @@ roles:
 	}
 }
 
-// THE OTHER HALF OF THAT TRANSFORM: the per-seat identities, three different
-// things in one shape.
+// THE OTHER HALF OF THAT TRANSFORM: the per-seat identities.
 //
-// A seat's Slack block is a CREDENTIAL: the webhook route resolves each
-// seat's signing secret from org.Role.Slack. Its Jira and Confluence blocks
-// are ROUTING IDENTITY: where the seat files work, and where activity with
-// no better recipient lands. All three are read off the authored config and
-// declared nowhere else, so a transform that dropped one leaves a seat that
-// looks complete and is unreachable.
+// A seat's project and space are ROUTING IDENTITY: where the seat files work,
+// and where activity with no better recipient lands. Both are read off the
+// authored config and declared nowhere else, so a transform that dropped one
+// leaves a seat that looks complete and is unreachable.
 //
 // Through YAML rather than a struct literal: the authored document is the
 // surface this transform is OF.
@@ -216,20 +203,11 @@ roles:
     handle: swe
     project: ENG
     space: ENGSPACE
-    integrations:
-      slack:
-        enabled: false
-        bot_token: "${SLACK_SWE}"
-        signing_secret: "${SIGN_SWE}"
 `)
 	seat := cfg.Roles[0].Seat()
 
 	if seat.Project != "ENG" || seat.Space != "ENGSPACE" {
 		t.Errorf("identities = %q %q", seat.Project, seat.Space)
-	}
-
-	if seat.Slack.BotToken != "${SLACK_SWE}" || seat.Slack.SigningSecret != "${SIGN_SWE}" {
-		t.Fatalf("slack = %+v", seat.Slack)
 	}
 }
 
@@ -589,12 +567,12 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 //
 // Organization builds a seat from the authored role and normalises it in
 // place. The contact rode along as the SAME pointer, so every read rewrote the
-// document's contact — padded and mixed-case ids trimmed and lowercased under
-// the reader — and two reads at once raced on it.
+// document's contact — padded ids trimmed under the reader — and two reads at
+// once raced on it.
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
-	c, err := ParseCompany([]byte("name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-		"    contact: {slack_user_id: \" U0SARAH \"}\n"))
+	c, err := parsed(t, "name: Acme\n"+onVendorChat+"roles:\n  - name: Sarah\n    kind: human\n"+
+		"    contact: {accounts: {lounge: \" acc-sarah \"}}\n")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -604,12 +582,12 @@ func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	}
 	var got string
 	for role := range o.AllRoles() {
-		got = role.Contact.SlackUserID
+		got = role.Contact.Accounts["lounge"]
 	}
-	if got != "U0SARAH" {
+	if got != "acc-sarah" {
 		t.Errorf("the seat's account = %q, want it normalised", got)
 	}
-	if authored := c.Roles[0].Contact.SlackUserID; authored != " U0SARAH " {
+	if authored := c.Roles[0].Contact.Accounts["lounge"]; authored != " acc-sarah " {
 		t.Errorf("the authored account = %q: reading the org rewrote the document", authored)
 	}
 }

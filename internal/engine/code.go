@@ -137,7 +137,7 @@ func (e *Engine) codeRemoteCredentials() config.CodeRemoteCredentials {
 //
 // CARRIED, because the revision that turns the host off cannot hold its
 // settings (validation refuses them without the backend), yet a runtime built
-// with the host keeps serving it until a restart ([backendSwitches]). Read off
+// with the host keeps serving it until a restart ([codeSwitch]). Read off
 // that revision, the running committer would hold pushes to the DEFAULT
 // limits, and the retention duty would purge by the default seven days a
 // repository kept restorable for a year: a purge has no undo.
@@ -155,10 +155,9 @@ func carriedCode(next, prev *Company) *config.Code {
 // OperatorCode is Gitlet's estate seam as the API's routes and the host reach
 // it, the router's on every node for [OperatorWork]'s reason; false where this
 // node's RUNNING runtime was not built with `code.backend: gitlet` (no hosted
-// code, turned on but not restarted, or no native runtime yet). Which halves a
-// node runs is [Engine.nativeHalves]' one answer.
+// code, turned on but not restarted, or no native runtime yet).
 func OperatorCode(e *Engine) (estate.CodeSeam, bool) {
-	if e.router == nil || !e.nativeHalves().code {
+	if built, _ := e.runtimeBuilt(); e.router == nil || built != config.CodeGitlet {
 		return estate.CodeSeam{}, false
 	}
 	return e.router.Code(), true
@@ -191,9 +190,7 @@ func (e *Engine) codeAgentID(handle string) (string, bool) { return seatAgentID(
 // BEFORE THE ESTATE SUBJECT STOPS ANSWERING ([Engine.stopServingEstate]), which
 // cancels answers in flight (queue.Queue.Serve's contract): a still-queued
 // proposal would answer `context canceled` to the git client, final, for a push
-// its batch may yet land. The order costs no wait. AND BEFORE THE ADMISSION IS
-// WITHDRAWN ([Engine.withdraw]): every batch is a code-log record, and one
-// appended after it is a write the capacity coordinator was told nobody makes.
+// its batch may yet land. The order costs no wait.
 func (e *Engine) stopCommitter(ctx context.Context) { e.native.Load().stopCommitter(ctx) }
 
 // stopCommitter is [Engine.stopCommitter] on this runtime, and the stop its
@@ -327,10 +324,7 @@ func (e *Engine) codeReposSides(c *Company, activatedAt time.Time) (*gitlet.Stor
 }
 
 // stopCodeRepos ends the reconcile of code.repos in flight and refuses every
-// request after ([codeReconciler.stop]). Nil-safe. BEFORE THE ADMISSION IS
-// WITHDRAWN ([Engine.withdraw]), with every loop that appends to a log: a
-// reconcile still publishing after it is a publisher a capacity coordinator
-// cannot see.
+// request after ([codeReconciler.stop]). Nil-safe.
 func (e *Engine) stopCodeRepos() {
 	if e.codeRepos != nil {
 		e.codeRepos.stop()
@@ -840,8 +834,8 @@ func (e *Engine) newCodeRetentionDuty(store *gitlet.Store, reader *gitlet.Reader
 }
 
 // startCodeRetention arms the code-retention duty on a node whose runtime hosts
-// code and that publishes — the only nodes whose lifecycle store may write
-// ([Engine.writeSide]). One loop a node, claiming the duty each turn.
+// code, the only nodes with a lifecycle store ([Engine.writeSide]). One loop a
+// node, claiming the duty each turn.
 func (e *Engine) startCodeRetention(ctx context.Context, nodeID string, n *native) {
 	store := e.writeSide().code
 	if n == nil || n.codeReader == nil || store == nil {
@@ -853,10 +847,8 @@ func (e *Engine) startCodeRetention(ctx context.Context, nodeID string, n *nativ
 }
 
 // stopCodeRetention ends the duty's loop, waiting out a pass in flight.
-// Nil-safe. BEFORE THE ADMISSION IS WITHDRAWN ([Engine.withdraw]), with every
-// loop that appends to a log (a pass publishes purge steps and
-// re-declarations), and so before [Engine.releaseDuties]: a loop running past
-// the release takes the duty back, and the node exits holding it a whole TTL.
+// Nil-safe. BEFORE [Engine.releaseDuties]: a loop running past the release takes
+// the duty back, and the node exits holding it a whole TTL.
 func (e *Engine) stopCodeRetention() {
 	d := e.codeRetention
 	if d == nil {

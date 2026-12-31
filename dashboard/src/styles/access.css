@@ -87,6 +87,62 @@
   flex: none;
   gap: var(--spacing-1);
 }
+/* What is chosen for the agent, over its facts and as wide as the row. */
+.agent-access-choices {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+/* One choice: its words and its control on one line, a picker at a width its
+   levels are read at. */
+.agent-access-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  max-width: 24rem;
+}
+/* A sentence that is pressed, so it wraps where a button's label would not. */
+.agent-access .agent-access-lead {
+  white-space: normal;
+  text-align: start;
+}
+/* A choice that is led to comes into view with its agent's row over it, whose
+   it is, and not alone at the top edge. */
+.agent-access-choice :is(button, a) {
+  scroll-margin-block-start: 7rem;
+}
+/* THE BAR DOCKS OVER THE FOOT OF A PHONE'S SCREEN: what is led to stops clear of
+   it, and the page's end can be scrolled clear of it. The count and the sentence
+   have a line each, over the two buttons, where beside them the sentence was a
+   column of five lines. */
+@media (width < 640px) {
+  :is(.int-tab, .agent-access-page):has(.agent-access-bar) {
+    padding-block-end: 8rem;
+  }
+  /* A row is as high as its columns are many here, one under the other. */
+  .agent-access-choice :is(button, a) {
+    scroll-margin-block: 18rem 8rem;
+  }
+  /* Over the kit's own rule for the bar, which keeps it to one line. None of its
+     class names is written here: a sheet that comes with a lazy chunk carries no
+     rule about them. */
+  .agent-access > .agent-access-bar.agent-access-bar {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-1);
+  }
+  .agent-access-bar > :has(> .agent-access-lead) {
+    display: contents;
+  }
+  .agent-access-bar > :first-child,
+  .agent-access .agent-access-lead {
+    flex: 1 0 100%;
+  }
+  /* The sentence starts where the count does: less the button's own padding. */
+  .agent-access .agent-access-lead {
+    justify-content: flex-start;
+    margin-inline-start: calc(-1 * var(--spacing-2));
+  }
+}
 /* Whose account the agent works with, over its facts and as wide as the row. */
 .agent-access-identity {
   flex: 1 0 100%;
@@ -153,15 +209,4 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--spacing-1) var(--spacing-2);
-}
-/* An identity check's verdict in its sheet: what happened, the facts, then
-   what to do; each read is said on its own step. */
-.agent-access-verdict {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-}
-.agent-access-verdict__headline {
-  margin: 0;
-  font-weight: var(--font-weight-medium);
 }

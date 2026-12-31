@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The broker panel's lists the dashboard keeps its own copy of, held against
@@ -57,19 +57,15 @@ func TestTheDashboardKnowsWhatANodeAwayIsDoing(t *testing.T) {
 	holdStrings(t, clientsource.Tree(t), "AWAY_STATES", states, "state of a node that is away")
 }
 
-// AND EVERYTHING ONE CAN BE TOLD: an order this list lacks has no button, and a mode it
-// has alone is one the engine refuses.
+// AND EVERYTHING ONE CAN BE TOLD: an order this list lacks has no button, and one it has
+// alone is one the engine refuses.
 func TestTheDashboardKnowsWhatANodeCanBeTold(t *testing.T) {
 	t.Parallel()
-	var ops, modes []string
+	var ops []string
 	for _, op := range engine.NodeOps {
 		ops = append(ops, string(op))
 	}
-	for _, m := range statelog.MaintenanceModes {
-		modes = append(modes, string(m))
-	}
 	holdStrings(t, clientsource.Tree(t), "NODE_OPS", ops, "order to a node")
-	holdStrings(t, clientsource.Tree(t), "NODE_MODES", modes, "mode a node runs in")
 }
 
 // THE ORDER'S DIALOG WAITS PAST THE NODE'S OWN BOUND ON IT: one that gave up first would
@@ -80,6 +76,33 @@ func TestTheDashboardWaitsPastAnOrderToANode(t *testing.T) {
 	if wait <= engine.NodeOrderWait() {
 		t.Errorf("the dashboard waits %s for an order the node spends up to %s on", wait,
 			engine.NodeOrderWait())
+	}
+}
+
+// AND WHAT IT SAYS OF A NODE THAT SOMEBODY REMOVED: a step that this list lacks has no words, a loss that it lacks can't
+// be offered, and one of either that it has alone is never said.
+func TestTheDashboardKnowsHowFarANodesRemovalIs(t *testing.T) {
+	t.Parallel()
+	var steps []string
+	for _, s := range coord.RemovalSteps {
+		steps = append(steps, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "REMOVAL_STEPS", steps, "step of a node's removal")
+	var losses []string
+	for _, l := range coord.RemovalLosses {
+		losses = append(losses, string(l))
+	}
+	holdStrings(t, clientsource.Tree(t), "REMOVAL_LOSSES", losses, "loss that a node's removal can go past")
+	heldBothWays(t, "NodeRemoval", reflect.TypeFor[engine.NodeRemovalView](), 15)
+	heldBothWays(t, "NodeRemovalSaid", reflect.TypeFor[engine.NodeRemovalSaid](), 5)
+}
+
+// AND ITS DIALOG WAITS PAST WHAT A REQUEST ABOUT THAT MAY TAKE, as an order's does.
+func TestTheDashboardWaitsPastANodesRemoval(t *testing.T) {
+	t.Parallel()
+	wait := clientMillis(t, clientsource.Tree(t), "NODE_REMOVAL_TIMEOUT_MS")
+	if wait <= engine.NodeRemovalWait() {
+		t.Errorf("the dashboard waits %s for a removal the node spends up to %s on", wait, engine.NodeRemovalWait())
 	}
 }
 

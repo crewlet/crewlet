@@ -25,12 +25,16 @@ const HoldingClock = "node-a:holder"
 // DelegatedParked launches turnID, holds an ssh_operate call put to delegates
 // (rule 1) for it at heldAt on [HoldingClock] and parks it on the question,
 // answering the held call as recorded. The engine's sweep cases seed their
-// rows with it.
+// rows with it, each edit a change to the run before it is launched.
 func DelegatedParked(t *testing.T, s sandbox.PendingStore, turnID string, delegates []string,
-	heldAt time.Time) sandbox.HeldCall {
+	heldAt time.Time, edits ...func(*sandbox.PendingRun)) sandbox.HeldCall {
 	t.Helper()
 	ctx := t.Context()
-	launch := mustLaunched(t, s, run(turnID))
+	row := run(turnID)
+	for _, edit := range edits {
+		edit(&row)
+	}
+	launch := mustLaunched(t, s, row)
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000d1", LaunchID: launch,
 		Server: "crewlet", Tool: "ssh_operate", Raw: "ssh_operate", Digest: "sha256:op", HeldAt: heldAt,
 		HeldClock: HoldingClock, Fixed: true, Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate),

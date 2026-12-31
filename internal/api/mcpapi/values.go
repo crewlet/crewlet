@@ -419,10 +419,6 @@ func refuseSlot(w http.ResponseWriter, name, seat, key string, err error) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeSeatNotGranted,
 			httpjson.Detail{"detail": "seat " + quoted(seat) + " is not granted MCP server " + quoted(name) +
 				", so it runs no instance to store a value for; grant it the server first"})
-	case errors.Is(err, config.ErrMCPValueBound):
-		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeConflict,
-			httpjson.Detail{"detail": httpjson.Sentence(strings.TrimPrefix(err.Error(), "config: ")) +
-				" The integration hands each agent its own, so nobody stores one here."})
 	case errors.Is(err, config.ErrMCPValueKey):
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeBadParams,
 			httpjson.Detail{"detail": quoted(key) + " is not a header or variable name"})
@@ -494,7 +490,7 @@ func refusePointer(w http.ResponseWriter, slot config.MCPValueSlot, err error, s
 // isSlotErr reports whether err is one of the slot's own refusals.
 func isSlotErr(err error) bool {
 	for _, sentinel := range []error{config.ErrNoMCPServerEntry, config.ErrMCPValueSeatOnShared,
-		config.ErrMCPValueNoSeat, config.ErrMCPValueNotGranted, config.ErrMCPValueBound, config.ErrMCPValueKey, config.ErrMCPValueVariableLong} {
+		config.ErrMCPValueNoSeat, config.ErrMCPValueNotGranted, config.ErrMCPValueKey, config.ErrMCPValueVariableLong} {
 		if errors.Is(err, sentinel) {
 			return true
 		}

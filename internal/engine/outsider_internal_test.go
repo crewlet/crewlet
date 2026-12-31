@@ -35,7 +35,7 @@ import (
 func TestTheOutsiderRidesEveryHandOn(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	woken := func(handle string, ev *events.Event) *turnctx.Turn {
 		t.Helper()
 		return turnOn(t, o, reg, handle, ev)
@@ -101,7 +101,7 @@ func TestASystemsEmailIsItsAgentsOwnWork(t *testing.T) {
 		Metadata: map[string]string{notify.ActorField: "backups@example.com"},
 		Writer:   notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)}, events.TraceContext{})
 	theirs.Payload = map[string]any{notify.ConversationField: bob.Login, notify.PartitionField: bob.Login}
-	turn := turnOn(t, o, partyRegistry(o, nil), "cto", theirs)
+	turn := turnOn(t, o, partyRegistry(o), "cto", theirs)
 	if turn.WorkingFor != nil || turn.Requester != "" || len(turn.Senders) != 0 ||
 		builtin.TurnCeilingKind(turn, "cto") != authz.CeilingNone {
 		t.Errorf("it works for %+v (requester %q) on %+v's words, under the ceiling %q, want its agent's own work",
@@ -113,12 +113,17 @@ func TestASystemsEmailIsItsAgentsOwnWork(t *testing.T) {
 }
 
 // turnOn is handle's turn on ev as its inbox holds it, described as the dispatch describes
-// one.
+// one, in a company whose book of emails is empty.
 func turnOn(t *testing.T, o *org.Organization, reg *notify.Registry, handle string, ev *events.Event) *turnctx.Turn {
 	t.Helper()
 	e := &Engine{}
-	e.notify.registry = reg
-	company := &Company{Org: o}
+	e.notify.registry, e.email.book = reg, newSharedBook()
+	return turnOf(t, e, &Company{Org: o}, handle, ev)
+}
+
+// turnOf is [turnOn] of company as e's dispatch describes one.
+func turnOf(t *testing.T, e *Engine, company *Company, handle string, ev *events.Event) *turnctx.Turn {
+	t.Helper()
 	evs := []*events.Event{ev}
 	req := Request{Handle: handle, Events: evs, RunID: statelog.NewOpID(time.Now(), ""),
 		ConversationKey: conversationIdentityOf(evs)}

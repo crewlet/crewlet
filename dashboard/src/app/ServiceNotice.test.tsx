@@ -18,8 +18,8 @@ import {
   ServiceNotice,
   noticeText,
   noticeTitle,
-  restartText,
-  restartTitle,
+  RESTART_TEXT,
+  RESTART_TITLE,
 } from "./ServiceNotice.tsx";
 import type { Service } from "./nav.ts";
 
@@ -81,16 +81,25 @@ function mount(
   );
 }
 
-const JIRA: OrgServices = { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "gitlet" };
+const ELSEWHERE: OrgServices = {
+  tracker: "vendor",
+  knowledge: "doclet",
+  chat: "chatlet",
+  code: "gitlet",
+};
+
+/** What the notice says of a service that is off. */
+const off = (name: string): string =>
+  `${name} is off here. Anything in it is kept, and opens again once the company turns ${name} on.`;
 
 // THE SERVICES' PAGES ARE EVERY READER'S: a reader holding only Worklet who
 // followed a link to Worklet is told in place and offered the page about the
 // service that is off, not the directory's front. Mutation: gate the link on
 // Admin again and the first case finds none.
 test("a reader without Admin is told in place and offered the service's own page", async () => {
-  mount("tracker", ["worklet"], JIRA, ["worklet"]);
-  expect(await screen.findByText("This company keeps its work in Jira")).toBeTruthy();
-  expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
+  mount("tracker", ["worklet"], ELSEWHERE, ["worklet"]);
+  expect(await screen.findByText("This company keeps its work in another app")).toBeTruthy();
+  expect(screen.getByText(off("Worklet"))).toBeTruthy();
   const link = await screen.findByRole("link", { name: "See what is built into Crewlet" });
   expect(link.getAttribute("href")).toBe("#/company/integrations/worklet");
 });
@@ -99,7 +108,7 @@ test("a hidden knowledge base offers Doclet's page", async () => {
   mount(
     "knowledge",
     ["doclet"],
-    { tracker: "worklet", knowledge: "confluence", chat: "chatlet", code: "gitlet" },
+    { tracker: "worklet", knowledge: "vendor", chat: "chatlet", code: "gitlet" },
     ["admin"],
   );
   const link = await screen.findByRole("link", { name: "See what is built into Crewlet" });
@@ -108,7 +117,7 @@ test("a hidden knowledge base offers Doclet's page", async () => {
 
 // EACH SERVICE OPENS ITS OWN LINE. Mutation: send every service but the
 // tracker to Doclet's line, as the link did before chat was a service,
-// and a company talking on Slack is shown Doclet.
+// and a company talking on a vendor's chat is shown Doclet.
 test("a chat run elsewhere offers Chatlet's page", async () => {
   mount(
     "chat",
@@ -154,7 +163,7 @@ test("a company hosting no code is told so in place, with the step a reader can 
 });
 
 // WHAT THE READER ASKED FOR IS NAMED: a New design address says why design is
-// unavailable, not only that Jira handles work.
+// unavailable, not only that Acme Desk handles work.
 test("each hidden place says why it is not here", () => {
   expect(noticeText("tracker", ["artifacts", "new", "design"])).toMatch(
     /^A new design is made by an agent working a task/,
@@ -162,12 +171,18 @@ test("each hidden place says why it is not here", () => {
   // A PLACE ONLY SOME SECTIONS OF WHICH READ WORKLET IS NAMED BY THE SECTION
   // ITS ADDRESS SHOWS: My work at #/me is its Queue, and its Reviews tab is
   // Gitlet's, so the workspace as a whole is not part of Worklet.
-  expect(noticeText("tracker", ["me"])).toBe("Queue is part of Worklet, which is not in use here.");
+  const kept = "Anything in it is kept, and opens again once the company turns Worklet on.";
+  expect(noticeText("tracker", ["me"])).toBe(
+    `Queue is part of Worklet, which is off here. ${kept}`,
+  );
   // Settings likewise is not part of Worklet, only its Expensive tasks.
   expect(noticeText("tracker", ["settings", "spend", "tasks"])).toBe(
-    "Expensive tasks is part of Worklet, which is not in use here.",
+    `Expensive tasks is part of Worklet, which is off here. ${kept}`,
   );
-  expect(noticeText("knowledge", ["doclet"])).toBe("Doclet is not in use here.");
+  expect(noticeText("knowledge", ["doclet"])).toBe(off("Doclet"));
+  expect(noticeText("code", ["gitlet"])).toMatch(
+    /it is off here\. Anything in it is kept, and opens again once the company turns Gitlet on\.$/,
+  );
   expect(
     noticeTitle("tracker", {
       tracker: "none",
@@ -179,13 +194,13 @@ test("each hidden place says why it is not here", () => {
   expect(
     noticeTitle("knowledge", {
       tracker: "worklet",
-      knowledge: "confluence",
+      knowledge: "vendor",
       chat: "chatlet",
       code: "gitlet",
     }),
-  ).toBe("This company keeps its pages in Confluence");
+  ).toBe("This company keeps its pages in another app");
   expect(
-    noticeTitle("code", { tracker: "jira", knowledge: "confluence", chat: "none", code: "none" }),
+    noticeTitle("code", { tracker: "vendor", knowledge: "vendor", chat: "none", code: "none" }),
   ).toBe("Crewlet is not hosting git repositories for this company");
 });
 
@@ -204,7 +219,7 @@ test("an address under Worklet names the app that keeps the company's work", asy
     title: "Acme Tracker",
   });
   expect(await screen.findByText("This company keeps its work in Acme Tracker")).toBeTruthy();
-  expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
+  expect(screen.getByText(off("Worklet"))).toBeTruthy();
   expect(noticeTitle("tracker", moved)).toBe("This company keeps its work in another app");
 });
 
@@ -218,7 +233,7 @@ test("an address under Doclet names the app that keeps the company's pages", asy
   };
   mount("knowledge", ["doclet"], moved, ["doclet"], { name: "acme_shelf", title: "Acme Shelf" });
   expect(await screen.findByText("This company keeps its pages in Acme Shelf")).toBeTruthy();
-  expect(screen.getByText("Doclet is not in use here.")).toBeTruthy();
+  expect(screen.getByText(off("Doclet"))).toBeTruthy();
   expect(noticeTitle("knowledge", moved)).toBe("This company keeps its pages in another app");
   expect(noticeTitle("knowledge", { ...moved, knowledge: "none" })).toBe(
     "This company runs no knowledge base",
@@ -231,56 +246,45 @@ test("an address under Doclet names the app that keeps the company's pages", asy
 // Chatlet, and called a vendor's to anybody else. Mutation: drop the chat arm of
 // `noticeTitle` and every case here fails.
 test("an address under Chatlet names where the company talks instead", async () => {
-  const slack: OrgServices = {
+  const elsewhere: OrgServices = {
     tracker: "worklet",
     knowledge: "doclet",
     chat: "vendor",
     code: "gitlet",
   };
-  mount("chat", ["chatlet"], slack, ["chatlet"], { name: "slack", title: "Slack" });
-  expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
-  expect(screen.getByText("Chatlet is not in use here.")).toBeTruthy();
-  expect(noticeTitle("chat", slack)).toBe("This company talks on a vendor's chat");
-  expect(noticeTitle("chat", { ...slack, chat: "none" })).toBe("This company runs no chat");
+  mount("chat", ["chatlet"], elsewhere, ["chatlet"], { name: "lounge", title: "Acme Lounge" });
+  expect(await screen.findByText("This company talks on Acme Lounge")).toBeTruthy();
+  expect(screen.getByText(off("Chatlet"))).toBeTruthy();
+  expect(noticeTitle("chat", elsewhere)).toBe("This company talks on a vendor's chat");
+  expect(noticeTitle("chat", { ...elsewhere, chat: "none" })).toBe("This company runs no chat");
 });
 
-// A SERVICE THE COMPANY RUNS AND THIS NODE HAS NOT STARTED says so: the company
-// turned it on while the node was running, the node starts it when it
-// restarts, and a reader who may open the nodes' page is sent there while
-// anybody else is told who restarts it. Never "not in use here", which is the
-// opposite of what is true, and never the Integrations link, which would
-// offer to turn on what is already on. Mutation: drop the restart arm of
-// `ServiceNotice` and the company's own Chatlet reads "This company runs no
-// chat"; offer the nodes' link to a reader without Admin and the second case
-// finds it.
-test("a service this node starts on its restart says so, with the step a reader can take", async () => {
+// GITLET ON A NODE THAT HAS NOT STARTED IT says so: the company turned it on while the
+// node was running, the node starts it when it restarts, and a reader who may open the
+// nodes' page is sent there while anybody else is told who restarts it. Never "off
+// here", which is the opposite of what is true, and never the step that turns on what is
+// already on. Mutation: drop the restart arm of `ServiceNotice` and the company's own
+// Gitlet reads as one it does not host; offer the nodes' link to a reader without Admin
+// and the second case finds it.
+test("Gitlet that this node starts on its restart says so, with the step a reader can take", async () => {
   const waiting: OrgServices = {
     tracker: "worklet",
     knowledge: "doclet",
     chat: "chatlet",
-    code: "none",
-    restart: ["chat"],
+    code: "gitlet",
+    restart: ["code"],
   };
-  mount("chat", ["chatlet", "activity"], waiting, ["admin"]);
-  expect(await screen.findByText("Chatlet starts when this node restarts")).toBeTruthy();
-  expect(screen.getByText(restartText("chat"))).toBeTruthy();
-  expect(screen.queryByText("Chatlet is not in use here.")).toBeNull();
-  expect(screen.queryByRole("link", { name: "See what is built into Crewlet" })).toBeNull();
+  mount("code", ["gitlet"], waiting, ["admin"]);
+  expect(await screen.findByText(RESTART_TITLE)).toBeTruthy();
+  expect(screen.getByText(RESTART_TEXT)).toBeTruthy();
+  expect(screen.queryByText(/is off here/)).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open Configuration" })).toBeNull();
   expect(
     (await screen.findByRole("link", { name: "See the engine’s nodes" })).getAttribute("href"),
   ).toBe("#/settings/nodes");
   cleanup();
 
-  mount("chat", ["chatlet", "activity"], waiting, ["chatlet"]);
+  mount("code", ["gitlet"], waiting, ["gitlet"]);
   expect(await screen.findByText("Ask whoever runs the engine to restart it.")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "See the engine’s nodes" })).toBeNull();
-});
-
-// EVERY SERVICE HAS THE SENTENCE, in its own name: a tracker, a knowledge base
-// or a git host turned on live waits for the same restart.
-test("the restart notice names the service it is about", () => {
-  expect(restartTitle("tracker")).toBe("Worklet starts when this node restarts");
-  expect(restartTitle("code")).toBe("Gitlet starts when this node restarts");
-  expect(restartText("knowledge")).toMatch(/turned Doclet on while this node was running/);
-  expect(restartText("knowledge")).toMatch(/Restart the engine on each node/);
 });

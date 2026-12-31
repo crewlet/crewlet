@@ -3,7 +3,9 @@ package kv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -31,19 +33,20 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.AdmissionKey("node-2"), coord.RetirementKey("node-2")} {
+	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Removals: true}
+	for _, key := range []string{coord.PositionKey("node-2"), coord.ClockKey("node-2"), coord.CaptureStampKey("node-2"),
+		coord.NodeRemovalKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
-		if nodes, err := store.NodeRecords(ctx); err == nil || !strings.Contains(err.Error(), key) {
+		if nodes, err := store.NodeRecords(ctx, every); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("with %s unreadable the listing answers %+v, %v, want an error that names the key", key, nodes, err)
 		}
 		if err := store.positions.Delete(ctx, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if nodes, err := store.NodeRecords(ctx); err != nil || len(nodes.Positions) != 1 {
+	if nodes, err := store.NodeRecords(ctx, every); err != nil || len(nodes.Positions) != 1 {
 		t.Errorf("with every record readable the listing answers %+v, %v, want node-1's row", nodes, err)
 	}
 }
@@ -62,7 +65,7 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 	store := openFleet(t, embeddedNATS(t))
 	later := coord.RecordReads{Log: "tracker", NodeID: "node-1",
 		Fields: []string{"z", strings.Repeat("a", coord.MaxReadFieldBytes+1)}}
-	for i := range coord.MaxReadFields {
+	for i := 0; coord.ReadFieldsBytes(later.Fields) <= coord.MaxReadFieldsBytes; i++ {
 		later.Fields = append(later.Fields, fmt.Sprintf("Later.Field%d", i))
 	}
 	if err := store.PutRecordReads(ctx, later); err == nil {
@@ -95,11 +98,49 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 	}
 }
 
+// A POSITIONS ROW THAT DOESN'T DECODE IS NAMED WITH WHEN IT WAS STORED to a reader that asks for it, beside every other
+// record, and fails one that doesn't: it would take that node for one that never had a row. So is each of several.
+//
+// Mutations: name it to every reader; fail for every reader; leave its instant out; end the pass at it; name the first alone.
+func TestARowThatDoesntDecodeIsNamedToAReaderThatAsks(t *testing.T) {
+	t.Parallel()
+	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
+	for _, node := range []string{"node-a", "node-c"} {
+		if err := errors.Join(store.PutPositions(ctx, coord.NodePositions{NodeID: node}),
+			store.PutClock(ctx, coord.NodeClock{NodeID: node, At: time.Now().UTC()})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var want []coord.NodePositions
+	for _, node := range []string{"node-b", "node-d"} {
+		if _, err := store.positions.Put(ctx, coord.PositionKey(node), []byte("{")); err != nil {
+			t.Fatal(err)
+		}
+		entry, err := store.positions.Get(ctx, coord.PositionKey(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, coord.NodePositions{NodeID: node, StoredAt: stampOf[coord.InPositions](entry)})
+	}
+	read := coord.NodeRecordsRead{Positions: true, Clocks: true}
+	if got, err := store.NodeRecords(ctx, read); !errors.Is(err, coord.ErrPositionsUnreadable) {
+		t.Errorf("a reader that doesn't ask for it reads %+v (%v), want the row's fault", got, err)
+	}
+	read.Unread = true
+	got, err := store.NodeRecords(ctx, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Unread, want) || len(got.Positions) != 2 || len(got.Clocks) != 2 {
+		t.Errorf("a reader that asks for it reads %+v, want %+v unread and two nodes' rows and clocks", got, want)
+	}
+}
+
 // A RESTORED REGISTER SAYS WHAT THE BACKUP READ BEFORE ITS FIRST COPY: a row written since is put back as its
 // node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
 // that wrote its first since has none. Of the rows that the backup couldn't read, one written again since goes too, and
 // one that still can't be read stays, for its node. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
-// retired node had come back.
+// removed node had come back.
 //
 // Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row, or the one written again; remove the unread.
 func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
@@ -116,10 +157,10 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		return row
 	}
 	rows := map[string]coord.NodePositions{}
-	for _, node := range []string{"retired", "busy", "damaged"} {
+	for _, node := range []string{"removed", "busy", "damaged"} {
 		rows[coord.PositionKey(node)] = put(node, at, 3)
 	}
-	retired, _, err := store.PositionsOf(ctx, "retired")
+	removed, _, err := store.PositionsOf(ctx, "removed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +183,7 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 	if err := store.positions.Purge(ctx, coord.PositionKey(unread[0])); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.Positions(ctx)
+	got, _, err := store.ReadablePositions(ctx)
 	if err != nil || len(got) != len(rows) {
 		t.Fatalf("the register holds %+v (%v), want a row for each of %d nodes", got, err, len(rows))
 	}
@@ -153,9 +194,9 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		if !row.At.Equal(at) {
 			t.Errorf("%s's row says that its node stamped it at %v, want %v", row.NodeID, row.At, at)
 		}
-		if row.NodeID == "retired" {
-			if row.StoredAt != retired.StoredAt {
-				t.Errorf("the retired node's row is from %v, want it as it was at %v", row.StoredAt, retired.StoredAt)
+		if row.NodeID == "removed" {
+			if row.StoredAt != removed.StoredAt {
+				t.Errorf("the removed node's row is from %v, want it as it was at %v", row.StoredAt, removed.StoredAt)
 			}
 		} else if row.AckWithin != 0 {
 			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)
@@ -204,9 +245,9 @@ func TestThePositionRegisterSurvivesASweepThatExpiresEverythingElse(t *testing.T
 			"what did NOT expire: (%v, %v)", got, err)
 	}
 
-	rows, err := s.Positions(ctx)
+	rows, _, err := s.ReadablePositions(ctx)
 	if err != nil {
-		t.Fatalf("Positions: %v", err)
+		t.Fatalf("ReadablePositions: %v", err)
 	}
 	row, found := rowFor(rows, "node-a")
 	if !found {
@@ -283,7 +324,7 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 	// property this pair pins.
 	classes := []string{
 		coord.PositionClass, coord.FloorClass, coord.HoldClass, coord.BackupPointClass,
-		coord.FleetSettingsClass, coord.AdmissionClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
+		coord.FleetSettingsClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
 		coord.ConversationHoldClass, coord.AtlasWakeClass,
 	}
 	for _, class := range classes {

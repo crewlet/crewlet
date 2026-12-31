@@ -7,8 +7,10 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/mcp/oauth"
@@ -57,6 +59,9 @@ type Landed struct {
 type SignInRefusal struct {
 	Status         int
 	Reason, Remedy string
+	// At is the connection whose settings the remedy is about, "" where it is
+	// the sign-in that is made again.
+	At string
 }
 
 func (r *SignInRefusal) Error() string { return "webhooks: " + r.Reason + ". " + r.Remedy }
@@ -74,11 +79,10 @@ const (
 	maxMCPDescription = 1 << 10
 )
 
-// mcpOAuthPage is the page a person lands on after consenting at a vendor,
-// and its Content-Security-Policy: its one inline style, by hash, and no
-// script at all. html/template for [slackOAuthPage]'s reason: every value it
-// renders is escaped for where it lands, and none is anything the query
-// carried.
+// mcpOAuthPage is the page a person lands on after consenting at a vendor, and
+// its Content-Security-Policy: its one inline style, by hash, and no script at
+// all. html/template, so every value it renders is escaped for where it lands,
+// and none is anything the query carried.
 //
 // BUILT AT THE FIRST REQUEST THAT RENDERS IT, never at package init:
 // every push's proc-receive hook is this binary, and runs every package's
@@ -87,7 +91,7 @@ const (
 // matchers come from a pool the race detector empties at random, so the same
 // build allocated 59 KB, 96 KB or 133 KB here from one start to the next.
 var mcpOAuthPage = sync.OnceValues(func() (*template.Template, string) {
-	page := template.Must(template.New("mcp-oauth").Parse(mcpOAuthTemplate))
+	page := template.Must(template.New("mcp-oauth").Funcs(template.FuncMap{"sentence": httpjson.Sentence}).Parse(mcpOAuthTemplate))
 	return page, pagepolicy.MustForTemplate(page, mcpOAuthView{})
 })
 
@@ -107,14 +111,15 @@ const mcpOAuthTemplate = `<!doctype html>
     {{if .Integration}}<h1>Signed in to {{.Integration}}</h1>
       <p>Crewlet keeps the sign-in for the company and renews it on every
       node. The integration reads with it in a moment.</p>
-      <p class="muted">You can close this tab and go back to Settings, Integrations.</p>
+      {{if .To}}<p><a href="{{.To}}">Back to {{.Integration}}</a></p>{{end}}
     {{else if .Server}}<h1>Signed in to {{.Server}}</h1>
       <p>Crewlet keeps the sign-in for the company and starts the server on
       every node. Its tools reach the agents granted it in a moment.</p>
       <p class="muted">You can close this tab and go back to Settings, MCP &amp; tools.</p>
     {{else}}<h1>Sign-in not finished</h1>
-      <p>{{.Reason}}.</p>
-      <p>{{.Remedy}}.</p>
+      <p>{{sentence .Reason}}</p>
+      <p>{{sentence .Remedy}}</p>
+      {{if .To}}<p><a href="{{.To}}">Open its page in Crewlet</a></p>{{end}}
     {{end}}
   </body>
 </html>
@@ -126,6 +131,23 @@ type mcpOAuthView struct {
 	// finished, which Reason and Remedy explain.
 	Server, Integration string
 	Reason, Remedy      string
+	// To is the page of the dashboard that the person goes back to: the
+	// integration's, or where the remedy is done. "" where that is none's.
+	To string
+}
+
+// integrationPage is a connection's own page of the dashboard, with the form
+// that edit names open, and "" where nobody said where a person opens it: this
+// page may be on the public listener, which serves no dashboard.
+func (r *Receiver) integrationPage(connection, edit string) string {
+	if r.dashboard == "" {
+		return ""
+	}
+	at := r.dashboard + auth.PathDashboard + "#/company/integrations/" + url.PathEscape(connection)
+	if edit != "" {
+		at += "?edit=" + edit
+	}
+	return at
 }
 
 // mcpOAuthLanding serves GET /webhooks/mcp-oauth.
@@ -141,11 +163,11 @@ func (r *Receiver) mcpOAuthLanding(w http.ResponseWriter, req *http.Request) {
 		len(landing.Description) > maxMCPDescription:
 		status = http.StatusBadRequest
 		view.Reason = "this address is not one a sign-in returns to"
-		view.Remedy = "Start the sign-in again from its page in Settings"
+		view.Remedy = "Start the sign-in again from its own page"
 	case landing.State == "":
 		status = http.StatusBadRequest
 		view.Reason = "the vendor sent no sign-in state with this page"
-		view.Remedy = "Start the sign-in from its page in Settings"
+		view.Remedy = "Start the sign-in from its own page"
 	case r.oauthSignIns == nil:
 		// NOT IMPLEMENTED HERE, rather than unavailable: this node does not
 		// finish sign-ins at all, and waiting would not change that.
@@ -158,18 +180,24 @@ func (r *Receiver) mcpOAuthLanding(w http.ResponseWriter, req *http.Request) {
 		var refused *SignInRefusal
 		switch {
 		case err == nil && landed.Integration:
-			view.Integration = cmp.Or(landed.Title, server)
+			view.Integration, view.To = cmp.Or(landed.Title, server), r.integrationPage(server, "")
 			log.InfoContext(req.Context(), "integration_sign_in_landed", "grant", server)
 		case err == nil:
 			view.Server = server
 			log.InfoContext(req.Context(), "mcp_sign_in_landed", "server", server)
 		case errors.As(err, &refused):
 			status, view.Reason, view.Remedy = refused.Status, refused.Reason, refused.Remedy
+			switch {
+			case refused.At != "":
+				view.To = r.integrationPage(refused.At, "settings")
+			case landed.Integration:
+				view.To = r.integrationPage(server, "signin")
+			}
 			log.WarnContext(req.Context(), "mcp_sign_in_refused", "server", server, "error", err.Error())
 		default:
 			status = http.StatusInternalServerError
 			view.Reason = "the sign-in could not be finished"
-			view.Remedy = "Start it again from its page in Settings"
+			view.Remedy = "Start it again from its own page"
 			log.WarnContext(req.Context(), "mcp_sign_in_refused", "server", server, "error", err.Error())
 		}
 	}

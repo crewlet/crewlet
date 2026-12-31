@@ -40,8 +40,8 @@ whoever turns it on, as the one path nobody runs every day.
 
 ## What this does not decide
 
-A company on Confluence searches with Confluence's own search, whatever that
-ranks by. What a seat's harness indexes of a checkout is the harness's.
+A company on a connected app's wiki searches with that app's own search,
+whatever it ranks by. What a seat's harness indexes of a checkout is the harness's.
 
 It does not say a search by words is as good as one by meaning for every corpus.
 What would open this again is a set of real searches whose answers hold none of

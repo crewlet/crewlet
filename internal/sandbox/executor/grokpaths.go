@@ -46,11 +46,14 @@ func (p Paths) GrokProjects() string { return p.GrokHome() + "/agent-host/projec
 func (p Paths) GrokDaemonLogs() string { return p.GrokHome() + "/agent-host/daemon-logs" }
 
 // GrokDaemonStart is each daemon log's size and name as a Grok Build run
-// began, a line each ([grokRunStart]), for its spend and count.
+// began, a line each ([grokRunStart]), for its spend and count, and
+// [Paths.GrokLog]'s, for its Stop hook.
 func (p Paths) GrokDaemonStart() string { return p.WorkDir() + "/grok-daemon-start" }
 
 // GrokLog is Grok's own log, a line an event, each naming its session: its
-// `agent-host live turn` lines say how the main agent's turns went.
+// `agent-host live turn` lines say how the main agent's turns went, and others
+// which end of its background work Grok has told it of (internal/notehelper's
+// grokNotices).
 func (p Paths) GrokLog() string { return p.GrokHome() + "/logs/unified.jsonl" }
 
 // GrokSkills is where a Grok Build run's own skills are written, one directory
@@ -89,6 +92,10 @@ func (p Paths) GrokTakeConfigFresh() string { return p.WorkDir() + "/grok-take-f
 // its gate has named it, which a note hook reads so that a subagent's firing
 // takes nothing ([grokHooks]).
 func (p Paths) GrokThread() string { return p.WorkDir() + "/grok-thread" }
+
+// GrokSaid holds the last words of the main agent's latest turn before the engine ended
+// the run, a JSON string, kept by its Stop hook ([grokSaidLine]).
+func (p Paths) GrokSaid() string { return p.WorkDir() + "/grok-said" }
 
 // GrokHookIDs is the ids Grok Build gives the run's contract hooks (notes,
 // skill loads), one a line, as `~/.grok/disabled-hooks` names them

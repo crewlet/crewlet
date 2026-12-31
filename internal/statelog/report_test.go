@@ -581,12 +581,36 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 	}
 }
 
+// A NODE WHOSE ROW CAN'T BE READ IS ON THE NODE BLOCK, counted and marked, beside every other as it is: neither missing nor one that
+// has yet to report.
+//
+// Mutations: leave it off the block; count it on no log; leave the mark off.
+func TestANodeWhoseRowCantBeReadIsCountedAndMarked(t *testing.T) {
+	t.Parallel()
+	d := healthyDomain("tracker", true)
+	rep := statelog.NewReport(statelog.ReportInputs{
+		NodeID: "node-1", At: reportAt, RegisterReadable: true, Unread: []string{"node-x"},
+		Register: []coord.NodePositions{{NodeID: "node-1", At: reportAt,
+			Domains: map[string]coord.DomainPosition{"tracker": {Generation: d.Generation, Seq: d.LastSeq}}}},
+		Domains: []statelog.DomainInputs{d},
+	})
+	if len(rep.Nodes) != 2 || !rep.RegisterReadable {
+		t.Fatalf("the report shows %+v (whole: %v), want node-1 and node-x", rep.Nodes, rep.RegisterReadable)
+	}
+	if own, x := rep.Nodes[0], rep.Nodes[1]; own.RowUnreadable || len(own.Domains) != 1 ||
+		x.NodeID != "node-x" || !x.RowUnreadable || !x.Counted || !x.At.IsZero() || len(x.Domains) != 0 {
+		t.Errorf("the rows are %+v and %+v, want node-1's as it is, and node-x counted and marked with no place", own, x)
+	}
+}
+
 // A NODE THAT IS ONLY AWAY SAYS SO ON ITS ROW, whatever a lease its killed process left says
 // beside it: read as one that is gone, somebody would evict it. Its row says what it does and not
 // what its engine ended on, words of somebody else's; and one that no log counts and no row names
 // gets none for being away.
 //
-// Mutation: leave the entry off the row, or give a row to every node that is away.
+// ONE THAT SOMEBODY REMOVED SAYS THAT AS WELL, whatever it does: its gate is no gesture's of its own any more.
+//
+// Mutation: leave the entry off the row, or give a row to every node that is away; leave the removal off it.
 func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 	t.Parallel()
 	failed := reportAt.Add(-time.Hour)
@@ -602,13 +626,14 @@ func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 				Failed: &coord.NodeFailure{Error: "no such key", Tries: 3, Since: failed}},
 			"seats-only": {Node: "seats-only", Reason: coord.AwayDrain, State: coord.AwayDrained},
 		},
+		Removals: map[string]coord.RemovalStep{"node-2": coord.RemovalMoves},
 	})
 	if len(rep.Nodes) != 3 {
 		t.Fatalf("the node block holds %+v, want node-1, node-2 and node-3", rep.Nodes)
 	}
 	for i, want := range []string{
 		`{"node_id":"node-1","counted":false,"live":true,"at":"2031-04-02T03:14:00Z"}`,
-		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"removal":"moving","at":"2031-04-02T03:14:00Z"}`,
 		`{"node_id":"node-3","counted":false,"live":true,"away":{"reason":"start","state":"failed",` +
 			`"failed":{"tries":3,"since":"2031-04-02T02:14:00Z"}},"at":"2031-04-02T03:14:00Z"}`,
 	} {
@@ -1566,7 +1591,7 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		Position: statelog.Position{Stream: "S", Generation: 1, Seq: 90},
 		LastSeq:  &last, Floor: fresh,
 	}
-	got := ahead.NotReady(now, "S")
+	got := ahead.NotReady(now, "S", false)
 	if got == nil || got.Code != string(statelog.RefuseWrongStream) ||
 		len(got.Causes) != 1 || got.Causes[0] != statelog.CauseAheadOfLog {
 		t.Fatalf("a checkpoint past the end reads %+v, want wrong_stream from ahead_of_log", got)
@@ -1578,14 +1603,28 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 	identity := errors.New("the stream was created at a later instant")
 	both := statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
 		Floor: fresh, StreamRecreated: true, LogDiverged: true, Identity: identity}
-	got = both.NotReady(now, "S")
+	got = both.NotReady(now, "S", false)
 	if got == nil || len(got.Causes) != 2 || got.Causes[0] != statelog.CauseRecreated ||
 		got.Causes[1] != statelog.CauseLogDiverged || got.Detail != identity.Error() {
 		t.Errorf("two findings read %+v, want both causes and the applier's own sentence", got)
 	}
 
+	below := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
+		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S", false)
+	if below == nil || below.Code != string(statelog.RefuseBelowFloor) ||
+		!strings.Contains(below.Detail, "`crewlet retention reanchor -stream S`") {
+		t.Errorf("a log that lost its next record reads %+v, want the way on where no node has a snapshot", below)
+	}
+
+	// NO REANCHOR IS OFFERED where each node follows the log from its own rows: there it refuses.
+	below = (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
+		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S", true)
+	if below == nil || strings.Contains(below.Detail, "reanchor") || !strings.Contains(below.Detail, "`statelog_records_given_up`") {
+		t.Errorf("a log that each node follows from its own rows reads %+v, want that it goes on by itself", below)
+	}
+
 	if ready := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
-		Floor: fresh}).NotReady(now, "S"); ready != nil {
+		Floor: fresh}).NotReady(now, "S", false); ready != nil {
 		t.Errorf("a healthy domain reads not ready: %+v", ready)
 	}
 	for _, c := range statelog.IdentityCauses() {

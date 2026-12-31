@@ -34,34 +34,13 @@ func (f *FleetStore) PutPositions(ctx context.Context, p coord.NodePositions) er
 	return nil
 }
 
-// Positions reads every node's row.
+// ReadablePositions reads every node's row that decodes, and names the nodes of the others, IN ORDER AND NEVER SKIPPED:
+// the trim takes a minimum across these rows, so a row left out unsaid raises it and deletes records a node still needs.
 //
-// A DECODE FAILURE IS RAISED, not skipped: the trim takes a minimum across
-// these rows, so a dropped row raises it and silently deletes records a node
-// still needs.
-//
-// Each row carries the instant the broker stored it
-// ([coord.NodePositions.StoredAt]), the entry's leader-stamped timestamp the
-// walk already holds: the fleet's one reading of a node's clock against its
-// broker's. Never the row's own At, which is the writer's clock it is
-// compared against.
-func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	var out []coord.NodePositions
-	// The bucket holds many key classes, so the class filter is
-	// load-bearing: a hold decoded as a positions row has an EMPTY node id
-	// and zero domains, which the trim reads as a node that applied
-	// nothing, pinning the floor at zero forever. Hence
-	// [FleetStore.eachPositionKey], the filter's one copy.
-	err := f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
-		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			row, err := positionRow(key, value, stored)
-			out = append(out, row)
-			return err
-		})
-	return out, err
-}
-
-// ReadablePositions reads every node's row that decodes, and names the nodes of the others.
+// Each row carries the instant the broker stored it ([coord.NodePositions.StoredAt]), the entry's leader-stamped timestamp
+// the walk already holds: the fleet's one reading of a node's clock against its broker's. Never the row's own At, which is
+// the writer's clock it is compared against. The walk's class filter is load-bearing: a hold decoded as a row would be a
+// node that applied nothing ([FleetStore.eachPositionKey]).
 func (f *FleetStore) ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error) {
 	err = f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
@@ -100,7 +79,7 @@ func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.Node
 // before it copied any log. The bucket's own copy is from after the logs', so a row there names records that no
 // restored log holds. It answers how many it changed. NOT IN [coord.PositionRegister]: no node writes another's row.
 //
-// A ROW NOBODY WROTE SINCE STAYS AS IT IS, with the instant the store took it, which a retirement is judged by. The
+// A ROW NOBODY WROTE SINCE STAYS AS IT IS, with the instant the store took it, which a removal is judged by. The
 // others keep their writer's stamp, since that is when the node said so, without its acknowledgement: beside the new
 // instant the stamp measures no clock. A node with no row in rows wrote its first while the backup ran: it has none
 // again until it starts. So has a node of unread, whose row the backup couldn't read, if the row can be read now: it
@@ -161,9 +140,7 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
-			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
+		return row, &coord.UnreadableRow{Node: nodeOf(key), Err: err}
 	}
 	row.StoredAt = stored
 	return row, nil
@@ -369,123 +346,6 @@ func (f *FleetStore) ForgetBackupPoint(ctx context.Context, owner string) error 
 	return nil
 }
 
-// PutAdmission records that a node is about to publish.
-func (f *FleetStore) PutAdmission(ctx context.Context, a coord.Admission) error {
-	if err := a.Validate(); err != nil {
-		return err
-	}
-	if a.At.IsZero() {
-		a.At = time.Now().UTC()
-	}
-	body, err := json.Marshal(a)
-	if err != nil {
-		return fmt.Errorf("coord: encode node %s's admission: %w", a.NodeID, err)
-	}
-	if _, err := f.positions.Put(ctx, coord.AdmissionKey(a.NodeID), body); err != nil {
-		return unavailable("record a node's admission", err)
-	}
-	return nil
-}
-
-// Admissions reads every node's.
-func (f *FleetStore) Admissions(ctx context.Context) ([]coord.Admission, error) {
-	var out []coord.Admission
-	err := f.eachPositionKey(ctx, coord.AdmissionClass, "the admissions",
-		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			a, err := admission(key, value, stored)
-			out = append(out, a)
-			return err
-		})
-	return out, err
-}
-
-// admission reads one node's at key. One that does not decode is raised: who reads
-// these is to establish that nothing publishes, so one skipped here is a publisher
-// that it can't see.
-func admission(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.Admission, error) {
-	var a coord.Admission
-	if err := json.Unmarshal(value, &a); err != nil {
-		return a, fmt.Errorf("coord: the admission at %s does not decode: %w", key, err)
-	}
-	a.StoredAt = stored
-	return a, nil
-}
-
-// ForgetAdmission withdraws one, conditional on the incarnation that holds it.
-//
-// CONDITIONAL, so a coordinator's late cleanup after a crashed node cannot
-// remove the admission a NEWER process on that node has since written.
-func (f *FleetStore) ForgetAdmission(ctx context.Context, nodeID, incarnation string) error {
-	key := coord.AdmissionKey(nodeID)
-	entry, err := f.get(ctx, f.positions, key)
-	switch {
-	case errors.Is(err, jetstream.ErrKeyNotFound):
-		return nil
-	case err != nil:
-		return unavailable("read a node's admission", err)
-	}
-	var held coord.Admission
-	if err := json.Unmarshal(entry.Value(), &held); err != nil {
-		return fmt.Errorf("coord: the admission at %s does not decode: %w", key, err)
-	}
-	if held.Incarnation != incarnation {
-		// A newer process holds it. No error: this incarnation's
-		// admission is gone, which is all a withdrawal promises.
-		return nil
-	}
-	if err := f.positions.Purge(ctx, key, lastRevision(entry.Revision())); err != nil &&
-		!errors.Is(err, jetstream.ErrKeyNotFound) && !lostUpdateRace(err) {
-		return unavailable("withdraw a node's admission", err)
-	}
-	return nil
-}
-
-// RetireNode writes a node's retirement at its own key ([coord.RetirementKey]).
-//
-// A PLAIN PUT: a retirement is an assertion its latest author makes, and the
-// node's own row voids it ([coord.NodeRetirement.Stands]), so nothing races
-// it to a value.
-func (f *FleetStore) RetireNode(ctx context.Context, r coord.NodeRetirement) error {
-	if err := r.Validate(); err != nil {
-		return err
-	}
-	body, err := json.Marshal(r)
-	if err != nil {
-		return fmt.Errorf("coord: encode node %s's retirement: %w", r.NodeID, err)
-	}
-	if _, err := f.positions.Put(ctx, coord.RetirementKey(r.NodeID), body); err != nil {
-		return unavailable("retire a node", err)
-	}
-	return nil
-}
-
-// NodeRetirements reads every retirement, each with the instant the broker
-// stored it, the clock a node's row is compared against.
-//
-// A DECODE FAILURE IS RAISED: a retirement skipped here has what waits for
-// every node wait for one that is gone for good, which loses nothing, but must
-// not be silent.
-func (f *FleetStore) NodeRetirements(ctx context.Context) ([]coord.NodeRetirement, error) {
-	var out []coord.NodeRetirement
-	err := f.eachPositionKey(ctx, coord.RetirementClass, "the retired nodes",
-		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			r, err := retirement(key, value, stored)
-			out = append(out, r)
-			return err
-		})
-	return out, err
-}
-
-// retirement decodes a node's retirement, stored at stored.
-func retirement(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodeRetirement, error) {
-	var r coord.NodeRetirement
-	if err := json.Unmarshal(value, &r); err != nil {
-		return r, fmt.Errorf("coord: the retirement at %s does not decode: %w", key, err)
-	}
-	r.StoredAt = stored
-	return r, nil
-}
-
 // PutCaptureStamp writes a node's capture stamp record at its own key
 // ([coord.CaptureStampKey]). A plain put: only the node writes its key.
 func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRecord) error {
@@ -505,17 +365,30 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 	return nil
 }
 
-// NodeRecords reads every node's position row, clock row, capture stamp record, admission
-// and retirement in ONE pass over the five classes, filtered at the broker.
+// NodeRecords reads of every node what read asks for, in ONE pass over those classes,
+// filtered at the broker.
 //
-// A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow], [admission],
-// [FleetStore.NodeRetirements]); a capture stamp record skipped here is a node
-// the media gate reads at what it says elsewhere, or not at all.
-func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+// A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow], [coord.NodeRemovals]),
+// but for a position row where read asks for those by name; a capture stamp record skipped here
+// is a node the media gate reads at what it says elsewhere, or not at all.
+func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	var out coord.NodeRecords
-	filters := []string{coord.DocumentFilter(coord.PositionClass), coord.DocumentFilter(coord.ClockClass),
-		coord.DocumentFilter(coord.CaptureStampClass), coord.DocumentFilter(coord.AdmissionClass),
-		coord.DocumentFilter(coord.RetirementClass)}
+	filters := make([]string, 0, 4)
+	if read.Positions {
+		filters = append(filters, coord.DocumentFilter(coord.PositionClass))
+	}
+	if read.Clocks {
+		filters = append(filters, coord.DocumentFilter(coord.ClockClass))
+	}
+	if read.CaptureStamps {
+		filters = append(filters, coord.DocumentFilter(coord.CaptureStampClass))
+	}
+	if read.Removals {
+		filters = append(filters, coord.DocumentFilter(coord.NodeRemovalClass))
+	}
+	if len(filters) == 0 { // Which would be a listing of the whole register.
+		return out, nil
+	}
 	err := eachEntryUnderAny(ctx, f.js, f.positions, filters, "what the register holds of each node",
 		func(kve jetstream.KeyValueEntry) error {
 			segments, ok := coord.DocumentSegments(kve.Key())
@@ -526,6 +399,10 @@ func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error)
 			switch segments[0] {
 			case coord.PositionClass:
 				row, err := positionRow(key, value, stored)
+				if err != nil && read.Unread {
+					out.Unread = append(out.Unread, coord.NodePositions{NodeID: nodeOf(key), StoredAt: stored})
+					return nil
+				}
 				out.Positions = append(out.Positions, row)
 				return err
 			case coord.ClockClass:
@@ -539,14 +416,16 @@ func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error)
 				}
 				r.StoredAt = stored
 				out.CaptureStamps = append(out.CaptureStamps, r)
-			case coord.AdmissionClass:
-				a, err := admission(key, value, stored)
-				out.Admissions = append(out.Admissions, a)
-				return err
-			case coord.RetirementClass:
-				r, err := retirement(key, value, stored)
-				out.Retirements = append(out.Retirements, r)
-				return err
+			case coord.NodeRemovalClass:
+				node, named := coord.NodeRemovalNode(key)
+				if !named {
+					return nil
+				}
+				r, err := nodeRemovalClass.decode(node, kve)
+				if err != nil {
+					return fmt.Errorf("coord: the removal at %s does not decode: %w", key, err)
+				}
+				out.Removals = append(out.Removals, r)
 			}
 			return nil
 		})
@@ -650,8 +529,8 @@ func clockRow(key string, value []byte, stored coord.Stored[coord.InPositions]) 
 // each key, its value and the instant the broker stored that value.
 //
 // ONE WALK, because the class filter is load-bearing and each hand-written
-// copy is a chance for a wrong prefix: a positions row decoded as an admission
-// is a publisher nobody can see.
+// copy is a chance for a wrong prefix: a hold decoded as a positions row is a
+// node that has applied nothing.
 //
 // The instant is the entry's own `Created`, stamped by the stream's leader and
 // carried by the pass's deliveries and certifying reads alike, as a lease's

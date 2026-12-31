@@ -110,6 +110,10 @@
 // the change removed or left out ([Index]'s Refers, [Unlink]), so no line
 // names a file the seat does not keep.
 //
+// A TEXT IS KEPT NAMING ITS BOX'S HOME [BoxHome], never by the path, which a direct
+// box's has for itself: a take and a save write it so ([WithoutHome]), and whatever
+// gives a box a kept text names that box's there ([WithHome]). Why: ADR-0211.
+//
 // CLAUDE CODE'S INDEX IS LAID FOR ITS RUN AND STORED IN ITS OWN ORDER: the
 // harness loads the index's first lines alone, so a launch orders them by the
 // project each note's header names ([OrderClaudeIndex], [NoteProjects]) and
@@ -216,10 +220,13 @@
 // the seat's own sessions whoever each turn worked for, the ones the seat's
 // list_sessions and read_session read (ADR-0073's amendment): the seat's
 // prompt tells it it judges what of one person's material it passes to
-// another. A company that keeps no session hands none. A searched session is
-// read, never resumed, so it binds to no entry.
+// another. One that holds emails is among them only where the run's turn may
+// see them ([EmailSight]), as for the two tools, and the run's row then holds
+// them before its harness starts. A company that keeps no session hands none. A
+// searched session is read, never resumed, so it binds to no entry.
 //
-// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, and
+// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, none
+// that holds emails, since what it writes down every later turn reads, and
 // nothing where it cannot start; its files leave the box with the run
 // (internal/sandbox/executor's qwendream.go). What follows on a store is
 // Hermes's.

@@ -117,6 +117,21 @@ function type(field: HTMLElement, value: string) {
 
 const request = (c: EngineCall) => `${c.method} ${c.path.replace(/^.*?\/config/, "/config")}`;
 
+/**
+ * A press without a summary: the field asks for one, the foot says that nothing was saved, and the
+ * field is gone to. In a low window it is out of sight. Mutation: only mark it.
+ */
+async function sendsNothingYet(ask: HTMLElement, name: string) {
+  const button = within(ask).getByRole("button", { name });
+  // The dialog opens on its one field; whoever presses a button is at that button.
+  button.focus();
+  await press(button);
+  expect(within(ask).getByText(/Say why, in one line/)).toBeTruthy();
+  expect(ask.querySelector(".modal-outcome")!.textContent).toMatch(/^Nothing was saved/);
+  const summary = within(ask).getByLabelText("Summary");
+  await waitFor(() => expect(document.activeElement).toBe(summary));
+}
+
 // ---------------------------------------------------------------------------
 // Revert
 // ---------------------------------------------------------------------------
@@ -139,9 +154,8 @@ test("a revision's page reverts to it after showing what it changes", async () =
   expect(calls).toEqual([]);
 
   // A SUMMARY IS ASKED FOR, and nothing is sent without one.
-  await press(within(ask).getByRole("button", { name: "Revert" }));
+  await sendsNothingYet(ask, "Revert");
   expect(calls).toEqual([]);
-  expect(within(ask).getByText(/Say why, in one line/)).toBeTruthy();
 
   type(within(ask).getByLabelText("Summary"), "back to the first import: pager pages nobody");
   await press(within(ask).getByRole("button", { name: "Revert" }));
@@ -213,6 +227,8 @@ test("a reload is asked first and carries the summary the person wrote", async (
   await show(<ConfigScreen />, "#/settings/config");
   await press(screen.getByRole("button", { name: "Reload" }));
   const ask = screen.getByRole("dialog", { name: "Reload the configuration?" });
+  await sendsNothingYet(ask, "Reload");
+  expect(calls).toEqual([]);
   type(within(ask).getByLabelText("Summary"), "rotate the leaked GitHub token");
   await press(within(ask).getByRole("button", { name: "Reload" }));
   expect(calls.map(request)).toEqual(["POST /config/reload"]);

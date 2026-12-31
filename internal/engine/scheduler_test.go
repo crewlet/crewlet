@@ -63,8 +63,6 @@ providers:
 roles:
   - name: Founder
     kind: human
-    contact:
-      slack_user_id: U0FOUNDER
 `
 
 // A COMPANY WITH AN AGENT SEAT ARMS THE LOOP THOUGH IT DECLARES NO SCHEDULE:

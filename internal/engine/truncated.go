@@ -26,9 +26,9 @@ import (
 
 // truncationReading is what one beat judges a log's peers by.
 type truncationReading struct {
-	// rows is the register, at this node's checkpoint, and first and last the
-	// log's ends.
-	rows        []coord.NodePositions
+	// register is the positions register, at this node's checkpoint, and first and last
+	// the log's ends.
+	register    registerRows
 	at          statelog.Position
 	first, last uint64
 
@@ -76,20 +76,20 @@ func (p *peerLooks) keep(node string, look peerLook) {
 // log holds ANOTHER record for. This node's own reads append barriers that carry
 // the end over a peer's checkpoint, and a peer that is down never says so
 // itself: the one found before is asked about on every beat, the rest as
-// [peerLooks] says.
+// [peerLooks] says. over is every such peer, and the finding the furthest's.
 //
 // A READ THAT FAILS IS AN ERROR and the caller keeps its verdict: an unread
 // register or log shows neither a peer that holds more nor one that does not.
 func (s *stateLog) truncation(ctx context.Context, running *runningLog,
-	in truncationReading) (*statelog.Truncation, error) {
+	in truncationReading) (furthest *statelog.Truncation, over []string, _ error) {
 
 	if !running.domain.ClaimsIdentity() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	name := running.domain.Name()
 	keyed := running.runner.KeyedTo()
 	found := map[string]*statelog.Truncation{}
-	for _, row := range in.rows {
+	for _, row := range in.register.judged() {
 		pos, runs := row.Domains[name]
 		pos = pos.Judged()
 		// THE SAME STREAM AND GENERATION ONLY: a sequence in another is in
@@ -105,7 +105,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 		}
 		t, settled, err := judgePeer(ctx, running, row.NodeID, pos, in)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if t != nil {
 			found[row.NodeID] = t
@@ -119,15 +119,23 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	// A PEER THE FLEET EVICTED holds rows no disk will read again.
 	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), peers, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var furthest *statelog.Truncation
 	for _, node := range peers {
-		if t := found[node]; !evicted[node] && (furthest == nil || t.Further(*furthest)) {
+		if evicted[node] {
+			continue
+		}
+		over = append(over, node)
+		if t := found[node]; furthest == nil || t.Further(*furthest) {
 			furthest = t
 		}
 	}
-	return furthest, nil
+	if furthest == nil {
+		return nil, nil, nil
+	}
+	said := *furthest // never through the pointer, which may be the one the runner holds
+	said.Said = in.register.said(said.Peer)
+	return &said, over, nil
 }
 
 // found reports whether node is the peer found before.
@@ -135,37 +143,19 @@ func (in truncationReading) found(node string) bool {
 	return in.standing != nil && in.standing.Peer == node
 }
 
-// judgePeer asks the log which record it holds at one peer's checkpoint. Nil is no
-// finding, settled where asking again about the same row would answer the same.
-//
-// ONLY ANOTHER RECORD THERE IS A DIVERGENCE. The peer's own says that an end below
-// it was a lagging member's. NONE there says nothing: past the end the log ends
-// below the peer, and below it the record was trimmed, or the member asked has not
-// caught up, which clears nothing found before of the same row either. Read as a
-// divergence, a peer down for longer than the log keeps would stop every write.
+// judgePeer is what the log lost of one peer's rows ([statelog.RowsPast]), nil for no finding, settled where asking again
+// about the same row would answer the same. A PEER FOUND BEFORE STAYS FOUND while the log holds no record at the same
+// place: that shows neither.
 func judgePeer(ctx context.Context, running *runningLog, node string, pos coord.DomainPosition,
 	in truncationReading) (t *statelog.Truncation, settled bool, err error) {
 
-	past := &statelog.Truncation{Peer: node, Seq: pos.Seq, Last: in.last, Diverged: pos.LogDiverged}
-	if pos.LogDiverged {
-		return past, false, nil
-	}
-	if pos.Seq == 0 {
-		return nil, true, nil
-	}
-	_, _, stored, held, err := running.log.At(ctx, pos.Seq)
-	if err != nil {
-		return nil, false, fmt.Errorf("engine: read %s's record at peer %s's "+
-			"checkpoint %d: %w", running.domain.Name(), node, pos.Seq, err)
-	}
+	past, on, err := statelog.RowsPast(ctx, running.log, in.last,
+		statelog.GivenUp{Node: node, Generation: pos.Generation, Seq: pos.Seq, StoredAt: pos.CheckpointStoredAt}, pos.LogDiverged)
 	switch {
-	case held && !pos.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, pos.CheckpointStoredAt):
-		past.Diverged = true
-		return past, false, nil
-	case held:
-		return nil, true, nil
-	case pos.Seq > in.last:
-		return past, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("engine: compare %s's log with its peers: %w", running.domain.Name(), err)
+	case past != nil || on:
+		return past, on, nil
 	case in.found(node) && in.standing.Seq == pos.Seq:
 		return in.standing, false, nil
 	}
@@ -189,7 +179,7 @@ func (s *stateLog) observeTruncation(ctx context.Context, name string,
 				"writes of the domain (`log_truncated`) and serves its reads until "+
 				"an operator decides which history the fleet keeps: re-anchor every "+
 				"such log on one node (crewlet retention reanchor), replace that "+
-				"peer's rows with another's, or evict it (crewlet retention evict)")
+				"peer's rows with another's, or evict it (crewlet retention evict)"+lostEmailToo(name))
 	case cleared:
 		log.WarnContext(ctx, "statelog_log_truncated_cleared",
 			"node", s.nodeID, "domain", name,

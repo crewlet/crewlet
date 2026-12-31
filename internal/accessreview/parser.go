@@ -92,9 +92,6 @@ func (Prompt) ConversationIdentity(map[string]string, string) string { return co
 // conversation is a seat's reviews' one conversation.
 const conversation = "review"
 
-// DigestBody implements [notify.Prompt]: nothing; every review asks the same.
-func (Prompt) DigestBody(string, string) string { return "" }
-
 // DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
 func (Prompt) DigestNote(map[string]string) string { return "" }
 

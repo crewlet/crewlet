@@ -295,7 +295,7 @@ func (l *Leader) reaching(ctx context.Context, subject string, index Index, r Re
 		}
 	}
 	var held Delivery
-	err := l.Newest(ctx, Pass{Filters: []string{subject}, Term: r.Term, Quiet: r.Quiet, UpTo: index.Last, Prove: true},
+	err := l.Newest(ctx, Pass{Filters: []string{subject}, Term: r.Term, Quiet: r.Quiet, UpTo: index.Last},
 		func(d Delivery) { held = d })
 	switch {
 	case err != nil:

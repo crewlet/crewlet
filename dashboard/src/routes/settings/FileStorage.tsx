@@ -4,10 +4,12 @@
  * group; it was a card on Nodes, under the lease tables, where nobody looking
  * for the company's files would think to scroll.
  *
- * READ FROM THE FLEET'S RECORD, never this node: the collector is one duty
- * that moves between data nodes and records each pass in the coordination
- * store, so the card says the same thing whichever node served the screen,
- * and names the node that ran the pass.
+ * READ FROM THE FLEET'S RECORDS, never this node: where the files are is what
+ * the whole fleet is told and how far it has come to that, changed here as on
+ * the page of its settings (`FilesRow`); and the collector is one duty that
+ * moves between data nodes and records each pass in the coordination store,
+ * so its card says the same thing whichever node served the screen, and names
+ * the node that ran the pass.
  *
  * AND WHAT THE COMPANY HOLDS AGAINST ITS QUOTAS: the artifacts' files, their
  * count and the datastores' footprint against `artifacts.limits`, the plan's
@@ -16,7 +18,7 @@
  * than about artifacts a reader opens; the gallery keeps a related row here.
  */
 
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import {
   Callout,
   Card,
@@ -28,6 +30,7 @@ import {
   NoticeList,
   PageNote,
   SettingsTable,
+  Skeleton,
   StatCard,
   StatGroup,
   TableDateCell,
@@ -37,43 +40,29 @@ import { href } from "~/app/router.tsx";
 import { DatabaseGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { RelatedRow } from "~/app/frame/RelatedRow.tsx";
+import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { FilesRow } from "./FilesRow.tsx";
 import { FLEET_POLL_MS } from "./useFleet.ts";
+import { useFleetSettings } from "./useFleetSettings.ts";
 
-import { fmtBytes, fmtCount, fmtSetting, plural, tsKey } from "~/lib/format.ts";
+import { fmtBytes, fmtCount, fmtDate, fmtSetting, plural, tsKey } from "~/lib/format.ts";
 import {
   OBJECT_AUDIT_INTERVAL_SECONDS,
   OBJECT_COLLECT_INTERVAL_SECONDS,
 } from "~/contract/fleet.ts";
+import { BROKER } from "~/lib/fleetFiles.ts";
 import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
-import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 import type {
   FleetObjects,
   ObjectAudit,
   ObjectCollect,
   ObjectFindings,
+  ObjectsHeld,
   ReportedObjects,
 } from "~/protocol/index.ts";
-
-/** The store that is a bucket of the fleet's own broker. */
-const BROKER = "nats";
-
-/**
- * The store, in words: the fleet's own bucket, or the S3 bucket the identity
- * names.
- */
-export function backendSummary(backend: string): string {
-  // REPLICATED LIKE THE STREAM: the bucket is a stream of the fleet's broker,
-  // kept in as many copies as every other one (`stream.replicas`). Named by
-  // what it does for the reader, never by the broker it is built on; the key
-  // that sets it is behind the row's copy control.
-  if (backend === BROKER) return "Inside the fleet, copied like the rest of its data";
-  if (backend.startsWith("s3:")) return `S3 bucket ${backend.slice("s3:".length)}`;
-  // A store a newer engine names: shown as it is rather than guessed at.
-  return backend;
-}
 
 /**
  * What a collection did, in a line.
@@ -84,12 +73,14 @@ export function backendSummary(backend: string): string {
  */
 export function collectSummary(c: ObjectCollect): string {
   if (c.error) return `Stopped: ${c.error}`;
-  if (c.completed && !c.skipped && c.deleted === 0 && c.abandoned === 0) {
+  if (c.completed && !c.skipped && c.deleted === 0 && c.abandoned === 0 && c.kept === 0) {
     return c.listed === 0
       ? "Nothing is stored yet, so there was nothing to remove"
       : `Nothing to remove among ${plural(c.listed, "stored object")}`;
   }
-  const deleted = `Removed ${plural(c.deleted, "object")} no file uses`;
+  const deleted = c.held
+    ? `Kept ${plural(c.kept, "object")} no file uses`
+    : `Removed ${plural(c.deleted, "object")} no file uses`;
   const of = `of ${fmtCount(c.listed)} stored (${fmtCount(c.aged)} past the day's grace)`;
   // A PASS THAT STOPPED JUDGING KEEPS ITS COUNTS: what it deleted before it
   // met an estate it could not read whole is gone, and saying "deleted
@@ -128,6 +119,28 @@ export function auditRow(a: ObjectAudit): string {
   return a.error && a.at > a.found.at ? `${found} (a later audit stopped: ${a.error})` : found;
 }
 
+/** Why nothing is deleted while another company's collector works in the same place, or did not long ago. */
+function HeldUp({ held }: { held: ObjectsHeld }) {
+  if (held.beside) {
+    return (
+      <Callout variant="warning" role="status" title="Another company uses the same storage">
+        It may be a copy of this one, and was last there <AgoTime value={held.left} />. Neither
+        deletes any files until one of them has a bucket or a prefix of its own.
+      </Callout>
+    );
+  }
+  return (
+    <Callout
+      variant="info"
+      role="status"
+      title={`No files are deleted until ${fmtDate(held.until)}`}
+    >
+      Another company used this storage until {fmtDate(held.left)}, or this one did before it was
+      restored from a backup. What no file here uses may still be needed there.
+    </Callout>
+  );
+}
+
 /** One row of the passes grid. */
 interface PassRow {
   pass: string;
@@ -164,8 +177,7 @@ function passRows(r: ReportedObjects): PassRow[] {
 }
 
 /**
- * The object store: which store holds the company's files, and the
- * collector's last collection and audit.
+ * The object store's collector: its last collection and audit.
  *
  * FILES THAT CANNOT BE READ ARE WHAT AN OPERATOR OPENS THIS FOR. Each is a
  * file whose bytes the store lost, holds wrong or will not answer for, after
@@ -173,16 +185,13 @@ function passRows(r: ReportedObjects): PassRow[] {
  * restore from a backup) from the last audit to run to its end, which an
  * audit that failed after it does not clear.
  *
- * TWO CARDS, EACH NAMED BY ITS SUBJECT: where the files are kept, and the
- * collector's passes. One card titled "File storage" under a page of that
- * name said the page's title twice and stacked the node that ran the passes
- * under the table as a loose line.
- *
  * Each state the engine names apart renders apart: a record the store would
  * not give up is not a fleet whose collector has not run.
  */
 export function FileStoragePage() {
   const now = useNow();
+  const { last, unread, reload } = useFleetSettings();
+  const reread = useCallback(() => reload({ quiet: true }), [reload]);
   const { data, loading, error, refusal } = useQuery("fleet", undefined, {
     pollMs: FLEET_POLL_MS,
   });
@@ -192,11 +201,33 @@ export function FileStoragePage() {
         Where the company&rsquo;s files are kept, the collector&rsquo;s last passes and the storage
         quotas.
       </PageNote>
+      {/* A CARD NAMED BY ITS SUBJECT, as the passes' is: titled by the page's own
+          name it said that twice. */}
+      <Card padding="none">
+        <Card.Header icon={<DatabaseGlyph size="sm" />} count={1}>
+          <Card.Title id="file-storage-store">Where files are kept</Card.Title>
+        </Card.Header>
+        {last ? (
+          <SettingsTable aria-labelledby="file-storage-store">
+            <FilesRow label="Store" said={last} unread={unread} reread={reread} />
+          </SettingsTable>
+        ) : (
+          <Card.Body padding="md">
+            {unread ? (
+              <Callout variant="warning" role="status">
+                <span>{unread}</span>
+              </Callout>
+            ) : (
+              <Skeleton variant="text" rows={1} label="Loading where files are kept" />
+            )}
+          </Card.Body>
+        )}
+      </Card>
       <QueryState error={error} refusal={refusal} loading={loading && !data}>
         {data && <FileStorage objects={data.objects} now={now} />}
       </QueryState>
       <StorageQuotas />
-      {data?.objects?.state === "reported" && data.objects.backend === BROKER && (
+      {last?.files?.in === BROKER && (
         <RelatedRow
           {...fleetSettingsLink("store.objects.nats_max_bytes")}
           icon={<ServerGlyph size="sm" />}
@@ -353,100 +384,84 @@ export function FileStorage({ objects, now }: { objects?: FleetObjects; now: num
   const lost = (found?.missing ?? 0) + (found?.damaged ?? 0) + (found?.unanswered ?? 0);
   const shown = found?.missing_files ?? [];
   return (
-    <div className="col gap-4">
-      {/* THE STORE IS A SETTING, so it is drawn as Limits and Sign-in policy
-          draw theirs: the kit's settings table, its key behind the row's copy
-          control. Which node ran the last pass is a fact about the passes, and
-          heads their card. */}
-      <Card padding="none">
-        <Card.Header icon={<DatabaseGlyph size="sm" />} count={1}>
-          <Card.Title id="file-storage-store">Where files are kept</Card.Title>
-        </Card.Header>
-        <SettingsTable aria-labelledby="file-storage-store">
-          <SettingsTable.Row
-            label="Store"
-            settingKey="store.objects.backend"
-            source={FROM_NODE_FILE}
-          >
-            {backendSummary(reported.backend)}
-          </SettingsTable.Row>
-        </SettingsTable>
-      </Card>
-      <PassesCard node={reported.node}>
-        {lost > 0 && (
-          <Card.Body padding="md">
-            <Callout variant="danger" role="alert" title={`${plural(lost, "file")} can’t be read`}>
-              Missing, damaged or unanswered by the store. Check its health, then restore{" "}
-              {lost === 1 ? "it" : "them"} from a backup or upload {lost === 1 ? "it" : "them"}{" "}
-              again.
-              <NoticeList
-                notices={shown.map((m) => ({
-                  key: m.object,
-                  subject: <InlineCode>{m.named_by}</InlineCode>,
-                  title: `${m.finding} · ${m.object}`,
-                }))}
-              />
-            </Callout>
-          </Card.Body>
-        )}
-        {reported.collect?.sweep_error && (
-          <Card.Body padding="md">
-            <Callout variant="warning" role="status">
-              <span>
-                Unfinished uploads couldn’t be cleared: {reported.collect.sweep_error}.
-                {reported.backend.startsWith("s3:") && (
-                  <>
-                    {" "}
-                    This needs <InlineCode>s3:ListBucketMultipartUploads</InlineCode> and{" "}
-                    <InlineCode close=".">s3:AbortMultipartUpload</InlineCode>
-                  </>
-                )}
-              </span>
-            </Callout>
-          </Card.Body>
-        )}
-        <DataGrid<PassRow>
-          name="file-storage"
-          rows={passRows(reported)}
-          rowKey={(r) => r.pass}
-          columns={[
-            {
-              key: "pass",
-              header: "Pass",
-              shrink: true,
-              sortValue: (r) => r.pass,
-              cell: (r) => <TableTextCell>{r.pass}</TableTextCell>,
-            },
-            {
-              key: "at",
-              align: "right",
-              header: "Last ran",
-              shrink: true,
-              // A PASS THAT HAS NOT RUN has no instant, and sorts last.
-              sortValue: (r) => (r.at ? tsKey(r.at) : null),
-              cell: (r) => <TableDateCell value={r.at} now={now} />,
-            },
-            {
-              key: "result",
-              header: "Found",
-              // THE SENTENCE WRAPS rather than being cut: it is the answer the
-              // page is for, and at 1024 it read half of itself.
-              cell: (r) =>
-                r.result ? (
-                  <span className="t-body">{r.result}</span>
-                ) : (
-                  <EmptyValue label="Not run yet" />
-                ),
-            },
-            {
-              key: "cadence",
-              header: "Runs",
-              shrink: true,
-              cell: (r) => <TableTextCell>{r.cadence}</TableTextCell>,
-            },
-          ]}
-        />
-      </PassesCard>
-    </div>
+    <PassesCard node={reported.node}>
+      {lost > 0 && (
+        <Card.Body padding="md">
+          <Callout variant="danger" role="alert" title={`${plural(lost, "file")} can’t be read`}>
+            Missing, damaged or unanswered by the store. Check its health, then restore{" "}
+            {lost === 1 ? "it" : "them"} from a backup or upload {lost === 1 ? "it" : "them"} again.
+            <NoticeList
+              notices={shown.map((m) => ({
+                key: m.object,
+                subject: <InlineCode>{m.named_by}</InlineCode>,
+                title: `${m.finding} · ${m.object}`,
+              }))}
+            />
+          </Callout>
+        </Card.Body>
+      )}
+      {reported.collect?.held && (
+        <Card.Body padding="md">
+          <HeldUp held={reported.collect.held} />
+        </Card.Body>
+      )}
+      {reported.collect?.sweep_error && (
+        <Card.Body padding="md">
+          <Callout variant="warning" role="status">
+            <span>
+              Unfinished uploads couldn’t be cleared: {reported.collect.sweep_error}.
+              {reported.backend.startsWith("s3:") && (
+                <>
+                  {" "}
+                  This needs <InlineCode>s3:ListBucketMultipartUploads</InlineCode> and{" "}
+                  <InlineCode close=".">s3:AbortMultipartUpload</InlineCode>
+                </>
+              )}
+            </span>
+          </Callout>
+        </Card.Body>
+      )}
+      <DataGrid<PassRow>
+        name="file-storage"
+        rows={passRows(reported)}
+        rowKey={(r) => r.pass}
+        columns={[
+          {
+            key: "pass",
+            header: "Pass",
+            shrink: true,
+            sortValue: (r) => r.pass,
+            cell: (r) => <TableTextCell>{r.pass}</TableTextCell>,
+          },
+          {
+            key: "at",
+            align: "right",
+            header: "Last ran",
+            shrink: true,
+            // A PASS THAT HAS NOT RUN has no instant, and sorts last.
+            sortValue: (r) => (r.at ? tsKey(r.at) : null),
+            cell: (r) => <TableDateCell value={r.at} now={now} />,
+          },
+          {
+            key: "result",
+            header: "Found",
+            // THE SENTENCE WRAPS rather than being cut: it is the answer the
+            // page is for, and at 1024 it read half of itself.
+            cell: (r) =>
+              r.result ? (
+                <span className="t-body">{r.result}</span>
+              ) : (
+                <EmptyValue label="Not run yet" />
+              ),
+          },
+          {
+            key: "cadence",
+            header: "Runs",
+            shrink: true,
+            cell: (r) => <TableTextCell>{r.cadence}</TableTextCell>,
+          },
+        ]}
+      />
+    </PassesCard>
   );
 }

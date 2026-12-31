@@ -49,6 +49,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 import {
   Button,
+  ButtonLink,
   Callout,
   Card,
   DescriptionList,
@@ -103,6 +104,7 @@ import type {
 import { AwayTag } from "./AwayTag.tsx";
 import { finishable, GateDialog } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
+import { RemovalTag } from "./NodeRemoval.tsx";
 
 /** The alarm list's element, which `at=alarms` brings into view. */
 const ALARMS_ID = "retention-alarms";
@@ -520,15 +522,18 @@ export function RetentionPanels({
                       agrees about. */}
                   <TableKeyCell value={n.node_id} href={href(["settings", "nodes", n.node_id])} />
                   {n.node_id === thisNode && <Tag variant="brand">this one</Tag>}
-                  {n.counted && !n.live && !n.away && data.presence_readable && (
+                  {n.counted && !n.live && !n.away && !n.removal && data.presence_readable && (
                     <Tag variant="warning">counted · not live</Tag>
                   )}
                   {/* THE EVICTION OF ONE THAT IS LIVE, OR AWAY AND NOT STOPPED, IS
                       REFUSED unless forced, and the button alone read as though
                       it would simply work. Said with the node's other states,
                       under the Node head: in the action column it was a fact
-                      under no header. */}
-                  {n.away ? (
+                      under no header. ONE THAT SOMEBODY REMOVED says that alone:
+                      it is stopped and evicted for it. */}
+                  {n.removal ? (
+                    <RemovalTag removal={{ step: n.removal }} />
+                  ) : n.away ? (
                     <AwayTag
                       away={n.away}
                       title={
@@ -545,7 +550,7 @@ export function RetentionPanels({
                       </Tag>
                     )
                   )}
-                  {n.evicted && <Tombstone evicted={n.evicted} now={now} />}
+                  {n.evicted && !n.removal && <Tombstone evicted={n.evicted} now={now} />}
                 </span>
               ),
             },
@@ -590,6 +595,13 @@ export function RetentionPanels({
               cell: (n) =>
                 n.at ? (
                   <TableDateCell value={n.at} now={now} />
+                ) : n.row_unreadable ? (
+                  <span
+                    className="muted"
+                    title="Start it once if it is down, upgrade this node if a newer build runs there, or evict it if it is gone for good."
+                  >
+                    row can’t be read
+                  </span>
                 ) : (
                   // NOT A ZERO AND NOT AN EM-DASH. A live node that has
                   // never published a position is COUNTED — the trim waits
@@ -604,6 +616,19 @@ export function RetentionPanels({
               action: true,
               shrink: true,
               cell: (n) => {
+                // HAD BACK, OR HURRIED, ON ITS OWN PAGE: its gate goes with the rest of it.
+                if (n.removal) {
+                  return (
+                    <ButtonLink
+                      variant="ghost"
+                      size="small"
+                      href={href(["settings", "nodes", n.node_id])}
+                      aria-label={`Open ${n.node_id}`}
+                    >
+                      Open
+                    </ButtonLink>
+                  );
+                }
                 const action = gateAction(n, gestures);
                 // A FRESH EVICTION ONLY: one already sent is finished or
                 // reopened as itself, wherever it was started.
@@ -1010,11 +1035,18 @@ export function donorsCounted(snapshots: RetentionSnapshot[]): number {
  * while nothing is applied is exactly what a retained record produces, and
  * from the position alone it is indistinguishable from being caught up.
  */
+/** Why a node's row shows no figures: ABSENT IS NOT UNREADABLE. */
+export function noPosition(node: RetentionNode): string {
+  return node.row_unreadable
+    ? "This node’s row can’t be read, so where it stands is unknown"
+    : "This node has published no position for any domain";
+}
+
 /** A node's position over every log on one line: how many logs, and how many need a look. */
 export function PositionSummary({ node }: { node: RetentionNode }) {
   const domains = Object.values(node.domains ?? {});
   if (domains.length === 0) {
-    return <EmptyValue label="This node has published no position for any domain" />;
+    return <EmptyValue label={noPosition(node)} />;
   }
   const flagged = domains.filter(
     (d) =>
@@ -1050,7 +1082,7 @@ export function NodePositions({ node }: { node: RetentionNode }) {
     // ABSENT IS NOT ZERO. This node has published nothing for any domain,
     // which the "Reported" column explains; a 0 here would read as a node
     // that has applied nothing, which is a different claim.
-    return <EmptyValue label="This node has published no position for any domain" />;
+    return <EmptyValue label={noPosition(node)} />;
   }
   return (
     <span className="col gap-1">
@@ -1523,6 +1555,28 @@ export function DomainSize({ domain: d }: { domain: RetentionDomain }) {
  * the number is not an answer.
  */
 export function Checks({ domain: d }: { domain: RetentionDomain }) {
+  return (
+    <>
+      <LeftOut domain={d} />
+      <Terms domain={d} />
+    </>
+  );
+}
+
+/** The changes this node left out for what a re-anchor gave up: nothing repairs
+ *  them, so it's a fact beside the checks and no warning. */
+function LeftOut({ domain: d }: { domain: RetentionDomain }) {
+  return d.left_out?.map((left) => (
+    <p key={left.generation} className="t-caption muted">
+      {left.count === 1 ? "1 change" : `${left.count} changes`} made before generation{" "}
+      {left.generation} was opened {left.count === 1 ? "was" : "were"} left out, since something
+      they build on was lost. The newest is {left.newest.subject} at {left.newest.seq}
+      {left.newest.writer && `, written by ${left.newest.writer}`}.
+    </p>
+  ));
+}
+
+function Terms({ domain: d }: { domain: RetentionDomain }) {
   if (d.terms.length === 0) {
     const empty = noConclusion(d);
     return empty ? <p className="t-caption muted">{empty}</p> : null;

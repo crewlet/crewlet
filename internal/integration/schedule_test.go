@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -71,11 +72,8 @@ func TestAdminWaitDoublesAndCaps(t *testing.T) {
 
 // A SETTLED SURFACE TAKES THE SHARED INTERVAL, and there is only one.
 //
-// A per-surface override lived here, justified by Slack's app-manifest rate
-// limit — but Slack registers no reconciler, so the surface it was written for
-// could never have used it and nothing ever set it. It is collapsed rather
-// than left half-wired; this pins that there is one cadence, so re-adding a
-// knob means re-adding a caller with it.
+// This pins that there is one cadence, so adding a knob for one surface means
+// adding a caller with it.
 func TestASettledSurfaceTakesTheSharedInterval(t *testing.T) {
 	s := DefaultSchedule
 	if got := s.Next(Ready(), 0); got != s.Settled {
@@ -83,9 +81,9 @@ func TestASettledSurfaceTakesTheSharedInterval(t *testing.T) {
 	}
 	// And a surface still working takes the waiting cadence, not the
 	// settled one, however many passes it has had.
-	working := Report{Phase: PhaseProvisioning, Actor: ActorEngine}
+	working := Report{Phase: PhaseActivating, Actor: ActorEngine}
 	if got := s.Next(working, 1); got != s.WaitingBase {
-		t.Fatalf("a provisioning surface waited %s, want the %s waiting base",
+		t.Fatalf("a surface still working waited %s, want the %s waiting base",
 			got, s.WaitingBase)
 	}
 }
@@ -118,7 +116,7 @@ func TestDefaultScheduleIsOrdered(t *testing.T) {
 		t.Errorf("WaitingBase %s is not below WaitingMax %s", s.WaitingBase, s.WaitingMax)
 	case s.AdminBase >= s.WaitingBase:
 		t.Errorf("a person acting now (%s) is watched no more closely than a "+
-			"third-party app applying a grant (%s)", s.AdminBase, s.WaitingBase)
+			"pass that failed (%s)", s.AdminBase, s.WaitingBase)
 	case s.Operator <= s.AdminMax:
 		t.Errorf("an unedited config (%s) is retried as often as a person "+
 			"mid-install (%s)", s.Operator, s.AdminMax)
@@ -148,9 +146,9 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 	schedule := Schedule{}.WithDefaults()
 
 	// Ten passes waiting on the engine.
-	state := State{Kind: KindJira}
+	state := State{Kind: "desk"}
 	for range 10 {
-		state, _ = Observe(state, KindJira,
+		state, _ = Observe(state, "desk",
 			[]Finding{{Kind: FindingIngressPending}}, nil, now)
 	}
 	if state.Attempts < 10 {
@@ -162,7 +160,7 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 	}
 
 	// The same surface now waits on a PERSON.
-	state, _ = Observe(state, KindJira,
+	state, _ = Observe(state, "desk",
 		[]Finding{{Kind: FindingApprovalRequired}}, nil, now)
 
 	admin := schedule.Next(state.Report, state.Attempts)
@@ -170,6 +168,57 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 		t.Errorf("the first wait for a person is %s, want it near %s: an operator "+
 			"installing the app sees nothing happen for %s",
 			admin, schedule.AdminBase, admin)
+	}
+}
+
+// WHOEVER PRESSES CHECK NOW UNTIL IT WORKS MAKES NOBODY WAIT LONGER: a pass that was asked for
+// before one was due counts for nothing while the wait is the same, and the next try is the one
+// that was to come, or sooner. One that was due counts, and a new wait begins at its first turn.
+// So it is for a connection that is being taken apart.
+//
+// Mutations, of [State.paced]: count every pass; keep a standing try across a change of wait;
+// take a due pass for one that nobody waited for.
+func TestAPassThatSomebodyAskedForLengthensNoWait(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	schedule := Schedule{}.WithDefaults()
+	away := errors.New("dial tcp: connection refused")
+	installs, settles := []Finding{{Kind: FindingApprovalRequired}}, []Finding(nil)
+	for name, c := range map[string]struct {
+		finds    []Finding
+		fails    error
+		due      time.Duration // when the next try was to be, from now
+		leaves   bool
+		attempts int
+		next     time.Duration
+	}{
+		"away as before":                 {fails: away, due: 4 * time.Minute, attempts: 5, next: 4 * time.Minute},
+		"away as before, as it was due":  {fails: away, due: 0, attempts: 6, next: schedule.WaitingMax},
+		"away as before, and overdue":    {fails: away, due: -time.Second, attempts: 6, next: schedule.WaitingMax},
+		"away as before, far off":        {fails: away, due: time.Hour, attempts: 5, next: schedule.WaitingMax},
+		"a person's turn now":            {finds: installs, due: 4 * time.Minute, attempts: 1, next: schedule.AdminBase},
+		"it works now":                   {finds: settles, due: 4 * time.Minute, attempts: 0, next: schedule.Settled},
+		"it stays there on a disconnect": {fails: away, due: 4 * time.Minute, leaves: true, attempts: 5, next: 4 * time.Minute},
+		"the same, as it was due":        {fails: away, due: 0, leaves: true, attempts: 6, next: schedule.WaitingMax},
+	} {
+		state := State{Kind: "desk", Report: Report{Phase: PhaseActivating, Actor: ActorEngine}, Attempts: 5, NextAttemptAt: now.Add(c.due)}
+		if c.leaves {
+			state.Report.Phase, state.Disconnecting = PhaseDisconnecting, true
+			state, _ = ObserveTeardown(state, "desk", c.fails, now)
+		} else {
+			state, _ = Observe(state, "desk", c.finds, c.fails, now)
+		}
+		state.Again(now.Add(schedule.Next(state.Report, state.Attempts)))
+		if next := now.Add(c.next); state.Attempts != c.attempts || !state.NextAttemptAt.Equal(next) || !state.LastAttemptAt.Equal(now) {
+			t.Errorf("%s: %d tries, and the next at %s, want %d and %s", name, state.Attempts, state.NextAttemptAt, c.attempts, next)
+		}
+	}
+
+	settled := State{Kind: "desk", Report: Report{Phase: PhaseReady}, NextAttemptAt: now.Add(time.Minute)}
+	settled, _ = Observe(settled, "desk", nil, nil, now)
+	settled.Again(now.Add(schedule.Settled))
+	if !settled.NextAttemptAt.Equal(now.Add(time.Minute)) || !settled.SettledAt.Equal(now) {
+		t.Errorf("a look at one that works puts off the next to %s", settled.NextAttemptAt)
 	}
 }
 

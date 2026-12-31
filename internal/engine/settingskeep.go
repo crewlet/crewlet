@@ -104,7 +104,7 @@ func (e *Engine) keepSettings(ctx context.Context, keep SettingsKeep, from strin
 func personsAmong(settings []string) []config.SettingMove {
 	var out []config.SettingMove
 	for _, path := range settings {
-		if rule := config.RuleOf(path); rule.Class == config.SettingPerson {
+		if rule := config.RuleOf(path); rule.Person {
 			out = append(out, config.SettingMove{Path: path, SettingRule: rule})
 		}
 	}
@@ -240,7 +240,7 @@ func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 		return nil
 	}
 	// NOBODY GETS IN WHILE IT WAITS for the work it runs, which the next start takes up again.
-	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: true, Force: overdue,
+	t, err := e.takes(NodeOrder{Op: NodeRestart, Now: true, Force: overdue,
 		By: iam.Actor{Name: "engine", Kind: iam.ActorSystem}})
 	if err != nil {
 		return err

@@ -120,8 +120,8 @@ export function SettingsState({
 
 /**
  * A value from the redacted document that is NOT a credential — an email, a
- * contact identity — in the form it may be shown: a literal is the value (a
- * Slack member id is a public handle at a vendor), a whole `${VAR}` names an
+ * contact identity — in the form it may be shown: a literal is the value (an
+ * account id is a public handle at a vendor), a whole `${VAR}` names an
  * entry in the secret store.
  *
  * A CREDENTIAL FIELD NEVER COMES THROUGH HERE. Tool credentials are drawn by

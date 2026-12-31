@@ -118,10 +118,19 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 	}
 	putDay(t, e, d.a.Node.ID, turnsOfTail)
 	putDay(t, e, "tail-last", turnsOfTail)
+	// AND THE TRACKER'S FIRST RECORD, which that log loses below: nothing else is sure to have put one there by now.
+	const trackerStart = 2
+	trackerName := worklet.Domain{}.Name()
+	aTracker := e.core.Load().log.Domain(trackerName)
+	first := barrierOn(t, aTracker)
+	waitUntil(t, 20*time.Second, "node A to hold the tracker's first record", func() bool {
+		return aTracker.runner.Committed().Seq >= first
+	})
 	d.offered = snapshotOf(t, e, d.a.Node.ID)
 	stop(e, back)
 	// READ OFF THE STOPPED FILE: the node's own publisher writes until then.
 	d.checkpoint = stoppedCheckpoint(t, &d.a, streamNamed(t, usageName)).Seq
+	covers := stoppedCheckpoint(t, &d.a, streamNamed(t, trackerName)).Seq
 
 	// THE RESTORE, into a directory of its own ([restoreBroker]).
 	from := d.a.Stream.StoreDir
@@ -180,9 +189,13 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 		}
 	}
 	// THE TRACKER LOSES ITS START, which A's snapshot covers.
-	tracker := b.Domain(worklet.Domain{}.Name())
+	if covers+1 < trackerStart {
+		t.Fatalf("the premise: node A's rows end at %d of the tracker's log, so they don't cover what it loses below %d",
+			covers, trackerStart)
+	}
+	tracker := b.Domain(trackerName)
 	barrierOn(t, tracker)
-	if err := tracker.log.Purge(t.Context(), 2); err != nil {
+	if err := tracker.log.Purge(t.Context(), trackerStart); err != nil {
 		t.Fatalf("purge the tracker's log: %v", err)
 	}
 	stop(e, back)
@@ -296,7 +309,7 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 			d := stageRestoredUsage(t, true, past, false)
 
 			// ADOPTED, by a node that has no rows.
-			c, back := bootNodeWith(t, &d.c, d.cfg, d.offered)
+			c, back := adoptsAtBoot(t, &d.c, d.cfg, d.offered)
 			if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 1 {
 				t.Errorf("the copy stands at %s, want the generation after its own: %s", at, howItJoined(t, c))
 			}
@@ -330,11 +343,47 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 func TestACopyOfALogNobodyRestoredKeepsItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredUsage(t, false, false, false)
-	c, _ := bootNodeWith(t, &d.c, d.cfg, d.offered)
+	c, _ := adoptsAtBoot(t, &d.c, d.cfg, d.offered)
 	d.holdsSince(t, c)
 	if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 0 || at.Seq < d.checkpoint {
 		t.Errorf("the copy stands at %s, want generation 0 from %d", at, d.checkpoint)
 	}
+}
+
+// A NODE WITH NO ROWS THAT WAS OFFERED NOTHING AT ITS BOOT ASKS AGAIN AS IT RUNS. It comes up
+// meanwhile, reads alone what the logs still hold, and takes no seat: a log of its lost its start,
+// so only a snapshot fills it. A peer that has one later is found without a restart, and what this
+// node read alone is no reason against that peer's older copy of the same log.
+//
+// Mutations: only the boot asks, or a checkpoint at zero is no reason to, and the node stays without
+// the tracker's rows for good; an answer of nobody ends the asking.
+func TestANodeWithNoRowsAdoptsASnapshotOfferedAfterItsBoot(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, true, true, false)
+	c, back := bootNode(t, &d.c, d.cfg)
+	s := c.core.Load().log
+	days := s.Domain(usageName)
+	waitUntil(t, 20*time.Second, "node C to read the usage log alone", func() bool {
+		stats, err := days.log.Stats(t.Context())
+		return err == nil && days.runner.Committed().Seq >= stats.LastSeq
+	})
+	const tail = `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'tail-0'`
+	if n, lacks := adoptions(t, back), countRows(t, c, tail, restoredDay) == 0; n != 0 || !lacks || c.StateLogHydrated(t.Context()) {
+		t.Fatalf("node C adopted %d snapshots with none on offer, lacks what the restore took: %v, and admits seats: %v",
+			n, lacks, c.StateLogHydrated(t.Context()))
+	}
+
+	waitUntil(t, 30*time.Second, "node C to ask as it runs, and hear of none", func() bool {
+		s.publishPositions(t.Context())
+		s.rejoinMu.Lock()
+		defer s.rejoinMu.Unlock()
+		return !s.rejoining && s.rejoinPause > 0
+	})
+
+	d.offered(back)
+	adoptsAfter(t, c, 0)
+	d.holdsSince(t, c)
+	waitUntil(t, 20*time.Second, "node C to admit seats", hydrated(t, c))
 }
 
 // A NODE THAT WAS AWAY WHILE A LOG WAS RESTORED FINDS IT RESTORED, also where the log was
@@ -397,6 +446,17 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 	}
 }
 
+// registered is where the register has the nodes, as a tick reads it: what the trim finds there again before its purge
+// is never behind it, and a position that only a test holds would be.
+func registered(t *testing.T, back *Backends) []coord.NodePositions {
+	t.Helper()
+	rows, _, err := back.Fleet.ReadablePositions(t.Context())
+	if err != nil {
+		t.Fatalf("read where the nodes stand: %v", err)
+	}
+	return rows
+}
+
 // trimBelow removes running's records below to as a tick does, whatever its terms permit.
 func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	t.Helper()
@@ -417,7 +477,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
 		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
 	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, edge,
-		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
 		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
 	}
 }
@@ -483,7 +543,8 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 // newest record removed the two are told apart, at the node and for a copy of its rows.
 //
 // Mutations: the runner asks nothing of the trim, and the node goes on serving without
-// the records; the copy is not held to it, and a new node adopts the same hole.
+// the records; the copy is not held to it, and a new node adopts the same hole; ask of its own snapshot only where the log
+// starts, and it goes back at every beat.
 func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 	t.Parallel()
 	for name, restored := range map[string]bool{"restored": true, "never restored": false} {
@@ -526,6 +587,23 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); refused != nil || unread != nil {
 					t.Fatalf("a copy of its rows is refused: %v, %v", refused, unread)
 				}
+				asks := joinNeed{behind: []string{usageName}}
+				if err := s.helps(t.Context(), copied, nil, asks); err != nil {
+					t.Fatalf("its own snapshot is refused as no help: %v", err)
+				}
+				// BY WHERE ITS ROWS GO ON FROM, and what can't be read is no help, nor said to lose nothing.
+				start := map[string]statelog.Placement{usageName: {KeyedTo: stats.CreatedAt}}
+				if err := s.helps(t.Context(), copied, start, asks); err == nil {
+					t.Fatal("a snapshot whose rows go on from the start of a trimmed log is taken for a help")
+				}
+				ended, cancel := context.WithCancel(t.Context())
+				cancel()
+				if err := s.helps(ended, copied, nil, asks); err == nil || !strings.Contains(err.Error(), "couldn't be read") {
+					t.Fatalf("with nothing readable, whether its snapshot helps is answered as %v", err)
+				}
+				if err := s.losesNothing(ended, copied, ""); err == nil {
+					t.Fatal("with nothing readable its snapshot is said to lose nothing")
+				}
 				return
 			}
 			waitUntil(t, 10*time.Second, "node A to say what its rows lack", func() bool {
@@ -538,6 +616,13 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 			if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); unread != nil ||
 				!errors.Is(refused, statelog.ErrCopyUnusable) || !strings.HasPrefix(refused.Error(), usageName) {
 				t.Fatalf("a copy of its rows is weighed as %v (%v), want it refused by its usage days", refused, unread)
+			}
+
+			// NOR DOES A SNAPSHOT OF ITS OWN HELP that lacks the same records: put back, the next beat would find them
+			// missing again. By its number alone it follows the log.
+			none := s.helps(t.Context(), copied, nil, joinNeed{behind: []string{usageName}})
+			if why, told := statelog.Tell(none); !told || !strings.Contains(why, running.spec.Name) {
+				t.Fatalf("whether its own snapshot helps is answered as %v, want no, over %s", none, running.spec.Name)
 			}
 
 			// THE OPERATOR'S WORD HOLDS: what it went on without is not found missing again.

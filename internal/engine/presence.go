@@ -22,7 +22,7 @@ import (
 // believing a frame within the allowance presence states for two nodes'
 // clocks ([presence.FrameClockAllowance]). It fails only on a bootstrap
 // [config.Bootstrap.Validate] would already have refused.
-func newPresenceWire(ring recordseal.Keyring) (*presence.Wire, error) {
+func newPresenceWire(ring recordseal.Source) (*presence.Wire, error) {
 	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, ring,
 		presence.FrameClockAllowance)
 	if err != nil {
@@ -33,7 +33,7 @@ func newPresenceWire(ring recordseal.Keyring) (*presence.Wire, error) {
 
 // newPeopleWire is the one-way sealed channel the nodes tell each other on whom
 // their dashboards say are using them, built as [newPresenceWire] is.
-func newPeopleWire(ring recordseal.Keyring) (*presence.PeopleWire, error) {
+func newPeopleWire(ring recordseal.Source) (*presence.PeopleWire, error) {
 	wire, err := signedask.NewOneWay[presence.PeopleFrame](presence.PeopleChannel, ring,
 		presence.FrameClockAllowance)
 	if err != nil {

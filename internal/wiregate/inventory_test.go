@@ -38,7 +38,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/api/setupapi": {
 		"SSHServer.containers", "SSHServer.inventory", "SeatState.enrolled",
-		"ToolState.seats_required",
 	},
 	"internal/api/stream": {
 		"ArtifactChange.head", "ArtifactData.gone", "ArtifactData.reread", "ArtifactData.resync",
@@ -217,9 +216,6 @@ var omittedInventory = map[string][]string{
 	"internal/integration": {
 		"Finding.seat",
 	},
-	"internal/objstore/migrate": {
-		"UnreadableFile.damaged",
-	},
 	"internal/presence": {
 		"Focus.version", "Member.queued", "Roster.truncated",
 	},
@@ -243,8 +239,8 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/seataccess": {
 		"GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom",
-		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
+		"LaneView.lookup_more", "Level.administers",
+		"Observed.credential_gone", "Options.levelled", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
 		"Options.signed_in",
 		"PermissionSpec.administers_on_write", "PermissionSpec.write_only", "PlanAnswer.step_up",
@@ -252,7 +248,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/setup": {
 		"Requirement.checkable", "Requirement.connect", "Requirement.hidden", "Requirement.mintable",
-		"Requirement.shared",
 	},
 	"internal/statelog": {
 		"DomainReport.evictions_unreadable", "DomainReport.max_bytes", "DomainReport.reserve_bytes",

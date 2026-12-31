@@ -1,8 +1,9 @@
 /**
  * What a seat's harnesses keep in its home between launches: Claude Code's
  * memory index and its notes, the skills a harness wrote, its instruction
- * files. The engine carries them from one launch to the next, so they are what
- * the seat's next run starts knowing (docs/concepts/code-sandbox.md, "Where a
+ * files and its configuration (subagents, commands, hooks' scripts). The engine
+ * carries them from one launch to the next, so they are what the seat's next
+ * run starts knowing, and runs with (docs/concepts/code-sandbox.md, "Where a
  * seat's harness files are kept").
  *
  * # Read part by part, deleted by a person
@@ -79,6 +80,7 @@ export const FILE_KIND_LABELS: Record<HarnessFileKind, string> = {
   memory: "Memory",
   skill: "Skill",
   instructions: "Instructions",
+  config: "Configuration",
 };
 
 /** Who wrote what a turn read, in a reader's words. */
@@ -222,7 +224,7 @@ export function HarnessSets({
 }) {
   if (!sets.length) {
     const files =
-      "A harness's memory, skills and instructions appear here once a run of this seat writes them.";
+      "A harness's memory, skills, instructions and configuration appear here once a run of this seat writes them.";
     return (
       <EmptyState
         size="compact"
@@ -307,7 +309,7 @@ export function SetLeftOuts({
         <Callout variant="warning" title="Left out of its memory">
           <div className="col gap-2">
             {newest.map((l) => (
-              <LeftOutLine key={`${l.why} ${l.path}`} line={l} now={now} />
+              <LeftOutLine key={`${l.why} ${l.path} ${l.entry ?? ""}`} line={l} now={now} />
             ))}
           </div>
         </Callout>
@@ -317,7 +319,7 @@ export function SetLeftOuts({
           <div className="t-label">Left out by earlier runs</div>
           <div id={listID} className="col gap-2">
             {rows.map((l) => (
-              <LeftOutLine key={`${l.why} ${l.path}`} line={l} now={now} />
+              <LeftOutLine key={`${l.why} ${l.path} ${l.entry ?? ""}`} line={l} now={now} />
             ))}
           </div>
           {more}
@@ -416,14 +418,19 @@ function UnmergedRow({
   );
 }
 
-/** One file left out and why, the last turn whose take left it out, when the log
- *  recorded that take, and how many did where more than one. */
+/** One file left out, or one entry of it, and why, the last turn whose take left it
+ *  out, when the log recorded that take, and how many did where more than one. */
 function LeftOutLine({ line, now }: { line: HarnessMemoryLeftOut; now: number }) {
   return (
     <div className="col gap-1">
       <span className="t-caption">
         {line.path ? (
           <>
+            {line.entry && (
+              <>
+                <span className="mono">{line.entry}</span> in{" "}
+              </>
+            )}
             <span className="mono">{line.path}</span>: {leftOutWords(line)}
           </>
         ) : (

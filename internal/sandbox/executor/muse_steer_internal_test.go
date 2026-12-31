@@ -355,8 +355,8 @@ func TestARepositoryCannotDisplaceOrImpersonateTheMuseChannels(t *testing.T) {
 }
 
 // THE SCRIPT REMOVES A PLUGIN OF THE NOTES PLUGIN'S NAME BEFORE IT INSTALLS AND
-// APPROVES ITS OWN, and adds the servers after the approval, which rewrites
-// the settings: an earlier plugin of that name never runs as the run's, and
+// APPROVES ITS OWN, and adds the servers after the approval, whose text
+// is the launch's with the approval alone: an earlier plugin of that name never runs as the run's, and
 // the servers keep `required` and their wait. (The last run's servers go at
 // the clear before: TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart.)
 //
@@ -367,8 +367,8 @@ func TestTheMuseScriptWiresItsPluginBeforeItsServers(t *testing.T) {
 		script string
 		order  []string
 	}{
-		{museWiring(p), []string{"muse plugins remove ", "museplug ", "muse mcp add-json "}},
-		{musePlugged(p), []string{"touch ", "muse plugins install ", "muse plugins approve "}},
+		{museWiring(p), []string{"musealone plugins remove ", "museplug ", "musealone mcp add-json "}},
+		{musePlugged(p), []string{"touch ", "musealone plugins install ", "musealone plugins approve ", "muse-approved "}},
 	} {
 		last := -1
 		for _, step := range c.order {

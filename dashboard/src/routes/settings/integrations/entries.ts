@@ -8,9 +8,7 @@
  * the widget that took these from `catalogue.tsx` fetched the whole catalogue
  * on every visit to Home.
  *
- * An app is the tool, not the engine's plumbing for it. Atlassian is one entry
- * although the engine reaches it over three surfaces (Jira, Confluence and the
- * Forge relay), because that is how the company thinks of it; its state is the
+ * An app is the tool, not the engine's plumbing for it: its state is the
  * ENGINE's roll-up of its surfaces (`integration.Rollup`, sent as the answer's
  * `tools`).
  */
@@ -44,14 +42,12 @@ export interface Entry {
    *
    * A SENTENCE RATHER THAN A CATEGORY. It read "Team communication" and
    * "Code and pull requests", which named a shelf in a shop: every reader
-   * already knows what Slack is, and what they did not know is what the
-   * engine reaches there: the channels and threads, the zones and DNS, the
-   * alerts a monitor routes by its tags.
+   * already knows what GitHub is, and what they did not know is what the
+   * engine reaches there.
    *
    * AND NEVER HOW EACH AGENT GETS IN. That is the story's `identity`, which
    * the page draws under "Each agent" beside this line, so a line that said
-   * it too ("Each agent posts as its own bot" over "Each agent posts as its
-   * own Slack app") said one fact twice on every page.
+   * it too said one fact twice on every page.
    */
   description: string;
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
@@ -86,23 +82,13 @@ export interface Entry {
  *
  * WHICH surfaces make up a tool, and in what order, is the engine's
  * (`INTEGRATION_TOOLS`, held against `integration.Tools`); only the words are
- * this screen's. Atlassian's organization is first because it is where an
- * agent's account is created, and the two products are what that account
- * then works in.
+ * this screen's.
  */
 const SURFACE_NAMES: Record<string, string> = {
-  slack: "Slack",
-  atlassian: "Organization",
-  confluence: "Confluence",
-  jira: "Jira",
-  forge: "Forge relay",
-  google_cloud: "Google Cloud",
   ssh: "SSH",
-  meta_ads: "Meta Ads Manager",
-  google_play: "Google Play",
 };
 
-/** The tool an engine surface belongs to (`google_cloud` is Google Cloud's). */
+/** The tool an engine surface belongs to. */
 export function entryOfSurface(key: string): Entry | undefined {
   return CATALOG.find((e) => e.surfaces.some((s) => s.key === key));
 }
@@ -118,47 +104,6 @@ function surfacesOf(tool: keyof typeof INTEGRATION_TOOLS): Surface[] {
  * its `tools`, so the three join by name.
  */
 export const CATALOG: Entry[] = [
-  {
-    key: "slack",
-    name: "Slack",
-    description: "Mentions, threads and direct messages in your workspace.",
-    vendor: INTEGRATION_VENDORS.slack,
-    surfaces: surfacesOf("slack"),
-    doc: "slack",
-  },
-  {
-    key: "atlassian",
-    name: "Atlassian",
-    description: "Jira issues and Confluence pages.",
-    vendor: INTEGRATION_VENDORS.atlassian,
-    surfaces: surfacesOf("atlassian"),
-    doc: "jira",
-  },
-  {
-    key: "meta_ads",
-    name: "Meta Ads Manager",
-    description:
-      "Ad accounts, campaigns, ad sets, budgets and insights for Facebook and Instagram ads.",
-    vendor: INTEGRATION_VENDORS.meta_ads,
-    surfaces: surfacesOf("meta_ads"),
-    doc: "meta-ads",
-  },
-  {
-    key: "google_play",
-    name: "Google Play",
-    description: "Store listings, reviews and replies, releases, products, prices and vitals.",
-    vendor: INTEGRATION_VENDORS.google_play,
-    surfaces: surfacesOf("google_play"),
-    doc: "google-play",
-  },
-  {
-    key: "google_cloud",
-    name: "Google Cloud",
-    description: "Projects, VMs, GKE, Cloud Run and Cloud SQL.",
-    vendor: INTEGRATION_VENDORS.google_cloud,
-    surfaces: surfacesOf("google_cloud"),
-    doc: "google-cloud",
-  },
   {
     key: "ssh",
     name: "SSH",
@@ -198,6 +143,8 @@ export interface EntryState {
    * a card whose state is about to change under them.
    */
   busy?: boolean;
+  /** Whether nobody signs in there yet, so that nothing says it works. */
+  unused?: boolean;
   /** The engine's one sentence on why, about `surface`. */
   reason?: string;
   /** The surface the state was taken from. */
@@ -288,11 +235,13 @@ export function entryState(
   }
   return {
     tag: tool.label,
-    tone: TOOL_TONE[tool.state] ?? "neutral",
+    // NOTHING SAYS THAT IT WORKS before somebody signs in there, so it is not green.
+    tone: tool.unused ? "neutral" : (TOOL_TONE[tool.state] ?? "neutral"),
     outline: tool.state === "not_in_use",
     // NOT CONNECTED IS THE ENGINE MID-FLIGHT, or a node that cannot say:
     // nothing a person does moves the card, so it offers nothing.
     busy: tool.state === "not_connected",
+    unused: tool.unused,
     reason: tool.reason,
     surface: tool.surface,
   };

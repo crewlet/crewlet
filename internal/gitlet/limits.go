@@ -443,12 +443,13 @@ const (
 	// encoded, wherever kept (a record's routing and payload; a revision's,
 	// push's or queue entry's working_for, ADR-0109): a seat's handle with the
 	// grants its turn held, or a credential's login with its turn's apps
-	// (writtenForInvalid). The widest, an iam.MaxLogin seat pinned to admin and
-	// every iam.Apps app, is 166 bytes (the credential's, 163); 200 leaves room
-	// for an app a later build adds (TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor).
-	// Nothing refuses at it: it counts a landing's push rows' bytes
-	// (HorizonBytesPerRecord).
-	MaxCarrierBytes = 200
+	// (writtenForInvalid), and the email thread of whose words its work came
+	// with. The widest, an iam.MaxLogin seat pinned to admin and every iam.Apps
+	// app, with such a thread, is 222 bytes (the credential's, 219); 256 leaves
+	// room for an app a later build adds
+	// (TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor). Nothing refuses at
+	// it: it counts a landing's push rows' bytes (HorizonBytesPerRecord).
+	MaxCarrierBytes = 256
 
 	// MaxMentions is the most handles one write of a change mentions that its
 	// record routes: the tracker's own MaxMentions. Past it the write is refused,

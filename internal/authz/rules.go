@@ -50,12 +50,13 @@ const (
 	// [rule.seatOnly].
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
-	// AN AGENT SEAT'S OWN EMAIL: its answer to whoever wrote to it, the conversation that
-	// is in, its word that no answer is needed, and its address for a site that the company
+	// AN AGENT SEAT'S OWN EMAIL: what it writes, a conversation of its own and the list of
+	// them, its word that no answer is needed, and its address for a site that the company
 	// lets it sign up at. An agent's alone (see [rule.seatOnly]): a person has a mail program
 	// of their own.
 	ActionEmailSend   Action = toolname.SendEmail
 	ActionEmailThread Action = toolname.ReadEmail
+	ActionEmailList   Action = toolname.ListEmails
 	ActionEmailClose  Action = toolname.CloseEmail
 	ActionEmailSignUp Action = toolname.SignUpEmail
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
@@ -454,12 +455,13 @@ const (
 	// fetch on the node is served from: an operation on the node, as a backup
 	// is, not something a repository's grant decides.
 	ActionFleetOperate Action = "fleet.operate"
-	// ActionFleetTrust changes a setting of a node's own file that only a person
-	// changes (config.SettingPerson): who gets in and at what address, what the
-	// engine trusts, loads into itself or writes over, and where a credential or
-	// the company's data goes. Asked beside [ActionFleetOperate], which any change
-	// of the file takes, because what holds Crewlet's own AI in is a person's to
-	// say, never a pipeline's token's or Ask Crewlet's.
+	// ActionFleetTrust changes a setting that only a person changes, of a node's
+	// own file or of the whole fleet's (config.SettingRule): who gets in and at
+	// what address, what the engine trusts, loads into itself or writes over, and
+	// where a credential or the company's data goes. Asked beside
+	// [ActionFleetOperate], which any change of either takes, because what holds
+	// Crewlet's own AI in is a person's to say, never a pipeline's token's or Ask
+	// Crewlet's.
 	ActionFleetTrust Action = "fleet.trust"
 	// ActionFleetRead is those controls READ (maintenance status, the value a
 	// reanchor must echo, dead letters, a verify's outcome). Admin's, and its
@@ -529,7 +531,7 @@ const (
 	// a lead's, an agent's or the assistant's.
 	ActionSSHOperateApprove Action = "ssh.operate.approve"
 	// ActionGrowthSpendApprove, ActionGrowthPublicApprove and
-	// ActionGrowthAdminApprove answer a growth integration's held spend,
+	// ActionGrowthAdminApprove answer a module's held spend,
 	// public or admin act (`POST /mcp-approvals/{id}`, ADR-0171): an
 	// administrator alone, present, at the step-up window; never a lead, a
 	// named person, a delegate, a machine token or the assistant.
@@ -574,10 +576,6 @@ const (
 	// agent holding an SSH grant: anybody of the company who may act, a
 	// colleague seat among them, and nobody outside it.
 	ActionSSHRequester Action = "ssh.requester.read"
-	// ActionGrowthRequester is a growth vendor reached FOR whoever woke the
-	// turn of an agent holding a growth lane: anybody of the company who may
-	// act, a colleague seat among them, and nobody outside it.
-	ActionGrowthRequester Action = "growth.requester.read"
 	// ActionToolsRead is reading Settings › MCP & tools: one server whole
 	// (`GET /mcp-servers/{name}`) and the curated catalogue. EVERYBODY'S, IN
 	// TWO READINGS: whoever [ActionConfigRead] admits also reads launch lines,
@@ -623,6 +621,8 @@ const (
 	// (`GET /email/messages`). Its trail's class and not its verb: a trail is the agent's own
 	// words, which it reads itself, and an email is a stranger's, which it gets only once the
 	// checks let it through. So no agent and no assistant ever takes it ([assistantNever]).
+	// THE TRAIL ASKS IT TOO, beside [ActionSeatTrailRead], for the words of a turn that held an
+	// email: that turn repeats it. Whoever may read the trail alone is shown it without them.
 	ActionEmailRead Action = "email.read"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
 	// its agent off it, and acting in it while they hold it
@@ -894,15 +894,8 @@ const (
 // SeatGrants are every grant, in declaration order.
 var SeatGrants = []SeatGrant{SeatGrantHealth, SeatGrantSSHRead, SeatGrantSSHOperate, SeatGrantDelegate}
 
-// Valid reports whether a grant is one this build knows: one of
-// [SeatGrants], or a registered growth product's ([GrowthSeatGrantOf]).
-func (g SeatGrant) Valid() bool {
-	if slices.Contains(SeatGrants, g) {
-		return true
-	}
-	_, _, ok := GrowthSeatGrantOf(g)
-	return ok
-}
+// Valid reports whether a grant is one this build knows.
+func (g SeatGrant) Valid() bool { return slices.Contains(SeatGrants, g) }
 
 // AssistClass is what the Dashboard Assistant may do with a verb: take it
 // under a read grant, carry it only as the one approved request an exec grant
@@ -1591,10 +1584,12 @@ var rules = map[Action]rule{
 	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
-	// A SEAT'S OWN EMAIL: the seat is whose address was written to, and whom an answer goes to
-	// is no question here, since the call names nobody (internal/email/book decides it).
+	// A SEAT'S OWN EMAIL: the seat is whose address was written to. Whom an email may go to, and
+	// what of them whoever woke the turn may see, is no question of this row: the tools ask it
+	// (internal/agent/builtin), and internal/email/book has the limits.
 	ActionEmailSend:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailThread: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	ActionEmailList:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	ActionEmailClose:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailSignUp: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
@@ -1874,8 +1869,7 @@ var rules = map[Action]rule{
 	ActionDelegatedRead: {class: ClassNamed, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	// AND REACHED FOR ANYBODY OF THE COMPANY WHO MAY ACT, as the health tools
 	// read ([ActionFleetHealthRead]): the grant decides what, this row for whom.
-	ActionSSHRequester:    {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
-	ActionGrowthRequester: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
+	ActionSSHRequester: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
 	// THE COMPANY-WIDE TRAIL (events, turns, phases, meets, the
 	// identity estate's audit) is admin's; one seat's trail is its lead's
 	// too ([ActionSeatTrailRead]).
@@ -2105,7 +2099,7 @@ var rules = map[Action]rule{
 // (internal/api/queries' postures). A caller deciding for itself would be a
 // second implementation. Use [Decide].
 func RecencyOf(a Action) (iam.Recency, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.recency, ok
 }
 
@@ -2115,7 +2109,7 @@ func RecencyOf(a Action) (iam.Recency, bool) {
 // EXPORTED FOR WHAT SHOWS A GESTURE TO A PERSON first (the assistant's card),
 // on [RecencyOf]'s terms; decides nothing.
 func IrreversibleOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.irreversible, ok
 }
 
@@ -2125,7 +2119,7 @@ func IrreversibleOf(a Action) (bool, bool) {
 //
 // EXPORTED on [RecencyOf]'s terms. Use [Decide].
 func SelfRecencyOf(a Action) (iam.Recency, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.selfRecency, ok
 }
 
@@ -2134,7 +2128,7 @@ func SelfRecencyOf(a Action) (iam.Recency, bool) {
 //
 // EXPORTED on [RecencyOf]'s terms. Use [Decide].
 func PresenceOf(a Action) (Presence, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.presence, ok
 }
 
@@ -2148,7 +2142,7 @@ func PresenceOf(a Action) (Presence, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func AppOf(a Action) (iam.Grant, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.app, ok
 }
 
@@ -2157,7 +2151,7 @@ func AppOf(a Action) (iam.Grant, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func HumanOnlyOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.humanOnly, ok
 }
 
@@ -2166,7 +2160,7 @@ func HumanOnlyOf(a Action) (bool, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func SeatOwnOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.seatOwn, ok
 }
 
@@ -2175,7 +2169,7 @@ func SeatOwnOf(a Action) (bool, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func SeatOnlyOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.seatOnly, ok
 }
 
@@ -2185,7 +2179,7 @@ func SeatOnlyOf(a Action) (bool, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func SeatGrantOf(a Action) (SeatGrant, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.seatGrant, ok
 }
 
@@ -2195,7 +2189,7 @@ func SeatGrantOf(a Action) (SeatGrant, bool) {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func MinRoleOf(a Action) (artifacts.Role, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.minRole, ok
 }
 
@@ -2207,7 +2201,7 @@ func MinRoleOf(a Action) (artifacts.Role, bool) {
 // with the tools' annotations: a steerable verb must be a write. Use
 // [DecideWithin].
 func SteerableOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.steerable, ok
 }
 
@@ -2217,7 +2211,7 @@ func SteerableOf(a Action) (bool, bool) {
 // EXPORTED FOR THE WALKS, here and wherever what the assistant is offered is
 // held against what the table lets it take. Use [Decide].
 func AssistOf(a Action) (AssistClass, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	if !ok {
 		return "", false
 	}
@@ -2239,7 +2233,7 @@ func assistOf(a Action, r rule) AssistClass {
 // EXPORTED FOR THE WALKS, and for what hands the Advisor its acts, which are the
 // routes mounted on these verbs. Use [Decide].
 func AloneOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.alone, ok
 }
 
@@ -2284,8 +2278,9 @@ const (
 		"stays with you."
 	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
 		"you: use Advisor in Settings."
-	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
-		"you: use the node's own settings, under Nodes in Settings."
+	tellTrust = "Who gets in to a node, what it trusts and where the company's data goes is yours to " +
+		"decide, so this stays with you: use the node's own settings, under Nodes in Settings, or for " +
+		"the whole fleet the command crewlet fleet set."
 	tellEmail = "Stopping your agents' email and lifting that stop is how you hold them back, so " +
 		"this stays with you: use the commands crewlet email stop and crewlet email resume."
 	tellEmailRead = "An email can carry a way to sign in, and one that the checks stopped is kept from " +
@@ -2343,8 +2338,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"administrator's own, recorded beside their name", tellOwn},
 		ActionAdvisorAlone: {"what the Advisor may do with nobody asked is a person's to say, and the " +
 			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
-		ActionFleetTrust: {"who gets in to a node and what it trusts holds Crewlet's own AI in, so the " +
-			"assistant changing it would be that AI deciding about itself", tellTrust},
+		ActionFleetTrust: {"who gets in to a node, what it trusts and where the company's data goes hold " +
+			"Crewlet's own AI in, so the assistant changing it would be that AI deciding about itself", tellTrust},
 		ActionEmailStop: {"the stop of email holds back what the company's agents send and what reaches " +
 			"them, so the assistant taking or lifting it would be Crewlet's own AI deciding about itself", tellEmail},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
@@ -2371,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"domain, and a person writes with a mail program of their own", tellSeat},
 		ActionEmailThread: {"an agent seat's own verb: it reads the conversation that the agent's turn is " +
 			"about, which no conversation with the assistant is", tellSeat},
+		ActionEmailList: {"an agent seat's own verb: the conversations are that agent's, and a person reads them " +
+			"where the company's email is shown", tellSeat},
 		ActionEmailClose: {"an agent seat's own verb: whether an email to an agent needs an answer is said by " +
 			"the agent that got it", tellSeat},
 		ActionEmailSignUp: {"an agent seat's own verb: the address is that agent's for one site, and what comes " +
@@ -2409,23 +2406,19 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 //
 // EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
 func SeatedOf(a Action) (bool, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.seated, ok
 }
 
 // Actions is every verb this build authorizes, sorted, for the walks that ask
-// whether a surface covered all of them: the table's and every registered
-// growth catalog's tools ([ruleOf]).
-func Actions() []Action {
-	return slices.Compact(slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(rules)),
-		growthVerbs()...))))
-}
+// whether a surface covered all of them.
+func Actions() []Action { return slices.Sorted(maps.Keys(rules)) }
 
 // ClassOf reports which rule governs a verb.
 //
 // EXPORTED FOR THE WALKS, not for a caller to branch on: a surface deciding
 // for itself would be a second implementation. Use [Decide].
 func ClassOf(a Action) (Class, bool) {
-	r, ok := ruleOf(a)
+	r, ok := rules[a]
 	return r.class, ok
 }

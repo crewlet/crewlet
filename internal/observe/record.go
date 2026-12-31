@@ -153,6 +153,7 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 		// event log narrows by too.
 		AgentID: tags["agent_id"],
 		MeetID:  tags["meet_id"],
+		Emails:  store.EventRecord{Tags: tags}.EmailsHeld(),
 	}, true
 }
 
@@ -167,10 +168,10 @@ type deliveryRow struct {
 //
 // THE ONE EVENT FILED UNDER ANOTHER NAME, which is why the type exists: a row
 // is the provider's event name (what an operator matches in their provider's
-// console) over the bytes it sent. Both inbound edges publish it so one rule
-// files every delivery, written where the row and the live envelope are both
-// derived so they cannot disagree. Tags still come from the whole event:
-// recipient, provider id and route are fields of the record, not of the bytes.
+// console) over the bytes it sent. One rule files every delivery, written where
+// the row and the live envelope are both derived so they cannot disagree. Tags
+// still come from the whole event: recipient and provider id are fields of the
+// record, not of the bytes.
 //
 // A record with no label or no body keeps the event's own: a row filed under
 // nothing would be unreadable, and an empty payload says less than the record.
@@ -238,5 +239,6 @@ func FeedRow(rec store.EventRecord) livestate.FeedRow {
 		// values [Envelope] reads off the tags.
 		AgentID: rec.AgentID,
 		MeetID:  rec.MeetID,
+		Emails:  rec.EmailsHeld(),
 	}
 }

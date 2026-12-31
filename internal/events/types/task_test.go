@@ -26,6 +26,23 @@ func TestAScheduledBriefIsTheTaskWithoutTheFiresID(t *testing.T) {
 	}
 }
 
+// A SCHEDULE'S FIRE IS KNOWN BY WHAT IT ASKED, whoever wanted it to run now, and nothing else is one:
+// not a follow-up, and not an ask that says so further down. Mutation: look for the words anywhere.
+func TestAFireOfAScheduleIsKnownByItsBrief(t *testing.T) {
+	t.Parallel()
+	fire := TaskAssigned{Schedule: "weekly-report", Description: "Summarise the merged PRs.\n\nMail Tom.", RequestedBy: "lena"}
+	schedule, task, ok := ScheduleOf(fire.Brief())
+	if !ok || schedule != "weekly-report" || !strings.HasPrefix(task, "Summarise the merged PRs.\n\nMail Tom.\n\nlena asked for this run now") {
+		t.Errorf("the fire is read back as the schedule %q (%v) with the task\n%s", schedule, ok, task)
+	}
+	follow := TaskAssigned{FollowUp: &FollowUpFire{Seat: "swe", Task: fire.Brief()}}
+	for _, ask := range []string{follow.Brief(), "Hello. " + fire.Brief(), TaskAssigned{Description: "Summarise."}.Brief(), ""} {
+		if schedule, _, ok := ScheduleOf(ask); ok {
+			t.Errorf("%q is read as a fire of %q", ask, schedule)
+		}
+	}
+}
+
 // A FIRE'S LABEL NAMES ITS SCHEDULE, NOT ITS ID, for the brief's reason: the
 // label is the trigger's summary, so it is the line the turn's record shows
 // for what woke it, and led by the id it names a key that names no item.

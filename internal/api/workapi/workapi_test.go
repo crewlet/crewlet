@@ -681,25 +681,31 @@ func TestABodyDisagreeingWithItsIfMatchIsRefused(t *testing.T) {
 	}
 }
 
-// AN If-Match PAST THE RANGE A TOOL READS A VERSION IN IS NO VERSION, and is
-// refused as the header's own `400 invalid_body`: every tool that takes a
-// version reads it as an int ([argval.Whole]), so a larger number names
-// nothing any tool can be handed. Folded as it was, the tool's own check
-// refused it as an argument sent in a form the tool does not take, a refusal
-// of the request's arguments rather than of its header.
+// AN If-Match THAT IS NO VERSION IS REFUSED, AND NOTHING IS WRITTEN: whoever sends the header wants
+// the write only where nobody changed the thing since. Taken for no header, or handed on as 0, which to
+// the tracker is no version ([worklet.NoIfMatch]), it would go over what somebody else wrote.
 //
-// Mutation: parse the header as any uint64 again, and this answers 422.
-func TestAnIfMatchNoToolCanReadIsNoVersion(t *testing.T) {
+// Mutation: take a header that says nothing for none, or read the header as any number.
+func TestAnIfMatchThatIsNoVersionWritesNothing(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, chart{})
-	got := r.do(as(colleague("ana")), http.MethodPost, "/worklet/items/ENG-1/rank",
-		`{"after": "ENG-2"}`, "If-Match", "9223372036854775808")
-	if got.status != http.StatusBadRequest || got.body["error"] != string(httpjson.CodeInvalidBody) {
-		t.Errorf("If-Match past the int range answered %d %v, want 400 %s",
-			got.status, got.body, httpjson.CodeInvalidBody)
-	}
-	if len(r.writes.placed) != 0 {
-		t.Errorf("a version no tool can read placed %+v", r.writes.placed)
+	for _, header := range []string{`""`, "0", `"0"`, "*", "three", "-3", `W/"3"`, "9223372036854775808"} {
+		for _, c := range []struct{ method, target, body string }{
+			{http.MethodPatch, "/worklet/items/ENG-1", `{"status": "done"}`},
+			{http.MethodPost, "/worklet/items/ENG-1/rank", `{"after": "ENG-2"}`},
+			{http.MethodPost, "/worklet/items/ENG-1/depend", `{"waiting_on": {"add": ["ENG-2"]}}`},
+			{http.MethodPost, "/worklet/items/ENG-1/relate", `{"linked": {"add": ["ENG-2"]}}`},
+			{http.MethodPut, "/doclet/pages/p-1", `{"body": "new steps", "base_version": 2}`},
+		} {
+			r := newRig(t, chart{})
+			got := r.do(as(colleague("ana")), c.method, c.target, c.body, "If-Match", header)
+			if got.status != http.StatusBadRequest || got.body["error"] != string(httpjson.CodeBadIfMatch) {
+				t.Errorf("%s %s with If-Match %s answered %d %v, want 400 %s",
+					c.method, c.target, header, got.status, got.body, httpjson.CodeBadIfMatch)
+			}
+			if len(r.writes.opIDs)+len(r.kb.did) != 0 {
+				t.Errorf("%s %s with If-Match %s wrote %+v %v", c.method, c.target, header, r.writes.updates, r.kb.did)
+			}
+		}
 	}
 }
 
@@ -873,6 +879,25 @@ func TestThePageTrashIsTheContainersLeads(t *testing.T) {
 		"/doclet/pages/p-1/purge?confirm=runbook&reason=why", nil); got.status != http.StatusOK ||
 		!slices.Contains(r.kb.did, "purge p-1 why") {
 		t.Errorf("the purge answered %d and did %v", got.status, r.kb.did)
+	}
+}
+
+// A RENAME THAT LANDED AS ANOTHER COPY, NOT APPLIED HERE YET, IS ANSWERED WITHOUT A TITLE: an empty
+// one would read as the page's, and the one read before the rename as its new one.
+//
+// Mutations: state the title the answer holds; or the one read before.
+func TestARenameOfAnotherCopyStatesNoTitle(t *testing.T) {
+	t.Parallel()
+	for _, elsewhere := range []bool{true, false} {
+		r := newRig(t, chart{})
+		r.kb.elsewhere = elsewhere
+		got := r.do(as(colleague("cto")), http.MethodPost, "/doclet/pages/p-1/rename", map[string]any{"title": "Runbook v2"})
+		if got.body["id"] != "p-1" || got.body["container"] != "ENG" {
+			t.Errorf("landed as another copy %v, it answered %d: %v, want the page and its container", elsewhere, got.status, got.body)
+		}
+		if title, stated := got.body["title"]; stated == elsewhere {
+			t.Errorf("landed as another copy %v, it states the title %v: %v", elsewhere, stated, title)
+		}
 	}
 }
 

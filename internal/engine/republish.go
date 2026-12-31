@@ -57,8 +57,7 @@ type republisher struct {
 // republishWindow is how long one burst of seals is folded into.
 //
 // Fifteen seconds sits between two bounds: above one Connect's burst (one
-// request per surface, Atlassian's alone three revisions in a row, plus a
-// vendor pass's round trips) and below the wait at which a person watching
+// request per surface, plus a vendor pass's round trips) and below the wait at which a person watching
 // the card wonders whether it worked. A constant, not config: neither bound
 // varies by where the engine runs.
 const republishWindow = 15 * time.Second

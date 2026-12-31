@@ -3,10 +3,13 @@ package connection_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
@@ -276,6 +280,7 @@ func TestAProgramsTestIsHeldToWhatEveryTestIs(t *testing.T) {
 // TestAProgramsTestSaysWhatItFound holds what stands beside the Test of a form whose
 // program looks at it.
 func TestAProgramsTestSaysWhatItFound(t *testing.T) {
+	const keys = "https://desk.example.com/keys"
 	soon := time.Now().Add(48 * time.Hour)
 	for name, c := range map[string]struct {
 		says any
@@ -289,30 +294,165 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 		"what is left to do": {ask.CompanyAnswer{Found: []ask.Found{
 			{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it", Remedy: "Add Audit: Read"},
 			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}, nil,
-			"works: Works. Acme Desk accepts it. | ! The key can't read it. Add Audit: Read. | ! Some are hidden. Look at Acme Desk."},
+			"partly: Not everything works. | ! The key can't read it. Add Audit: Read. | ! Some are hidden. Look at Acme Desk."},
+		"where each is done": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it", Remedy: "Add Audit: Read", URL: keys},
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden.", URL: "http://desk.example.com/old"}}}, nil,
+			"partly: Not everything works. | ! The key can't read it. Add Audit: Read. <" + keys + "> | ! Some are hidden. Look at Acme Desk."},
+		"what only warns": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}, nil,
+			"works: Works. Acme Desk accepts it. | ! Some are hidden. Look at Acme Desk."},
+		"what only warns, and where": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden.", URL: keys}}}, nil,
+			"works: Works. Acme Desk accepts it. | ! Some are hidden. Look at Acme Desk. <" + keys + ">"},
 		"a refusal": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this"}}, nil,
-			"refused: Acme Desk does not work with this. | The module said: The key is of another account | ! Paste one of this."},
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this."},
+		"a refusal without a remedy": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account."}}, nil,
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Check each answer against Acme Desk."},
+		"a refusal that says where": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this", URL: keys}}, nil,
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this. <" + keys + ">"},
+		"a refusal whose address no page would open": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this", URL: "javascript:alert(1)"}}, nil,
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this."},
 		"a fault": {nil, errors.New("the desk is closed"),
-			"unreachable: The Acme Desk module could not say whether this works. | The module said: the desk is closed | Stored: Nothing"},
+			"unreachable: The Acme Desk module could not say whether this works. Nothing was saved. Try again. | said: the desk is closed"},
 		"an answer that is none": {map[string]any{"well": true}, nil,
-			"unreachable: The Acme Desk module could not say whether this works. | Error: its answer to \"company\" is not in the shape of one"},
+			"unreachable: The Acme Desk module could not say whether this works. Nothing was saved. Try again. | said: its answer to \"company\" is not in the shape of one"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := program(func(context.Context, asktest.Question) (any, error) { return c.says, c.err })
+			p := program(func(ctx context.Context, q asktest.Question) (any, error) {
+				if _, err := q.Send(ctx, get(q, "/api/team")); err != nil {
+					return nil, err
+				}
+				return c.says, c.err
+			})
+			srv := httptest.NewServer(answers(http.StatusOK, `{}`))
+			defer srv.Close()
 			verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, connection.Means{Asker: p.asks})(t.Context(), setup.Check{
 				Field: "key", Value: func(field string) string {
-					return map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}[field]
+					return map[string]string{"url": srv.URL, "plan": "team", "key": "sk-typed"}[field]
 				}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			setuptest.Said(t, "the test", verdict, "sk-typed")
 			got := shown(verdict)
-			if !strings.HasPrefix(got, c.want) {
+			if rest, ok := strings.CutPrefix(got, c.want); !ok || strings.Contains(rest, "<") {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
 		})
 	}
+}
+
+// TestAFormTheVendorWasNotAskedAboutIsNeitherRightNorWrong holds that a test says "Works" only
+// where the vendor answered something: a program with nothing to ask yet says that all is well,
+// and so may one that got no answer. Mutation: take the program's word for the vendor's.
+func TestAFormTheVendorWasNotAskedAboutIsNeitherRightNorWrong(t *testing.T) {
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	head, rest, _ := strings.Cut(moduletest.Robots, "\nagent:\n")
+	_, auth, _ := strings.Cut(rest, "\nauth:\n")
+	auth, _, _ = strings.Cut(auth, "  agent:\n")
+	well := program(func(context.Context, asktest.Question) (any, error) { return ask.CompanyAnswer{}, nil })
+	for name, c := range map[string]struct {
+		definition, company string
+		p                   program
+		want                string
+	}{
+		"nobody is on": {programmed(t), "", well, "unchecked: Nothing to test yet. Crewlet asks Acme Desk once an agent is on."},
+		"somebody is on": {programmed(t), "integrations: {desk: {settings: {url: \"https://desk.example.com\", plan: team, key: k}}}\n" +
+			"roles: [{name: Bo}, {name: Ada, integrations: {desk: {enabled: true}}}]\n", well,
+			"unchecked: Nothing to test here. Crewlet asks Acme Desk for each agent that is on."},
+		"it is nobody's": {head + "\nauth:\n" + auth, "", well,
+			"unchecked: Nothing to test yet. Crewlet asks Acme Robots once something needs it."},
+		"what the program says of it": {programmed(t), "", func(context.Context, asktest.Question) (any, error) {
+			return ask.CompanyAnswer{Facts: []ask.Fact{{Label: "Team", Value: "Acme"}}}, nil
+		}, "unchecked: Nothing to test yet. Crewlet asks Acme Desk once an agent is on. | Team: Acme"},
+		"it was asked in vain": {programmed(t), "", func(ctx context.Context, q asktest.Question) (any, error) {
+			_, _ = q.Send(ctx, get(q, "/api/team"))
+			return ask.CompanyAnswer{}, nil
+		}, "unreachable: Acme Desk could not be reached: the connection was refused or timed out."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict, err := connected(t, c.definition, c.company).Probe("", variables{}.read, connection.Means{Asker: c.p.asks})(t.Context(), setup.Check{
+				Field: "key", Value: func(field string) string {
+					return map[string]string{"url": gone.URL, "plan": "team", "key": "sk-typed"}[field]
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			setuptest.Said(t, "the test", verdict, "sk-typed")
+			if got := shown(verdict); !strings.HasPrefix(got, c.want) {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+		})
+	}
+}
+
+// A PASS THAT MET A PROGRAM STILL GETTING READY says so, and not that the vendor or the
+// module is at fault. Mutation: hand a person the run's own line.
+func TestAPassSaysThatTheProgramIsNotReady(t *testing.T) {
+	notReady := program(func(context.Context, asktest.Question) (any, error) {
+		return nil, &host.RunError{Module: "desk", Reason: host.NotReady, Why: "it is still getting ready", Err: context.DeadlineExceeded}
+	})
+	l := lookWith(t, ready, variables{"KEY": "k"}, nil, notReady)
+	_, err := l.Converge(t.Context(), l.pass)
+	if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Unreached || plain.Says != "Acme Desk is still getting ready on this server." {
+		t.Errorf("the pass says %#v", err)
+	}
+}
+
+// shut is a way to a vendor that nobody is at.
+type shut struct{}
+
+func (shut) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+}
+
+// TestAVendorOutOfReachIsToldInAPersonsWords holds the Test of a form and the pass after its
+// save to the same sentence, whether the engine asked or the module's program did, with what
+// was said word for word beside it. Mutation: hand a person the program's own line.
+func TestAVendorOutOfReachIsToldInAPersonsWords(t *testing.T) {
+	const want = "Acme Desk could not be reached: the connection was refused or timed out."
+	const raw = "GET https://desk.example.com/api/team: no answer: dial tcp: connection refused"
+	gaveUp := program(func(ctx context.Context, q asktest.Question) (any, error) {
+		if _, err := q.Send(ctx, get(q, "/api/team")); err != nil {
+			return nil, fmt.Errorf("reading the team: %w", err)
+		}
+		return ask.CompanyAnswer{}, nil
+	})
+	for name, c := range map[string]struct{ definition, said string }{
+		"the engine asks":  {moduletest.Desk, raw},
+		"the program asks": {programmed(t), "reading the team: " + raw},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := lookAt(t, c.definition, ready, variables{"KEY": "k"}, nil)
+			sender, err := call.New(call.Options{Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read),
+				HTTP: &http.Client{Transport: shut{}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.pass.Sender = sender
+			if l.Module.Program != nil {
+				if l.pass.Asker, err = gaveUp.asks(l.Connection, sender, l.Stored(l.kept.read)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = l.Converge(t.Context(), l.pass)
+			if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Says != want || !plain.Unreached || !strings.Contains(plain.Error(), c.said) {
+				t.Errorf("the pass says %#v", err)
+			}
+		})
+	}
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, connection.Means{Asker: gaveUp.asks})(t.Context(), setup.Check{
+		Field: "key", Value: func(field string) string {
+			return map[string]string{"url": gone.URL, "plan": "team", "key": "sk-typed"}[field]
+		}})
+	if err != nil || verdict.Outcome != setup.VerifyUnreachable || verdict.Summary != want+setup.NothingSaved || !strings.HasPrefix(verdict.Said, "reading the team: GET "+gone.URL) {
+		t.Errorf("the Test says %+v, %v", verdict, err)
+	}
+	setuptest.Said(t, "the Test", verdict, "sk-typed")
 }
 
 // shown is all that a person reads of a verdict.
@@ -323,6 +463,12 @@ func shown(verdict setup.Verdict) string {
 	}
 	for _, w := range verdict.Warnings {
 		got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
+		if w.ActionURL != "" {
+			got += " <" + w.ActionURL + ">"
+		}
+	}
+	if verdict.Said != "" {
+		got += " | said: " + verdict.Said
 	}
 	return got
 }

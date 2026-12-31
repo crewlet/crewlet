@@ -21,7 +21,7 @@ import (
 // A TURN SHOWS ITS AGENT ONLY THE PEOPLE WHO MAY BE REACHED, through a real
 // turn's wiring from the live registry to its executor's standing
 // instructions. The registry withholds a suspended person's contact
-// identities, so a lead's prompt still printing their Slack id would hand the
+// identities, so a lead's prompt still printing their account would hand the
 // agent the one address the company stopped routing. The control is the same
 // turn over a registry that withholds nobody.
 func TestATurnShowsItsAgentOnlyThePeopleWhoMayBeReached(t *testing.T) {
@@ -32,10 +32,10 @@ func TestATurnShowsItsAgentOnlyThePeopleWhoMayBeReached(t *testing.T) {
 		want     string
 		refused  string
 	}{
-		{"nobody withheld", notify.Standing{}, "Slack ID: U0SARAH", "cannot be reached"},
+		{"nobody withheld", notify.Standing{}, "Acme Desk ID: acc-sarah", "cannot be reached"},
 		{"the holder suspended", notify.StandingOf([]notify.Holder{
 			{Seat: "sarah-chen", Stage: iam.StageSuspended},
-		}), "cannot be reached", "U0SARAH"},
+		}), "cannot be reached", "acc-sarah"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -72,11 +72,11 @@ func TestATurnShowsItsAgentOnlyThePeopleWhoMayBeReached(t *testing.T) {
 func leadEngine(t *testing.T, standing notify.Standing) (*Engine, *runRig) {
 	t.Helper()
 	lead := &org.Role{Name: "Lead", DeclaredHandle: "lead", LLM: org.ProviderKeys{"only"}}
-	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{
+	o := &org.Organization{Name: "Acme", PeopleApps: map[string]org.PeopleApp{"desk": {Title: "Acme Desk"}}, Units: []*org.Unit{{
 		Name: "Eng", Type: org.UnitTypeTeam, Lead: "lead",
 		Roles: []*org.Role{lead, {
 			Name: "Sarah Chen", Kind: org.KindHuman,
-			Contact: &org.HumanContact{SlackUserID: "U0SARAH"},
+			Contact: &org.HumanContact{Accounts: map[string]string{"desk": "acc-sarah"}},
 		}},
 	}}}
 	o.Normalize()
@@ -93,7 +93,7 @@ func leadEngine(t *testing.T, standing notify.Standing) (*Engine, *runRig) {
 			MaxIterations: 1, DelegationDepthLimit: 3,
 		}},
 	})
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	reg.ReconcileHumanContacts(o, func(string) (string, bool) { return "", false }, standing)
 	e.notify.registry = reg
 	return e, rigRuns(t, e, nil)

@@ -50,72 +50,27 @@ func (r itemRanker) Candidates(ctx context.Context, q worklet.SearchQuery) (work
 	return out, nil
 }
 
-// Building implements [worklet.Ranker].
+// Building implements [worklet.Ranker], for the work items alone: they are all
+// that it ranks, and the pages' first lap may come after theirs, where the
+// company turned Doclet on later.
 func (r itemRanker) Building(_ context.Context) bool {
-	return r.index != nil && !r.index.Ready()
+	return r.index != nil && !r.index.ReadyFor(string(search.SourceTask))
 }
 
-// WorkSearch is this node's ranked item search, or nil where there is no
-// Worklet to search (a company whose tracker is a vendor's or none, or a node
-// that has not met its company yet). The index is built wherever Worklet or
-// Doclet runs, so Worklet decides the nil, not the index.
-func (e *Engine) WorkSearch() *worklet.Searcher {
-	n := e.native.Load()
-	if n == nil || n.itemSearch == nil {
-		return nil
-	}
-	return n.itemSearch
-}
-
-// WorkSearcher is [Engine.WorkSearch] as the tool layer's seam, taken by the
-// seat tools and by surfaces outside this package (the operator's MCP
-// endpoint). It answers through the router on every node, so a node holding no
-// data asks one that does, the same verb over the same fleet-wide index.
+// WorkSearcher is the ranked item search as people's surfaces take it (the
+// operator's MCP endpoint, the API); an agent's tools take the router's own
+// ([Engine.workDeps]). It answers through the router on every node, so a node
+// holding no data asks one that does, over the same fleet-wide index.
 //
 // IT ANSWERS AN UNTYPED NIL, not an interface holding a nil [worklet.Searcher]:
 // a `deps.Search != nil` gate handed the latter registers a tool that can only
-// fail. And ONLY WHERE THE COMPANY RUNS WORKLET: the index is built under
-// either backend ([indexedCorpora]), so under a vendor's tracker a searcher
-// ranks nothing and reads as "nothing matched". [OperatorNative] decides that
+// fail. And ONLY WHERE THE COMPANY RUNS WORKLET: every data node ranks items, so
+// under a vendor's tracker a searcher finds nothing or what the company left
+// behind, and reads as an answer. [OperatorNative] decides that
 // once for every operator read seam.
 func WorkSearcher(e *Engine) builtin.WorkSearcher {
 	if reads := OperatorNative(e); reads.Search {
 		return e.router.Work()
 	}
 	return nil
-}
-
-// indexedCorpora is which corpora a node with these two backends indexes, and
-// what the startup builds the index over: a function so
-// TestTheIndexFollowsEitherNativeBackend reaches it without a whole company.
-// It follows the tracker's backend as well as the wiki's, and no further: a
-// company on Jira has no `tracker_tasks` worth walking, and a walk over a
-// table its backend never fills cycles a cursor over nothing on every tick.
-//
-// CHAT IS NEVER ONE OF THEM: a conversation has an index of its own
-// ([search.ChatIndexer]) with a forward-only walk and maintained statistics
-// (ADR-0071), so a room's chatter never moves the BM25 statistics a page or a
-// work item is ranked by.
-func indexedCorpora(runTracker, wiki bool) []string {
-	var out []string
-	if runTracker {
-		out = append(out, string(search.SourceTask))
-	}
-	if wiki {
-		out = append(out, string(search.SourcePage))
-	}
-	return out
-}
-
-// lexicalSources is [indexedCorpora] as the indexer's own seam.
-func lexicalSources(runTracker, wiki bool) []search.LexicalSource {
-	byName := map[string]search.LexicalSource{
-		string(search.SourceTask): search.TaskSource{},
-		string(search.SourcePage): search.PageSource{},
-	}
-	var out []search.LexicalSource
-	for _, name := range indexedCorpora(runTracker, wiki) {
-		out = append(out, byName[name])
-	}
-	return out
 }

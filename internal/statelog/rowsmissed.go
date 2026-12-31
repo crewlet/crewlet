@@ -295,8 +295,9 @@ func (in ReanchorInputs) relost(missed missedRecords) *GoneRecords {
 }
 
 // regained counts the records of the log that rows which stand after own went on without, but for those that said
-// makes void already. What own's reanchors dropped for another reason isn't regained either, nor is a generation record,
-// which wrote no row that anybody could lose. WHAT WAS WRITTEN SINCE own's NEWEST REANCHOR IS ANOTHER RECORD, apart from
+// makes void already. What own's reanchors dropped for another reason isn't regained either: given up, and restored again
+// since, the record that gave it up is on the log, and where it isn't, [Behind] asks. Nor is a generation record, which wrote
+// no row that anybody could lose. WHAT WAS WRITTEN SINCE own's NEWEST REANCHOR IS ANOTHER RECORD, apart from
 // the others: a restored log gives the sequences past its end out again.
 func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader, in ReanchorInputs,
 	own reanchorRows, said missedRecords) (RegainedRecords, error) {
@@ -360,6 +361,7 @@ func (in ReanchorInputs) regainedSaid(refusal error, lost SkippedRecords) error 
 			"them. If there's none, run this verb again: with the flags it names then, it goes on from the log's first "+
 			"record, %d", in.FirstSeq)
 	}
+	keep += ". " + AsksOnce
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s again that a trim had removed before this node's rows could read "+
 		"them, and that a restore brought back. These rows go on without them, so this reanchor makes them void on every "+
 		"node. The newest is %s, stored at %s. To keep them, stop this node, "+MoveAside+" and start it again%s. Otherwise "+

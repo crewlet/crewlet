@@ -61,6 +61,7 @@ import {
   SquareTerminalGlyph,
   XGlyph,
 } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useNavigator, useParam } from "~/app/router.tsx";
 import { useAssistantContext } from "~/app/assistant/useAssistantContext.ts";
 import {
@@ -670,7 +671,9 @@ function InBoxRow({
     >
       <RunStatus status={run.status} ending={run.ending} hold={run.hold} />
       <span className="col live-box-body">
-        <span className="truncate t-cell">{runTitle(run)}</span>
+        <span className="truncate t-cell" {...emailWords(run.emails)}>
+          {runTitle(run)}
+        </span>
         <span className="truncate t-caption">
           {who}
           {run.harness ? ` · ${run.harness}` : ""}

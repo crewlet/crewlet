@@ -173,18 +173,18 @@ func TestAHostsPagesAreLinkedAsTheFileSays(t *testing.T) {
 		"every page there is": {codeHostOf(t, owned, changes, changes+`    issues: "https://code.example.com/{owner}/{name}/issues/{number}"
     commits: "https://code.example.com/{owner}/{name}/commit/{commit}"
 `), "https://code.example.com", []Form{
-			{"https://code.example.com/{owner}/{name}/issues/{number}", "{repository}#{number}"},
-			{"https://code.example.com/{owner}/{name}/pull/{number}", "{repository}#{number}"},
-			{"https://code.example.com/{owner}/{name}/commit/{commit}", "{repository}@{commit}"},
-			{"https://code.example.com/{owner}/{name}", "{repository}"},
+			{Address: "https://code.example.com/{owner}/{name}/issues/{number}", Shown: "{repository}#{number}"},
+			{Address: "https://code.example.com/{owner}/{name}/pull/{number}", Shown: "{repository}#{number}", Change: true},
+			{Address: "https://code.example.com/{owner}/{name}/commit/{commit}", Shown: "{repository}@{commit}"},
+			{Address: "https://code.example.com/{owner}/{name}", Shown: "{repository}"},
 		}},
 		"at the company's own server": {codeHostOf(t, grouped), "https://git.example.org:8443/code", []Form{
-			{"https://git.example.org:8443/code/{repository}/-/merge_requests/{number}", "{repository}!{number}"},
-			{"https://git.example.org:8443/code/{repository}", "{repository}"},
+			{Address: "https://git.example.org:8443/code/{repository}/-/merge_requests/{number}", Shown: "{repository}!{number}", Change: true},
+			{Address: "https://git.example.org:8443/code/{repository}", Shown: "{repository}"},
 		}},
 	} {
 		if base, forms := c.host.Forms(companysCode); base != c.base || !slices.Equal(forms, c.want) {
-			t.Errorf("%s: under %q\n%q\nwant under %q\n%q", name, base, forms, c.base, c.want)
+			t.Errorf("%s: under %q\n%+v\nwant under %q\n%+v", name, base, forms, c.base, c.want)
 		}
 	}
 }
@@ -210,7 +210,7 @@ func TestNothingIsReadBeforeTheAddressIsKnown(t *testing.T) {
 	beside := codeHostOf(t, owned, under, "    issues: \"{company.own}/{owner}/{name}/issues/{number}\"\n"+under)
 	for which, h := range map[string]*CodeHost{"no page": h, "all but the issues": beside} {
 		if base, forms := h.Forms(nothing); base != "" || len(forms) != 0 {
-			t.Errorf("with %s known, links under %q are drawn as %q", which, base, forms)
+			t.Errorf("with %s known, links under %q are drawn as %+v", which, base, forms)
 		}
 	}
 }
@@ -339,6 +339,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 		"of another app's code":    {"", merged, merged, "the module hosts no code: add jobs.code_host"},
 		"to somebody, without who acted": {owned, "tells: {change:", "for: {account: user}, about: change.id, tells: {change:",
 			`needs "by"`},
+		"of a commit, to nobody":   {owned, "tells: {change:", "commit: change.head, tells: {change:", "commit goes with for"},
 		"without telling anything": {owned, ", tells: {change: {address: change.url, state: merged, at: change.merged_at}}", "", `needs "for"`},
 	} {
 		t.Run(name, func(t *testing.T) {

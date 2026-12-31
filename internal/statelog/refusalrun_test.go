@@ -21,7 +21,7 @@ func newRefusing(t *testing.T) *refusing {
 	t.Helper()
 	out := &refusing{health: healthy()}
 	r, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}),
 		DB: newStubStore(t), Waiter: &stubWaiter{at: healthy().Position},
 		Health: func() (statelog.Health, error) { return out.health, out.unread },
 		NamedBy: func(h statelog.Health, _ statelog.ReadRefusal) (statelog.Kind, bool) {

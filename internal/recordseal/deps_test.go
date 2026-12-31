@@ -15,8 +15,8 @@ import (
 // test refuses only the state log, the configuration and Gitlet by name.
 //
 // So the rule reads `go list -deps` of the non-test build and allows no path of
-// this module but the seal's own, not a list of what is refused, which would
-// let the next engine package through.
+// this module but the seal's own and that of how a ring is read: not a list of
+// what is refused, which would let the next engine package through.
 //
 // Mutation: a blank import of internal/words in recordseal.go — red.
 func TestTheRecordSealLinksNothingOfTheEngine(t *testing.T) {
@@ -24,6 +24,7 @@ func TestTheRecordSealLinksNothingOfTheEngine(t *testing.T) {
 	const (
 		module = "github.com/crewlet/crewlet/"
 		self   = module + "internal/recordseal"
+		rings  = module + "internal/keyring"
 	)
 
 	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}}", ".")
@@ -40,6 +41,7 @@ func TestTheRecordSealLinksNothingOfTheEngine(t *testing.T) {
 		switch {
 		case pkg == self:
 			sawSelf = true
+		case pkg == rings:
 		case pkg == strings.TrimSuffix(module, "/") || strings.HasPrefix(pkg, module):
 			t.Errorf("internal/recordseal links %s: the seal is a leaf every signing package imports, "+
 				"so it links nothing of the engine", pkg)

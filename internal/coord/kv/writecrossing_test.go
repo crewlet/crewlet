@@ -526,7 +526,6 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
 			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
 			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
-			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, passIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},
 		} {
 			if c.key != "" {
@@ -702,7 +701,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 		}
-		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true).Quiet; got != quiet {
+		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true, jsapi.Index{}).Quiet; got != quiet {
 			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
 				reach, got, quiet)
 		}

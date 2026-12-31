@@ -18,7 +18,7 @@ import (
 )
 
 const accessDoc = "integrations: {hub: {}}\nroles:\n" +
-	"  - {name: Founder, kind: human, contact: {slack_user_id: U0FOUNDER}}\n" +
+	"  - {name: Founder, kind: human}\n" +
 	"  - {name: PM, handle: pm, integrations: {hub: {enabled: true, permissions: {contents: write, issues: read}}}}\n" +
 	"  - {name: Dev, handle: dev, integrations: {hub: {enabled: true, permissions: {contents: read}}}}\n" +
 	"  - {name: SRE, handle: sre, health_tools: true}\n"
@@ -195,7 +195,7 @@ func TestTheAccessCatalogueIsWhatASeatCanHold(t *testing.T) {
 	if offered != 5 {
 		t.Errorf("the hub offers %d grants, want both levels of two permissions and one of the third", offered)
 	}
-	if issues.Place(c) != "Settings, Integrations, Acme Hub, Agents" || advisor.AccessHealth.Place(c) != "" {
+	if issues.Place(c) != "Company › Integrations › Acme Hub › Agents" || advisor.AccessHealth.Place(c) != "" {
 		t.Errorf("places = %q and %q, want the hub's Agents tab and none",
 			issues.Place(c), advisor.AccessHealth.Place(c))
 	}

@@ -34,6 +34,23 @@ const conversationKinds = `('` + string(ChangeComment) + `', '` + string(ChangeC
 const movedBeyondWatch = `json_remove(h.fields_json, '$.` + watchersField + `', '$.` +
 	mutedField + `') <> '{}'`
 
+// movedItself is whether a history row `h` changed its item itself: a field beyond who watches it
+// ([movedBeyondWatch]) and beyond its place among the items, which a change of ANOTHER one moves with it: what
+// waits for it and what it waits for, its parent, its project, and the trash it went into with its parent.
+const movedItself = `json_remove(h.fields_json, '$.` + watchersField + `', '$.` + mutedField + `', '$.blocking', '$.` +
+	string(RelationWaitingOn) + `', '$.parent', '$.project', '$.removed_with') <> '{}'`
+
+// putsWords is whether a history row `h` put words on its item: with the reason of a hand-over, or with any field
+// of what was written but those that hold a mark, a number, a day, a handle, a key or an id. A field that isn't
+// listed counts, so one that is added later does until somebody has said that it holds no words.
+//
+// READ OFF WHAT WAS WRITTEN, never off the deltas, which don't say that a step of a checklist has a new name, nor
+// what the note of a dependency or the evidence of a check is.
+const putsWords = `(h.excerpt <> '' OR json_remove(h.document, '$.status', '$.priority', '$.type', '$.assignee',
+	'$.routing_unit', '$.parent', '$.project', '$.mint', '$.former_keys', '$.moving', '$.merging', '$.merge_reparent',
+	'$.clear_start', '$.due_at', '$.clear_due', '$.due_all_day', '$.estimate_minutes', '$.points', '$.archived', '$.removed',
+	'$.reassignments', '$.collaborators', '$.watchers', '$.muted', '$.ask_watch', '$.dependents') <> '{}')`
+
 // typedWrite is whether a history row `h` is a typed answer to its item, an
 // ask found by the record that wrote it (the row's id): the ONE EXPRESSION
 // that decides a pickup's answer ([Reader.PickupAnswer]), for the delivery

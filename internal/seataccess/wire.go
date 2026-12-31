@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // The access routes' wire shapes, declared beside the types they carry so the
@@ -84,7 +83,7 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${GOOGLE_CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
 // (`~/.config/crewlet/token`).
 type BoxLine struct {
@@ -112,6 +111,14 @@ type Answer struct {
 	// Name is what the integration is called ([KindNameIn]).
 	Name string `json:"name"`
 
+	// Unconnected is an integration that the company has no use of
+	// ([Unconnected]): an agent that is on waits for it.
+	Unconnected bool `json:"unconnected"`
+
+	// Disconnecting is an integration that is being taken away ([Disconnecting]): no
+	// agent's access there can be changed.
+	Disconnecting bool `json:"disconnecting"`
+
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
 	StartedAt time.Time `json:"started_at,omitzero"`
@@ -126,6 +133,11 @@ type Answer struct {
 
 	// Options are what each lane offers now, for the pickers.
 	Options []Options `json:"options"`
+
+	// OptionsPending is that a read of the app is running: [Answer.Options] are
+	// what was last read, or hold nothing of the app's, and a later read of the
+	// tab has what this one finds.
+	OptionsPending bool `json:"options_pending"`
 
 	Seats []SeatAnswer `json:"seats"`
 }
@@ -142,10 +154,9 @@ func (a Answer) LaneName(lane Lane) string {
 // renders from its custom resources.
 const ManagedByOperator = "operator"
 
-// InstallLink is the answer of the Slack install seat action and of a trip's: a
-// fresh, single-use link a person follows to approve or make one agent's app.
-// Minted on request and never stored or answered on a read.
-type InstallLink struct {
+// TripLink is the answer of a trip that begins: the page of the engine's own a
+// person leaves from, single-use and never answered on a read.
+type TripLink struct {
 	URL string `json:"url"`
 }
 
@@ -184,13 +195,6 @@ type SeatReview struct {
 	AtLeast bool `json:"at_least,omitempty"`
 	// Changes are the change lines it will be told, at most twenty.
 	Changes []string `json:"changes"`
-}
-
-// IdentitySaved is the answer to a seat's identity a person saved: the
-// sentence they read and the tab as it now stands.
-type IdentitySaved struct {
-	Verdict setup.Verdict `json:"verdict"`
-	Access  Answer        `json:"access"`
 }
 
 // Draft is the body of the plan and save routes: each seat's lanes as the
@@ -263,8 +267,6 @@ type OfferRefusal struct {
 	Field  RefusalField `json:"field"`
 	Detail string       `json:"detail"`
 
-	// Offered is what the vendor offers instead, where a list says it;
-	// Required is the level a set must hold ([Options.RequiredLevel]).
-	Offered  []string `json:"offered,omitempty"`
-	Required string   `json:"required,omitempty"`
+	// Offered is what the vendor offers instead, where a list says it.
+	Offered []string `json:"offered,omitempty"`
 }

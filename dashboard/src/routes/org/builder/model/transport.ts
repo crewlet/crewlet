@@ -167,7 +167,7 @@ function request(
     query,
     contentType: "application/merge-patch+json",
     headers: { "If-Match": etagOfRevision(inputs.baseRevision) },
-    body: { ...buildPatch(inputs.base, inputs.sent.document), ...extra },
+    body: { ...buildPatch(inputs.base, inputs.sent), ...extra },
   };
 }
 

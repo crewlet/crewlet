@@ -1293,6 +1293,30 @@ jobs:
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
 
+  # EVERY MODULE VERSION THE STORE LISTS, read and compiled by this change's
+  # engine: one it refuses is one that companies run today and could not run
+  # after the merge. The Makefile's `listed-modules` says how. What it prints says
+  # whether a version was refused or only not fetched, and in which order a
+  # break that is meant lands.
+  #
+  # On every change, as the rest of this file: what a program runs on reaches
+  # most of the tree (internal/module/host imports internal/sandbox), go.mod and
+  # the toolchain, so a filter would pass over what can break one.
+  modules:
+    name: listed modules
+    runs-on: *linux
+    # Its first green run took 2.1, a minute of it the check of 18 versions, on
+    # main's build cache. It grows with the list, by up to five seconds a version,
+    # and compiles the engine anew where go.mod moved: room for a hundred more.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *setup-go
+      - *go-caches
+      - *gomod-restore
+      - *lintbuild-restore
+      - run: make listed-modules
+
   # THE LINT IN HALVES, side by side, each package linted in one of them:
   # `lintshare` deals what `go list ./...` answers by size, and refuses a deal
   # that leaves a package out or holds one twice (`go doc

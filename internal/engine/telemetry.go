@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -127,6 +128,14 @@ type turnTelemetry struct {
 	// resume, the line its run is already listed under.
 	title string
 
+	// asked is who asked for the turn's work and for what ([askedOf],
+	// [turnctx.Turn.Asked]), read off the park on a resume.
+	asked types.TurnAsked
+
+	// emails is what the turn holds of its agent's emails as this segment begins, beyond those of its
+	// own conversation, which its key says ([emailsBrought]); off the parked row on a resume.
+	emails executorkeep.EmailHeld
+
 	// senders is who spoke to this seat ([sendersSpoken] over the
 	// interactions, on every segment), whom a tool's ceiling is judged over
 	// ([turnctx.Turn.Senders]).
@@ -137,7 +146,8 @@ type turnTelemetry struct {
 	// resume, the parked row, by handle (ADR-0013).
 	requester string
 	// workingFor is who the wake that started the turn handed it on to work
-	// for ([workingForIn], [turnctx.Turn.WorkingFor]).
+	// for ([workingForIn], [turnctx.Turn.WorkingFor]), with whose words stand in
+	// an email's conversation ([Engine.wordsThere]).
 	workingFor *types.WorkingFor
 
 	// requesterLogin and requesterApps are the credential acting as no seat
@@ -238,6 +248,12 @@ func (t turnTelemetry) stamp(ev *events.Event) *events.Event {
 	return ev
 }
 
+// emailsHeld is all that the turn holds of its agent's emails as this segment works: those of its own
+// conversation, and those that its wakes, its past or its run brought it.
+func (t turnTelemetry) emailsHeld() executorkeep.EmailHeld {
+	return executorkeep.EmailOf(t.convKey).With(t.emails)
+}
+
 // newRunID mints the identity of ONE EXECUTION of a turn.
 //
 // FRESH, never derived: every derivable identity (the trigger's ids, the
@@ -295,10 +311,18 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.askParts = e.askOf(req)
 	t.ask, t.askLabel = t.askParts.Text(), t.askParts.Label()
 	t.senders = sendersSpoken(t.interactions)
+	t.emails = emailsBrought(req.Events)
 	t.requester = requesterIdentity(company, requesterOf(req.Events, t.interactions, req.Handle))
 	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
 		t.interactions, req.Handle)
-	t.workingFor = workingForIn(req.Events)
+	t.workingFor = workingForIn(req.Events, req.Handle)
+	// WITH THE WORDS THAT STAND IN ITS CONVERSATION, where that is an email's (emailwords.go).
+	began, _, err := e.wordsThere(ctx, asRun(&turnctx.Turn{ConversationKey: t.convKey, Requester: t.requester,
+		RequesterLogin: t.requesterLogin, RequesterApps: t.requesterApps, WorkingFor: t.workingFor, Senders: t.senders}, t.handle))
+	if err != nil {
+		return turnTelemetry{}, err
+	}
+	t.workingFor = began.WorkingFor
 	// The turn's own span, not the trigger's: the dispatcher restored the
 	// trigger's trace onto ctx before runTurn opened the turn span, so the trace
 	// id is the trigger's and the span id this turn's, parented on the trigger.
@@ -355,7 +379,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 		SeatEpoch:       t.seatEpoch,
 		AgentID:         t.agentID,
 		Trigger:         t.trigger,
-		ConversationKey: t.convKey, Trace: t.trace,
+		ConversationKey: t.convKey, Emails: t.emailsHeld(), Trace: t.trace,
 		Context: &turnctx.Turn{
 			RunID:     t.runID,
 			WorkKey:   t.workKey,
@@ -372,6 +396,9 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// Fresh per segment too: an atlas record cites a call this
 			// segment made.
 			Seen: turnctx.NewSeen(),
+			// AND WHOSE WORDS FROM OUTSIDE IT IS SHOWN from here on, beside
+			// those that its carrier brings.
+			OutsideWords: turnctx.NewOutsideWords(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
 			// Both off the pinned epoch, so a colleague lookup mid-turn
@@ -404,6 +431,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// What a run it launches is listed under, where the brief above
 			// would show a person its fence lines.
 			Title: t.title,
+			Asked: t.asked,
 			// And who woke it, for a question a run it detaches puts to
 			// "the requester" long after this frame is gone.
 			Requester: t.requester, WorkingFor: t.workingFor,
@@ -472,7 +500,7 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	// outlives this publish, and a listener handed the event keeps it.
 	ev.DelegationChain = slices.Clone(chain)
 	abandon = e.busy.begin(t)
-	e.publishEvent(ctx, ev, t.role)
+	e.publishEvent(ctx, ev, t.role, t.emailsHeld())
 	return abandon
 }
 
@@ -567,7 +595,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		}
 		summary.ErrorKind = string(res.Breach.Kind)
 	}
-	e.publishEvent(ctx, t.stamp(events.New(summary, t.trace)), t.role)
+	e.publishEvent(ctx, t.stamp(events.New(summary, t.trace)), t.role, t.emailsHeld())
 	e.publishFailure(ctx, t, res, err)
 
 	completed := types.TurnCompleted{
@@ -614,7 +642,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 			// gate's own reading; its ledger outcome says so (ADR-0122).
 			Outcome: types.OutcomeOfPickup(t.written.Outcome(), res.PickupAnswer)}
 	}
-	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role)
+	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role, t.emailsHeld())
 }
 
 // measuredWhole reports whether this segment knows the whole turn before it: a
@@ -684,7 +712,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			Detail:   events.Diagnostic(res.Breach.Detail),
 			TurnID:   t.runID,
 			WorkKey:  t.workKey,
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 	}
 	if err == nil {
 		return
@@ -706,7 +734,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			Period:     string(budget.Period),
 			Window:     budget.Window,
 			ResetsAt:   rfc3339(budget.ResetsAt),
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 		return
 	}
 
@@ -724,7 +752,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			LastError:     events.Diagnostic(exhausted.Error()),
 			TurnID:        t.runID,
 			WorkKey:       t.workKey,
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 	}
 }
 
@@ -799,11 +827,12 @@ func planSummary(res turn.Result) string {
 }
 
 // publishEvent sends one turn-level event, or logs why it could not.
-func (e *Engine) publishEvent(ctx context.Context, ev *events.Event, role string) {
+func (e *Engine) publishEvent(ctx context.Context, ev *events.Event, role string, held executorkeep.EmailHeld) {
 	// The envelope's source is the seat, for the same reason the phase
 	// events set it: a consumer with no other attribution renders an
-	// unsourced event as "system".
-	ev.Source = role
+	// unsourced event as "system". And it says what its turn holds of its
+	// agent's emails, which every caller therefore has to know.
+	ev.Source, ev.Emails = role, held
 	if err := e.backends.Queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "turn_telemetry_publish_failed", "type", ev.Type,
 			"role", role, "error", err)
@@ -860,7 +889,9 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		// And what its run is listed under, off the row its first launch
 		// wrote, for the same reason: a run this segment launches is listed
 		// as that one is.
-		title: in.Run.TaskDescription,
+		title:  in.Run.TaskDescription,
+		asked:  in.State.Asked,
+		emails: in.Run.Emails,
 		// AND WHO SAID IT, off the park for the same reason — and who
 		// asked, read off them as a dispatch reads it.
 		interactions: in.State.Interactions,
@@ -1120,8 +1151,10 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 // whom the turn that scheduled it worked for; an agent's write on Worklet,
 // Doclet, Chatlet or Gitlet, or the engine's Gitlet record about an agent's
 // earlier enqueue, whom that was made for ([writtenForIn]). Nil for any other
-// wake, and for one that carried nobody.
-func workingForIn(evs []*events.Event) *types.WorkingFor {
+// wake, and for one that carried nobody. A follow-up's own work that came with an
+// outsider's words is seat's by name ([types.WithWords]), and so is a request put to
+// it that a run with such words made.
+func workingForIn(evs []*events.Event, seat string) *types.WorkingFor {
 	for _, ev := range evs {
 		if ev == nil {
 			continue
@@ -1139,10 +1172,14 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
 			return pickup.WorkingFor
 		}
+		// WHAT A DELEGATE DECIDES IS ITS OWN WORK, with the words that the run asking has.
+		if review, ok := events.DataAs[*types.DelegatedReviewRead](ev); ok && review != nil && review.Request != nil {
+			return types.WithWords(nil, seat, review.Request.WordsOf)
+		}
 		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
 		// (ADR-0212), off the engine's carrier alone, never its task's words.
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
-			return followUpCarrier(fire.FollowUp.WorkingFor)
+			return followUpCarrier(fire.FollowUp.WorkingFor, seat)
 		}
 		// A WRITE IS WORKED FOR WHOM IT WAS WRITTEN FOR (ADR-0109).
 		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
@@ -1157,13 +1194,16 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 // for the nobody kind, honoured here and on no other carrier; a seat
 // requester within the grants its scheduling turn held, pinned on every
 // follow-up; whom else it names. A follow-up always names whom it works for
-// and pins a seat's grants, so a fire that does neither is a stranger's.
-func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
+// and pins a seat's grants, so a fire that does neither is a stranger's. The
+// words its scheduling turn's work came with are in it, whomever it is for.
+func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 	switch {
-	case w == nil, w.Kind == types.WorkingForSeat && w.Grants == nil:
+	case w == nil:
 		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case w.Kind == types.WorkingForSeat && w.Grants == nil:
+		return &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: w.WordsOf}
 	case w.Kind == types.WorkingForNobody:
-		return nil
+		return types.WithWords(nil, seat, w.WordsOf)
 	}
 	return w
 }
@@ -1172,19 +1212,22 @@ func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
 // for ([types.NotificationWriter.WorkingFor]): its FIRST constituent's, since
 // the partition splits on it (notify.KeyOf), or the notification's own where
 // nothing was coalesced. The engine's writer counts too, carrying whom what it
-// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). Nil for a
-// vendor's notification and for a person's or credential's writer, who write
-// for nobody but themselves.
+// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). A VENDOR'S
+// notification carries its delivery's answer ([types.ExternalNotification.SentFor]).
+// Nil for a person's or credential's writer, who write for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts
 // from the partition that grouped the delivery.
 func writtenForIn(n *types.ExternalNotification) *types.WorkingFor {
-	w := n.Writer
+	w, sent := n.Writer, n.SentFor
 	if len(n.Messages) > 0 {
-		w = n.Messages[0].Writer
+		w, sent = n.Messages[0].Writer, n.Messages[0].SentFor
 	}
-	if w == nil || (w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem) {
+	switch {
+	case w == nil:
+		return sent.Clone()
+	case w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem:
 		return nil
 	}
 	return w.WorkingFor.Clone()
@@ -1199,12 +1242,14 @@ func sendersSpoken(interactions []types.InboundInteraction) []types.CanonicalIde
 		seen = map[types.CanonicalIdentity]bool{}
 	)
 	for _, in := range interactions {
+		// WHO THEY ARE IS NOT WHAT THEY ARE CALLED, as in [sendersOf].
 		id := in.Sender
+		id.DisplayName = ""
 		if (id.Handle == "" && (id.ExternalID == "" || id.Platform == "")) || seen[id] {
 			continue
 		}
 		seen[id] = true
-		out = append(out, id)
+		out = append(out, in.Sender)
 	}
 	return out
 }

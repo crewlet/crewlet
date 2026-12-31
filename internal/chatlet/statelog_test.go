@@ -59,6 +59,9 @@ func TestTheChatDomainIsACertifiedDomain(t *testing.T) {
 			EncodeBarrier: chatlet.EncodeBarrier,
 			// THE PRODUCTION ENCODER the engine hands the trim (ADR-0080).
 			EncodeTrimmed: chatlet.EncodeTrimmed,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost:    lostRows(),
+			History: lostHistory,
 		}
 	})
 }
@@ -89,7 +92,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		n.Asked = []string{"colleague"}
 	case "Notify.Answering":
 		n.Answering = []string{"message-asked"}
-	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants", "WorkingFor.WordsOf":
 		// THE AGENT'S POST WAKES THE ROOM, made in a turn a person woke:
 		// whom it was written for rides beside the agent, pinned to the
 		// grants that turn held for them.
@@ -97,6 +100,9 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		if field.Name == "WorkingFor.Grants" {
 			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
 			carrier.Grants = &none
+		}
+		if field.Name == "WorkingFor.WordsOf" {
+			carrier.WordsOf = "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"
 		}
 	case "RecordEnvelope.Op take", "ReceiptTake.As handed_back", "ReceiptTake.As stopped":
 		// THE ENGINE'S TAKE OF THE MESSAGE, on a seat's receipt for it: joined,

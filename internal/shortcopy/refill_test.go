@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -86,6 +85,8 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
 			"member c holds messages the leader doesn't"},
+		"this one whole, and taken for short": {held("a", 266, 1, 266), leader(held("b", 197, 70, 266)), held("c", 197, 70, 266), 0,
+			"no member that holds more"},
 		"another refill on": {with(short, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0,
 			"leaving or joining"},
 		"a member on its way in": {with(short, func(c *streamCopy) { c.moving = true }), whole, held("c", 266, 1, 266), 0,
@@ -477,58 +478,6 @@ func TestTheMemberToRestartIsOneThatMayStop(t *testing.T) {
 	}
 }
 
-// A COPY THAT WAS ON ITS WAY ENDS ITS ALARM ONCE IT IS WHOLE, on a member that refills nothing too,
-// as in a maintenance mode, which lasts for as long as somebody works. Where the member refills,
-// that is the refiller's to judge, and nobody else's.
-//
-// Mutation: judge nothing where nobody refills, or judge beside the refiller.
-func TestACopyOnItsWayIsSeenWholeWhereNobodyRefills(t *testing.T) {
-	t.Parallel()
-	three := func(c *streamCopy) { c.copies = 3 }
-	whole := with(held("a", 266, 1, 266), three)
-	for name, c := range map[string]struct {
-		mine  streamCopy
-		mends bool
-		want  outcome
-	}{
-		"whole":                      {mine: whole, want: outcomeWhole},
-		"still being filled":         {mine: with(held("a", 40, 1, 40), three), want: outcomeOpen},
-		"whole, and it refills some": {mine: whole, mends: true, want: outcomeOpen},
-	} {
-		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-		_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Members: groupIs(nil)}, noon)
-		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Test(t, func(t *testing.T) {
-			w := answering(t, func(time.Duration) streamCopy { return c.mine }, func(time.Duration) map[string]report {
-				return map[string]report{"b": {copies: copies(with(held("b", 266, 1, 266), three), true)}, "c": {copies: copies(with(held("c", 266, 1, 266), three), false)}}
-			})
-			w.storeDir = storeDir
-			if c.mends { // And has stopped since, so that whatever is judged isn't by it.
-				w.Refill(t.Context(), 0)
-				w.stopMending()
-				w.mending.Wait()
-			}
-			if err := w.recall(); err != nil {
-				t.Fatal(err)
-			}
-			if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
-				t.Fatalf("%s: at the start it is reported as %+v", name, got)
-			}
-			go w.tidy(t.Context())
-			time.Sleep(3 * relookEvery)
-			synctest.Wait()
-			if got := w.Short(); (len(got) > 0) != (c.want == outcomeOpen) {
-				t.Errorf("%s: reported as %+v after three looks", name, got)
-			}
-			if kept, err := setAsideIn(storeDir, never, noon); err != nil || len(kept) != 1 || kept[0].Outcome != c.want {
-				t.Errorf("%s: noted as %+v (%v), want %q", name, kept, err, c.want)
-			}
-		})
-	}
-}
-
 // A stream deleted while its copy was taken anew, or while old blocks of it are kept, has no
 // copy left to become whole: it counts as whole, or no other stream would be refilled again.
 // Nobody holding it says so only where others answered and the broker confirms it.
@@ -897,8 +846,9 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 }
 
 // acts is what happens to a member's copy or to the member while it looks: its server drops
-// the copy, the member stops, or the copy's mark can't be read any more.
-type acts struct{ drop, stop, unreadable func() }
+// the copy, the member stops, the copy's mark can't be read any more, or the leader's copy outgrows
+// the volume.
+type acts struct{ drop, stop, unreadable, grow func() }
 
 // WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
 // group can't do without the copy any more nobody is asked for anything, the alarm says why,
@@ -935,6 +885,12 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 					does.stop()
 				}
 			}},
+		"the volume has no room for it any more": {want: "not refilled: the volume has ",
+			atLook: func(look int, _ *ownCopy, does acts) {
+				if look == 2 {
+					does.grow()
+				}
+			}},
 		"it can't be told whether the copy went": {want: "not refilled: the last try failed: ", kept: true, tried: true,
 			atLook: func(look int, own *ownCopy, does acts) {
 				if own.members = ids("a", "b"); look == 1 {
@@ -969,15 +925,22 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 				drop()
 				answer(t, m, server.JSApiStreamRemovePeerResponse{Success: true})
 			}}).watch(t)
-			mine := own["S"]
+			mine := with(own["S"], func(c *streamCopy) { c.created = now.Add(-time.Hour) })
 			counts := &ownCopy{&mine}
+			own["S"] = mine
+			grow := func() {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				copies := r.said[idOf("b")].copies
+				copies["S"] = with(copies["S"], func(c *streamCopy) { c.bytes = 1 << 60 })
+			}
 			w.ns, w.record, w.storeDir, w.wake = counts, r, storeDir, make(chan struct{}, 1)
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			call := -1 // The one that let the copy be set aside is before the last two looks, of two each.
 			w.stopped = func() ([]stoppedwrites.Stop, error) {
 				if call++; call > 0 && call%2 == 0 && c.atLook != nil {
-					c.atLook(call/2, counts, acts{drop, stop, unreadable})
+					c.atLook(call/2, counts, acts{drop, stop, unreadable, grow})
 				}
 				return nil, nil
 			}
@@ -1013,8 +976,8 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			if asked.Load() != c.asked {
 				t.Errorf("the group is asked to let the copy go: %t, want %t", asked.Load(), c.asked)
 			}
-			if last, tried := m.tried["S"]; tried != c.tried || tried && last.group != "S-1" {
-				t.Errorf("it counts as a failed try, after which the next one waits for ten minutes: %t, want %t", tried, c.tried)
+			if last, tried := m.tried["S"]; tried != c.tried || tried && (last.group != "S-1" || !last.created.Equal(mine.created)) {
+				t.Errorf("it counts as a failed try of that stream, after which the next one waits for ten minutes: %t (%+v), want %t", tried, last, c.tried)
 			}
 			if kept, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*", noteFile)); err != nil || len(kept) > 0 != c.kept {
 				t.Errorf("%q kept (%v), want them kept %t", kept, err, c.kept)

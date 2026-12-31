@@ -59,6 +59,29 @@ func reported(missing ...objstore.Key) *queries.FleetObjects {
 	return &block
 }
 
+// A COLLECTION THAT DELETED NOTHING FOR ANOTHER COMPANY'S SAKE SAYS SO, and what ends it: where both work there now
+// somebody has to give one of them a place of its own, and otherwise it is over by itself.
+func TestObjectsStatusSaysForWhoseSakeNothingIsDeleted(t *testing.T) {
+	t.Parallel()
+	for beside, want := range map[bool]string{
+		true: "nothing is deleted, and 12 unused object(s) are kept: another company, or a copy of this one, keeps its files " +
+			"in the same place, and was last there at 2026-09-01T11:40:00Z. Give one of them a bucket or a prefix of its own\n",
+		false: "nothing is deleted until 2026-10-01T11:40:00Z, and 12 unused object(s) are kept: another company was there " +
+			"until 2026-09-01T11:40:00Z, or this one was before it was restored from a backup\n",
+	} {
+		left := time.Date(2026, 9, 1, 11, 40, 0, 0, time.UTC)
+		block := queries.RenderObjects(engine.CollectionReport{
+			Node: "data-a", Backend: "s3:https://s3.example.com/files/acme/",
+			Status: collect.Status{Collect: collect.CollectionReport{Completed: true, Listed: 1840, Kept: 12, At: objectsAt,
+				Held: &collect.Held{Left: left, Until: left.Add(collect.QuietFor), Beside: beside}}},
+		})
+		out, _, err := cli(t, "objects", "status", bootstrapForURL(t, serveObjects(t, &block).URL))
+		if err != nil || !strings.Contains(out, "1840 objects listed, 0 deleted") || !strings.Contains(out, want) {
+			t.Errorf("with the other there now = %v status says (%v):\n%s\nwant %q", beside, err, out, want)
+		}
+	}
+}
+
 // STATUS SAYS WHERE THE FILES ARE AND WHAT THE COLLECTOR FOUND, and names
 // every file that cannot be read — the one thing an operator must act on.
 func TestObjectsStatusNamesTheBackendAndWhatIsMissing(t *testing.T) {
@@ -168,74 +191,5 @@ func TestObjectsStatusNamesEachStateThatIsNotAReport(t *testing.T) {
 		if (err != nil) != tc.fails || !strings.Contains(said, tc.says) {
 			t.Errorf("%+v: answered %q (err %v), want %q", tc.block, out, err, tc.says)
 		}
-	}
-}
-
-// serveMigrate answers POST /objects/migrate with report, recording the
-// query each call carried.
-func serveMigrate(t *testing.T, report string, asked *[]string) *httptest.Server {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /objects/migrate", func(w http.ResponseWriter, r *http.Request) {
-		*asked = append(*asked, r.URL.RawQuery)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(report))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-// MIGRATE NAMES THE TARGET ON THE ENGINE'S HOST AND SAYS WHAT HAPPENED: what
-// was copied — the files and, apart, the objects derived rows and waiting harness
-// memory name — what the old store could not give back, and what to do next.
-func TestObjectsMigrateReportsThePassAndTheNextStep(t *testing.T) {
-	t.Parallel()
-	var asked []string
-	srv := serveMigrate(t, `{"from":"nats","to":"s3:https://s3.example.com/files/acme/",
-		"final":true,"sealed":true,"moved":true,"direct_upload":"available",
-		"next":"Give every node the target file's store.objects block.",
-		"pass":{"referenced":5,"present":2,"copied":2,"copied_bytes":2048,"unreadable":1,
-		"complete":true,"unreadable_files":[{"object":"k","named_by":"ENG/gone.md"}],
-		"derived":{"referenced":4,"present":1,"copied":2,"copied_bytes":4096,"unreadable":1},
-		"waiting":{"referenced":6,"present":3,"copied":1,"copied_bytes":8192,"unreadable":2}}}`, &asked)
-	out, _, err := cli(t, "objects", "migrate", "-to", "s3", "-target", "/etc/crewlet/s3.yaml",
-		"-final", bootstrapForURL(t, srv.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(asked) != 1 || asked[0] != "target=%2Fetc%2Fcrewlet%2Fs3.yaml&final=true" {
-		t.Fatalf("the node was asked %v", asked)
-	}
-	for _, want := range []string{"the fleet's own NATS bucket", "an S3 bucket (https://s3.example.com/files/acme/)",
-		"5 (2 already in the bucket, 2 copied", "ENG/gone.md (missing", "now keeps its files in the bucket",
-		"Derived objects:   4 (1 already in the bucket, 2 copied",
-		"Waiting memory:    6 (3 already in the bucket, 1 copied", "2 object(s) a waiting harness memory names",
-		"1 derived object(s) could not be read", "nothing is lost", "sealed", "Give every node"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("migrate does not say %q:\n%s", want, out)
-		}
-	}
-}
-
-// A TARGET THIS SHELL WOULD READ, OR NO DESTINATION AT ALL, IS REFUSED
-// before the node is asked.
-func TestObjectsMigrateRefusesWhatTheNodeCouldNotRead(t *testing.T) {
-	t.Parallel()
-	var asked []string
-	srv := serveMigrate(t, `{}`, &asked)
-	for name, args := range map[string][]string{
-		"no -to":         {"-target", "/etc/crewlet/s3.yaml"},
-		"another store":  {"-to", "gcs", "-target", "/etc/crewlet/s3.yaml"},
-		"no target":      {"-to", "s3"},
-		"a relative one": {"-to", "s3", "-target", "s3.yaml"},
-	} {
-		argv := append([]string{"objects", "migrate"}, args...)
-		if _, _, err := cli(t, append(argv, bootstrapForURL(t, srv.URL))...); err == nil {
-			t.Errorf("%s: migrate ran", name)
-		}
-	}
-	if len(asked) != 0 {
-		t.Fatalf("refused commands reached the node: %v", asked)
 	}
 }

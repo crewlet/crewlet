@@ -16,6 +16,7 @@
  */
 
 import { InlineCode } from "@crewlethq/ui";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { fmtDateTime } from "~/lib/format.ts";
 import type { ExecutorRow, HeldWork, RunHold } from "~/protocol/index.ts";
 import { heldOpen } from "./runStatus.tsx";
@@ -57,7 +58,9 @@ export function HeldRunSummary({ run }: { run: ExecutorRow }) {
           {work.name ? (
             <>
               {" "}
-              <InlineCode>{work.name}</InlineCode>
+              <span {...emailWords(run.emails)}>
+                <InlineCode>{work.name}</InlineCode>
+              </span>
             </>
           ) : null}
         </span>

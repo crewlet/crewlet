@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -177,7 +178,8 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			return file, err.Error()
 		}
 		// ONE FILE IS ENOUGH, under either spelling, whatever the others say (measured).
-		reviewed = reviewed && !claudeLocks(settings["disableAutoMode"]) && !claudeLocks(members(settings["permissions"])["disableAutoMode"])
+		reviewed = reviewed && !claudesettings.Locks(settings["disableAutoMode"]) &&
+			!claudesettings.Locks(claudesettings.Members(settings["permissions"])["disableAutoMode"])
 		read[i] = settings
 	}
 	for i, file := range claudeSettingsFiles {
@@ -192,7 +194,10 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			}
 		}
 	}
-	return "", ""
+	if slices.ContainsFunc(read, func(s map[string]json.RawMessage) bool { return claudesettings.Text(s["agent"]) != "" }) {
+		return "", ""
+	}
+	return rc.claudeHomeMain(fsys, plugins)
 }
 
 // checkoutFile is the file name of fsys, whole within [repoconfig.MaxBytes], and
@@ -229,52 +234,30 @@ func claudeSettings(fsys fs.FS, file string) (map[string]json.RawMessage, error)
 	return settings, nil
 }
 
-// claudeLocks reports whether value turns one of Claude Code's permission modes off, whose
-// settings take that one word alone.
-func claudeLocks(value json.RawMessage) bool { return settingText(value) == "disable" }
+// own is what the run has of its own that a checkout's settings can take away.
+func (rc *launchRepoConfig) own() claudesettings.Own {
+	return claudesettings.Own{Plugin: rc.Plugin, Servers: rc.OwnServers}
+}
 
-// claudeTakes is what a checkout's settings take away of what the run works by,
-// "" for nothing: every hook, one of the run's plugins, its MCP server, the skill
-// tool or its skills and tools, by a deny entry or by an agent of the checkout's
-// for the main thread whose definition limits its tools. reviewed is whether the run
-// would work in auto mode there, which needs no bypass of its permissions.
-func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, own ownPlugins, reviewed bool) string {
-	if string(settings["disableAllHooks"]) == "true" {
-		return "sets disableAllHooks to true, which switches the run's own hooks off with the checkout's"
+// claudeTakes is what a checkout's settings take away of what the run works by, "" for
+// nothing: what any settings can ([claudesettings.Own.Takes]), a marketplace its digest does
+// not cover, and an agent of the checkout's for the main thread whose definition limits its
+// tools. reviewed is whether the run would work in auto mode there, which needs no bypass of
+// its permissions.
+func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, plugins ownPlugins,
+	reviewed bool) string {
+	if what := rc.own().Takes(settings); what != "" {
+		return what
 	}
-	if string(settings["autoMemoryEnabled"]) == "false" {
-		return "sets autoMemoryEnabled to false, which switches the seat's memory off"
-	}
-	if raw, ok := settings["autoMemoryDirectory"]; ok && string(raw) != "null" {
-		return "sets autoMemoryDirectory, which would keep the seat's memory in a place of the checkout's"
-	}
-	plugins, permissions := members(settings["enabledPlugins"]), members(settings["permissions"])
-	if name := rc.claudeLocalMarket(plugins, own); name != "" {
+	if name := rc.claudeLocalMarket(claudesettings.Members(settings["enabledPlugins"]), plugins); name != "" {
 		return "switches on a plugin of the marketplace " + name + ", which it does not add itself and the box does not know to be a " +
 			"repository or an address, so its digest covers no folder of that one's"
 	}
-	for name, on := range plugins {
-		if own := strings.TrimSuffix(name, "@inline"); own != name && string(on) == "false" &&
-			(own == rc.Plugin || strings.HasPrefix(own, rc.Plugin+"-")) {
-			return "switches " + name + " off, a plugin of the run's own"
-		}
-	}
-	if !reviewed && claudeLocks(permissions["disableBypassPermissionsMode"]) {
+	if !reviewed && claudesettings.Locks(claudesettings.Members(settings["permissions"])["disableBypassPermissionsMode"]) {
 		return "sets permissions.disableBypassPermissionsMode, by which the tools of a run that isn't in auto mode would wait " +
 			"for a person's yes"
 	}
-	// NO RULE THAT ASKS TAKES ANYTHING AWAY: what it asks about reaches the engine,
-	// which lets the run's own tools through and puts the rest to a person
-	// (internal/harnessprompt).
-	var denied []string
-	_ = json.Unmarshal(permissions["deny"], &denied)
-	if at := slices.IndexFunc(denied, rc.claudeNames); at >= 0 {
-		return fmt.Sprintf("denies %s, which takes the run's own tools or skills away", denied[at])
-	}
-	if what := rc.claudeServersOff(settings); what != "" {
-		return what
-	}
-	return rc.claudeMain(fsys, settingText(settings["agent"]), own)
+	return rc.claudeMain(fsys, claudesettings.Text(settings["agent"]), plugins)
 }
 
 // homeMarkets are the marketplaces a run's home knows, each list by name; whether one
@@ -290,9 +273,14 @@ type homeMarkets struct {
 }
 
 // readRun reads what the run under getenv has whatever a checkout of its holds: the
-// marketplaces its home knows, and whether it works in auto mode.
+// marketplaces its home knows, the agent the home's settings run its main thread as, and
+// whether it works in auto mode.
 func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 	rc.markets, rc.autoMode = rc.readHomeMarkets(getenv), getenv(claudeAutoVar) != ""
+	dir, settings, _ := claudeHome(getenv)
+	if rc.agent = claudesettings.Text(settings["agent"]); rc.agent != "" {
+		rc.agentAtHome, _ = rc.claudeAgent(os.DirFS(dir), "agents", rc.agent)
+	}
 }
 
 // readHomeMarkets reads what the home of a run under getenv knows of marketplaces: those
@@ -302,7 +290,7 @@ func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 // both variables, [launchSignIn]). A folder by a relative path is no list read.
 func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMarkets {
 	dir, settings, value := claudeHome(getenv)
-	known := &homeMarkets{lists: []map[string]json.RawMessage{members(settings["extraKnownMarketplaces"])}}
+	known := &homeMarkets{lists: []map[string]json.RawMessage{claudesettings.Members(settings["extraKnownMarketplaces"])}}
 	home, seeds := value("CLAUDE_CODE_PLUGIN_CACHE_DIR"), value("CLAUDE_CODE_PLUGIN_SEED_DIR")
 	if home == "" {
 		home = filepath.Join(dir, "plugins")
@@ -310,12 +298,12 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 	known.seeds, known.seeded = filepath.SplitList(seeds), seeds != ""
 	for _, file := range rc.SignIn.managedFiles() {
 		machine, env := looseSettings(file)
-		added := members(machine["extraKnownMarketplaces"])
+		added := claudesettings.Members(machine["extraKnownMarketplaces"])
 		known.lists, known.managed = append(known.lists, added), slices.AppendSeq(known.managed, maps.Keys(added))
-		if folder := settingText(env["CLAUDE_CODE_PLUGIN_CACHE_DIR"]); folder != "" {
+		if folder := claudesettings.Text(env["CLAUDE_CODE_PLUGIN_CACHE_DIR"]); folder != "" {
 			known.folders = append(known.folders, folder)
 		}
-		if seeds = settingText(env["CLAUDE_CODE_PLUGIN_SEED_DIR"]); seeds != "" {
+		if seeds = claudesettings.Text(env["CLAUDE_CODE_PLUGIN_SEED_DIR"]); seeds != "" {
 			known.seeds, known.seeded = append(known.seeds, filepath.SplitList(seeds)...), true
 		}
 	}
@@ -334,7 +322,7 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 		if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(bomless(raw))) == 0 {
 			continue
 		}
-		list := members(bomless(raw))
+		list := claudesettings.Members(bomless(raw))
 		known.lists, known.unread = append(known.lists, list), known.unread || err != nil || list == nil
 	}
 	return known
@@ -378,62 +366,12 @@ var remoteURL = regexp.MustCompile(`^(?:(?:https?|ssh|git)://|[\w.-]+@[\w.-]+:)`
 
 // remoteMarket reports whether a marketplace's entry names a source on another machine.
 func remoteMarket(entry json.RawMessage) bool {
-	source := members(members(entry)["source"])
-	switch settingText(source["source"]) {
+	source := claudesettings.Members(claudesettings.Members(entry)["source"])
+	switch claudesettings.Text(source["source"]) {
 	case "github":
 		return true
 	case "git", "url":
-		return remoteURL.MatchString(settingText(source["url"]))
+		return remoteURL.MatchString(claudesettings.Text(source["url"]))
 	}
 	return false
-}
-
-// members is the object raw by its keys, SPELLED AS CLAUDE CODE READS THEM, where a
-// struct's take any case, so that a second spelling could stand in the first one's place;
-// nil for what is no object.
-func members(raw json.RawMessage) map[string]json.RawMessage {
-	var object map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &object)
-	return object
-}
-
-// claudeNames reports whether the permissions rule d names a tool or a skill of the
-// run's own: the skill tool, a skill of the run's plugin, or its server's tools, whole,
-// one of them or by a wildcard, WHICH IS TAKEN FOR THE RUN'S wherever it could be. The
-// seat's other servers are the repository's to deny, as they are a home's.
-func (rc *launchRepoConfig) claudeNames(d string) bool {
-	upTo, _, wild := strings.Cut(d, "*")
-	names := func(all string) bool {
-		return strings.HasPrefix(d, all) || wild && strings.HasPrefix(all, upTo)
-	}
-	return d == "Skill" || names("Skill("+rc.Plugin+":") || slices.ContainsFunc(rc.OwnServers, func(name string) bool {
-		return d == "mcp__"+name || names("mcp__"+name+"__")
-	})
-}
-
-// claudeServersOff is how settings keep Crewlet's own server from the run: a list
-// of denied ones naming it or an address, which may be its own, or a list of
-// allowed ones without it, or with an address, which each one reached by one has then to
-// match.
-func (rc *launchRepoConfig) claudeServersOff(settings map[string]json.RawMessage) string {
-	var denied, allowed []json.RawMessage
-	named := func(e json.RawMessage) string { return settingText(members(e)["serverName"]) }
-	addressed := func(e json.RawMessage) bool { return members(e)["serverUrl"] != nil }
-	_ = json.Unmarshal(settings["deniedMcpServers"], &denied)
-	for _, e := range denied {
-		if addressed(e) || slices.Contains(rc.OwnServers, named(e)) {
-			return "denies an MCP server by deniedMcpServers that is or may be the run's own"
-		}
-	}
-	if raw, ok := settings["allowedMcpServers"]; !ok || string(raw) == "null" {
-		return ""
-	}
-	_ = json.Unmarshal(settings["allowedMcpServers"], &allowed)
-	byURL := slices.ContainsFunc(allowed, addressed)
-	for _, name := range rc.OwnServers {
-		if byURL || !slices.ContainsFunc(allowed, func(e json.RawMessage) bool { return named(e) == name }) {
-			return "allows only the MCP servers its allowedMcpServers lists, which the run's own is not known to be among"
-		}
-	}
-	return ""
 }

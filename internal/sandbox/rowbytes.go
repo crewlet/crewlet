@@ -72,7 +72,13 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes - passesRowBytes - keeperRowBytes - promptRowBytes
+		stepsRowBytes - passesRowBytes - keeperRowBytes - promptRowBytes - emailsRowBytes
+
+	// emailsRowBytes is the figure of what the turn holds of its agent's emails
+	// ([PendingRun.Emails]), moved out of the room a later build adds keys in: at its widest
+	// an email conversation's key, 54 bytes with the field's name
+	// (TestTheWholeRowFitsItsBudget weighs it).
+	emailsRowBytes = 64
 
 	// promptRowBytes is the figure of the harness's prompt and the steps a
 	// person allowed ([PendingRun.HarnessPrompt], [PendingRun.AllowedSteps]),
@@ -139,10 +145,10 @@ const (
 	// room a later build adds keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
 	// and executorkeep.TurnMoreAuthorsMax hashes past them,
 	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
-	// escapes the most with the operation whose take named them, and a digest,
-	// which TestARunsMemoryFieldsFitTheirFigure weighs; 28 KiB leaves a little
-	// over.
-	memoryRowBytes = 28 << 10
+	// escapes the most, each with an entry's key at its own, with the operation
+	// whose take named them, and a digest, 29,298 bytes, which 29 KiB leaves a
+	// little over (TestARunsMemoryFieldsFitTheirFigure weighs them).
+	memoryRowBytes = 29 << 10
 
 	// wakeRowBytes is the figure of the turn's wake items but its meets', moved out
 	// of the room a later build adds keys in: [MaxTurnWakes] items at their bound,

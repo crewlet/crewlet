@@ -58,6 +58,8 @@ type reportedWork struct {
 	// agent's turn that started it opened ([sandbox.HoldReport.TurnAges]): absent
 	// where the box can't tell.
 	TurnAgeMS *int64 `json:"turn_age_ms"`
+	// Wakes is a shell whose end wakes a sub-agent ([sandbox.HoldReport.Wakes]).
+	Wakes bool `json:"wakes"`
 }
 
 // maxTurnAge bounds an age read: past any turn's, and far from what a
@@ -161,6 +163,7 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	}
 	named := make([]sandbox.HeldWork, 0, len(in.Work))
 	var ages map[string]time.Duration // none where the box dates nothing
+	var wakes map[string]bool
 	for _, reported := range in.Work {
 		work := reported.HeldWork
 		if work.ID == "" {
@@ -180,6 +183,12 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 			}
 			ages[work.ID] = time.Duration(min(max(*ms, 0), maxTurnAge.Milliseconds())) * time.Millisecond
 		}
+		if reported.Wakes {
+			if wakes == nil {
+				wakes = map[string]bool{}
+			}
+			wakes[work.ID] = true
+		}
 	}
 	// What ended is known by the id it was listed under.
 	var untold []string
@@ -196,6 +205,6 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	if in.StepsLeft != nil {
 		left = max(*in.StepsLeft, 0)
 	}
-	return sandbox.HoldReport{Work: named, TurnAges: ages, Said: in.Said, Tells: in.Tells, Untold: untold, StepsLeft: left,
+	return sandbox.HoldReport{Work: named, TurnAges: ages, Wakes: wakes, Said: in.Said, Tells: in.Tells, Untold: untold, StepsLeft: left,
 		Deaf: in.Deaf, Working: in.Working}, len(in.Work) - len(named), nil
 }

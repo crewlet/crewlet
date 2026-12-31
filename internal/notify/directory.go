@@ -60,7 +60,7 @@ type Directory interface {
 // Withholding is why a human seat's contact identities are not registered.
 //
 // A NAMED VALUE rather than a bool, because an operator reading why a person
-// stopped being attributed on Slack needs to know which of the four it was —
+// stopped being attributed in chat needs to know which of the four it was —
 // and the four have different remedies.
 type Withholding string
 
@@ -219,9 +219,6 @@ func ReadStanding(ctx context.Context, dir Directory) (Standing, error) {
 // Consulted reports whether this reading came from a directory at all, as
 // opposed to the chart-only zero value.
 func (s Standing) Consulted() bool { return s.consulted }
-
-// Unread reports whether this is [Unread]'s fail-closed reading.
-func (s Standing) Unread() bool { return s.unread }
 
 // Withheld is every BINDING that withholds its seat, by the seat identity it
 // names, sorted. [Standing.Seats] is the same reading in terms of an organization's

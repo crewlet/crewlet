@@ -32,6 +32,7 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    accounts_chosen: false,
     permissions: [],
     ends: false,
     runs: [],
@@ -95,6 +96,7 @@ export const SUITE: ModuleRow = {
         asks: {
           ...PEOPLED_DESK.asks,
           accounts: true,
+          accounts_chosen: false,
           tools: [{ name: "send", about: "Send a mail.", writes: true, asks: "each", from: "" }],
         },
       },
@@ -151,7 +153,6 @@ export function deskSetup(key: string, connected: boolean): SetupToolState {
     configured: connected,
     enabled: connected,
     satisfied: connected,
-    form_complete: connected,
     agents_waiting: [],
     can_provision: true,
     requirements: [
@@ -244,6 +245,7 @@ export function connectedAs(
     tools: keys.map((key) => ({
       key,
       surfaces: [key],
+      unused: false,
       state: "connected" as const,
       label: "Connected",
       reason: "",
@@ -269,21 +271,33 @@ export type Standings = Readonly<Record<string, Standing>>;
 const NAMES: Record<string, string> = { cto: "CTO", dev: "Dev", qa: "QA" };
 
 /** The connection as [deskSetup] has it, with what it asks of each agent. */
-export function staffedSetup(key: string, standings: Standings): SetupToolState {
+export function staffedSetup(
+  key: string,
+  standings: Standings,
+  levels?: typeof LEVELS,
+  held = false,
+): SetupToolState {
   const handles = Object.keys(standings);
   return {
     ...deskSetup(key, true),
     agents_waiting: handles.filter((handle) => standings[handle] === "waiting"),
-    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!)),
+    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!, levels, held)),
   };
 }
 
-function agentSetup(key: string, handle: string, standing: Standing): SetupSeatState {
+function agentSetup(
+  key: string,
+  handle: string,
+  standing: Standing,
+  levels: typeof LEVELS | undefined,
+  held: boolean,
+): SetupSeatState {
   const sealed = `MODULE_DESK__TOKEN__${handle.toUpperCase()}`;
+  const name = NAMES[handle] ?? handle;
   const on = standing !== "off";
   return {
     handle,
-    name: NAMES[handle] ?? handle,
+    name,
     enrolled: on,
     present: on,
     satisfied: standing === "on",
@@ -323,6 +337,21 @@ function agentSetup(key: string, handle: string, standing: Standing): SetupSeatS
           present: on,
         },
       ],
+      // Of an agent that is off, where there is a level to have, or a project it must have.
+      ...(on || !(levels || held)
+        ? {}
+        : {
+            turns_on: held
+              ? {
+                  says: `With no project chosen, ${name} can't be turned on at Acme Desk.`,
+                  choose: `${name}'s projects`,
+                  held,
+                }
+              : {
+                  says: `Saving turns ${name} on at ${levels![0]!.name}.`,
+                  choose: "another level",
+                },
+          }),
     },
   };
 }
@@ -342,6 +371,9 @@ export function deskAccess(
     kind: key,
     name: "Acme Desk",
     revision: "r1",
+    unconnected: false,
+    disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [{ lane, live: false, ...(levels ? { levels, levelled: true } : {}), ...says }],
     seats: Object.entries(standings).map(([handle, standing]) => ({

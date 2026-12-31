@@ -839,6 +839,8 @@ var zeroByMethod = map[string]string{
 		"its stream (accessdomain's told check by On, gitlet's decides by IsZero, the executor log's " +
 		"by Seq), and On takes a zero position on any log",
 	"gitlet.RunProvenance": "Go's own zero: its method compares the value with RunProvenance{}",
+	"executorkeep.EmailSight": "Go's own zero, no bound at all: a person's read leaves it off, and a turn's " +
+		"that has none is refused before it is asked or where it is answered (executordomain's checkSight)",
 	"gitlet.RevisionClasses": "no path classed and the revision not complete: the decide reads the " +
 		"lists' lengths, so their absence is the same answer",
 	"gitlet.RevisionClasses.CommentOnly": "an empty list and none are one answer to the decide, " +

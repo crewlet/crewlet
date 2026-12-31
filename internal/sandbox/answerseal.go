@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
@@ -46,7 +47,7 @@ var ErrAnswerKeyUnknown = errors.New("sandbox: the answer is sealed under a key 
 var ErrAnswerUnopened = errors.New("sandbox: the answer's seal does not open as an answer to this run")
 
 // AnswerSeal seals a person's answer onto the run it answers and opens it again
-// for a reader. SAFE FOR CONCURRENT USE: both halves are immutable once built.
+// for a reader. SAFE FOR CONCURRENT USE, as both halves are.
 type AnswerSeal struct {
 	signer   *recordseal.Signer
 	verifier *recordseal.Verifier
@@ -55,7 +56,7 @@ type AnswerSeal struct {
 // NewAnswerSeal builds both halves over the fleet keyring every state-log
 // record is signed under, refusing one that could not seal (no active key) or
 // open (no key at all), by the field to set.
-func NewAnswerSeal(ring recordseal.Keyring) (*AnswerSeal, error) {
+func NewAnswerSeal(ring recordseal.Source) (*AnswerSeal, error) {
 	signer, err := recordseal.NewSigner(AnswerSealDomain, ring)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the seal on answers to a parked run: %w", err)
@@ -122,14 +123,14 @@ type AnswerWords struct {
 	Refusal *AnswerRefusal
 }
 
-// attribution is who the resumed turn is told gave this answer: an answer by
-// turn's author, and nobody for a chat reply, whose sender is already in the
-// conversation the resumed turn reports back to.
-func (w AnswerWords) attribution() string {
+// attribution is who the resumed turn is told gave this answer, and what they
+// are: an answer by turn's author, and nobody for a chat reply, whose sender is
+// already in the conversation the resumed turn reports back to.
+func (w AnswerWords) attribution() (string, iam.ActorKind) {
 	if w.Via != types.AnswerViaOperator {
-		return ""
+		return "", ""
 	}
-	return w.By
+	return w.By, iam.ActorKind(w.ByKind)
 }
 
 // answerer is who gave this answer, as its record announces them

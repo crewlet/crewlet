@@ -54,7 +54,7 @@ type shape struct {
 func (s shape) budget() nodebudget.Node {
 	boot := &config.Bootstrap{}
 	boot.Node.Roles, boot.Node.MaxConcurrent, boot.Store.Objects.Backend = s.roles, s.maxConcurrent, s.objects
-	n := Node(boot.Profile(""), boot, s.cores)
+	n := Node(boot.Profile(""), boot, []config.StoreObjects{boot.Store.Objects}, s.cores)
 	n.Runs, n.Parent = s.runs, !s.pod
 	return n
 }
@@ -70,8 +70,8 @@ func (s shape) divide() Division {
 
 func (s shape) seats() bool { return s.budget().Work.Boxes }
 
-// on is s with its objects on backend.
-func (s shape) on(backend config.ObjectBackend) shape { s.objects = backend; return s }
+// onS3 is s with its objects on S3.
+func (s shape) onS3() shape { s.objects = config.ObjectBackendS3; return s }
 
 // row is s as a table's first two cells: its memory, its cores, and seats.
 func (s shape) row() string {
@@ -256,7 +256,7 @@ func writeGitletNodes(b *strings.Builder) {
 		"and restores boxes, the same nodes' transfers:\n\n| Node | Seats | Transfers | Most " +
 		"`gitlet.max_transfers` |\n" + rule(4))
 	for _, s := range boots {
-		d := s.on(config.ObjectBackendS3).divide()
+		d := s.onS3().divide()
 		most := "none"
 		if d.Short() <= 0 {
 			most = strconv.FormatInt(d.MostTransfers(), 10)
@@ -388,7 +388,7 @@ func writeLeast(b *strings.Builder) {
 		{"`seats` alone at `node.max_concurrent` 8", shape{roles: seatsAlone, maxConcurrent: 8, pod: true}},
 	} {
 		fmt.Fprintf(b, "| %s | %s | %s |\n", row.says, mib(leastHolding(row.budget())),
-			mib(leastHolding(row.on(config.ObjectBackendS3).budget())))
+			mib(leastHolding(row.onS3().budget())))
 	}
 }
 
@@ -404,6 +404,8 @@ func writeMailServers(b *strings.Builder) {
 	fmt.Fprintf(b, "For a node serving no Gitlet, on up to %d cores, whose emails two models in Claude Code check, by how many "+
 		"each may check at once (`max_concurrent`, %d where it is unset). One with less starts all the same and takes no email:\n\n"+
 		"| Node | 1 at once | 2 at once | 4 at once |\n"+rule(4), store.MinReaderConns, (&config.LLMProvider{}).Concurrency())
+	everything := []string{"data", "ingress", "mail", "seats", "workers"}
+	inPod := shape{roles: everything, pod: true}
 	for _, row := range []struct {
 		says string
 		shape
@@ -411,8 +413,9 @@ func writeMailServers(b *strings.Builder) {
 		{"`data` and `mail`", shape{roles: []string{"data", "mail"}}},
 		// Never in `direct` ones, which email is refused beside ([config.Company.ValidateEmail]).
 		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `container` boxes",
-			shape{roles: []string{"data", "ingress", "mail", "seats", "workers"},
-				runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
+			shape{roles: everything, runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
+		{"The same roles in a pod, with every run in a `kubernetes` box", inPod},
+		{"That one with its files on `s3`", inPod.onS3()},
 	} {
 		fmt.Fprintf(b, "| %s |", row.says)
 		for _, slots := range []int{1, 2, 4} {

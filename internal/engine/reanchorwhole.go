@@ -29,7 +29,8 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	c := e.core.Load()
 	// Unreadable, the log's own records still answer, and the reanchor refuses on
 	// the register unless forced ([statelog.ReanchorInputs.RegisterReadable]).
-	rows, _ := c.log.fleet.Positions(ctx)
+	register, _ := c.log.registerNow(ctx)
+	rows := register.judged()
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
 			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
@@ -207,7 +208,7 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	if !sameStream(at.StreamCreatedAt, stats.CreatedAt) || at.Seq > stats.LastSeq {
 		return true, nil
 	}
-	if at.Seq < stats.FirstSeq {
+	if at.Seq == 0 || at.Seq < stats.FirstSeq { // no record, so none it could have lost; an empty log begins at 0 too
 		return false, nil
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)

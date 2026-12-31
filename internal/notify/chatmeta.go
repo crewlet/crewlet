@@ -11,11 +11,11 @@ package notify
 // stamped by every source that has the fact, [RecipientField] and
 // [PartitionField] by the spine after resolution. [TransportField] IS chat's
 // but is declared in conversation.go, whose doc names every reader that must
-// agree on it (ADR-0008). [ChatKeys] lists all five.
+// agree on it (ADR-0008).
 const (
 	// ChannelField is the backend's own id for the surface a message
 	// arrived on. Opaque: only the producing backend may read structure
-	// out of it, which is what [AddressRule.DMPrefix] is guarded by.
+	// out of it.
 	ChannelField = "channel"
 
 	// ChannelTypeField is the BACKEND'S OWN word for that surface — "im",
@@ -29,8 +29,8 @@ const (
 	// reason about.
 	ChannelNameField = "channel_name"
 
-	// MessageIDField is this message's own id — a Slack timestamp — which
-	// is the reference for acting on the message rather than replying to it.
+	// MessageIDField is this message's own id, the reference for acting on
+	// the message rather than replying to it.
 	MessageIDField = "ts"
 
 	// ThreadField is the thread a message is a reply IN, and EMPTY for a
@@ -48,9 +48,9 @@ const (
 	// colleague by it.
 	UserField = "user"
 
-	// FollowReasonField is why THIS MESSAGE reached the seat — one of the
-	// [FollowReason] values, and empty for a top-level message that
-	// triggered nothing.
+	// FollowReasonField is why THIS MESSAGE reached the seat, in the
+	// backend's own reasons ([AddressRule.Follows]), and empty for a
+	// top-level message that triggered nothing.
 	FollowReasonField = "thread_follow_reason"
 
 	// FollowingField is why the seat is in this THREAD at all, present
@@ -69,62 +69,6 @@ const (
 	// stale a seat should assume the conversation is.
 	ReplayedField = "replayed"
 )
-
-// ChatKeys is the whole SHARED vocabulary, in the order a message is
-// described by it: which backend, which surface, which message, which
-// conversation, who, and why it reached this seat.
-//
-// Shared is the operative word. A backend may carry private keys beside
-// these — Slack's `app_id` — and they are read
-// by that backend's own prompt and by nothing else, which is why they are
-// not here. What IS here is read across the tree, so a key in this list that
-// nothing reads is work that looks done, and a spine reader that spells one
-// itself is a contract with no other end.
-func ChatKeys() []string {
-	return []string{
-		TransportField,
-		ChannelField,
-		ChannelTypeField,
-		ChannelKindField,
-		ChannelNameField,
-		MessageIDField,
-		ThreadField,
-		ThreadAnchorField,
-		UserField,
-		ActorField,
-		FollowReasonField,
-		FollowingField,
-		RecipientField,
-		PartitionField,
-		ReplayedField,
-	}
-}
-
-// RequiredChatKeys are the keys a chat parser stamps on EVERY delivery,
-// whatever the message was.
-//
-// PRESENCE, not content: [ThreadField] and [FollowReasonField] are empty on a
-// top-level or untriggered message and still stamped, since a conformance
-// check cannot tell an absent key from an empty one.
-//
-// The conditional keys are NOT here: [ChannelNameField] exists only where the
-// backend names rooms, [FollowingField] only on a reply that rode a follow,
-// [ReplayedField] only on a replay. [RecipientField] and [PartitionField] are
-// stamped by the spine after the recipient cascade, which a parser cannot know.
-func RequiredChatKeys() []string {
-	return []string{
-		TransportField,
-		ChannelField,
-		ChannelTypeField,
-		ChannelKindField,
-		MessageIDField,
-		ThreadField,
-		ThreadAnchorField,
-		UserField,
-		ActorField,
-		FollowReasonField,
-	}
-}
 
 // Anchor is where a reply to a chat message goes: the thread it is in, or —
 // for a top-level message, which has no thread yet — the message itself,

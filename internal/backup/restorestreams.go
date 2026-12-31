@@ -8,12 +8,54 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
+
+// StreamsRoom is how much a broker has to have left to reserve, for streams of so many
+// copies, for [Verified.RestoreStreams] to bring it every one of the backup that is kept in
+// as many, and how much of that they go on taking: all that each may hold, whatever it holds
+// yet, and for one without a ceiling what it holds, for as long as it comes in alone.
+func (m Manifest) StreamsRoom(copies int) (needs, takes int64, err error) {
+	err = m.eachStream(func(config server.StreamConfig, holds int64) {
+		if max(config.Replicas, 1) == copies {
+			most := max(config.MaxBytes, 0)
+			needs = max(needs, takes+max(most, holds))
+			takes += most
+		}
+	})
+	return needs, takes, err
+}
+
+// StreamsCopies is how many copies the backup's streams were kept in, the most where they
+// differ, and 0 where it has none: a restore keeps the number, and a broker that is one
+// server refuses more than one.
+func (m Manifest) StreamsCopies() (most int, err error) {
+	err = m.eachStream(func(config server.StreamConfig, _ int64) { most = max(most, config.Replicas, 1) })
+	return most, err
+}
+
+// eachStream hands visit the configuration that each stream of the backup had, in the order
+// that they are restored in, and how many bytes it held.
+func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)) error {
+	for _, artifact := range m.Streams {
+		var config server.StreamConfig
+		if err := json.Unmarshal(artifact.Config, &config); err != nil {
+			return fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
+		}
+		var state server.StreamState
+		if err := json.Unmarshal(artifact.State, &state); err != nil {
+			return fmt.Errorf("restore: read %s's recorded state: %w", artifact.Name, err)
+		}
+		visit(config, int64(state.Bytes))
+	}
+	return nil
+}
 
 // RestoreStreams restores every stream snapshot the backup holds through conn,
 // in the JetStream API api addresses, in the manifest's order, by the server's
@@ -41,6 +83,13 @@ const restoreChunkSize = snapshotChunkSize
 // the snapshot side's own bound ([snapshotChunkWait]), far past a healthy write,
 // and the server's stall watchdog gives up after five seconds anyway.
 const restoreChunkWait = snapshotChunkWait
+
+// restoreTakenWait is how long something is sent again while nobody takes it ([untilTaken]), restoreTakenStep apart: as long
+// as the server that is to take a restore waits for its first chunk (nats-server's processStreamRestore, 2.15.4).
+const (
+	restoreTakenWait = 5 * time.Second
+	restoreTakenStep = 20 * time.Millisecond
+)
 
 // restoreRequest is server.JSApiStreamRestoreRequest with its two fields kept
 // raw, so the manifest's configuration and state reach the server byte for
@@ -92,13 +141,14 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 		return fmt.Errorf("restore: the broker refused to restore %s: %s", a.Name, started.Error.Description)
 	}
 
-	buf := make([]byte, restoreChunkSize)
+	buf, send := make([]byte, restoreChunkSize), askFirst
 	for {
 		n, readErr := io.ReadFull(file, buf)
 		sum.Write(buf[:n])
 		sent += int64(n)
 		if n > 0 {
-			credit, sendErr := ask(ctx, conn, started.DeliverSubject, buf[:n])
+			credit, sendErr := send(ctx, conn, started.DeliverSubject, buf[:n])
+			send = ask
 			if sendErr != nil {
 				return fmt.Errorf("restore: send %s's snapshot: %w", a.Name, sendErr)
 			}
@@ -155,6 +205,36 @@ func restored(reply []byte, name string) (*server.StreamInfo, error) {
 		return nil, fmt.Errorf("restore: the broker ended the restore of %s naming no stream", name)
 	}
 	return answer.StreamInfo, nil
+}
+
+// untilTaken has send try again while nobody takes what it sends. In a cluster the server that is to take it can be another
+// than the one that answered, and that answer can overtake the word that it listens: 4 of 180 streams met that over the
+// network, and 38 of 180 asked from inside a member's process (three servers on one computer). NOBODY GOT WHAT NOBODY TOOK,
+// so nothing arrives twice.
+func untilTaken(ctx context.Context, send func() error) error {
+	waitCtx, cancel := context.WithTimeout(ctx, restoreTakenWait)
+	defer cancel()
+	for {
+		err := send()
+		if !errors.Is(err, nats.ErrNoResponders) && !errors.Is(err, jetstream.ErrNoStreamResponse) {
+			return err
+		}
+		select {
+		case <-waitCtx.Done():
+			return err
+		case <-time.After(restoreTakenStep):
+		}
+	}
+}
+
+// askFirst is [ask] for a restore's first chunk, [untilTaken]. Once one chunk was taken, a server that doesn't listen any
+// more has ended the restore.
+func askFirst(ctx context.Context, conn *nats.Conn, subject string, data []byte) (reply []byte, err error) {
+	err = untilTaken(ctx, func() (askErr error) {
+		reply, askErr = ask(ctx, conn, subject, data)
+		return askErr
+	})
+	return reply, err
 }
 
 // ask sends one request and waits, bounded, for its reply.

@@ -36,8 +36,8 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors, Alarms, Mail and Clock are nil
-// where not read.
+// ([NodeStatusRead]): MCP, Models, Machine, BoxPods, Errors, Alarms, Mail, Files and Clock are
+// nil where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -102,13 +102,6 @@ type NodeStatusRecord struct {
 	// signs by its own clock.
 	Clock *RefusedClock
 
-	// Growth is what this node's growth products met at their vendors that an
-	// administrator must act on (internal/growth's Signals), read by every
-	// node's platform notices (internal/notice). Nil is a node that met
-	// nothing, or one that does not say. ON THE RECORD because only the node
-	// whose process met the vendor knows, and its clock is its own.
-	Growth *GrowthSignals
-
 	// Machine is what this node's machine is doing, as its meter last read it
 	// (internal/machine): its processors, memory, volumes and network. Nil is a
 	// node that has not read it yet, or one that does not say. ON THE RECORD
@@ -137,6 +130,10 @@ type NodeStatusRecord struct {
 	// email says it, so nil is a build that doesn't, which carries nothing of it. ON THE
 	// RECORD, since a mail server opens only while every node's says it may.
 	Mail *MailStatus
+
+	// Files is how far this node has come with where the company's files are. Nil is a node
+	// that doesn't say. ON THE RECORD, since whoever moves the files waits for every node.
+	Files *FilesStatus
 }
 
 // NodeError is one name a node logged at error within the last hour, and how often.
@@ -235,28 +232,6 @@ func fitMachine(m machine.Reading) machine.Reading {
 	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)
 	return m
 }
-
-// GrowthSignals is a node's growth signals as its record carries them, at most
-// [MaxGrowthSignals] of them.
-type GrowthSignals struct {
-	Deprecations []GrowthDeprecation
-}
-
-// GrowthDeprecation is a vendor saying the API version a product calls is
-// deprecated, retiring on Retires (zero where it gave no date).
-type GrowthDeprecation struct {
-	Product, Version string
-	Retires, Since   time.Time
-}
-
-// MaxGrowthSignals bounds [GrowthSignals] on the wire, and MaxGrowthSignalBytes
-// each name in them: internal/growth's own bounds. A full list stores 7,726
-// bytes at its widest, inside the growth row's [MaxNodeStatusRowBytes]; 69
-// signals would not fit.
-const (
-	MaxGrowthSignals     = 32
-	MaxGrowthSignalBytes = 64
-)
 
 // RefusedClock is a node's clock standing apart from an app's, which refuses for it what
 // the node signs with its time.
@@ -532,8 +507,8 @@ type NodeStatusRecords interface {
 
 	// RemoveNodeStatusRow removes one row where it was written at an epoch
 	// no later than through, for [NodeStatusRecords.DeleteNodeStatus]'s
-	// reason: a server or entry no longer configured, or growth signals
-	// gone. A row that is not there is no error.
+	// reason: a server or entry no longer configured, or a clock no
+	// app refuses any more. A row that is not there is no error.
 	RemoveNodeStatusRow(ctx context.Context, key NodeStatusRowKey, through int64) error
 
 	// NodeStatusRecords is every node's record the store still holds,
@@ -569,45 +544,6 @@ func (r NodeStatusRecord) Check() error {
 		return fmt.Errorf("%w (node %q, epoch %d)", ErrNoNodeStatus, r.Node, r.Epoch)
 	}
 	return nil
-}
-
-// meta is the signals' row, bounded, each name fitted to [MaxGrowthSignalBytes]
-// as stored, nil where they say nothing: absent reads as none.
-func (g *GrowthSignals) meta() map[string]any {
-	if g == nil || len(g.Deprecations) == 0 {
-		return nil
-	}
-	deprecations := make([]map[string]any, 0, min(len(g.Deprecations), MaxGrowthSignals))
-	for _, d := range g.Deprecations[:min(len(g.Deprecations), MaxGrowthSignals)] {
-		row := map[string]any{"product": fitWithin(d.Product, MaxGrowthSignalBytes),
-			"version": fitWithin(d.Version, MaxGrowthSignalBytes), "since": stamp(d.Since)}
-		if !d.Retires.IsZero() {
-			row["retires"] = stamp(d.Retires)
-		}
-		deprecations = append(deprecations, row)
-	}
-	return map[string]any{"deprecations": deprecations}
-}
-
-// growthFromMeta reads a node's growth row, nil where it carries none: a
-// deprecation naming no product or no version is dropped, and the list is read
-// to its bound.
-func growthFromMeta(row map[string]any) *GrowthSignals {
-	g := &GrowthSignals{}
-	for _, item := range listFromMeta(row["deprecations"]) {
-		m, ok := item.(map[string]any)
-		product := textcut.Within(stringFromMeta(m["product"]), MaxGrowthSignalBytes)
-		version := textcut.Within(stringFromMeta(m["version"]), MaxGrowthSignalBytes)
-		if !ok || product == "" || version == "" || len(g.Deprecations) == MaxGrowthSignals {
-			continue
-		}
-		g.Deprecations = append(g.Deprecations, GrowthDeprecation{Product: product, Version: version,
-			Retires: instant(m["retires"]), Since: instant(m["since"])})
-	}
-	if len(g.Deprecations) == 0 {
-		return nil
-	}
-	return g
 }
 
 // resumesBlockedFromMeta reads a record's runs waiting for an operator, nil

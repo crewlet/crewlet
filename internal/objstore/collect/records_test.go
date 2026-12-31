@@ -225,8 +225,8 @@ func TestARecordsObjectIsNeitherAuditedNorCounted(t *testing.T) {
 	if err != nil || r.Referenced != 1 || r.Missing != 0 {
 		t.Errorf("the audit = %+v, %v; want the file alone asked after and nothing missing", r, err)
 	}
-	n, complete, err := Records("company_export", records.list).StoredBytes(t.Context())
-	if err != nil || !complete || n != 0 {
-		t.Errorf("the records' stored bytes = %d (complete %v, %v); want none", n, complete, err)
+	n, complete, err := Records("company_export", records.list).Stored(t.Context())
+	if err != nil || !complete || n != (objstore.Amount{}) {
+		t.Errorf("the records are counted as %+v (complete %v, %v); want none", n, complete, err)
 	}
 }

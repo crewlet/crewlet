@@ -5,6 +5,8 @@
  * EACH IS CHANGED ON ITS OWN, where it is read: no node restarts for one, so
  * there is nothing to put together first, as on a node's own page
  * (`NodeSettings`). It is looked at before it is made (`FleetSettingReview`).
+ * WHERE THE COMPANY'S FILES ARE IS ONE ROW, though several settings say it: no
+ * one of them can be changed on its own (`FilesRow`).
  *
  * WHAT IT LAST SAID STAYS ON SCREEN while it can't be read.
  */
@@ -24,48 +26,28 @@ import { usePublishFleet } from "~/app/Shell.tsx";
 import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SettingPencil } from "~/components/SettingEditor.tsx";
-import type { FleetSetting, FleetSettings, FleetSettingsSet } from "~/contract/nodeSettings.ts";
+import type { FleetSetting } from "~/contract/nodeSettings.ts";
 import { calledAuthor } from "~/lib/attribution.ts";
-import { fleetSettingStanding, onItsWay } from "~/lib/fleetSettings.ts";
+import { FILES_AT, ofFiles } from "~/lib/fleetFiles.ts";
+import { fleetSettingStanding } from "~/lib/fleetSettings.ts";
 import { FLEET_SETTING_AT } from "~/lib/fleetSettingsLink.ts";
 import { settingKind } from "~/lib/nodeSettingChange.ts";
 import { settingCards, settingLabel } from "~/lib/nodeSettings.ts";
-import { refusalText } from "~/lib/refusal.ts";
 import { reveal } from "~/lib/scroller.ts";
-import { useRest } from "~/lib/useRest.ts";
-import { rest } from "~/protocol/index.ts";
-import { marked } from "~/ui/Problems.tsx";
+import { FilesRow } from "./FilesRow.tsx";
 import { FleetSettingReview } from "./FleetSettingReview.tsx";
 import { FleetSettingAlarms } from "./NodeAlarms.tsx";
 import { NodeSettingEditor } from "./NodeSettingEditor.tsx";
-import { FLEET_POLL_MS, UNDER_WAY_POLL_MS, useFleet } from "./useFleet.ts";
-
-/** An answer that says what is set. */
-type Said = FleetSettings & { fleet: FleetSettingsSet };
-
-const says = (answer: FleetSettings | null): answer is Said => Boolean(answer?.fleet);
-
-/** What the fleet has set, as it was last read, and why it can't be read just now. */
-function useFleetSettings() {
-  const [last, setLast] = useState<Said | null>(null);
-  const moving = last?.settings.some((s) => s.fleet && onItsWay(s.fleet)) ?? false;
-  const read = useRest(
-    "the settings of the whole fleet",
-    (signal) => rest.get("/fleet/settings?class=fleet", signal) as Promise<FleetSettings>,
-    { pollMs: moving ? UNDER_WAY_POLL_MS : FLEET_POLL_MS },
-  );
-  if (says(read.data) && read.data !== last) setLast(read.data);
-  const unread = read.error ? refusalText(read.error) : (read.data?.fleet_error ?? "");
-  return { ...read, last, unread };
-}
+import { pencilID, Standing, UNREAD } from "./FleetSettingStanding.tsx";
+import { useFleet } from "./useFleet.ts";
+import { useFleetSettings, type FleetSettingsSaid } from "./useFleetSettings.ts";
 
 export function FleetSettingsView() {
   const fleet = useFleet();
   usePublishFleet(fleet.data);
   const { last, unread, error, loading, reload } = useFleetSettings();
   const reread = useCallback(() => reload({ quiet: true }), [reload]);
-  const [change, setChange] = useState<{ path: string; value: unknown } | null>(null);
-  const changed = last?.settings.find((s) => s.path === change?.path);
+  const [change, setChange] = useState<Record<string, unknown> | null>(null);
   useBroughtIntoView(last !== null);
   return (
     <>
@@ -82,7 +64,12 @@ export function FleetSettingsView() {
         </Callout>
       )}
       {last ? (
-        <Cards said={last} unread={unread} onChange={(path, value) => setChange({ path, value })} />
+        <Cards
+          said={last}
+          unread={unread}
+          reread={reread}
+          onChange={(path, value) => setChange({ [path]: value })}
+        />
       ) : (
         (!unread || error?.unauthorized) && (
           <QueryState
@@ -93,11 +80,10 @@ export function FleetSettingsView() {
           />
         )
       )}
-      {last && change && changed && (
+      {last && change && (
         <FleetSettingReview
-          setting={changed}
-          value={change.value}
-          tag={last.fleet.tag}
+          said={last}
+          values={change}
           reread={reread}
           onMade={() => {
             setChange(null);
@@ -109,8 +95,6 @@ export function FleetSettingsView() {
     </>
   );
 }
-
-const pencilID = (path: string) => `fleet-setting-${path}`;
 
 /** Brings the setting that a link names into view, once each time somebody arrives by one. */
 function useBroughtIntoView(drawn: boolean) {
@@ -127,31 +111,45 @@ function useBroughtIntoView(drawn: boolean) {
 function Cards({
   said,
   unread,
+  reread,
   onChange,
 }: {
-  said: Said;
+  said: FleetSettingsSaid;
   /** Why they can't be read just now, "" where they can. */
   unread: string;
+  reread: () => Promise<void>;
   onChange: (path: string, value: unknown) => void;
 }) {
   const settings = new Map(said.settings.map((s) => [s.path, s]));
   const { by, at } = said.fleet;
+  const rows = [...settings.keys()].filter((path) => path === FILES_AT || !ofFiles(path));
+  const held = unread ? UNREAD : undefined;
   return (
     <>
-      {settingCards(settings.keys()).map((card) => (
+      {settingCards(rows).map((card) => (
         <Card key={card.key} padding="none">
           <Card.Header count={card.paths.length}>
             <Card.Title id={`fleet-settings-${card.key}`}>{card.title}</Card.Title>
           </Card.Header>
           <SettingsTable aria-labelledby={`fleet-settings-${card.key}`}>
-            {card.paths.map((path) => (
-              <Row
-                key={path}
-                setting={settings.get(path)!}
-                held={unread ? "What is set can’t be read just now." : undefined}
-                onChange={(value) => onChange(path, value)}
-              />
-            ))}
+            {card.paths.map((path) =>
+              path === FILES_AT ? (
+                <FilesRow
+                  key={path}
+                  label={settingLabel(path)}
+                  said={said}
+                  unread={unread}
+                  reread={reread}
+                />
+              ) : (
+                <Row
+                  key={path}
+                  setting={settings.get(path)!}
+                  held={held}
+                  onChange={(value) => onChange(path, value)}
+                />
+              ),
+            )}
           </SettingsTable>
         </Card>
       ))}
@@ -234,14 +232,7 @@ function Row({
         </Popover>
       }
     >
-      <span className="setting-value">
-        <span>{stands ? stands.value : "Not known yet"}</span>
-        {stands?.far && (
-          <span className={stands.stuck ? "t-caption setting-value-stuck" : "t-caption"}>
-            {marked(stands.far, "inherit")}
-          </span>
-        )}
-      </span>
+      <Standing stands={stands} />
     </SettingsTable.Row>
   );
 }

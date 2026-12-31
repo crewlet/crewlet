@@ -272,7 +272,7 @@ func (c *Coordinator) renew(ctx context.Context, ev types.ExecutorFinished, trig
 	}
 	renewed := events.New(ev, trace)
 	if trigger != nil {
-		renewed.Source = trigger.Source
+		renewed.Source, renewed.Emails = trigger.Source, trigger.Emails
 	}
 	if err := c.queue.Publish(ctx, control, renewed); err != nil {
 		return fmt.Errorf("sandbox: announcing the completion of %s afresh: %w", ev.TurnID, err)

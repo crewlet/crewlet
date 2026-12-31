@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -175,6 +176,38 @@ func TestACompileIsNotPassedOver(t *testing.T) {
 	h.leave(compile)
 	<-after.turn
 	h.leave(after)
+}
+
+// THE LINE IS IN THE ORDER THAT SOMEBODY WAITS: what a run needs compiled, the last asked for
+// first, then the runs as they came, and then what is compiled before anybody asks for it,
+// which a start of a node with a dozen modules would otherwise hold every run up with.
+func TestWhatNobodyWaitsForWaits(t *testing.T) {
+	h := New(Config{Dir: programs})
+	run := func(name string) *ticket { return &ticket{program: &installed{Program: Program{Module: name}}} }
+	ahead := func() *ticket { return &ticket{compiles: &preparation{}} }
+	one, two := run("one"), run("two")
+	first, second, third := ahead(), ahead(), ahead()
+	for _, c := range []*ticket{first, one, second, two, third} {
+		h.join(c)
+	}
+	want := func(when string, order ...*ticket) {
+		t.Helper()
+		if !slices.Equal(h.waiting, order) {
+			t.Errorf("%s the line is in another order", when)
+		}
+	}
+	h.closed = true // nothing has its turn here
+	want("as they came", one, two, first, second, third)
+	h.want(second.compiles)
+	want("once a run waits for the second", second, one, two, first, third)
+	h.want(third.compiles)
+	want("once another waits for the third", third, second, one, two, first)
+	h.want(third.compiles)
+	want("once one more does", third, second, one, two, first)
+	asked := ahead()
+	asked.compiles.wanted = true
+	h.join(asked)
+	want("with one that was wanted before it came", asked, third, second, one, two, first)
 }
 
 // MEMORY IS GIVEN OUT AGAIN ONCE IT IS FREE, not as soon as the worker that holds it is

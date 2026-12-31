@@ -102,6 +102,10 @@ type Participant struct {
 	Reason   Reason
 	LaunchID string
 	TurnID   string
+	// Session is the turn of the seat whose session it is met in, where that is on other
+	// work than the caller's or in another conversation: a turn started for it goes on
+	// there and is charged to that work's item. Empty for the meet's own conversation.
+	Session string
 	// ClaimedBy is the holder that claimed a called seat's slot.
 	ClaimedBy *Claim
 	// Since is the seq at its latest join, which its start tells it
@@ -280,8 +284,8 @@ const (
 	// ReasonNoRoom: there is no room for another of its runs now, on its node or in the
 	// quota of its boxes' namespace.
 	ReasonNoRoom Reason = "no_room"
-	// ReasonBusyOnWork: its run on this work cannot take a message now:
-	// parked on a person, or a harness that reads no notes.
+	// ReasonBusyOnWork: its run on this work cannot take a message now: it waits for a
+	// person to approve a call or for another run, is finishing, or reads no notes.
 	ReasonBusyOnWork Reason = "busy_on_work"
 	// ReasonDepth: the call is at the delegation depth cap.
 	ReasonDepth Reason = "depth"

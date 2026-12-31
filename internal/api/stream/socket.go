@@ -244,6 +244,17 @@ func (e *BadParamsError) Error() string {
 // Unwrap makes a BadParamsError an [ErrBadParams] to errors.Is.
 func (e *BadParamsError) Unwrap() error { return ErrBadParams }
 
+// OffError is [ErrUnknownQuery] for a service of the engine's own that the company does
+// not use, in the words the REST route answers with.
+type OffError struct{ What, Detail string }
+
+func (e *OffError) Error() string {
+	return fmt.Sprintf("%v: %s: %s", ErrUnknownQuery, e.What, e.Detail)
+}
+
+// Unwrap makes an OffError an [ErrUnknownQuery] to errors.Is.
+func (e *OffError) Unwrap() error { return ErrUnknownQuery }
+
 // RevisionError is a question about a configuration revision this node cannot
 // open, carrying the code and the sentence the REST route answers it with: one
 // of the five Code…Revision codes, and the detail that names what fixes it.
@@ -1136,7 +1147,12 @@ func runQuery(ctx context.Context, client *Client, query Query, req request) {
 	case err == nil:
 		client.Reply(Envelope{Kind: KindResult, ID: req.ID, What: req.What, Data: data})
 	case errors.Is(err, ErrUnknownQuery):
-		client.Reply(queryError(req, CodeUnknownQuery))
+		refusal := queryError(req, CodeUnknownQuery)
+		var off *OffError
+		if errors.As(err, &off) {
+			refusal.Detail = httpjson.Sentence(off.Detail)
+		}
+		client.Reply(refusal)
 	case errors.As(err, &withheld):
 		env := queryError(req, CodeFeatureWithheld)
 		env.Withheld = &Withheld{Feature: string(withheld.Feature), PlanPage: withheld.PlanPage}
