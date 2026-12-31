@@ -1120,7 +1120,7 @@ func TestAWriteRefusalAndItsReadTwinAgreeOnWaiting(t *testing.T) {
 	// renamed on one side stops being compared, and a new one is a sentence
 	// in that guide nobody has written yet.
 	want := []string{"behind", "deferred", "below_floor", "floor_unknown",
-		"evicted", "log_full", "broker_refused", "wrong_stream"}
+		"evicted", "log_full", "broker_refused", "store_unreadable", "wrong_stream"}
 	slices.Sort(twins)
 	slices.Sort(want)
 	if !slices.Equal(twins, want) {

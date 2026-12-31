@@ -336,7 +336,8 @@ func TestOneFailedReadOfAPlaceIsNoStop(t *testing.T) {
 // Mutation: name the beginning.
 func TestAPlaceNeverKnownIsNotTheBeginning(t *testing.T) {
 	t.Parallel()
-	fresh, file := newApplyHarness(t, probeDomain{}), appliedThrough(t, 1)
+	file := appliedThrough(t, 1)
+	fresh := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) { d.StreamCreatedAt = liveStreamCreatedAt })
 	if _, keyed := fresh.runner.ReachedOn(); keyed.IsZero() {
 		t.Fatal("before any load the runner names no log, so nothing here is under test")
 	}
