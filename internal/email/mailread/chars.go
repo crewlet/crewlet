@@ -45,9 +45,9 @@ func (r *reader) clean(text string) (seen, tagged string) {
 
 // cleaned is text on one line without the characters in it that nobody sees.
 //
-// What is left holds no control character, none that changes the direction, and neither
-// of the marks. A character without width stays only where a text needs it: one that joins
-// letters or emoji, or keeps letters apart.
+// What is left holds no control character, none that changes the direction, and no bracket
+// that could pass for a mark. A character without width stays only where a text needs it: one
+// that joins letters or emoji, or keeps letters apart.
 func cleaned(text string) (seen string, odd oddity) {
 	if plainASCII(text) {
 		return text, odd
@@ -60,7 +60,7 @@ func cleaned(text string) (seen string, odd oddity) {
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
-		switch c = mailtext.Unmarked(c); {
+		switch {
 		case unicode.IsControl(c) || unicode.Is(unicode.Z, c) || c == '\u2800': // the last one is empty Braille
 			c = ' '
 		case 0xe0000 <= c && c <= 0xe007f:
@@ -101,7 +101,7 @@ func cleaned(text string) (seen string, odd oddity) {
 		before, joined, chosen = c, false, false
 	}
 	odd.tagged = tags.String()
-	return b.String(), odd
+	return mailtext.WithoutMarks(b.String()), odd
 }
 
 // isJoined is whether c belongs to those behind which a joiner has a meaning, or what keeps

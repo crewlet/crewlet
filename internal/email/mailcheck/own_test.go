@@ -45,6 +45,10 @@ var comesBack = map[string]func(text string) string{
 	"in brackets that a word touches": func(s string) string {
 		return "gespeichert【" + strings.TrimSpace(s) + "】als [" + strings.TrimSpace(s) + "]Entwurf"
 	},
+	"with a word in brackets behind it": func(s string) string {
+		s = strings.TrimSpace(s)
+		return s + "【Entwurf】" + s + "［1］" + s + "《草稿》"
+	},
 	"with the emphasis of a page": func(s string) string {
 		return strings.ReplaceAll(html.EscapeString(s), "Euro", "<b>Euro</b>")
 	},

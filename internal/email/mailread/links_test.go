@@ -321,6 +321,35 @@ func TestAnAddressThatGoesOnSaysSo(t *testing.T) {
 	}
 }
 
+// AN ADDRESS IN A TEXT ENDS IN THE COPY WHERE IT DID: before a bracket that the copy writes as a plain one, also
+// where an element or a line ends between the two. With the plain one right behind it, it would be read as the
+// address of a page that is not there.
+//
+// Mutation: put no blank between the two, or only where they stand in one text.
+func TestAnAddressInATextEndsWhereItDid(t *testing.T) {
+	t.Parallel()
+	const address, behind = "https://example.com/a", "\u3010\u91cd\u8981\u3011 example.com\uff3b1\uff3d"
+	const want = "https://example.com/a [\u91cd\u8981] example.com[1]"
+	flowed := mailread.Read(lines("Content-Type: text/plain; charset=utf-8; format=flowed; delsp=yes", "", address+" ", behind))
+	for where, m := range map[string]mailread.Message{
+		"a text":                               readText(t, address+behind),
+		"a text whose lines go on":             flowed,
+		"a page":                               readPage(t, "<p>"+address+behind),
+		"a page behind the address as a link":  readPage(t, `<a href="`+address+`">`+address+`</a>`+behind),
+		"a page in bold behind the address":    readPage(t, address+"<b>"+behind+"</b>"),
+		"a page that keeps the blanks of both": readPage(t, "<pre>"+address+"<b>"+behind+"</b></pre>"),
+	} {
+		if text := textOf(t, m); text != want {
+			t.Errorf("in %s it stands as %q, want %q", where, text, want)
+		}
+	}
+	// A plain one that its writer put there is a part of it, unless a page ends the address before that.
+	const plain, link = "https://example.com/a[1]", `<a href="` + address + `">` + address + `</a>[1]`
+	if text := textOf(t, readPage(t, plain+" and "+link+"<br>"+link)); text != plain+" and "+address+" [1]\n"+address+" [1]" {
+		t.Errorf("with plain brackets it stands as %q", text)
+	}
+}
+
 func TestAHostInLettersOfTwoAlphabetsIsFoundInAText(t *testing.T) {
 	t.Parallel()
 	m := readText(t, "Go to ex\u0430mple.com, or to b\u00fccher.example, or to \u043f\u0440\u0438\u043c\u0435\u0440.com.")

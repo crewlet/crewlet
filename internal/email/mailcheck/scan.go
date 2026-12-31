@@ -22,15 +22,15 @@ const (
 // the engine's, and no control character, which some models refuse a question for. What nobody
 // sees is gone too, since it parts a word, a price or a host that a person reads whole.
 func plain(text string) string {
-	return strings.Map(func(c rune) rune {
+	return mailtext.WithoutMarks(strings.Map(func(c rune) rune {
 		switch {
 		case unseen.Is(c):
 			return -1
 		case unicode.IsControl(c) && c != '\n' && c != '\t':
 			return ' '
 		}
-		return mailtext.Unmarked(c)
-	}, strings.ToValidUTF8(text, "\ufffd"))
+		return c
+	}, strings.ToValidUTF8(text, "\ufffd")))
 }
 
 // unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing. IN

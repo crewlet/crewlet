@@ -125,9 +125,11 @@ func FuzzLinks(f *testing.F) {
 	f.Add("See https://example.com/a_(b), first.last@example.com's or пример.рф/x?y=https://example.net.")
 	f.Add("请访问example.com查看 例え.jp a.b/c.com:80/d http://http://x @a.com ..a.com")
 	f.Add("a.com://b a.com-x a.com@ a.me+b@c.com 例。com/价。x mailto:?to=a https:1.2.3.4/x](a.com/y www.a a.com에서")
+	f.Add("见https://a.com/b【x】c a.com【y】z https://a.com/b[1】c mailto:a@b.com《x》 https://【a.com】/b")
 	f.Fuzz(func(t *testing.T, text string) {
 		at := 0
-		for _, l := range mailtext.Links(text) {
+		links, marked := mailtext.Links(text), false
+		for _, l := range links {
 			if l.From < at || l.To <= l.From || l.To > len(text) || l.Key == "" {
 				t.Fatalf("a link from %d to %d with the key %q, behind one to %d", l.From, l.To, l.Key, at)
 			}
@@ -135,6 +137,12 @@ func FuzzLinks(f *testing.F) {
 			if again := mailtext.Links(text[l.From:l.To]); len(again) != 1 || again[0].Key != l.Key {
 				t.Errorf("%q has the key %q, and by itself the links %+v", text[l.From:l.To], l.Key, again)
 			}
+			marked = marked || mailtext.WithoutMarks(text[l.From:l.To]) != text[l.From:l.To]
+		}
+		// None ends elsewhere without the marks, unless one of their kind stands right behind its scheme.
+		plain := mailtext.WithoutMarks(text)
+		if !marked && !slices.EqualFunc(links, mailtext.Links(plain), func(a, b mailtext.Link) bool { return a.Key == b.Key }) {
+			t.Errorf("%q has the links %+v, and as a stranger's text, %q, %+v", text, links, plain, mailtext.Links(plain))
 		}
 	})
 }

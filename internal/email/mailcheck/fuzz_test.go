@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -66,7 +67,7 @@ func bare(text string) string {
 
 // plain is a text with square brackets for the signs of a remark, as a question has it.
 func plain(text string) string {
-	return strings.NewReplacer("⟦", "[", "〚", "[", "⟧", "]", "〛", "]").Replace(strings.ToValidUTF8(text, "\ufffd"))
+	return strings.Map(mailtext.Unmarked, strings.ToValidUTF8(text, "\ufffd"))
 }
 
 // Whatever stands in an email of an agent's, its check reads all of it, and nothing in it passes

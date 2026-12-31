@@ -44,9 +44,10 @@
 // # Who guards what
 //
 // NOBODY ELSE CAN WRITE A REMARK. Every text of a stranger, down to the name of a file in an
-// archive, is cleaned on its way into a [Message]. That turns the two brackets, and those that
-// look like them, into [ and ], and takes out control characters and what changes the
-// direction of a text.
+// archive, is cleaned on its way into a [Message], behind the last step that decodes it. That
+// writes [ and ] for the two brackets and for every other one that could pass for them
+// ([mailtext.WithoutMarks]), and takes out control characters and what changes the direction
+// of a text.
 //
 // The copy as a whole is still a stranger's text, remarks and all, and is no safer than one.
 // Whoever gives it to a model puts the engine's fence around it (internal/provenance), and
@@ -116,6 +117,12 @@
 // COPY NAMES THE ADDRESS THAT OPENS. A sign says where the words name a host of another owner
 // ([SignLinkElsewhere]), or where one word of a host has letters of two alphabets
 // ([SignMixedLetters]).
+//
+// An address that stands in a text itself ends before a bracket that the copy writes as a
+// plain one, with a blank between the two. Most often the bracket is the sentence's there, as
+// in https://example.com/a【new】, and nothing tells it from one that belongs to the address. In
+// one that was copied from a browser such a sign is encoded, as %E3%80%90, and the address
+// stays whole.
 //
 // What an earlier message said stands behind the new words. It is told by what mail programs
 // leave around it: a quote sign, an element, the header lines before it in the order of each

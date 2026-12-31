@@ -577,7 +577,7 @@ Whoever was refused by the checks has a few signs from their own mail program, s
 
 An email is shown as plain text.
 
-- One that came in stands there as the agent got it. What Crewlet found is in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words.
+- One that came in stands there as the agent got it. What Crewlet found is in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. Brackets of the writer's that could pass for these, such as 【 】 and 『 』, stand there as [ ].
 - One that goes out stands there in the agent's words, as they leave. Below them it says how many signs that nobody sees were taken out, and what they say where they are letters, since that alone can be why the check stopped it.
 - The email as it came is a download, for people only. It is a stranger's file, so Crewlet never shows it as a page: open it only with a program that such a file can't harm.
 
