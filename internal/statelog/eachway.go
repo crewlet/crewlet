@@ -324,8 +324,12 @@ func (in ReanchorInputs) evictedRuns(refusal error) error {
 	if in.besideAnotherLog(runs) != "" {
 		more = ", beside what they hold of a different log"
 	}
-	return joined(refusal, fmt.Sprintf("%s holds %s by %s in generations that this reanchor skips, up to %s. %s %s, so %s rows can "+
-		"still keep them%s: readmit %s here, then stop this node and re-anchor there instead. Or re-run with the discard flag, which gives "+
-		"them up for good", in.Stream, words.Count(in.Skipped.Evicted, "record", "records"), words.And(in.Skipped.EvictedWriters),
-		*in.Skipped.NewestEvicted, words.And(runs), run, its, more, words.And(runs)))
+	keep := "but can't be readmitted. Re-run"
+	if verb, can := in.readmitVerb(runs...); can {
+		keep = fmt.Sprintf("so %s rows can still keep them%s: readmit %s here (%s), then stop this node and re-anchor there instead. "+
+			"Or re-run", its, more, words.And(runs), verb)
+	}
+	return joined(refusal, fmt.Sprintf("%s holds %s by %s in generations that this reanchor skips, up to %s. %s %s, %s with the "+
+		"discard flag, which gives them up for good", in.Stream, words.Count(in.Skipped.Evicted, "record", "records"), words.And(in.Skipped.EvictedWriters),
+		*in.Skipped.NewestEvicted, words.And(runs), run, keep))
 }

@@ -365,6 +365,10 @@ type ReanchorInputs struct {
 	ReadBy     ReadWitness
 	ReadUnread string
 
+	// Readmits is how a readmission of each evicted node is judged, this one's too, where it's evicted: nil where it's
+	// permitted ([PermitReadmission]). One it doesn't name couldn't be judged. FOR THE WORDS ALONE.
+	Readmits map[string]error
+
 	// AsksEvicted is whether this node asks that although it stands evicted ([LostRead.Evicted]). FOR THE WORDS ALONE:
 	// whether it may open a generation is read again, last ([ReanchorDeps.Evicted]).
 	AsksEvicted bool
@@ -806,7 +810,7 @@ func (in ReanchorInputs) pastRemedy() string {
 	if lasting := slices.DeleteFunc(slices.Clone(in.Lasting), func(node string) bool {
 		return node == in.Node // which its own record brings back
 	}); len(lasting) > 0 {
-		back = fmt.Sprintf(". This node then applies the eviction of %s, so readmit it here before it comes back",
+		back = fmt.Sprintf(". This node then applies the eviction of %s, so readmit it here once it has taken this node's snapshot",
 			words.And(lasting))
 	}
 	peers := words.And(in.ReanchoredPeers)
@@ -826,13 +830,17 @@ func (in ReanchorInputs) outRemedy() string {
 	if len(in.ReanchoredPeers) > 1 {
 		their = "their"
 	}
+	back := in.readmits(in.Node)
+	if back.refuse != "" {
+		return fmt.Sprintf("If none of those nodes is left, this one can't evict them: %s, and %s", in.Out, back.refuse)
+	}
 	return fmt.Sprintf("If none of those nodes is left, this one can't evict them yet: %s, and going past them makes "+
-		"void what counts it again. A node left behind as this one is, and not evicted there, can readmit it (`crewlet "+
-		"retention readmit %s -confirm %s`). If there's none, start a data node under another id with an empty "+
+		"void what counts it again. A node left behind as this one is, and not evicted there, can readmit it (%s). "+
+		"If there's none, start a data node under another id with an empty "+
 		"database. It gets its state from the log, or this node's snapshot where the log lost its beginning. If it comes "+
 		"to stand where %s did, this node takes its snapshot, which gives up what only this node's rows hold. If it "+
 		"stops where this one did, readmit this node on it. Then evict %s here and re-run, which gives up what only "+
-		"%s rows hold", in.Out, in.Node, in.Node, peers, peers, their)
+		"%s rows hold", in.Out, back.verb, peers, peers, their)
 }
 
 // someRemedy is it where this node can evict only those of whom the log still holds a word ([ReanchorInputs.evictable]).
@@ -1485,14 +1493,14 @@ func (in ReanchorInputs) startedEmpty() string {
 }
 
 // readmitFirst is what comes before that where the node that wrote [ReanchorInputs.Unheld] stands evicted: its rows
-// hold it, and nobody takes the snapshot of an evicted one. Empty for any other.
+// hold it, and this node can take them. Empty for any other.
 func (in ReanchorInputs) readmitFirst() string {
 	node := in.Unheld.Writer
 	if node == "" || !slices.Contains(in.GonePeers, node) {
 		return ""
 	}
-	return fmt.Sprintf(" %s, which wrote that record, is evicted, and no node takes the snapshot of an evicted one. So if "+
-		"its database still exists, start it FIRST, %s.", node, thenReadmit(node))
+	return fmt.Sprintf(" %s, which wrote that record, is evicted. Its rows hold that record, so if its database still "+
+		"exists, start it FIRST%s.", node, in.thenReadmit(", ", node))
 }
 
 // unsure is whether these rows go on over a generation of which it isn't known that none came after it
@@ -1511,8 +1519,8 @@ func (in ReanchorInputs) skipping() error {
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
-			"%s. If one that wrote there can still come back with its rows, start it. Where it's evicted, %s. This node "+
-			"then takes its snapshot, which keeps them. ", lost.Unstood, in.putBack(), thenReadmit("<node>"))
+			"%s. If one that wrote there can still come back with its rows, start it%s. This node "+
+			"then takes its snapshot, which keeps them. ", lost.Unstood, in.putBack(), in.thenReadmit(". Where it's evicted, ", in.evictedOthers()...))
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+
@@ -1583,8 +1591,8 @@ func (in ReanchorInputs) heldFurther() error {
 	}
 	return refuseReanchor("this node's database was replaced, or its reanchor stopped, and its rows reach %d in generation "+
 		"%d. %s. %s, so those rows may hold what this node would go on without. %s, "+
-		"evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, and readmit this node there: "+
-		"%s. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
+		"evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, let this node take the snapshot of "+
+		"that, and readmit it there then: %s. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
 		"from and re-run. If no such node is left, re-run with the force flag. Either gives up what only that peer's rows "+
 		"hold", in.reach(), in.Generation, in.putBack(), strings.Join(holds, ". Besides, "), keep, in.Node, in.Node,
 		to, takes)

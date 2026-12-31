@@ -185,8 +185,8 @@ func (in ReanchorInputs) losing(refusal error) error {
 		if len(in.GonePeers) == 1 {
 			each = "it, if its database still exists"
 		}
-		held = fmt.Sprintf(" The rows of %s, evicted since, may hold the same: start %s, FIRST, %s. This node then "+
-			"takes its rows.", words.And(in.GonePeers), each, thenReadmit("<node>"))
+		held = fmt.Sprintf(" The rows of %s, evicted since, may hold the same: start %s, FIRST%s. This node then "+
+			"takes its rows.", words.And(in.GonePeers), each, in.thenReadmit(", ", in.GonePeers...))
 	}
 	say := fmt.Sprintf("this node's database was replaced. By %s it had read %s up to %s. "+
 		"%s. If you still have the replaced database, %s. If you don't have it, this node's newest backup or another data "+
@@ -195,12 +195,30 @@ func (in ReanchorInputs) losing(refusal error) error {
 	return joined(refusal, say)
 }
 
-// thenReadmit is how node, which was just started, is counted again, and this node takes its rows. NOT AT ONCE: where a
-// restore left the log behind this node's rows, every write from them is refused until a heartbeat has seen node's
-// row, and with it the generation it went on in ([Publisher.checkIdentity]).
-func thenReadmit(node string) string {
-	return fmt.Sprintf("wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit %s "+
-		"-confirm %s`)", node, node)
+// thenReadmit is how one of nodes, which was just started, is counted again, after lead. NOT AT ONCE: where a
+// restore left the log behind this node's rows, every write from them is refused until a heartbeat has seen its
+// row, and with it the generation it went on in ([Publisher.checkIdentity]). ONE THAT THE FLAG IS FOR gives no snapshot before
+// it has re-anchored, and "" where none can be: this node takes an evicted one's too.
+func (in ReanchorInputs) thenReadmit(lead string, nodes ...string) string {
+	verb, can := in.readmitVerb(nodes...)
+	if !can {
+		return ""
+	}
+	goesOn := ""
+	if strings.Contains(verb, "-force`") {
+		goesOn = ", and re-anchor there what it names"
+	}
+	return fmt.Sprintf("%swait a minute, so that this node has seen it, and readmit it (%s)%s", lead, verb, goesOn)
+}
+
+// evictedOthers is every node evicted from the log but this one, by its row in the register.
+func (in ReanchorInputs) evictedOthers() (nodes []string) {
+	for _, row := range in.Others {
+		if row.Evicted {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return nodes
 }
 
 // joined is refusal, which may be nil, and say, which the same flag accepts.

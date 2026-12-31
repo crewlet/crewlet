@@ -1816,48 +1816,66 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 // Every identity-claiming domain (only they drop an evicted node's writes); each
 // input read once and judged together. Every failed read refuses
 // ([ReadmissionUnjudged]): an unlisted register is not one without the node.
-func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
-	unjudged := func(log string, err error) error {
-		return &ReadmissionUnjudged{Node: nodeID, Log: log, Err: err}
+//
+// Force goes past what [statelog.PermitReadmission] says it does, and what it went past is answered.
+func (s *stateLog) Readmissible(ctx context.Context, nodeID string, force bool) ([]*statelog.ReadmissionRefusal, error) {
+	unjudged := func(err error) ([]*statelog.ReadmissionRefusal, error) {
+		return nil, &ReadmissionUnjudged{Node: nodeID, Err: err}
 	}
 	if s == nil || s.fleet == nil {
-		return unjudged("", errors.New("this node reads no positions register, so it "+
+		return unjudged(errors.New("this node reads no positions register, so it " +
 			"cannot tell where the node stands against the trim floor"))
 	}
 	register, unread, err := s.fleet.ReadablePositions(ctx)
 	if err != nil {
-		return unjudged("", fmt.Errorf("read the positions register: %w", err))
+		return unjudged(fmt.Errorf("read the positions register: %w", err))
 	}
-	if slices.Contains(unread, nodeID) { // another's says nothing of this one
-		return &ReadmissionUnjudged{Node: nodeID, RowUnread: true, Err: coord.ErrPositionsUnreadable}
+	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx))
+	return permitsReadmission(nodeID, register, unread, bounds, failed, force)
+}
+
+// readmissionBounds is [stateLog.readmissionBound] of every log that drops an evicted node's writes, asked at once. Each log's floor
+// is its own: one that can't be read leaves every readmission unjudged, naming the first such log.
+func (s *stateLog) readmissionBounds(ctx context.Context, floors publishedFloors) ([]statelog.ReadmissionBound, *ReadmissionUnjudged) {
+	running := slices.DeleteFunc(slices.Clone(s.running()), func(r *runningLog) bool { return !r.domain.ClaimsIdentity() })
+	bounds, errs := make([]statelog.ReadmissionBound, len(running)), make([]error, len(running))
+	var asks sync.WaitGroup
+	for i, on := range running {
+		asks.Go(func() { bounds[i], errs[i] = s.readmissionBound(ctx, on, floors) })
 	}
-	// Each log's floor is its own: one unread refuses the readmission naming
-	// that log ([ReadmissionUnjudged.Log]).
-	floors := s.readFloors(ctx)
-	var bounds []statelog.ReadmissionBound
-	for _, running := range s.running() {
-		if !running.domain.ClaimsIdentity() {
-			continue
-		}
-		bound, err := s.readmissionBound(ctx, running, floors)
-		if errors.Is(err, statelog.ErrFloorAhead) {
-			return &ReadmissionUnjudged{Node: nodeID, Log: running.domain.Name(), Behind: true, Err: err}
-		}
+	asks.Wait()
+	for i, err := range errs {
 		if err != nil {
-			return unjudged(running.domain.Name(), fmt.Errorf("read its readmission bound: %w", err))
+			return nil, &ReadmissionUnjudged{Log: running[i].domain.Name(), Behind: errors.Is(err, statelog.ErrFloorAhead),
+				Err: fmt.Errorf("read its readmission bound: %w", err)}
 		}
-		bounds = append(bounds, bound)
 	}
-	permitted := statelog.PermitReadmission(nodeID, register, bounds)
+	return bounds, nil
+}
+
+// permitsReadmission is [statelog.PermitReadmission] as the gate answers it, over [stateLog.readmissionBounds], failed where they
+// couldn't be read. AN ANSWER THAT NAMES SEVERAL NODES asks it of each over one reading.
+func permitsReadmission(nodeID string, register []coord.NodePositions, unread []string, bounds []statelog.ReadmissionBound,
+	failed *ReadmissionUnjudged, force bool) ([]*statelog.ReadmissionRefusal, error) {
+
+	if slices.Contains(unread, nodeID) { // another's says nothing of this one
+		return nil, &ReadmissionUnjudged{Node: nodeID, RowUnread: true, Err: coord.ErrPositionsUnreadable}
+	}
+	if failed != nil {
+		on := *failed
+		on.Node = nodeID
+		return nil, &on
+	}
+	past, permitted := statelog.PermitReadmission(nodeID, register, bounds, force)
 	// A log the fleet re-anchored and this node hasn't caught up on cannot be
 	// judged: told to the operator with the node to ask instead, not answered
 	// as a fault with the remedy in this node's log alone.
 	var behind *statelog.ReanchorNotApplied
 	if errors.As(permitted, &behind) {
-		return &ReadmissionUnjudged{Node: nodeID, Log: behind.Domain, Behind: true,
+		return nil, &ReadmissionUnjudged{Node: nodeID, Log: behind.Domain, Behind: true,
 			Err: permitted}
 	}
-	return permitted
+	return past, permitted
 }
 
 // logHolders is which nodes have everything of one state log ([statelog.HoldsAll]), by id, and why that can't be told of

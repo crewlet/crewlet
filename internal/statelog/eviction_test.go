@@ -280,7 +280,7 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 			if tc.bounds != nil {
 				judged = tc.bounds
 			}
-			err := statelog.PermitReadmission("node-4", tc.register, judged)
+			_, err := statelog.PermitReadmission("node-4", tc.register, judged, false)
 			var refusal *statelog.ReadmissionRefusal
 			switch {
 			case tc.unavailable:
@@ -322,6 +322,9 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 			}
 			// WHERE TO LOOK, in no surface's vocabulary: the retention
 			// report, which the command line prints and the dashboard draws.
+			if refusal.Forceable() {
+				return // its remedy is [TestAReadmissionIsForcedPastAGenerationAlone]'s
+			}
 			if remedy := refusal.Remedy(); !strings.Contains(remedy.Detail, "snapshots") ||
 				!slices.Equal(remedy.Actions, []statelog.GateAction{statelog.GateWait}) {
 				t.Errorf("the remedy does not say to wait and where to look: %+v", remedy)
@@ -329,8 +332,89 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 		})
 	}
 
-	if err := statelog.PermitReadmission("", []coord.NodePositions{peer}, bounds); err == nil {
+	if _, err := statelog.PermitReadmission("", []coord.NodePositions{peer}, bounds, true); err == nil {
 		t.Fatal("a readmission naming no node was permitted")
+	}
+}
+
+// THE FLAG GOES PAST AN EARLIER GENERATION AND A DELETED LOG, and past nothing else: a node evicted before the others went on
+// re-anchors nothing until it counts again, while what a trim took from one below the floor nothing brings back. And A REFUSAL
+// NAMES THE FLAG ONLY WHERE IT HELPS: beside a log that refuses for good, or that this node can't judge, that one is the answer.
+//
+// Mutations: force past the floor, or a node that said nothing; answer the first refusal, whichever it is; name nothing that was
+// gone past; offer the flag of every refusal.
+func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	bounds := []statelog.ReadmissionBound{
+		{Domain: "tracker", Generation: 2, Floor: 100, First: 90, StreamCreatedAt: created},
+		{Domain: "pages", Generation: 2, First: 50, StreamCreatedAt: created},
+	}
+	at := func(gen uint32, seq uint64) coord.DomainPosition {
+		return coord.DomainPosition{Generation: gen, Seq: seq, StreamCreatedAt: created}
+	}
+	deleted := coord.DomainPosition{Generation: 2, Seq: 500, StreamCreatedAt: created.Add(-time.Hour)}
+	for name, tc := range map[string]struct {
+		tracker, pages coord.DomainPosition
+		silent         bool     // the node never published
+		plain          string   // the log whose refusal is told without the flag, "" for none
+		unjudged       bool     // that one can't be judged here
+		past           []string // what the flag goes past, nil where it's refused too
+	}{
+		"it has everything":                     {tracker: at(2, 99), pages: at(2, 49), past: []string{}},
+		"a generation back on one log":          {tracker: at(1, 7), pages: at(2, 49), plain: "tracker", past: []string{"tracker"}},
+		"on both":                               {tracker: at(1, 7), pages: at(0, 3), plain: "tracker", past: []string{"tracker", "pages"}},
+		"on a log that was deleted":             {tracker: at(2, 99), pages: deleted, plain: "pages", past: []string{"pages"}},
+		"below the floor":                       {tracker: at(2, 98), pages: at(2, 49), plain: "tracker"},
+		"back on one, below the other's floor":  {tracker: at(1, 7), pages: at(2, 48), plain: "pages"},
+		"back on one, further on the other":     {tracker: at(1, 7), pages: at(3, 1), plain: "pages", unjudged: true},
+		"it said nothing, and records are gone": {silent: true, plain: "tracker"},
+	} {
+		register := []coord.NodePositions{{NodeID: "node-4", Domains: map[string]coord.DomainPosition{"tracker": tc.tracker, "pages": tc.pages}}}
+		if tc.silent {
+			register = nil
+		}
+		answers := func(force bool) (past []string, on string, unjudged bool, refusal *statelog.ReadmissionRefusal) {
+			went, err := statelog.PermitReadmission("node-4", register, bounds, force)
+			for _, r := range went {
+				past = append(past, r.Domain)
+			}
+			if behind, is := errors.AsType[*statelog.ReanchorNotApplied](err); is {
+				return past, behind.Domain, true, nil
+			}
+			if errors.As(err, &refusal) {
+				return past, refusal.Domain, false, refusal
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return past, "", false, nil
+		}
+		past, on, unjudged, refusal := answers(false)
+		if on != tc.plain || unjudged != tc.unjudged || len(past) > 0 {
+			t.Errorf("%s: refused over %q (unjudged %v), past %q, want over %q (%v) and past nothing", name, on, unjudged, past, tc.plain,
+				tc.unjudged)
+		}
+		if refusal != nil {
+			remedy := refusal.Remedy()
+			if offered := slices.Contains(remedy.Actions, statelog.GateForce); offered != (tc.past != nil) {
+				t.Errorf("%s: the refusal offers the flag %v, want %v: %+v", name, offered, tc.past != nil, remedy)
+			}
+			for _, says := range []string{"take the snapshot", "readmit it then", "gives up what only its own rows hold",
+				"force the readmission", "isn't trimmed"} {
+				if tc.past != nil && !strings.Contains(remedy.Detail, says) {
+					t.Errorf("%s: the remedy doesn't say %q: %s", name, says, remedy.Detail)
+				}
+			}
+		}
+		past, on, unjudged, _ = answers(true)
+		if tc.past != nil && (on != "" || !slices.Equal(past, tc.past)) {
+			t.Errorf("%s: forced, it's refused over %q and went past %q, want it to go past %q", name, on, past, tc.past)
+		}
+		if tc.past == nil && (on != tc.plain || unjudged != tc.unjudged || len(past) > 0) {
+			t.Errorf("%s: forced, it's refused over %q (unjudged %v), past %q, want over %q (%v) as without", name, on, unjudged, past,
+				tc.plain, tc.unjudged)
+		}
 	}
 }
 

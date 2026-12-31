@@ -806,7 +806,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Readmissible(t.Context(), away); !errors.As(err, &unjudged) || !unjudged.Behind ||
+	if _, err := s.Readmissible(t.Context(), away, true); !errors.As(err, &unjudged) || !unjudged.Behind ||
 		!errors.Is(err, statelog.ErrFloorAhead) {
 		t.Fatalf("beside a floor of generation %d a readmission is %v, want it unjudged as behind", at.Generation+1, err)
 	}

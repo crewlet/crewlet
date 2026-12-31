@@ -404,11 +404,27 @@ func (e *ReadmissionRefusal) Tell() string {
 		e.NodeID, e.Domain, reported, e.Seq, gone)
 }
 
-// Remedy is what the operator does about it: NOTHING THAT FORCES IT. A node
-// below the floor repairs itself (replaying what the log holds, adopting a
-// peer's snapshot where it does not), and a readmission follows that repair
-// rather than standing in for it.
+// Forceable is whether the operator can go past it: the node's rows are of a generation that the log left, or of the log
+// that was deleted. ITS READMISSION IS THEN PART OF ITS REPAIR where it was evicted before the others went on: an evicted
+// node re-anchors nothing, so what its rows alone hold could never go on. Nothing makes up for records that a trim took.
+func (e *ReadmissionRefusal) Forceable() bool {
+	return e.Published && (e.OtherStream || e.Generation < e.Bound.Generation)
+}
+
+// Remedy is what the operator does about it. A node below the floor repairs
+// itself (replaying what the log holds, adopting a peer's snapshot where it
+// does not), and a readmission follows that repair rather than standing in for
+// it, so nothing forces that one.
 func (e *ReadmissionRefusal) Remedy() GateRemedy {
+	if e.Forceable() {
+		return GateRemedy{
+			Actions: []GateAction{GateWait, GateForce},
+			Detail: fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
+				"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
+				"force the readmission, which changes no node's rows, and re-anchor the log on %[1]s: its answer names what "+
+				"that gives up, if anything. Until %[1]s has done either, the log isn't trimmed", e.NodeID),
+		}
+	}
 	return GateRemedy{
 		Actions: []GateAction{GateWait},
 		Detail: fmt.Sprintf("start %s if it isn't running: it catches up on its "+
@@ -446,23 +462,22 @@ func (e *ReanchorNotApplied) Error() string {
 // Unwrap is the condition it is: one a wait, or another node, clears.
 func (e *ReanchorNotApplied) Unwrap() error { return ErrUnavailable }
 
-// PermitReadmission decides whether an evicted node may be counted again.
-// A readmission makes its position a term of the applied minimum, so a node the
-// floor has passed is refused until it has replayed or adopted a snapshot: its
-// position would drag the trim down, an offline one restoring the pin its
-// eviction lifted. Guidance, not the fence, so stale inputs need no lock: its
-// own fence (floor theorem clause (ii)), its readiness ([FloorReplaying],
-// [FloorBelow]) and the trim already hold a node below the floor safe.
+// PermitReadmission decides whether an evicted node may be counted again. A readmission makes its position a term of the applied
+// minimum, so a node the floor has passed is refused until it has replayed or adopted a snapshot: its position would drag the trim
+// down, an offline one restoring the pin its eviction lifted. Guidance, not the fence, so stale inputs need no lock: its own fence
+// (floor theorem clause (ii)), its readiness ([FloorReplaying], [FloorBelow]) and the trim already hold a node below the floor safe.
 //
-// Every bound is judged, in the register's order: one snapshot holds every
-// log. A domain the node's row omits is skipped, a node with no row judged at
-// zero ([CountedSet]'s rules). A row at a HIGHER generation than this node runs
-// is a re-anchor not yet applied here: [ErrUnavailable], not a refusal.
+// Every bound is judged, in the register's order: one snapshot holds every log. A domain the node's row omits is skipped, a node
+// with no row judged at zero ([CountedSet]'s rules). A row at a HIGHER generation than this node runs is a re-anchor not yet applied
+// here: [ErrUnavailable], not a refusal.
+//
+// FORCE GOES PAST WHAT IS [ReadmissionRefusal.Forceable] and is answered with what it went past. A refusal that is, is told only
+// where no other log refuses for good or can't be judged: it names a way that would be refused there.
 func PermitReadmission(nodeID string, register []coord.NodePositions,
-	bounds []ReadmissionBound) error {
+	bounds []ReadmissionBound, force bool) (past []*ReadmissionRefusal, err error) {
 
 	if nodeID == "" {
-		return fmt.Errorf("statelog: a readmission names no node")
+		return nil, fmt.Errorf("statelog: a readmission names no node")
 	}
 	var row *coord.NodePositions
 	for i := range register {
@@ -475,7 +490,7 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		refusal := &ReadmissionRefusal{NodeID: nodeID, Domain: b.Domain, Bound: b}
 		if row == nil {
 			if !Replayable(0, b.Held()) {
-				return refusal
+				return nil, refusal
 			}
 			continue
 		}
@@ -487,16 +502,19 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		refusal.Generation, refusal.Seq, refusal.ReportedAt = at.Generation, at.Seq, row.At
 		refusal.OtherStream = IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) == StreamRecreated
 		switch {
-		case refusal.OtherStream:
-			return refusal
+		case refusal.Forceable():
+			past = append(past, refusal)
 		case at.Generation > b.Generation:
-			return &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
+			return nil, &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
 				Reported: at.Generation, Runs: b.Generation}
-		case at.Generation < b.Generation, !Replayable(at.Seq, b.Held()):
-			return refusal
+		case !Replayable(at.Seq, b.Held()):
+			return nil, refusal
 		}
 	}
-	return nil
+	if len(past) > 0 && !force {
+		return nil, past[0]
+	}
+	return past, nil
 }
 
 // HoldsAll reports whether the node of row has everything of b's log: its rows have it, or it can still read the rest
@@ -512,7 +530,7 @@ func HoldsAll(row coord.NodePositions, b ReadmissionBound) (bool, error) {
 	if !runs || at.LogDiverged || mayAsk(at) {
 		return !runs && Replayable(0, b.Held()), nil
 	}
-	err := PermitReadmission(row.NodeID, []coord.NodePositions{row}, []ReadmissionBound{b})
+	_, err := PermitReadmission(row.NodeID, []coord.NodePositions{row}, []ReadmissionBound{b}, false)
 	if _, lacks := errors.AsType[*ReadmissionRefusal](err); lacks {
 		return false, nil
 	}

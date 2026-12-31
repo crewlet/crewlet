@@ -54,12 +54,13 @@
  * # Force is a second, separate decision
  *
  * An eviction of a node still holding a live presence lease is refused, and so
- * is one whose leases this node cannot read. The refusal's `actions` say when
+ * is one whose leases this node cannot read, and a readmission of a node whose
+ * rows are of an earlier generation of a log. The refusal's `actions` say when
  * forcing is the way past it — never a sentence telling the operator to pass a
  * flag this screen does not have — and the dialog offers **Force eviction**
- * behind its own tick and a second typed confirmation, then carries force into
+ * or **Force readmission** behind its own tick and a second typed confirmation, then carries force into
  * every Finish of that gesture: a retry without it is judged again against the
- * very lease the operator overrode, and refused.
+ * very evidence the operator overrode, and refused.
  *
  * # Why the eviction is not immediate, and why the dialog says so
  *
@@ -186,7 +187,7 @@ export function GateDialog({
   // node, so a misclick here costs a fleet its replay window.
   const confirmed = typed.trim() === node;
   const forceConfirmed = typedForce.trim() === node;
-  const offersForce = evict && (refusal?.actions.includes("force") ?? false);
+  const offersForce = refusal?.actions.includes("force") ?? false;
   const answered = gesture?.answer || gesture?.unanswered;
 
   /** Sends the gesture under `opId`, and records what came back. */
@@ -345,7 +346,7 @@ export function GateDialog({
           </Button>
           {forcing ? (
             <Button variant="danger" onClick={submit} disabled={busy || !forceConfirmed}>
-              {busy ? "Forcing" : "Force eviction"}
+              {busy ? "Forcing" : evict ? "Force eviction" : "Force readmission"}
             </Button>
           ) : answered ? (
             <>
@@ -417,9 +418,10 @@ export function GateDialog({
                   {
                     kind: "choice",
                     key: "force",
-                    label: "Force the eviction",
-                    description:
-                      "Only if you know it’s gone. Its records stop applying everywhere.",
+                    label: evict ? "Force the eviction" : "Force the readmission",
+                    description: evict
+                      ? "Only if you know it’s gone. Its records stop applying everywhere."
+                      : `To keep what only its rows hold. Re-anchor the log on ${node} afterwards.`,
                     tone: "danger",
                     checked: forcing,
                     disabled: busy,
@@ -714,7 +716,9 @@ function actionWords(
     case "new_gesture":
       return "This operation cannot be finished: start a new gesture if the node should still change.";
     case "force":
-      return "Force the eviction, if you know the node is gone.";
+      return code.startsWith("readmission")
+        ? "Force the readmission, to keep what only its rows hold."
+        : "Force the eviction, if you know the node is gone.";
     case "other_node":
       return `Open this dashboard on a node the fleet still counts and finish it there with the same operation id${
         opId ? ` (${opId})` : ""
@@ -732,7 +736,7 @@ function actionWords(
         case "eviction_refused":
           return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
-          return "Wait for it to catch up, then readmit it.";
+          return "Wait until it has caught up or taken a snapshot, then readmit it.";
       }
       // A REFUSAL THIS BUILD HAS NO WORDS FOR: the engine's hint above says
       // what it waits on, and a guess here would contradict it.

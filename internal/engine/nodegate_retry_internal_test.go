@@ -728,10 +728,49 @@ func fakeGate(wrote *gateWrites, unread error) (*NodeGate, []gateLog) {
 	}
 	return &NodeGate{
 		seen:         func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, unread },
-		readmissible: func(context.Context, string) error { return nil },
+		readmissible: func(context.Context, string, bool) ([]*statelog.ReadmissionRefusal, error) { return nil, nil },
 		staysOut:     func(context.Context, string) error { return nil },
 		logs:         logs,
 	}, logs
+}
+
+// A FORCED READMISSION SAYS SO IN THE LOG, with the logs it went past and who forced it, as an eviction that no evidence cleared does. One
+// that had nothing to go past is an ordinary one, whatever it was sent with.
+//
+// Mutations: write no line; write one for every readmission; ask the judgement without the flag.
+func TestAForcedReadmissionIsLoggedWithWhatItWentPast(t *testing.T) {
+	logs := captureEngineLogs(t)
+	wrote := &gateWrites{}
+	gate, _ := fakeGate(wrote, nil)
+	gate.readmissible = func(_ context.Context, node string, force bool) ([]*statelog.ReadmissionRefusal, error) {
+		past := &statelog.ReadmissionRefusal{NodeID: node, Domain: "tracker", Published: true, Bound: statelog.ReadmissionBound{Generation: 1}}
+		switch {
+		case node == "node-current":
+			return nil, nil
+		case !force:
+			return nil, past
+		}
+		return []*statelog.ReadmissionRefusal{past}, nil
+	}
+	readmits := func(node string, force bool) error {
+		_, err := gate.Readmit(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator, Force: force})
+		return err
+	}
+	if err := readmits("node-back", false); err == nil || len(wrote.sorted()) > 0 {
+		t.Errorf("a plain readmission answered %v and wrote %q, want it refused", err, wrote.sorted())
+	}
+	for _, node := range []string{"node-back", "node-current"} {
+		if err := readmits(node, true); err != nil {
+			t.Errorf("the forced readmission of %s: %v", node, err)
+		}
+	}
+	lines := logs.about("retention_readmission_forced", "node", "node-back")
+	if len(lines) != 1 || lines[0]["level"] != "WARN" || lines[0]["by"] != iam.ActorFor(gateOperator).Name || !slices.Equal(lines[0]["domains"].([]any), []any{"tracker"}) {
+		t.Errorf("a forced readmission wrote %v, want one warning with the tracker's log and who forced it", lines)
+	}
+	if more := logs.about("retention_readmission_forced", "node", "node-current"); len(more) > 0 {
+		t.Errorf("one with nothing to go past was written as forced: %v", more)
+	}
 }
 
 // recorder is one domain's real log behind a counter: every append that

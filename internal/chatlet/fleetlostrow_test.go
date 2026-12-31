@@ -155,7 +155,7 @@ func TestANodeThatHoldsTheLostRoomDoesNotStandBesideTheOthers(t *testing.T) {
 				if found := w.alike(); len(found) > 0 {
 					t.Fatalf("before b takes any rows: %v", found)
 				}
-				a.takes("b", true)
+				a.takesAnyhow("b")
 				b.sync()
 				t.Logf("b, readmitted: %+v with %q", b.stands(), b.rooms())
 				if at := b.stands(); !at.stopped && at.gen == a.stands().gen {
@@ -367,9 +367,9 @@ func TestWhatWasLeftOutIsSaidAlikeWhereverTheRowsComeFrom(t *testing.T) {
 					case "nothing":
 						a.replaced(nil)
 					case "a peer":
+						b.beat(true, map[string]bool{"a": true, "b": true})
 						a.takes("b", true)
 						a.sync()
-						b.beat(true, map[string]bool{"a": true, "b": true})
 						b.sync()
 						if b.stands() != a.stands() {
 							w.fails("b stands at %+v, a at %+v", b.stands(), a.stands())

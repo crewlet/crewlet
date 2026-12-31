@@ -456,11 +456,12 @@ func (f *Followed) held(in ReanchorInputs) string {
 // readmitting is how one of nodes is readmitted before a re-run: here as here says, or, after joint, ELSEWHERE WHERE NO GATE FROM THESE ROWS LANDS
 // ([ReanchorInputs.evicts]), with what is left where no other node can. A node with no rows can only while the log holds its beginning.
 func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string {
-	node := "<node>"
-	if len(nodes) == 1 {
-		node = nodes[0]
+	verb, can := in.readmitVerb(nodes...)
+	if !can {
+		return joint + "let this node take its snapshot: it can't be readmitted before it has taken one itself, since records that " +
+			"it lacks are gone from the log."
 	}
-	verb := fmt.Sprintf(" (`crewlet retention readmit %s -confirm %s`)", node, node)
+	verb = " (" + verb + ")"
 	const other = " on another node that isn't evicted and follows the log"
 	switch {
 	case slices.ContainsFunc(nodes, in.evicts):

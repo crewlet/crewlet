@@ -410,9 +410,9 @@ func (in ReanchorInputs) apart() error {
 			instead, stale)
 	}
 	return refuseReanchor("%s. %s: evict %s %s (`crewlet "+
-		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
-		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
-		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
+		"retention evict %s -confirm %s -force`%s) and re-run here. %s this node's snapshot, which gives up what only "+
+		"the replaced rows hold. Then readmit %s here (`crewlet retention readmit %s -confirm %s`%s).%s %s", none, keeps,
+		words.And(others), where, named, named, each, it, words.And(others), named, named, each, instead, stale)
 }
 
 // tailLostTo is this node's own tail where the log lost it and going on with node's rows gives it up, nil where they hold it.
