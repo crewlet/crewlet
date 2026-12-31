@@ -100,10 +100,13 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 	guard := auth.New(&boot, fleet).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{Bootstrap: &boot, Keys: d.node.SignInKeys(), SignIn: policy, Directory: rows,
 		Seats: SeatViewOf(d.node), Writer: writer,
-		Behalf:       func(p iam.Principal) authapi.Writer { return writer.For(p) },
-		Ends:         e.SessionEnds(writer),
-		EndsFor:      func(p iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(p)) },
-		Elsewhere:    func(p iam.Principal) authapi.Opener { return e.SignInElsewhere(writer.For(p).Author()) },
+		Behalf:    func(p iam.Principal) authapi.Writer { return writer.For(p) },
+		Ends:      e.SessionEnds(writer),
+		EndsFor:   func(p iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(p)) },
+		Elsewhere: func(p iam.Principal) authapi.Opener { return e.SignInElsewhere(writer.For(p).Author()) },
+		Account: func(p iam.Principal) authapi.AccountWriter {
+			return d.node.OwnAccount(writer, p, guard.LineageSettings)
+		},
 		OutOfService: func(context.Context) bool { return out },
 		AccountElsewhere: func(p iam.Principal) authapi.AccountWriter {
 			return OwnAccountElsewhere{pages: PeopleWriter{engine: e, rows: d.node.IAM(), caller: p,

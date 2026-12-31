@@ -268,8 +268,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 		Elsewhere: func(person iam.Principal) authapi.Opener {
 			return e.SignInElsewhere(writer.For(person).Author())
 		},
-		// AND THEIR OWN ACCOUNT IS CHANGED THROUGH ONE while this node's own copy
-		// is out of service.
+		// THEIR OWN ACCOUNT IS CHANGED WHILE THEY ARE SIGNED IN, and through
+		// another node while this one's own copy is out of service.
+		Account: func(person iam.Principal) authapi.AccountWriter {
+			return e.OwnAccount(writer, person, guard.LineageSettings)
+		},
 		OutOfService: e.PeopleChangedElsewhere,
 		AccountElsewhere: func(person iam.Principal) authapi.AccountWriter {
 			return e.OwnAccountElsewhere(writer, person, guard.LineageSettings)

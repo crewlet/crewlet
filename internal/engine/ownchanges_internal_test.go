@@ -137,7 +137,7 @@ func TestSomebodysOwnChangesAreJudgedOnTheRowsTheyAreMadeOn(t *testing.T) {
 		return by
 	}
 	for _, own := range d.ownChanges(d.changes()) {
-		before := d.node.IAM().Through()
+		written := d.written()
 		want := iamdomain.ErrOwnCopyNeeded
 		if own.name == "a token" { // which an administrator makes for service accounts
 			want = iamdomain.ErrRefused
@@ -153,8 +153,8 @@ func TestSomebodysOwnChangesAreJudgedOnTheRowsTheyAreMadeOn(t *testing.T) {
 				t.Errorf("%s, its step-up lapsed = %+v, want a step-up asked for", own.name, got)
 			}
 		}
-		if now := d.node.IAM().Through(); now != before {
-			t.Errorf("%s refused moved the rows to %v, want %v: something was written", own.name, now, before)
+		if n := written(); n != 0 {
+			t.Errorf("%s refused wrote %d records", own.name, n)
 		}
 		by := d.asker()
 		if own.name == "a password" {
@@ -165,14 +165,14 @@ func TestSomebodysOwnChangesAreJudgedOnTheRowsTheyAreMadeOn(t *testing.T) {
 		}
 	}
 	// THE PASSWORD ENDED THE SESSION, so nothing more is made through it.
-	before := d.node.IAM().Through()
+	written := d.written()
 	for _, own := range d.ownChanges(d.changes()) {
 		if got := refused(own.name+", signed out since", own.make(d.asker(), d.admin)); !got.Over {
 			t.Errorf("%s, signed out since = %+v, want nobody", own.name, got)
 		}
 	}
-	if now := d.node.IAM().Through(); now != before {
-		t.Errorf("changes of somebody signed out moved the rows to %v, want %v", now, before)
+	if n := written(); n != 0 {
+		t.Errorf("changes of somebody signed out wrote %d records", n)
 	}
 }
 
@@ -191,14 +191,14 @@ func TestAnOwnChangeIsJudgedInItsRecord(t *testing.T) {
 			return nil
 		})
 	d.must("let them in", err)
-	before := d.node.IAM().Through()
+	written := d.written()
 	_, err = w.ChangeOwnPassword(t.Context(), d.passwordOf(d.admin, d.proof))
 	var refused *authz.Refused
 	if !errors.As(err, &refused) || !refused.Over {
 		t.Errorf("the change of somebody signed out since = %v, want nobody's", err)
 	}
-	if now := d.node.IAM().Through(); now != before {
-		t.Errorf("the rows moved to %v, want %v: something was written", now, before)
+	if n := written(); n != 0 {
+		t.Errorf("the change of somebody signed out since wrote %d records", n)
 	}
 }
 
@@ -239,7 +239,7 @@ func TestAnOwnChangeThatLandedIsFoundThoughItsSessionIsOver(t *testing.T) {
 		made, err := own.make(op)
 		d.must(own.name, err)
 		d.must("end the session of "+own.name, own.over())
-		before := d.node.IAM().Through()
+		written := d.written()
 		again, err := own.make(op)
 		if err != nil || !durable(again.Result) || again.Result.Position != made.Result.Position || again.Epoch != made.Epoch {
 			t.Errorf("%s asked for again = %+v, %v, want what the first ask made, %+v", own.name, again, err, made)
@@ -248,8 +248,68 @@ func TestAnOwnChangeThatLandedIsFoundThoughItsSessionIsOver(t *testing.T) {
 		if _, err := own.make(caseOp()); !errors.As(err, &refused) || !refused.Over {
 			t.Errorf("%s of another operation = %v, want it nobody's", own.name, err)
 		}
-		if now := d.node.IAM().Through(); now != before {
-			t.Errorf("%s asked for again moved the rows to %v, want %v", own.name, now, before)
+		if n := written(); n != 0 {
+			t.Errorf("%s asked for again wrote %d records", own.name, n)
+		}
+	}
+}
+
+// WHOEVER IS SIGNED OUT WHILE THEIR REQUEST IS UNDER WAY CHANGES NOTHING MORE OF THEIR
+// OWN ON THIS NODE. The CONTROLS are each made through a session that stands, and a
+// first factor through one that may only enrol.
+//
+// Mutations: write what the door let in; take one that may only enrol for nobody's.
+func TestSomebodySignedOutMeanwhileChangesNothingOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	d.admin, d.proof = d.colleague, d.password
+	through := func() *iamdomain.Writer {
+		return d.node.OwnAccount(d.node.IAMWriter(), iam.Principal{ID: uuid.MustParse(d.colleague), Kind: iam.KindPerson,
+			Login: "priya.shah", Seat: colleagueSeat, Stage: iam.StageActive, Via: iam.SessionName(d.lineage)}, serving)
+	}
+	d.signIn()
+	gone := through()
+	_, err := d.node.IAMWriter().CloseSession(t.Context(), d.lineage, d.admin, "signed out", caseOp())
+	d.must("sign them out", err)
+	d.signInTo(func(in *iamdomain.SessionStart) { in.EnrolmentOnly = true })
+	enrolling := through()
+	d.signIn()
+	w, ctx := through(), t.Context()
+	for _, change := range []struct {
+		name string
+		by   *iamdomain.Writer
+		make func(*iamdomain.Writer) error
+	}{
+		{"an authenticator", enrolling, func(w *iamdomain.Writer) error {
+			_, err := w.EnrolAuthenticator(ctx, iamdomain.AuthenticatorEnrolment{PersonID: d.admin, CredentialID: uuid.NewString(),
+				SealedSeed: "sealed", Step: 7, OpID: caseOp(), Reason: "a case"})
+			return err
+		}},
+		{"recovery codes", w, func(w *iamdomain.Writer) error {
+			_, err := w.ReplaceRecoveryCodes(ctx, iamdomain.RecoveryCodes{PersonID: d.admin, CredentialID: uuid.NewString(),
+				Verifiers: []string{"hash"}, OpID: caseOp(), Reason: "a case"})
+			return err
+		}},
+		{"a link", w, func(w *iamdomain.Writer) error {
+			_, err := w.SetIssuerLink(ctx, iamdomain.IssuerLinkEdit{PersonID: d.admin, Issuer: "blind", OpID: caseOp(),
+				Reason: "a case"})
+			return err
+		}},
+		{"a password", w, func(w *iamdomain.Writer) error {
+			_, err := w.ChangeOwnPassword(ctx, d.passwordOf(d.admin, d.proof))
+			return err
+		}},
+	} {
+		written := d.written()
+		var refused *authz.Refused
+		if err := change.make(gone); !errors.As(err, &refused) || !refused.Over {
+			t.Errorf("%s, signed out meanwhile = %v, want it nobody's", change.name, err)
+		}
+		if n := written(); n != 0 {
+			t.Errorf("%s, signed out meanwhile, wrote %d records", change.name, n)
+		}
+		if err := change.make(change.by); err != nil {
+			t.Errorf("%s = %v, want it made", change.name, err)
 		}
 	}
 }
@@ -353,7 +413,7 @@ func elsewhereFor(t *testing.T, changes estate.PeopleChanger) (OwnAccountElsewhe
 func TestATokenOfAPersonsIsMadeElsewhereByThemAlone(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)
-	before := d.node.IAM().Through()
+	written := d.written()
 	mint := func(w PeopleWriter, in iamdomain.TokenMint) (minted iamdomain.TokenMinted, err error) {
 		_, err = untilAnswered(func() (statelog.Result, error) {
 			minted, err = w.MintToken(t.Context(), in)
@@ -367,8 +427,8 @@ func TestATokenOfAPersonsIsMadeElsewhereByThemAlone(t *testing.T) {
 	if _, err := mint(d.pages(true, nil), d.tokenOf(d.admin)); !errors.Is(err, statelog.ErrUnavailable) {
 		t.Errorf("a token with nobody to ask = %v, want %v", err, statelog.ErrUnavailable)
 	}
-	if now := d.node.IAM().Through(); now != before {
-		t.Errorf("the own rows moved to %v, want %v: something was written here", now, before)
+	if n := written(); n != 0 {
+		t.Errorf("tokens that nobody may make here wrote %d records", n)
 	}
 	in := d.tokenOf(d.admin)
 	if minted, err := mint(d.pages(false, nil), in); err != nil || !durable(minted.Result) {
