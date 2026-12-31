@@ -19,7 +19,7 @@ import (
 )
 
 // runLinkRate holds a leaf's link to 420 KiB a second each way: a run's
-// record at its bound crosses raw in 14.6 s, past passIdle and the client's
+// record at its bound crosses raw in 14.6 s, past jsapi.PassIdle and the client's
 // ten-second reset of its watch, far inside the runs bucket's quiet across a
 // link.
 const runLinkRate = 420 << 10
@@ -42,16 +42,16 @@ func runAtTheBound(t *testing.T) []byte {
 }
 
 // A RUNS LISTING ACROSS A LEAF'S LINK DELIVERS ITS RECORDS IN ITS PASS. Two
-// records at the bound arrive 14.6 s apart, so a pass given up after passIdle is
+// records at the bound arrive 14.6 s apart, so a pass given up after jsapi.PassIdle is
 // lost between them, as is every one after it, and leaves the listing to its reads
 // by key; here those go to a reader nobody answers, so only a pass given its
 // records' crossing lists them.
 //
-// Mutation: give the pass passIdle, and the listing fails on the blind read.
+// Mutation: give the pass jsapi.PassIdle, and the listing fails on the blind read.
 func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 	t.Parallel()
 	pace := time.Second * (1 << 20) / runLinkRate
-	if raw := jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, pace); raw <= 2*passIdle {
+	if raw := jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, pace); raw <= 2*jsapi.PassIdle {
 		t.Fatalf("a record at its bound crosses the link raw in %v, inside two idle intervals", raw)
 	}
 	member, leaf, _ := overASlowLeaf(t, runLinkRate)

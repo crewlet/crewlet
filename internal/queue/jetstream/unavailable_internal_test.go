@@ -46,6 +46,7 @@ func TestABrokerThatDidNotAnswerIsUnavailableAndOneThatDidIsNot(t *testing.T) {
 		{"a stream with no leader for as long as the call waited", live,
 			&jetstream.APIError{Code: 503, ErrorCode: 10008}, true},
 		{"a message its server holds and could not read", live, jsapi.ErrUnread, true},
+		{"a read none of whose passes came to its end", live, jsapi.ErrPassLost, true},
 		{"a stream that does not exist", live, jetstream.ErrStreamNotFound, false},
 		{"a deadline the caller's own context set", over, context.DeadlineExceeded, false},
 		{"a caller that gave up", over, context.Canceled, false},

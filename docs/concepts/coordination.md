@@ -265,16 +265,24 @@ after the pass, so one the pass delivers as given up, half claimed or lapsed may
 by then. It is read again from the stream leader, whose record decides.
 
 A pass can also **run out of messages before its count**: its last ones aged out, or a
-marker another node's sweep purged. Its consumer says four times a second that it has nothing
+marker another node's sweep purged. Its consumer says ten times a second that it has nothing
 left, which ends the pass, and every key the index named that it had not delivered is read
 from the leader like any other key it lost. The index is read
 before the pass begins: across a link its answer would otherwise cross behind
-the values the pass is already delivering. A consumer that says nothing at all is taken for
-lost after its **quiet**: **five seconds** (the broker's own idle interval for this kind of
-consumer) in the store's own process; across a link it adds the time the largest value the
-pass may deliver takes to cross at the slowest pace allowed, as stored rather than
-base64-encoded: 185 seconds for the sandbox runs, five for a bucket read at the
-term. Whatever arrives restarts it.
+the values the pass is already delivering.
+
+A consumer that says nothing for **five seconds** (the broker's own idle interval for this kind
+of consumer) is taken for lost, and another pass is made. Where a value the pass may deliver is
+large, it may still be crossing: a node's link, or a slow route between two members. So after
+four seconds of silence the reader asks the leader for a small word, which arrives behind
+everything that leader had sent before it (where another member leads by then, its word can come
+first, which costs one more pass). Only a pass still silent a second after that word is
+lost. Until the word comes the reader goes on waiting, for as long as the largest value takes to
+cross at the slowest pace allowed, as stored rather than base64-encoded: for the sandbox runs 185
+seconds across a link, and about thirty between two members. Whatever arrives starts the wait again.
+Where not even the word comes in all that time, what the leader sends may not get through at all,
+though its answers do: a connection between two members can be dead while the one beside it works.
+Another pass could wait as long, so every key is read by itself at once, not after three passes.
 
 The marker sweep reads through a watch, on any member's copy, headers alone: nothing
 certifies it, it owes nobody a complete answer, and what it misses goes on its next tick.
