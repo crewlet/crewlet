@@ -22,7 +22,7 @@ import { MAX_READER_MARKS } from "~/contract/chat.ts";
 import { href, samePath } from "~/app/router.tsx";
 import { currentReader, noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
-import { QueryError, type QueryName } from "~/protocol/index.ts";
+import { QueryError, type ChatReadState, type QueryName } from "~/protocol/index.ts";
 import {
   ADA,
   ADA_SESSION,
@@ -97,7 +97,7 @@ type Waits = { posts?: number; threads?: Record<string, number>; floor?: boolean
  * engine counts it (`chatlet.Waiting`): a conversation's unread posts, a named
  * room's `posts`, each of its `threads`, nothing in a muted room.
  */
-function rail(channels: unknown[], read: Record<string, unknown> = {}) {
+function rail(channels: unknown[], read: Partial<ChatReadState> = {}) {
   const waiting: { channel_id: string; root_id: string; count: number; capped: boolean }[] = [];
   const rows = (channels as (Record<string, unknown> & Waits)[]).map(
     ({ posts, threads, floor = false, ...row }) => {
@@ -143,7 +143,7 @@ function detail(id: string, name: string, over: Record<string, unknown> = {}) {
 }
 
 /** A socket answering the rail, each room's detail and an empty transcript. */
-function chatAnswers(channels: unknown[], read: Record<string, unknown> = {}) {
+function chatAnswers(channels: unknown[], read: Partial<ChatReadState> = {}) {
   return async (what: string, params?: Record<string, unknown>) => {
     const id = String(params?.channel_id ?? "");
     const row = (channels as { channel: { id: string; name: string; kind: string } }[]).find(
@@ -988,8 +988,9 @@ const marks = (presses: { tool: string; args: unknown }[]) =>
   presses.filter(({ tool }) => tool === "mark_chat_read").map(({ args }) => args);
 
 // THE PLACE IN A ROOM IS WHERE THE READER PUTS IT, by hand as much as by
-// reading: a room of two messages, read on screen as it opens.
-describe("a room's place put back and forward by hand", () => {
+// reading, and what the seat's record loses of it is written again: a room of
+// two messages, read on screen as it opens.
+describe("a room's place", () => {
   const said = (seq: number) => ({
     message: {
       v: 1,
@@ -1005,17 +1006,23 @@ describe("a room's place put back and forward by hand", () => {
   });
   const twelve = packPosition(said(12).position)!;
 
-  /** The open room, with the menu of the newest message in it to press in. */
-  async function openRoom() {
+  /**
+   * The open room, with the menu of the newest message in it to press in.
+   * `record` is the read state the rooms' answer carries.
+   */
+  async function openRoom(record: ChatReadState = { handle: "ada", revision: 40 }) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const presses = actEngine();
-    const answers = chatAnswers([
-      room(GENERAL, "general", {
-        unread: 1,
-        last: { message_id: "m-12", channel_seq: 12, position: said(12).position },
-      }),
-    ]);
-    mountScreen({
+    const answers = chatAnswers(
+      [
+        room(GENERAL, "general", {
+          unread: 1,
+          last: { message_id: "m-12", channel_seq: 12, position: said(12).position },
+        }),
+      ],
+      record,
+    );
+    const { store } = mountScreen({
       hash: `#/chatlet/${GENERAL}`,
       answer: async (what, params) =>
         what === "chat_messages"
@@ -1031,7 +1038,7 @@ describe("a room's place put back and forward by hand", () => {
       flush(async () => {
         await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
       });
-    return { presses, markUnread, interval };
+    return { presses, markUnread, interval, record, store };
   }
 
   // Mutation: leave the cursor writer out of the press, and the reading that
@@ -1057,6 +1064,39 @@ describe("a room's place put back and forward by hand", () => {
       { rewind: { [GENERAL]: twelve - 1 } },
       { cursors: { [GENERAL]: twelve } },
     ]);
+  });
+
+  // A BROKER PUT BACK FROM AN OLDER COPY of its store: the state it sends takes
+  // the place of the tab's, which asks for the rooms again, and their answer
+  // holds the record the copy knew. Mutation: tell the writer of no answer.
+  test("is written again where the record comes back older and without it", async () => {
+    const { presses, interval, record, store } = await openRoom();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+    record.revision = 7;
+    flush(() => store.applyChatRead({ handle: "ada", revision: 7, replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { cursors: { [GENERAL]: twelve } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  // THE FRAME'S ANSWER IS THE LAST SEAT'S for a moment where the tab's seat
+  // has moved: how far they had read says nothing about this one. Mutation:
+  // follow whatever record the answer carries.
+  test("is not taken for put back by what another seat had read there", async () => {
+    const record: ChatReadState = {
+      handle: "bo",
+      revision: 30,
+      cursors: { [GENERAL]: twelve + 100 },
+    };
+    const { presses, interval, store } = await openRoom(record);
+    Object.assign(record, { handle: "ada", revision: 40, cursors: { [GENERAL]: 5 } });
+    flush(() => store.applyChatRead({ handle: "ada", revision: 40, replaces: false }));
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
   });
 });
 

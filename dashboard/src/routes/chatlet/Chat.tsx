@@ -336,6 +336,16 @@ export function ChatFrameRoot({
   const read = useChatRead();
   const readRevision = read?.revision ?? 0;
 
+  // WHAT THIS TAB HAS READ IS HELD AGAINST THE SEAT'S RECORD as each answer of
+  // the rooms has it ([ReadCursors.follow]): the answer, never a push, since it
+  // says how far the chat log went as well. The frame's answer can still be the
+  // last seat's for a moment, which this writer has read nothing for.
+  const rooms = rail.data;
+  useEffect(() => {
+    if (rooms?.read?.handle !== seat.current) return;
+    cursors.follow(rooms.read, packPosition(rooms.position));
+  }, [cursors, rooms, seat]);
+
   // WHAT WAITS IN THE PANEL'S VIEWS: the reader's unread mentions and the new
   // replies in the threads they follow, one row asked for since the counts
   // are what is wanted. Re-read on what moves either: a frame, or the read
