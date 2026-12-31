@@ -610,10 +610,10 @@ func seedCheckpoint(t *testing.T, back *Backends, on *runningLog) {
 	}
 }
 
-// NO NODE STARTS OVER SUCH A ROW, which is why `log_stopped` says not to restart one: what it says
-// to do instead does start.
+// A RESTART DOESN'T REPAIR SUCH A ROW, as `log_stopped` says. What it says to do instead does: the database is put aside,
+// and the node reads its logs again.
 //
-// Mutation: put the database back rather than aside, and the start fails.
+// Mutation: put the database back rather than aside, and the page is never read.
 func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 	n := openRejoinNode(t)
 	e := n.start(t)
@@ -628,14 +628,12 @@ func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	setGenerations(t, file, unreadablePlace, []*runningLog{pages})
-	again, err := New(t.Context(), Options{Bootstrap: &n.boot, Company: n.company, Backends: n.back})
-	if err == nil {
-		again.Stop(context.Background())
-		t.Fatal("the node started over the damaged row")
+	e = n.start(t)
+	if why := e.core.Load().log.Domain(pages.domain.Name()).runner.Lost(); why == nil {
+		t.Fatal("the node started as if its row could be read")
 	}
-	if !strings.Contains(err.Error(), pages.spec.Name) {
-		t.Errorf("the start = %v, want it to name the log", err)
-	}
+	e.StopInstead()
+	e.Stop(context.Background())
 	if err := n.back.Store.CloseReplicated(); err != nil && !errors.Is(err, store.ErrNoEstate) {
 		t.Fatal(err)
 	}

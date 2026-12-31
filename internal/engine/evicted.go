@@ -44,7 +44,7 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 	if len(nodes) == 0 || !domain.ClaimsIdentity() {
 		return out, nil // as [stateLog.evictedOn] has it
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 				domain.Name(), err)
 		}
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}

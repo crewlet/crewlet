@@ -238,10 +238,11 @@ var stopWords = map[StopCause][2]string{
 		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
 			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
 	StopUnplaced: {"its replicated database can't say how far this node's rows have the log ({why})",
-		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. A restart " +
-			"doesn't repair it. With another data node, or where the logs still " +
-			"begin at their first record: stop this node, put the database (`store.replicated_path`, with its `-wal`) " +
-			"aside and start it, and it takes a peer's snapshot or reads the logs again. On a node alone with trimmed " +
+		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying, or has taken " +
+			"another data node's snapshot, which it asks for by itself. A restart doesn't repair it. Where its line " +
+			"`statelog_adoption_undecided` says that it takes none, decide what that asks first. Without another data node, " +
+			"where the logs still begin at their first record: stop this node, put the database (`store.replicated_path`, " +
+			"with its `-wal`) aside and start it, and it reads the logs again. On a node alone with trimmed " +
 			"logs, copy `store-replicated.db` of its newest backup there first, and the logs bring what came after: " +
 			"`crewlet restore` would replace them too. Keep the database that was put aside until the node serves again"},
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
@@ -421,6 +422,14 @@ func (r *Runner) Lost() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return cmp.Or(r.lost, r.unplaced)
+}
+
+// StaysUnplaced is whether the loop's own load failed too at a place that couldn't be read, so that only another file
+// gives these rows one.
+func (r *Runner) StaysUnplaced() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unplaced != nil && r.unplacedAgain
 }
 
 // LostSaid is what `log_stopped` says of [Runner.Lost], and "" while nothing is lost. FROM ITS FIRST
