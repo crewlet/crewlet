@@ -231,9 +231,13 @@ type NoOffer struct {
 	// Busy is whether a donor had a usable artefact and could not send it now.
 	Busy bool
 
-	// Unfit is whether an artefact its manifest allowed did not survive the logs
-	// it is held against, by this node or by its donor, the transfer or its inspection.
+	// Unfit is whether an artefact its manifest allowed, of a donor whose rows hold all this
+	// node's do, did not survive the logs it is held against, the transfer or its inspection.
 	Unfit bool
+
+	// Left is whether a peer holds a snapshot that a log left, and so offers none ([Offer.Left]):
+	// of no use to this node, but the fleet isn't one without a snapshot.
+	Left bool
 
 	// NotHeld is the logs of which some donor's rows were not shown to hold what this
 	// node's do ([OfferRequest.Holding], [OfferRequest.Lost]), sorted.
@@ -388,9 +392,9 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", answer.Donor))
 			continue
 		}
-		// AS IF THIS NODE HAD REFUSED IT, which it would have: there is a snapshot, of a
-		// history that the logs left, and that isn't a fleet with none.
-		none.Unfit = true
+		// NOT THIS NODE'S OWN, which says nothing of its peers: whether it ever took one would
+		// decide what this node says keeps it from theirs.
+		none.Left = none.Left || answer.Donor != a.deps.NodeID
 		left := fmt.Errorf("%s: it offers no snapshot, since %s no longer goes on from the one it holds",
 			answer.Donor, words.And(answer.Left))
 		none.refusals = append(none.refusals, left)
@@ -409,7 +413,9 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			if !none.notHeld(err) && (offer.before(req) || weighed[i].held) {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
-			none.Unfit = none.Unfit || weighed[i].held
+			// Not of this node's own either, which its donor offers where a log that left it
+			// didn't answer in time.
+			none.Unfit = none.Unfit || weighed[i].held && offer.Donor != a.deps.NodeID
 			if offer.Manifest.short(req) {
 				none.Short = append(none.Short, offer.Donor)
 			}

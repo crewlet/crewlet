@@ -212,7 +212,7 @@ func (f *FleetStore) DeleteMailbox(ctx context.Context, seat uuid.UUID, version 
 		// there, a retirement in flight included.
 		return false, nil
 	}
-	err := f.mailboxes.Purge(ctx, encodeKey(seat.String()), jetstream.LastRevision(version))
+	err := f.mailboxes.Purge(ctx, encodeKey(seat.String()), lastRevision(version))
 	switch {
 	case err == nil:
 		return true, nil

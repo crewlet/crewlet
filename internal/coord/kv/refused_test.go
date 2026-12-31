@@ -18,8 +18,9 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// refusedReads is a fleet store on a broker where every read of the positions by their leader is
-// refused while refuse is set, as a member whose list of streams stopped refuses it.
+// refusedReads is a fleet store on a broker where every read of the positions by their leader, a
+// message's and the index's, is refused while refuse is set, as a member whose list of streams
+// stopped refuses it.
 type refusedReads struct {
 	*FleetStore
 	broker *server.Server
@@ -31,20 +32,22 @@ func openRefusedReads(t *testing.T) *refusedReads {
 	ns, nc := embeddedServer(t)
 	r := &refusedReads{FleetStore: openFleetForTest(t, nc, "refused"), broker: ns}
 	r.refuse.Store(true)
-	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(r.positions)))
-	go func() {
-		for {
-			read, err := held.Next(t.Context())
-			if err != nil {
-				return
+	for _, subject := range []string{jsapitest.MsgGet(bucketStream(r.positions)), jsapitest.StreamInfo(bucketStream(r.positions))} {
+		held := jsapitest.Hold(t, ns, subject)
+		go func() {
+			for {
+				read, err := held.Next(t.Context())
+				if err != nil {
+					return
+				}
+				if r.refuse.Load() {
+					_ = read.Leaderless()
+				} else {
+					_ = read.Pass()
+				}
 			}
-			if r.refuse.Load() {
-				_ = read.Leaderless()
-			} else {
-				_ = read.Pass()
-			}
-		}
-	}()
+		}()
+	}
 	return r
 }
 
@@ -63,6 +66,8 @@ func (r *refusedReads) begin(t *testing.T) coord.NodesAway {
 // stored is the newest message of the positions.
 func (r *refusedReads) stored(t *testing.T) uint64 {
 	t.Helper()
+	r.refuse.Store(false)
+	defer r.refuse.Store(true)
 	info, err := jsapi.LookupStream(t.Context(), r.js, bucketStream(r.positions))
 	if err != nil {
 		t.Fatal(err)

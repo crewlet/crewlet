@@ -9,6 +9,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // termed is a client whose every request waits term where its caller set no
@@ -87,7 +89,7 @@ func TestAConditionalWriteIsAnsweredByWhatTheLeaderDecided(t *testing.T) {
 	bucket := func(answers ...error) (settledBucket, *scripted) {
 		s := &scripted{answers: answers}
 		return settledBucket{KeyValue: named{bucket: "scripted"},
-			js: termed{term: time.Minute, publish: s.publish}, holding: wholeValues}, s
+			js: termed{term: time.Minute, publish: s.publish}, holding: wholeValues, proof: new(jsapi.Proof)}, s
 	}
 
 	t.Run("in flight, then landed", func(t *testing.T) {
@@ -180,9 +182,8 @@ func TestACreateWaitsOutTheLeadersInFlightAnswer(t *testing.T) {
 		under:   f.js,
 		answers: []error{leaderRefusal(jetstream.JSErrCodeStreamWrongLastSequenceConstant)},
 	}
-	if _, err := createKey(ctx, f.js, settledBucket{KeyValue: underneath.KeyValue,
-		js: termed{term: time.Minute, publish: s.publish}, holding: runsHolding},
-		"turn-1", []byte(`{"n":1}`), nil); err != nil {
+	underneath.js = termed{term: time.Minute, publish: s.publish}
+	if _, err := createKey(ctx, f.js, underneath, "turn-1", []byte(`{"n":1}`), nil); err != nil {
 		t.Fatalf("createKey = %v, want it written once the write ahead settled", err)
 	}
 	if s.attempts != 2 {
@@ -198,8 +199,8 @@ func TestACreateWaitsOutTheLeadersInFlightAnswer(t *testing.T) {
 func TestABucketSettledAgainKeepsOneHolding(t *testing.T) {
 	t.Parallel()
 	once := settled(nil, named{bucket: "runs"}, InProcess, false, runsHolding)
-	if again := settled(nil, once, InProcess, false, runsHolding); !again.(settledBucket).holding.same(runsHolding) {
-		t.Errorf("settled again with its own holding, the handle holds %+v", again.(settledBucket).holding)
+	if again := settled(nil, once, InProcess, false, runsHolding); !again.holding.same(runsHolding) {
+		t.Errorf("settled again with its own holding, the handle holds %+v", again.holding)
 	}
 	defer func() {
 		if recover() == nil {

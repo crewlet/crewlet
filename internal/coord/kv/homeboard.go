@@ -190,7 +190,7 @@ func (f *FleetStore) ForgetHomeBoard(ctx context.Context, handle string, grace t
 			removed = false
 			return true, nil
 		}
-		err = f.positions.Purge(ctx, coord.HomeBoardKey(handle), jetstream.LastRevision(revision))
+		err = f.positions.Purge(ctx, coord.HomeBoardKey(handle), lastRevision(revision))
 		switch {
 		case err == nil:
 			removed = true
