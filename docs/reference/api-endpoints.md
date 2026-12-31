@@ -3303,6 +3303,8 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 - `waiting`: the vendor is still applying a grant the last sync wrote.
 - `off`: the seat, its account or the integration is off.
 
+A seat lane whose account Crewlet made carries `also_at` where the agent has the very same account at another connection to the module, as an agent has one for two products of a vendor: `[{"kind": "acme_wiki", "name": "Acme Wiki", "unread": false}]`. Deleting it at the vendor takes it from both. `unread` is true where that connection's accounts could not be read, so that the account may be used there too. Without `also_at` it is this integration's alone.
+
 A `waiting` tool also carries `tool_reason`, a sentence in the engine's words (a new account not yet grantable, a grant not yet in effect): that sync ended `ok`, since nobody owes a step, and the tool reads as it otherwise would once the vendor's stated wait ends.
 
 A seat lane whose integration puts anything in the agent's own box while it is on (a module's tools) also carries `box`, what Crewlet puts there, by reference as configured and never by value; it is absent for a seat that is off.
