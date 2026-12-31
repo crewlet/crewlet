@@ -213,7 +213,7 @@ func (w *world) Own(ctx context.Context) ([]string, error) {
 	return []string{"example.com"}, w.ask(ctx, "own")
 }
 
-func (w *world) Keep(ctx context.Context, _ netip.Addr, message io.Reader) (*os.File, error) {
+func (w *world) Keep(ctx context.Context, _ email.Network, message io.Reader) (*os.File, error) {
 	file, err := os.CreateTemp(w.t.TempDir(), "")
 	if err != nil {
 		w.t.Fatal(err)
@@ -516,16 +516,17 @@ func (c *checks) underWay() int {
 	return len(c.under)
 }
 
-// fill takes all that is free for a network.
+// fill takes all that is free for the network of client, which takes two addresses.
 func fill(c *crowd, client netip.Addr) {
-	for {
-		if p, _ := c.enter(email.NetworkOf(client)); p == nil {
-			return
+	for _, from := range []netip.Addr{client, client.Next()} {
+		for in := true; in; {
+			p, _ := c.enter(email.NetworkOf(from))
+			in = p != nil
 		}
 	}
 }
 
-// fillBut has known networks, none of them the client's, take all but so many places.
+// fillBut has known addresses, none of them in the client's network, take all but so many places.
 func fillBut(c *crowd, client netip.Addr, free int) {
 	for i := byte(0); c.most-c.holds() > free; i++ {
 		if other := email.NetworkOf(netip.AddrFrom4([4]byte{94, 1, i, 1})); other != email.NetworkOf(client) {

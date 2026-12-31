@@ -297,7 +297,7 @@ func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 					"MIME-Version: 1.0", "Content-Type: text/plain", "", "The backup failed.", ""}, "\r\n"))),
 			})
 			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
-			if known := d.places.known[email.NetworkOf(tom).Near]; known != c.known {
+			if known := d.places.known[email.NetworkOf(tom)[email.Host]]; known != c.known {
 				t.Errorf("%s has written, and its network is known: %v", c.at, known)
 			}
 		}

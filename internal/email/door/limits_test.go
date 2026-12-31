@@ -3,6 +3,7 @@ package door
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -18,7 +19,7 @@ func ip(address string) email.Network { return email.NetworkOf(netip.MustParseAd
 // again, for the network too.
 func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	t.Parallel()
-	c := newCrowd(3, 2, 0)
+	c := newCrowd(3, bounds{2, 2}, 0)
 	a, b, d := ip("93.184.215.1"), ip("2606:4700::1"), ip("93.184.217.1")
 	enter := func(n email.Network, want, wantFull bool) *place {
 		t.Helper()
@@ -68,10 +69,161 @@ func TestAWideNetworkIsTwo(t *testing.T) {
 	}
 }
 
-// TestStrangersNeverHaveAll: before a message is proven its network stands for whoever wrote it. Those
+// TestAHosterIsHalfOfAllStrangers: whoever has all of a hoster's IPv6 comes from another /48 each time, of which
+// that has 65,536. All in it have half of what strangers may have, and those of another one find room beside them.
+func TestAHosterIsHalfOfAllStrangers(t *testing.T) {
+	t.Parallel()
+	d := newWorld(t).door()
+	for what, c := range map[string]struct {
+		*crowd
+		theirs int
+	}{
+		"connections":         {d.connections, 90},
+		"places at the check": {d.places, 4},
+	} {
+		in := 0
+		for i := range 500 {
+			if p, full := c.enter(ip(fmt.Sprintf("2606:4700:%x::1", i))); p != nil {
+				in++
+			} else if full {
+				t.Fatalf("the hoster's have %d %s, and hear that others have the rest", in, what)
+			}
+		}
+		if in != c.theirs {
+			t.Errorf("all that one hoster has of IPv6 has %d %s, want %d", in, what, c.theirs)
+		}
+		if !c.room(ip("2606:4701::1")) || !c.room(ip("94.1.1.1")) {
+			t.Errorf("beside them others find no room among the %s", what)
+		}
+	}
+}
+
+// TestOneAddressNeverHasAllOfItsNetwork: a neighbour at the same hoster can be anybody. By himself he has half of the
+// connections that their network may have, however fast he comes back, so an honest server beside him gets in.
+func TestOneAddressNeverHasAllOfItsNetwork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, eve, honest := newWorld(t).door(), ip("94.1.1.1"), ip("94.1.1.2")
+		opened := func(n email.Network) (many int) {
+			for d.mayConnect(n) {
+				many++
+			}
+			return many
+		}
+		for range 3 {
+			if his, theirs := opened(eve), opened(honest); his != newOfAddress || theirs != newOfNetwork-newOfAddress {
+				t.Errorf("one address opens %d connections at once, and the one beside it %d after that, want %d of %d", his, theirs, newOfAddress, newOfNetwork)
+			}
+			time.Sleep(time.Minute)
+		}
+		for range maxOfNetwork {
+			_, _ = d.connections.enter(eve)
+		}
+		if held := len(d.connections.held); held != maxOfNetwork/2 || !d.connections.room(honest) {
+			t.Errorf("one address has %d connections of the %d of its network, and the one beside it finds room: %v",
+				held, maxOfNetwork, d.connections.room(honest))
+		}
+	})
+}
+
+// TestAKnownAddressCountsByItself: from the moment on in which one of the company's own has written from an address,
+// nothing that its neighbours do takes from what it may have, and what it had before is no longer theirs either.
+// THEY CAN BE ANYBODY, so knowing it makes none of them known: they have half of what is kept, as a large mail
+// service sends from the next address each time, and never the other half.
+func TestAKnownAddressCountsByItself(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for of, neighbours := range map[string]string{"94.3.9.1": "94.3.9.%d", "2606:4700:0:9::1": "2606:4700:0:9::%x"} {
+			d, known := newWorld(t).door(), ip(of)
+			for _, c := range []*crowd{d.connections, d.places} {
+				early, _ := c.enter(known)
+				c.know(known)
+				for i := range 100 { // and of its network they have all that this may
+					_, _ = c.enter(ip(fmt.Sprintf(neighbours, 2+i)))
+				}
+				if held := len(c.held) - 1; held != c.each[email.Near] {
+					t.Errorf("the neighbours of %s have %d of the %d that a network may have, beside its own", of, held, c.each[email.Near])
+				}
+				its := []*place{early}
+				for range c.each[email.Near] {
+					if p, _ := c.enter(known); p != nil {
+						its = append(its, p)
+					}
+				}
+				if len(its) != c.each[email.Near] {
+					t.Errorf("beside its neighbours %s has %d, want the %d that a network may have", of, len(its), c.each[email.Near])
+				}
+				for i := range 250 { // strangers have all that they can
+					_, _ = c.enter(ip(fmt.Sprintf("95.1.%d.%d", i%25, i/25)))
+				}
+				if c.room(ip("95.2.1.1")) {
+					t.Fatal("premise: strangers find no room")
+				}
+				theirs := 0
+				for i := range 100 {
+					if p, _ := c.enter(ip(fmt.Sprintf(neighbours, 102+i))); p != nil {
+						theirs++
+					}
+				}
+				if theirs != 0 {
+					t.Errorf("neighbours of %s who had all of their network's have %d more", of, theirs)
+				}
+				for _, p := range its {
+					p.leave()
+				}
+				if len(c.held) >= c.most-c.kept/2 || !c.room(known) {
+					t.Errorf("with %d of %d taken, %s finds room: %v", len(c.held), c.most, of, c.room(known))
+				}
+			}
+			if !d.mayConnect(known) {
+				t.Fatal("premise: it has opened nothing yet")
+			}
+			for i := range 100 {
+				d.mayConnect(ip(fmt.Sprintf(neighbours, 2+i%5)))
+			}
+			opened := 1
+			for d.mayConnect(known) {
+				opened++
+			}
+			if opened != newOfNetwork {
+				t.Errorf("%s opens %d connections at once beside its neighbours, want the %d of a network", of, opened, newOfNetwork)
+			}
+		}
+	})
+}
+
+// TestTheNeighbourOfAKnownOneHasHalfOfWhatIsKept once strangers have all of theirs, whichever addresses near a known
+// one they come from.
+func TestTheNeighbourOfAKnownOneHasHalfOfWhatIsKept(t *testing.T) {
+	t.Parallel()
+	d := newWorld(t).door()
+	for _, c := range []*crowd{d.connections, d.places} {
+		for i := range 10 {
+			c.know(ip(fmt.Sprintf("94.3.%d.1", i)))
+		}
+		for i := range 500 {
+			_, _ = c.enter(ip(fmt.Sprintf("95.1.%d.%d", i%50, i/50)))
+		}
+		if len(c.held) != c.most-c.kept {
+			t.Fatalf("premise: strangers have %d of %d", len(c.held), c.most)
+		}
+		theirs := 0
+		for i := range 100 {
+			if p, _ := c.enter(ip(fmt.Sprintf("94.3.%d.%d", i%10, 2+i/10))); p != nil {
+				theirs++
+			}
+		}
+		if theirs != c.kept/2 {
+			t.Errorf("neighbours of known ones have %d of the %d that are kept, want half", theirs, c.kept)
+		}
+		if !c.room(ip("94.3.1.1")) {
+			t.Error("and a known one finds no room any more")
+		}
+	}
+}
+
+// TestStrangersNeverHaveAll: before a message is proven its address stands for whoever wrote it. Those
 // that nobody known has written from leave a part of the connections and of the places at the check,
 // however many they are, and hear that others have the rest and not that they have too much themselves.
-// Two networks that are known have that part, with as much as one may have.
+// Two addresses that are known have that part, with as much as one network may have.
 func TestStrangersNeverHaveAll(t *testing.T) {
 	t.Parallel()
 	d := newWorld(t).door()
@@ -88,8 +240,8 @@ func TestStrangersNeverHaveAll(t *testing.T) {
 	} {
 		var some *place
 		for i := range 30 {
-			for range 12 {
-				if p, _ := c.enter(ip(fmt.Sprintf("94.1.%d.1", i))); p != nil {
+			for n := range 12 {
+				if p, _ := c.enter(ip(fmt.Sprintf("94.1.%d.%d", i, 1+n%2))); p != nil {
 					some = p
 				}
 			}
@@ -104,14 +256,14 @@ func TestStrangersNeverHaveAll(t *testing.T) {
 			t.Errorf("one from a network that has all it may finds no room among the %s: %v, and others have it: %v", what, p == nil, full)
 		}
 		for _, n := range known {
-			for range c.each {
+			for range c.each[email.Near] {
 				if !c.room(n) {
-					t.Fatalf("a network that is known has no room among the %s", what)
+					t.Fatalf("an address that is known has no room among the %s", what)
 				}
 				_, _ = c.enter(n)
 			}
 			if c.room(n) {
-				t.Errorf("a network that is known has more %s than one may have", what)
+				t.Errorf("an address that is known has more %s than a network may have", what)
 			}
 		}
 		if some.leave(); len(c.held) != c.most-1 || c.strange != c.theirs-1 {
@@ -122,25 +274,31 @@ func TestStrangersNeverHaveAll(t *testing.T) {
 
 // TestWhoeverHoldsPlacesForNothingPays: two messages at once whose DNS server is silent are let
 // pass. Behind them their network has a place for ten seconds in a minute, whichever way it
-// divides them, and a customer with a /48 as much as two have. One that a model was asked about
-// costs nothing.
+// divides them, one address by itself for half of that, and a customer with a /48 for twice as
+// long. One that a model was asked about costs nothing.
 func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
 	for _, c := range []struct {
-		from  string // with the number of the message in it
-		long  time.Duration
-		share int
+		from string // the number of the message goes in for the %
+		long time.Duration
+		want time.Duration
 	}{
-		{"94.1.2.%d", 500 * time.Millisecond, 1},
-		{"94.1.2.%d", 5 * time.Second, 1},
-		{"94.1.2.%d", 10 * time.Second, 1},
-		{"2606:4700:0:%x::1", time.Second, 2},
-		{"2606:4700:0:%x::1", 10 * time.Second, 2},
+		{"94.1.2.%d", 500 * time.Millisecond, 10 * time.Minute},
+		{"94.1.2.%d", 5 * time.Second, 10 * time.Minute},
+		{"94.1.2.%d", 10 * time.Second, 10 * time.Minute},
+		{"94.1.2.3", time.Second, 5 * time.Minute},
+		{"94.1.2.3", 10 * time.Second, 5 * time.Minute},
+		{"2606:4700:0:%x::1", time.Second, 20 * time.Minute},
+		{"2606:4700:0:%x::1", 10 * time.Second, 20 * time.Minute},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			places := newCrowd(maxPlaces, placesOfNetwork, keptPlaces)
+			places := newCrowd(maxPlaces, placesOf, keptPlaces)
 			var held time.Duration
 			for start, i := time.Now(), 0; time.Since(start) < time.Hour; i++ {
-				p, _ := places.enter(ip(fmt.Sprintf(c.from, i%200)))
+				from := c.from
+				if strings.Contains(from, "%") {
+					from = fmt.Sprintf(from, i%200)
+				}
+				p, _ := places.enter(ip(from))
 				if p == nil {
 					time.Sleep(time.Second)
 					continue
@@ -150,13 +308,13 @@ func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
 				p.pay()
 				p.leave()
 			}
-			if share := time.Duration(c.share); held < share*9*time.Minute || held > share*11*time.Minute {
-				t.Errorf("messages of %v each from %s held a place for %v of an hour", c.long, c.from, held)
+			if held < c.want*9/10 || held > c.want*11/10 {
+				t.Errorf("messages of %v each from %s held a place for %v of an hour, want %v", c.long, c.from, held, c.want)
 			}
 		})
 	}
 	synctest.Test(t, func(t *testing.T) {
-		c, n := newCrowd(maxPlaces, placesOfNetwork, keptPlaces), ip("93.184.215.14")
+		c, n := newCrowd(maxPlaces, placesOf, keptPlaces), ip("93.184.215.14")
 		for range 2 {
 			a, _ := c.enter(n)
 			b, _ := c.enter(n)
@@ -177,10 +335,18 @@ func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
 }
 
 // TestNobodyPaysForHisNeighbour: a hoster gives each customer a /64, and many of those are in one
-// /48. One customer who holds places for nothing uses up no more than half of what that has.
+// /48, or one address out of 256. A customer who holds places for nothing uses up no more than half of what
+// that has.
 func TestNobodyPaysForHisNeighbour(t *testing.T) {
+	for eve, honest := range map[string]string{"2606:4700:0:1::1": "2606:4700:0:2::1", "94.1.1.1": "94.1.1.2"} {
+		paysForNobody(t, ip(eve), ip(honest))
+	}
+}
+
+func paysForNobody(t *testing.T, eve, honest email.Network) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		c, eve, honest := newCrowd(maxPlaces, placesOfNetwork, keptPlaces), ip("2606:4700:0:1::1"), ip("2606:4700:0:2::1")
+		c := newCrowd(maxPlaces, placesOf, keptPlaces)
 		for range 100 {
 			if p, _ := c.enter(eve); p != nil {
 				time.Sleep(10 * time.Second)
@@ -199,7 +365,7 @@ func TestNobodyPaysForHisNeighbour(t *testing.T) {
 // free while the email is read makes it none any more.
 func TestTheLastPlaceIsTheLast(t *testing.T) {
 	t.Parallel()
-	c := newCrowd(2, 2, 0)
+	c := newCrowd(2, bounds{2, 2}, 0)
 	n := ip("93.184.215.1")
 	first, _ := c.enter(n)
 	last, _ := c.enter(n)
@@ -219,7 +385,7 @@ func TestTheLastPlaceIsTheLast(t *testing.T) {
 // network has as many as two others.
 func TestAPaceComesBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		pace := newPace(newOfNetwork, email.WideShare)
+		pace := newPace(newOfNetwork, 2)
 		for i := range newOfNetwork {
 			if pace.Take("a", "a", 1) != nil {
 				t.Fatalf("connection %d of %d was refused", i+1, newOfNetwork)
