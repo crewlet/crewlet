@@ -126,6 +126,10 @@ type StreamArtifact struct {
 }
 
 // bucketPrefix begins the name of each stream that is a key-value bucket's (nats.go, jetstream/kv.go).
+//
+// THOSE COME AFTER EVERY LOG, by rule as the object stream does. A fleet's key is in its bucket before a record is signed under it, so
+// a bucket copied after the logs holds the key of each of their records. Copied first it may lack one that came into use meanwhile, and
+// a restored node couldn't read what is under it.
 const bucketPrefix = "KV_"
 
 // snapshotStreams captures every stream the broker holds under root but the one
@@ -139,12 +143,6 @@ const bucketPrefix = "KV_"
 // was in the bucket before the object snapshot began, which lets the backup
 // count one the store holds afterwards as carried ([objectPass.finish]). Taken
 // first, the bucket would miss files written while the logs' snapshots ran.
-//
-// THE COORDINATION BUCKETS AFTER EVERY LOG, by the same rule. A fleet's key is
-// in its bucket before a record is signed under it, so a bucket copied after the
-// logs holds the key of each of their records. Copied first it may lack one that
-// came into use meanwhile, and a restored node couldn't read what is under it.
-//
 // Each File is relative to the backup's directory, the path a restore joins.
 func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
 	dest *disk, last, without string,

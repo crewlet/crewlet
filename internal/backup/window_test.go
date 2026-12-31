@@ -438,16 +438,12 @@ func deferFrame(t *testing.T, db *store.DB, seq int64, body, framed []byte) {
 }
 
 // THE OBJECT STREAM IS SNAPSHOTTED AFTER EVERY OTHER STREAM. A stream backup
-// counts an object the store holds once the snapshots are taken as one the
-// object stream's snapshot carries — which holds for an object a log's record
-// names only because the record was in a log snapshotted BEFORE the object
-// stream: the bytes are uploaded before the record naming them is written. By
-// name the bucket sorts after the logs only by accident, so the order is
-// pinned here against a stream named to sort first.
+// counts an object the store holds afterwards as one the object stream's snapshot
+// carries: its bytes are uploaded before the record naming it, which was in a log
+// snapshotted BEFORE that stream. It sorts behind the logs by accident, so the
+// order is pinned against a stream named to sort first.
 //
-// THE COORDINATION BUCKETS COME AFTER EVERY LOG for the same reason: the key a
-// record is signed under is in its bucket before the record is written. That is
-// pinned against a log named to sort behind them.
+// SO DO THE COORDINATION BUCKETS ([bucketPrefix]), against a log named to sort behind them.
 //
 // Mutations: go by the names alone; only put the object stream last.
 func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
