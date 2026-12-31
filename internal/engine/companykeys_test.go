@@ -1,17 +1,32 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/iamapi"
+	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -152,5 +167,88 @@ func TestAMissingBlindKeyIsNeverMintedOverAnEstateThatUsedOne(t *testing.T) {
 		iamdomain.ErrNoBlindKey) {
 		t.Errorf("an enrolment with an address answered %v, want the refusal "+
 			"naming the key", err)
+	}
+}
+
+// silentKey is a fleet whose store doesn't answer for the identity estate's key
+// until it is let.
+type silentKey struct {
+	stampedFleet
+	answers atomic.Bool
+}
+
+func (f *silentKey) Secret(ctx context.Context, name string) (coord.SecretRecord, bool, error) {
+	if name == iamdomain.BlindKeyName && !f.answers.Load() {
+		return coord.SecretRecord{}, false, fmt.Errorf("%w: read a secret: %w", coord.ErrUnavailable,
+			context.DeadlineExceeded)
+	}
+	return f.stampedFleet.Secret(ctx, name)
+}
+
+// bare is what the identity API is built over that these cases don't use.
+type bare struct{}
+
+func (bare) SignOut(context.Context, string) ([]fleetkeys.Waiting, error) { return nil, nil }
+func (bare) HumanSeats() ([]session.Seat, bool)                           { return nil, true }
+func (bare) Emit(context.Context, events.Payload)                         {}
+
+// A FIRST INVITATION THAT THE COORDINATION STORE DIDN'T ANSWER FOR IS ASKED AGAIN.
+// A company's first address makes its key, which that store keeps, so the store's
+// silence reaches whoever invites: as a `503` that says when to come back, and the
+// same request under the same key is made once it answers.
+//
+// Mutation: answer the store's silence as a fault, and this reads a 500.
+func TestAFirstInvitationTheStoreDidNotAnswerForIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	boot := bootstrap(t, func(b *config.Bootstrap) {
+		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+	})
+	back, err := openBackends(t, boot)
+	if err != nil {
+		t.Fatalf("OpenBackends: %v", err)
+	}
+	t.Cleanup(func() { back.Close(context.Background()) })
+	silent := &silentKey{stampedFleet: back.Fleet}
+	borrowed := *back
+	borrowed.Fleet = silent
+	e := newEngine(t, engine.Options{Bootstrap: boot, Backends: &borrowed, Company: parsedCompany(t, peopleDoc)})
+	api, err := iamapi.New(iamapi.Options{
+		Directory: e.PeopleRows(), Fleet: e.FleetTime(), Opener: e.PersonSealer(),
+		Authority: func(p iam.Principal) iamapi.Writer {
+			return e.PeopleWriter(e.IAMWriter(), p, func(context.Context) auth.LineageSettings {
+				// WHAT THE GUARD SAYS OF A CALLER ON THIS NODE'S OWN TOKEN.
+				return auth.LineageSettings{Admin: iam.AdminServe, StepUp: time.Hour,
+					Token: config.APIToken{ID: "ops", Grants: p.Grants}}
+			})
+		},
+		Keys: bare{}, Seats: bare{}, Audit: bare{}, TokenIDs: func() []string { return nil },
+		ExternalBase: "https://crewlet.example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err = api.Routes(mux); err != nil {
+		t.Fatal(err)
+	}
+	key := uuid.Must(uuid.NewV7()).String()
+	invite := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/iam/invitations", strings.NewReader(
+			`{"email":"ada@example.com","seat":"ada-lovelace","grants":["admin"]}`))
+		req.Header.Set(opkey.Header, key)
+		req = req.WithContext(iam.WithPrincipal(t.Context(), iam.Principal{Login: iam.TokenLogin("ops"),
+			Kind: iam.KindMachine, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: e.FleetTime().LapseIn(time.Hour)}))
+		answer := httptest.NewRecorder()
+		mux.ServeHTTP(answer, req)
+		return answer
+	}
+
+	if got := invite(); got.Code != http.StatusServiceUnavailable || got.Header().Get("Retry-After") == "" {
+		t.Fatalf("an invitation the store didn't answer for = %d (Retry-After %q): %s, want 503 with one",
+			got.Code, got.Header().Get("Retry-After"), got.Body)
+	}
+	silent.answers.Store(true)
+	if got := invite(); got.Code != http.StatusCreated {
+		t.Errorf("the same invitation once it answers = %d: %s, want 201", got.Code, got.Body)
 	}
 }
