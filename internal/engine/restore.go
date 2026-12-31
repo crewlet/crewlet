@@ -418,9 +418,8 @@ func restoreOverBefore(ctx context.Context, b *config.Bootstrap, opts RestoreOpt
 	if err = dropMarkerBesideNote(b, locks); err != nil {
 		return restoreSays{}, false, err
 	}
-	note, found, err := saysOf(RestoredNote(b))
-	if err != nil || found && note.From == opts.From && !opts.Force {
-		return restoreSays{}, err == nil, err
+	if note, found := noteOf(b); found && !note.Ran && note.From == opts.From && !opts.Force {
+		return restoreSays{}, true, nil
 	}
 	if began, _, err = saysOf(RestoreMarker(b)); err != nil || began.Restore == "" {
 		return restoreSays{}, false, err
@@ -474,6 +473,7 @@ func leftHalfway(ctx context.Context, cluster *restoreCluster, broker *jetstream
 	progress.Say("%s: %v", endsHalfway, err)
 	return fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 }
+
 // andNow is err with what is left to do for whoever ran a restore onto a cluster that ended with it, in the words of the guide
 // (docs/guides/backup.md). One that lost a server says the first half itself.
 func andNow(err error) error {
@@ -483,7 +483,6 @@ func andNow(err error) error {
 	}
 	return fmt.Errorf("%w. %s: every server starts empty for that, and the backup is untouched", err, next)
 }
-
 
 // endsHalfway is what a command of a restore says with its error once it has it.
 const endsHalfway = "the restore ends before it is over, and this server's broker is being stopped"

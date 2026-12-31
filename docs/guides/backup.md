@@ -586,10 +586,10 @@ again, whatever goes down:
 Where the cluster doesn't have it down, the restore isn't over: run it again, with
 `-force`, and `crewlet restore -serve` on every other server.
 
-**`-force` never replaces a cluster in use**: the engine removes the note once its broker
-has a majority, and a server with streams and neither the marker nor the note refuses. So
-does one that has only [what a broker keeps beside its streams](deployment.md#the-last-whole-copies),
-which may be nowhere else.
+**`-force` never replaces a cluster in use**: once the engine's broker has a majority, the
+note says that an engine has run. From then on, as without a marker or a note, a server
+with streams refuses. So does one that has only [what a broker keeps beside its
+streams](deployment.md#the-last-whole-copies), which may be nowhere else.
 
 A server that refuses for that has the company's streams. To go on with them, end
 `crewlet restore -serve` wherever it runs and start the engines. To replace them, which

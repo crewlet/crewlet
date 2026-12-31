@@ -133,8 +133,8 @@ func ontoCluster(b *config.Bootstrap) bool {
 // copiesOnCluster is in how many copies a restore onto b's cluster keeps each stream.
 func copiesOnCluster(b *config.Bootstrap) int { return max(b.Stream.Replicas, 1) }
 
-// RestoredNote is the file that says, beside the node's store, that a restore onto its cluster is done on this server and that no
-// engine has run on what it left.
+// RestoredNote is the file that says, beside the node's store, which restore onto its cluster is done on this server, and whether an engine
+// has run since on what it left.
 //
 // THE END OF A RESTORE IS A FACT IN THE CLUSTER ([coord.RestoreOver]), written by the server with the backup once every copy is whole and
 // before it tells anybody. TOLD BEFORE IT HAS WRITTEN OUT ITS OWN STORE: the fact stands on a majority by then, and each server's mark goes
@@ -149,6 +149,8 @@ type restoreSays struct {
 	// Restore is which, empty in the mark of a server that has waited for one alone, and on a node that is no cluster's.
 	Restore string `json:"restore,omitempty"`
 	From    string `json:"from,omitempty"` // The backup, on the server that has it.
+
+	Ran bool `json:"ran,omitempty"` // In a note: an engine has run since, so the streams are the company's ([restoredIsRun]).
 }
 
 // saysOf reads the mark or the note at path, false where there is none.
@@ -164,6 +166,13 @@ func saysOf(path string) (is restoreSays, found bool, err error) {
 		return restoreSays{}, false, fmt.Errorf("engine: read which restore %s is of: %w", path, err)
 	}
 	return is, true, nil
+}
+
+// noteOf reads this server's note, false where there is none. ONE THAT CAN'T BE READ IS NONE: whoever goes by it asks the cluster then, or
+// takes the streams for the company's.
+func noteOf(b *config.Bootstrap) (note restoreSays, found bool) {
+	note, found, _ = saysOf(RestoredNote(b))
+	return note, found
 }
 
 // write has path say is, in one step and for good.
@@ -194,14 +203,14 @@ func noteRestored(b *config.Bootstrap, restore, from string) error {
 // since a restore that runs has both for a moment, and would go on without its mark.
 func dropMarkerBesideNote(b *config.Bootstrap, locks *storeLocks) error {
 	both := func() (bool, error) {
-		for _, path := range []string{RestoredNote(b), RestoreMarker(b)} {
-			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-				return false, nil
-			} else if err != nil {
-				return false, fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
-			}
+		if _, found := noteOf(b); !found {
+			return false, nil
 		}
-		return true, nil
+		_, err := os.Stat(RestoreMarker(b))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
+		}
+		return err == nil, nil
 	}
 	if are, err := both(); err != nil || !are {
 		return err
@@ -215,17 +224,28 @@ func dropMarkerBesideNote(b *config.Bootstrap, locks *storeLocks) error {
 	return removeMarker(b)
 }
 
-// restoredIsRun takes the note away, once this node's broker serves with the others.
+// restoredIsRun has the note say that an engine has run, once this node's broker serves with the others.
 //
-// NEVER BEFORE: a server that is started alone and waits for the others has neither mark nor note then, and nothing would let the restore
-// go on. AND NEVER LEFT: with it a later restore would replace what the company did since, so a node that can't remove it doesn't start.
+// NEVER BEFORE: a server that is started alone and waits for the others would have its streams taken for the company's, and nothing would let
+// the restore go on. AND NEVER LEFT AS IT WAS: a later restore would replace what the company did since, so a node that can't write it doesn't
+// start. KEPT, NOT REMOVED: with too few servers up to say that the restore is over, this one still starts beside one that waits for it
+// ([refuseWhileRestored]), where each would wait for the other. One that can't be read goes.
 func restoredIsRun(b *config.Bootstrap) error {
 	if !ontoCluster(b) || b.Store.Scratch || b.Store.Path == "" {
 		return nil
 	}
 	path := RestoredNote(b)
-	if err := removeForGood(path, hostbox.SyncDir); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("engine: remove %s, which says that no engine has run since a restore: %w", path, err)
+	note, found := noteOf(b)
+	var err error
+	switch {
+	case !found:
+		err = removeForGood(path, hostbox.SyncDir)
+	case !note.Ran:
+		note.Ran, note.Says = true, "The last restore onto this server's cluster is over, and an engine has run here since. Crewlet keeps this file."
+		err = note.write(path)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("engine: have %s no longer say that no engine has run since a restore: %w", path, err)
 	}
 	return nil
 }
@@ -242,7 +262,7 @@ func restoreOver(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, 
 
 // refuseWhileRestored refuses an engine's start on a cluster of which another server waits for the end of a restore. ASKED BEFORE
 // THIS ONE IS A MEMBER and once more once it is one. A server that waits for a restore which is over keeps nobody out: by the cluster's word,
-// or by this server's own note, since two that are done have no majority before either starts.
+// or by this server's own note, since two that are done have no majority before either starts ([overByNote]).
 func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Conn) error {
 	if !ontoCluster(b) {
 		return nil
@@ -251,7 +271,7 @@ func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Co
 	if err != nil || len(waiting) == 0 {
 		return err
 	}
-	note, _, err := saysOf(RestoredNote(b))
+	over, err := overByNote(b)
 	if err != nil {
 		return err
 	}
@@ -262,7 +282,7 @@ func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Co
 	for _, node := range slices.Sorted(maps.Keys(waiting)) {
 		is := waiting[node]
 		id := cmp.Or(is.Restore, is.Began)
-		if is.Done || id != "" && id == note.Restore {
+		if is.Done || id != "" && id == over {
 			continue
 		}
 		if err = refuseFor(ctx, b, js, node, id); err != nil {
@@ -270,6 +290,20 @@ func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Co
 		}
 	}
 	return nil
+}
+
+// overByNote is the restore that this server's own note says is over, empty for none. ONCE AN ENGINE HAS RUN, ONLY WHERE THE SERVER HAS
+// STREAMS: an emptied one is no majority with the one that runs, so nobody would lead, and nobody say why. It asks, and is told what to do.
+func overByNote(b *config.Bootstrap) (string, error) {
+	note, _ := noteOf(b)
+	if !note.Ran {
+		return note.Restore, nil
+	}
+	kept, err := jetstream.StreamsKept(b.Stream.StoreDir)
+	if err != nil || len(kept) == 0 {
+		return "", err
+	}
+	return note.Restore, nil
 }
 
 // whoWaits is each server of the cluster that waits for a restore, by node, none where nobody does.
@@ -328,16 +362,17 @@ func refuseFor(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, no
 	}
 }
 
-// ownStreams refuses a server of a cluster that has streams of its own, which is one without the mark and the note of a restore that isn't
-// over everywhere.
+// ownStreams refuses a server of a cluster that has streams of its own: one without a restore's mark, and without the note of one after
+// which no engine has run.
 func ownStreams(b *config.Bootstrap) error {
-	for _, says := range []string{RestoreMarker(b), RestoredNote(b)} {
-		switch _, err := os.Stat(says); {
-		case err == nil:
-			return nil
-		case !errors.Is(err, os.ErrNotExist):
-			return fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
-		}
+	switch _, err := os.Stat(RestoreMarker(b)); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
+	}
+	if note, found := noteOf(b); found && !note.Ran {
+		return nil
 	}
 	kept, err := jetstream.StreamsKept(b.Stream.StoreDir)
 	if err != nil {

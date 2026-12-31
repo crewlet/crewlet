@@ -674,7 +674,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 // SO IS WHAT IS KEPT BESIDE THEM, which holds what may be nowhere else, and nothing makes room of it during a restore.
 //
 // Mutations: keep the mark beside the note; take the note of another backup for this one's; replace streams that neither speaks of; look
-// for the server's own files alone.
+// for the server's own files alone; take the note for new once an engine has run; go by one that can't be read.
 func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
@@ -726,16 +726,34 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	owns("once an engine has run", false)
+	if _, over, err := restoreOverBefore(t.Context(), &b, RestoreOptions{From: "here", Progress: quiet}); err != nil || over {
+		t.Errorf("a restore onto a server whose engine has run is taken for done: %t (%v)", over, err)
+	}
+	emptied := b // In place: the note lies there still.
+	emptied.Stream.StoreDir = t.TempDir()
+	if err := ownStreams(&emptied); err != nil {
+		t.Errorf("a server that was emptied since can't be restored onto: %v", err)
+	}
 	if err := os.WriteFile(RestoredNote(&b), []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	owns("with a note that can't be read", false)
+	if _, over, err := restoreOverBefore(t.Context(), &b, RestoreOptions{From: "here", Progress: quiet}); err != nil || over {
+		t.Errorf("with a note that can't be read a restore is done here: %t (%v)", over, err)
 	}
 	if is, _, err := saysOf(RestoredNote(&b)); err == nil {
 		t.Errorf("a note that can't be read says %+v", is)
 	}
+	if err := errors.Join(restoredIsRun(&b), restoredIsRun(&b)); err != nil {
+		t.Errorf("an engine doesn't start over a note that can't be read, or without one: %v", err)
+	}
+	if _, err := os.Stat(RestoredNote(&b)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an engine leaves a note that can't be read (%v)", err)
+	}
 
 	// THE NEXT RESTORE'S MARK TAKES THE NOTE AWAY: an engine that finds both takes the mark for one that a power cut left ([dropMarkerBesideNote]),
 	// and would start on half a restore.
-	if err := writeMarker(&b, "here", "the next"); err != nil {
+	if err := errors.Join(noteRestoredOver(&b), writeMarker(&b, "here", "the next")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(RestoredNote(&b)); !errors.Is(err, os.ErrNotExist) {
@@ -746,7 +764,7 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 // A POWER CUT BETWEEN THE NOTE AND THE MARK'S END leaves both, and the restore was whole: the same restore again and the engine's start take the
 // mark away, on whichever server. NOT WHILE SOMEBODY RESTORES, who has both for a moment too: its mark stands, and no engine starts.
 //
-// Mutations: leave the mark; take it from a restore that runs; take one that stands alone.
+// Mutations: leave the mark; take it from a restore that runs; take one that stands alone, or beside a note that can't be read.
 func TestAMarkBesideItsNoteIsOver(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
@@ -769,6 +787,12 @@ func TestAMarkBesideItsNoteIsOver(t *testing.T) {
 	}
 	if err := refuseUnfinishedRestore(&b); !errors.Is(err, ErrRestoreIncomplete) || !marked() {
 		t.Errorf("a start on half a restore: %v, its mark there: %t, want ErrRestoreIncomplete and the mark", err, marked())
+	}
+	if err := os.WriteFile(RestoredNote(&b), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseUnfinishedRestore(&b); !errors.Is(err, ErrRestoreIncomplete) || !marked() {
+		t.Errorf("a start beside a note that can't be read: %v, its mark there: %t, want ErrRestoreIncomplete and the mark", err, marked())
 	}
 	both()
 	runs, err := flock.Try(b.Store.Path + ".lock") // As another process holds it: within one the store's claim is shared.
@@ -897,7 +921,8 @@ func restoresEnd(t *testing.T, b *config.Bootstrap, conn *nats.Conn, restore uui
 // A RESTORE THAT IS OVER KEEPS NO ENGINE OUT, though a server waits for its end still: by the cluster's word or by this server's own note. An
 // earlier one's end is no word of this one, one server that waits for another is enough to stay out, and what can't be read is said to be that.
 //
-// Mutations: don't ask the cluster; take any end for this one's; ask one server alone; take what can't be read for no end; don't look at the note.
+// Mutations: don't ask the cluster; take any end for this one's; ask one server alone; take what can't be read for no end; don't look at the note, or go by
+// it on a server that was emptied.
 func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
 	t.Parallel()
 	this, before := uuid.New(), uuid.New()
@@ -909,6 +934,9 @@ func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
 		waits []restoreServer
 		over  uuid.UUID
 		note  uuid.UUID
+		ran   bool   // An engine has run here since,
+		holds bool   // and the server has streams.
+		half  bool   // The note can't be read.
 		says  string // of why it doesn't start
 	}{
 		"it isn't over":               {waits: []restoreServer{runs("node-1", this)}, says: "the cluster has no word that it is over"},
@@ -918,6 +946,12 @@ func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
 		"an earlier one is over":      {waits: []restoreServer{runs("node-1", this)}, over: before, says: "the cluster has no word that it is over"},
 		"another one waits":           {waits: []restoreServer{runs("node-1", this), runs("node-2", before)}, over: this, says: "node-2 waits"},
 		"it was done here":            {waits: []restoreServer{runs("node-1", this)}, note: this},
+		"and it has run since":        {waits: []restoreServer{runs("node-1", this)}, note: this, ran: true, holds: true},
+		"and it was emptied since":    {waits: []restoreServer{runs("node-1", this)}, note: this, ran: true, says: "the cluster has no word that it is over"},
+		"it ran after an earlier one": {waits: []restoreServer{runs("node-1", this)}, note: before, ran: true, holds: true, says: "the cluster has no word that it is over"},
+		"another one waits beside it": {waits: []restoreServer{runs("node-1", this), runs("node-2", before)}, note: this, says: "node-2 waits"},
+		"its note can't be read":      {waits: []restoreServer{runs("node-1", this)}, half: true, says: "the cluster has no word that it is over"},
+		"but the cluster says so":     {waits: []restoreServer{runs("node-1", this)}, half: true, over: this},
 		"an earlier one was":          {waits: []restoreServer{runs("node-1", this)}, note: before, says: "the cluster has no word that it is over"},
 		"one that waits for none too": {waits: []restoreServer{runs("node-1", this), {Node: "node-2", Copies: 3}}, over: this, says: "runs on node-2 for none"},
 	} {
@@ -943,7 +977,21 @@ func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := refuseWhileRestored(t.Context(), &b, conn)
+			b.Stream.StoreDir = t.TempDir()
+			var err error
+			if tc.ran {
+				err = restoredIsRun(&b)
+			}
+			if tc.holds {
+				err = errors.Join(err, os.MkdirAll(filepath.Join(b.Stream.StoreDir, "jetstream", "$G", "streams", "CREWLET_A"), 0o700))
+			}
+			if tc.half {
+				err = errors.Join(err, os.WriteFile(RestoredNote(&b), []byte(`{"restore":"`+this.String()+`","ran":tr`), 0o600))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = refuseWhileRestored(t.Context(), &b, conn)
 			if tc.says == "" && err != nil {
 				t.Errorf("it stays out: %v", err)
 			}
