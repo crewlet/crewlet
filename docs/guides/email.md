@@ -182,5 +182,6 @@ A [restore from a backup](backup.md#before-email-goes-on) stops email too, so th
 
 - **Two models can be wrong at once.** An email can trick both, and then the agent, who has every tool it always has. No person reads an email before it is answered. So give an agent with email only what you could bear to see misused.
 - **An answer can say too much.** The check of what leaves finds most of what shouldn't, and not all.
+- **The checks judge one email at a time.** They don't see what several could tell together, by their number, their timing or who gets them. A small [budget](#budgets) leaves less room for that.
 - **An email proves a mailbox, not a person.** Whoever has broken into a colleague's mailbox is that colleague to your agents.
 - **A good email can be turned away.** Its writer hears so at once, with your `contact` and a few signs, such as `Ref 7K2F-9XQ1`, by which `crewlet email list -ref` finds it.
