@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // knowing is a directory whose every sign-in finds person, with rows current
@@ -38,7 +39,8 @@ func knowing(person string, seq uint64) tokenDirectory {
 // up, and the refusal is about this server.
 //
 // Mutations: ask whether or not the copy is out; fall back to the own rows; take
-// an answer however far behind; ask with a position unknown.
+// an answer however far behind; ask with a position unknown; pass on what a file that
+// can't be read answers as it is, which reads as a wrong password.
 func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	t.Parallel()
 	late := knowing("there", 50)
@@ -50,6 +52,13 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	}
 	unplaced := knowing("here", 40)
 	unplaced.through = iamdomain.Through{}
+	unread, closed := knowing("here", 40), knowing("here", 40)
+	unread.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
+		return iamdomain.SignIn{}, fmt.Errorf("the row: %w", statelog.ErrStoreUnreadable)
+	}
+	closed.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
+		return iamdomain.SignIn{}, fmt.Errorf("the file: %w", store.ErrNoEstate)
+	}
 	for name, tc := range map[string]struct {
 		in    bool
 		own   tokenDirectory
@@ -58,6 +67,8 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 		fails bool
 	}{
 		"in service":                {in: true, own: knowing("here", 40), peer: knowing("there", 50), want: "here"},
+		"in service, no place read": {in: true, own: unread, fails: true},
+		"in service, file closed":   {in: true, own: closed, fails: true},
 		"out of service":            {own: knowing("here", 40), peer: knowing("there", 50), want: "there"},
 		"no node answers":           {own: knowing("here", 40), fails: true},
 		"a node behind this one":    {own: knowing("here", 40), peer: knowing("there", 39), fails: true},

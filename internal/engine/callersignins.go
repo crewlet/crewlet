@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // SIGNING IN ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE goes through a data
@@ -54,7 +55,13 @@ func (e *Engine) SignIn(ctx context.Context, login, emailBlind string) (iamdomai
 func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emailBlind string) (
 	iamdomain.SignIn, error) {
 	if rows.peers == nil {
-		return rows.own.SignIn(ctx, login, emailBlind)
+		found, err := rows.own.SignIn(ctx, login, emailBlind)
+		// THE FILE'S OWN, which every login meets. Any other may be about one row, so it is
+		// answered as a wrong password is.
+		if errors.Is(err, statelog.ErrStoreUnreadable) || errors.Is(err, store.ErrNoEstate) {
+			err = fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+		}
+		return found, err
 	}
 	if !iam.NamesLogin(login) {
 		login = ""
