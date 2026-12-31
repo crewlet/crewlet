@@ -125,7 +125,7 @@ export interface ReadCursorOptions {
 
 /** What this tab has read of one kind of place, a room or a thread, by its id. */
 interface Reading {
-  /** Read and not yet written. */
+  /** Read and not yet written: what the next flush carries, but for [rewound]. */
   pending: Record<string, number>;
   /**
    * The furthest point this tab has accepted for each place, written or not.
@@ -139,13 +139,17 @@ interface Reading {
   highest: Record<string, number>;
   /**
    * The places this person has since marked unread, whose mark stands below
-   * `highest` because they put it there: nothing read here before is written
-   * over it. Reading further there takes a place out.
+   * `highest` because they put it there, each with what holds it there: every
+   * "Mark unread" pressed here, and [ELSEWHERE]. Nothing read here before is
+   * written while one of them holds. Reading further there takes a place out.
    */
-  rewound: Set<string>;
+  rewound: Map<string, Set<symbol>>;
 }
 
-const nothingRead = (): Reading => ({ pending: {}, highest: {}, rewound: new Set() });
+const nothingRead = (): Reading => ({ pending: {}, highest: {}, rewound: new Map() });
+
+/** Holds a place whose mark was seen to go back, by a press in another tab. */
+const ELSEWHERE = Symbol("marked unread in another tab");
 
 /**
  * The read cursor for however many rooms a tab passes through.
@@ -231,9 +235,22 @@ export class ReadCursors {
    * no flush passes it: nothing read here before is written over the place they
    * choose, neither what waits for the next flush nor what a flush now under
    * way puts back.
+   *
+   * RETURNS WHAT TAKES IT BACK, for a press that did not land: the room stands
+   * where it stood, and what was read there is still to be written. It ends
+   * this press's hold alone, so one that landed before it, or was made after
+   * it, still holds.
    */
-  rewind(channelID: string): void {
-    leaveBack(this.rooms, channelID);
+  rewind(channelID: string): () => void {
+    const press = Symbol("marked unread here");
+    holdBack(this.rooms, channelID, press);
+    return () => {
+      const { rewound } = this.rooms;
+      const holds = rewound.get(channelID);
+      if (!holds?.delete(press) || holds.size > 0) return;
+      rewound.delete(channelID);
+      this.schedule();
+    };
   }
 
   /**
@@ -265,8 +282,8 @@ export class ReadCursors {
           delete places.pending[id];
           places.rewound.delete(id);
         } else if (!older) {
-          if (mark < (before?.[id] ?? 0)) leaveBack(places, id);
-        } else if (packed <= (end ?? 0) && !places.rewound.has(id)) {
+          if (mark < (before?.[id] ?? 0)) holdBack(places, id, ELSEWHERE);
+        } else if (packed <= (end ?? 0)) {
           places.pending[id] = packed;
         } else {
           delete places.pending[id];
@@ -352,18 +369,18 @@ export class ReadCursors {
     this.record = null;
   }
 
-  /** Time a flush for what is pending, where something is and none is timed. */
+  /** Time a flush for what is due, where something is, none is timed and this writer runs. */
   private schedule(): void {
     // A TRAILING EDGE, AND ONLY ONE TIMER. Re-arming on every message would
     // make a person who reads continuously never flush at all, which is the
     // opposite failure and the harder one to notice: the cursor would move
     // only when they stopped.
-    if (this.timer || !this.owes()) return;
+    if (this.stopped || this.timer || !this.owes()) return;
     this.arm(this.opts.delay ?? READ_FLUSH_MS);
   }
 
   private owes(): boolean {
-    return !isEmpty(this.rooms.pending) || !isEmpty(this.threads.pending);
+    return !isEmpty(due(this.rooms)) || !isEmpty(due(this.threads));
   }
 
   /** The one timer, for a flush `ms` from now, in place of any armed. */
@@ -382,10 +399,8 @@ export class ReadCursors {
 
   private async write(): Promise<void> {
     if (!this.owes()) return;
-    const cursors = this.rooms.pending;
-    const threads = this.threads.pending;
-    this.rooms.pending = {};
-    this.threads.pending = {};
+    const cursors = take(this.rooms);
+    const threads = take(this.threads);
     try {
       await this.opts.flush(cursors, threads);
     } catch (err) {
@@ -393,9 +408,8 @@ export class ReadCursors {
       // reader having un-read the room, and the next flush — or the one the
       // tab makes on its way out — carries it. Only where nothing newer has
       // since been read, which is what keeps this from moving a cursor
-      // backwards on the way in, and not where the room was marked unread
-      // since ([rewind]). And never for a seat that has since gone ([forget]):
-      // the next flush would be somebody else's.
+      // backwards on the way in. And never for a seat that has since gone
+      // ([forget]): the next flush would be somebody else's.
       if (this.forgotten) return;
       putBack(this.rooms, cursors);
       putBack(this.threads, threads);
@@ -412,15 +426,25 @@ export class ReadCursors {
 const isEmpty = (marks: Record<string, number>): boolean => Object.keys(marks).length === 0;
 
 /** Leave a place where the reader put it back to, below what was read here. */
-function leaveBack(places: Reading, id: string): void {
-  places.rewound.add(id);
-  delete places.pending[id];
+function holdBack({ rewound }: Reading, id: string, by: symbol): void {
+  rewound.set(id, (rewound.get(id) ?? new Set()).add(by));
 }
 
-function putBack(places: Reading, carried: Record<string, number>): void {
+/** What waits and is not held back where the reader marked it unread. */
+function due({ pending, rewound }: Reading): Record<string, number> {
+  return Object.fromEntries(Object.entries(pending).filter(([id]) => !rewound.has(id)));
+}
+
+/** Take what is [due] out of what waits, for a flush to carry. */
+function take(places: Reading): Record<string, number> {
+  const carried = due(places);
+  for (const id of Object.keys(carried)) delete places.pending[id];
+  return carried;
+}
+
+function putBack({ pending }: Reading, carried: Record<string, number>): void {
   for (const [id, packed] of Object.entries(carried)) {
-    if (places.rewound.has(id) || packed <= (places.pending[id] ?? 0)) continue;
-    places.pending[id] = packed;
+    pending[id] = Math.max(packed, pending[id] ?? 0);
   }
 }
 

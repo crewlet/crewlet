@@ -1008,11 +1008,15 @@ describe("a room's place", () => {
 
   /**
    * The open room, with the menu of the newest message in it to press in.
-   * `record` is the read state the rooms' answer carries.
+   * `record` is the read state the rooms' answer carries, and `answer` what the
+   * engine answers a press with.
    */
-  async function openRoom(record: ChatReadState = { handle: "ada", revision: 40 }) {
+  async function openRoom(
+    record: ChatReadState = { handle: "ada", revision: 40 },
+    answer?: Parameters<typeof actEngine>[0],
+  ) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const presses = actEngine();
+    const presses = actEngine(answer);
     const answers = chatAnswers(
       [
         room(GENERAL, "general", {
@@ -1049,6 +1053,47 @@ describe("a room's place", () => {
     await interval();
     await interval();
     expect(marks(presses)).toEqual([{ rewind: { [GENERAL]: twelve - 1 } }]);
+  });
+
+  // A PRESS THAT DID NOT MOVE THE PLACE leaves it where reading put it.
+  // Mutation: leave the writer holding the room back, and what had been read
+  // there is never written.
+  test("is written as read after all where the engine refuses Mark unread", async () => {
+    const refusals = [refusedForNow("mark_chat_read", "this node is draining")];
+    const { presses, markUnread, interval } = await openRoom(
+      undefined,
+      (tool) => refusals.shift() ?? applied(tool),
+    );
+    await markUnread();
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { rewind: { [GENERAL]: twelve - 1 } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  test("is written as read after all where Mark unread was pressed offline and never sent", async () => {
+    const { presses, markUnread, interval, store } = await openRoom();
+    flush(() => store.setConnected(false));
+    await markUnread();
+    flush(() => store.setConnected(true));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+  });
+
+  // IT MAY HAVE LANDED, and a "Mark unread" undone is not seen. Mutation: let
+  // the writer go on whatever the press came to.
+  test("stays unread where nobody can say whether Mark unread landed", async () => {
+    const { presses, markUnread, interval } = await openRoom(undefined, unknown);
+    await markUnread();
+    await runOutConfirmWaits(() => marks(presses).length, SENDS_UNCONFIRMED);
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual(
+      Array.from({ length: SENDS_UNCONFIRMED }, () => ({ rewind: { [GENERAL]: twelve - 1 } })),
+    );
   });
 
   // Mutation: have the press only `see` the room, which this tab had read as

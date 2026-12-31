@@ -449,13 +449,16 @@ export function useReaderMarks(cursors: ReadCursors): ReaderMarks {
       rewind: async (channelID, view) => {
         const at = packPosition(view.position);
         if (at === null) return false;
-        cursors.rewind(channelID);
+        const takeBack = cursors.rewind(channelID);
         const result = await markRead(
           mark,
           store,
           { rewind: { [channelID]: at - 1 } },
           { done: "Marked unread from here" },
         );
+        // NOTHING WAS SENT, OR THE ENGINE SAID NO: the place did not move. An
+        // outcome nobody can vouch for may have moved it, and keeps its hold.
+        if (result === null || result.kind === "refused") takeBack();
         return landed(result);
       },
     }),
