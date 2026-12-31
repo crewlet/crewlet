@@ -117,7 +117,15 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		if err = holdsFrom(ctx, rows.own, from); err != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 		}
-		mine, failed := rows.own.SignInByIssuer(ctx, blind, end)
+		look := func() (iamdomain.IssuerSignIn, error) {
+			found, failed := rows.own.SignInByIssuer(ctx, blind, end)
+			if failed == nil && from.Known() && !found.Through.Covers(from) {
+				// A SNAPSHOT TOOK THE ROWS' PLACE since they were found to hold it.
+				return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, statelog.ErrFileReplaced)
+			}
+			return found, failed
+		}
+		mine, failed := look()
 		if !errors.Is(failed, iamdomain.ErrNotCurrent) {
 			return mine, failed
 		}
@@ -129,7 +137,7 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		if short := holdsFrom(ctx, rows.own, through); short != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, short)
 		}
-		return rows.own.SignInByIssuer(ctx, blind, end)
+		return look()
 	}
 	leave, err := e.lookUpASignIn()
 	if err != nil {
