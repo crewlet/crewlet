@@ -1809,11 +1809,13 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 	case len(away) > 0:
 		return fmt.Sprintf(out+"start %s and readmit it there FIRST (%s), and ask here again", words.Or(away), readmit)
 	}
-	none := "Its rows can't go on otherwise, so keep a copy of its database"
+	none := rowsEnd
 	if in.FirstSeq <= 1 {
 		none = "If there's none, start a data node under another id with an empty database for it"
 	} else if err == nil && in.forcedPast(which, which == ReanchorReplaced && in.opensOver(), false) {
 		none = "If there's none, the force flag takes them on all the same"
+	} else if in.handsOn(which) {
+		none = "If there's none, " + takesOver
 	}
 	return fmt.Sprintf(out+"readmit it FIRST (%s) on a node that isn't evicted and follows the log, and ask here again. The register "+
 		"shows no such node. %s", readmit, none)

@@ -1308,11 +1308,12 @@ func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
 }
 
 // THE FORCE FLAG IS NAMED FOR AN EVICTED NODE'S ROWS WHERE IT TAKES THEM ON, and nowhere else. The log was restored and then lost its
-// first records. b's rows reach past its end, and the flag goes on with them, whether the log still
+// first records, so no empty node can follow it. b's rows reach past its end, and the flag goes on with them, whether the log still
 // holds the eviction or b's rows alone do. Where b's database was replaced by an older copy they don't, the log holds what they read
 // next, and its eviction stands.
 //
-// Mutations: name the flag wherever it goes past the other nodes; in no such case; not where b's own rows say it.
+// Mutations: name the flag wherever it goes past the other nodes; in no such case; not where b's own rows say it; offer an empty node
+// that can't follow the log.
 func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -1358,6 +1359,10 @@ func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 			if named != done || done == c.replaced {
 				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,
 					!c.replaced, said, after)
+			}
+			if c.replaced && (!strings.Contains(said, "keep a copy of its database") || !strings.Contains(after, "keep a copy of its database") ||
+				strings.Contains(after, "start a data node under another id")) {
+				w.fails("nobody can go on with b's rows, and it's told %q, and with the flags %q", said, after)
 			}
 		})
 	}

@@ -242,7 +242,8 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 //
 // Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
 // followed; of one that only gives up what its own database asks about; send to an empty node that
-// can't read on; to one that is evicted as well; to the force flag where that is refused.
+// can't read on; to one that is evicted as well; to the force flag where that is refused; call its rows lost where a new node may take
+// them.
 func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -277,6 +278,9 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		"the flag wouldn't go through on this log": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.LastSeq, in.ReadBefore = 4, 20, &HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 12}
 		}, "The register shows no such node. Its rows can't go on otherwise, so keep a copy of its database"},
+		"a new node may take its rows": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.LastSeq, in.Abandoned, in.Elsewhere = 4, 20, 2, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
+		}, "The register shows no such node. If there's none, start a data node under another id with an empty database for it, once that has taken this node's snapshot"},
 		"it isn't evicted":                      {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
 		"it follows the log":                    {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
 		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
