@@ -31,7 +31,7 @@ type Own struct {
 	hasTo bool // whether it stood in what the agent read
 
 	read  []string        // the words of all that it read
-	links map[string]bool // and the links in that
+	links map[uint64]bool // and the links in that, by the digest of their keys
 	kept  said            // what it gave to tools that may show it to others again
 }
 
@@ -50,12 +50,12 @@ func (o *Own) Read(text string) { o.note(spell(text)) }
 
 func (o *Own) note(s spelled) {
 	if o.links == nil {
-		o.links = map[string]bool{}
+		o.links = map[uint64]bool{}
 	}
 	o.hasTo = o.hasTo || o.To.StandsIn(s.text)
 	o.read = append(o.read, s.keys)
 	for _, l := range slices.Concat(s.links, s.tagged) {
-		o.links[l.Key] = true
+		o.links[maphash.String(digests, l.Key)] = true
 	}
 }
 
@@ -71,8 +71,14 @@ func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
 			now.texts = append(now.texts, s.keys)
 		}
 		for _, l := range slices.Concat(s.links, s.tagged, withoutScheme(s.text)) {
-			if !o.links[l.Key] {
-				now.links[maphash.String(digests, l.Key)] = true
+			var its []uint64 // a tool may give a link back without what stood right behind it
+			for digest := range beginnings(l.Key) {
+				if its = append(its, digest); o.links[digest] {
+					its = its[:0] // that far the agent had read it
+				}
+			}
+			for _, digest := range its {
+				now.links[digest] = true
 			}
 		}
 	}

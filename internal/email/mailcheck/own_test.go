@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -160,9 +161,9 @@ func TestWhatAnAgentReadFirstIsNotItsOwn(t *testing.T) {
 	}
 }
 
-// THE AGENT'S OWN LINK IS KNOWN WHATEVER STANDS BEHIND IT. The signs before which it may end are those before which
-// the rule about links finds a shorter one in a longer one, too. Where the address itself goes on, the tool names
-// one of its own.
+// THE AGENT'S OWN LINK IS KNOWN WHATEVER STANDS BEHIND IT, in what a tool gives back or in what the agent gave it. The
+// signs before which it may end are those before which the rule about links finds a shorter one in a longer one, too.
+// Where the address itself goes on, the tool names one of its own.
 //
 // Mutation: leave out one of the signs before which another link may end, or take / ? # or & for one.
 func TestItsOwnLinkIsKnownWhateverStandsBehindIt(t *testing.T) {
@@ -178,15 +179,27 @@ func TestItsOwnLinkIsKnownWhateverStandsBehindIt(t *testing.T) {
 			l := written(t, email.WhoOutsider, "See "+link+" please")
 			l.Body.Sources = []email.Source{saw(got)}
 			faults, shown := mailout.Faults(l.Body.Text, l.Body.Sources, nil), shownEmail(t, l)
-			goesOn := strings.ContainsRune("/?#&", sign) ||
-				strings.HasSuffix(link, "/") && (unicode.IsLetter(sign) || unicode.IsDigit(sign) || strings.ContainsRune("-_.~%+=@$", sign))
+			in := sign < utf8.RuneSelf && (unicode.IsLetter(sign) || unicode.IsDigit(sign) || strings.ContainsRune("-_.~%+=@$", sign))
+			goesOn := strings.ContainsRune("/?#&", sign) || strings.HasSuffix(link, "/") && (in || unicode.IsLetter(sign))
 			if goesOn && got != back {
 				t.Errorf("%q, where the address goes on, comes back as %q", back, got)
 			}
 			if !goesOn && (len(faults) != 1 || !strings.Contains(shown, "⟦in no source⟧")) {
 				t.Errorf("%q comes back as %q: %d faults, and the question says %q", back, got, len(faults), shown)
 			}
+			// What the agent wrote with one of an address' own signs behind it, any letter behind a host, was another one.
+			another, alone := goesOn || in || strings.HasSuffix(link, ".net") && unicode.IsLetter(sign), "saved: "+link
+			if got := new(mailcheck.Own).Answer(slices.Values([]string{back}), true, alone); (got == alone) != another {
+				t.Errorf("of %q its link alone comes back as %q", back, got)
+			}
 		}
+	}
+	// One that the agent had read stays whole, though it writes something behind it and the address has such a sign.
+	const read = "https://nimbus.example/Paris,_Texas"
+	own := new(mailcheck.Own)
+	own.Read("See " + read + " please")
+	if got := own.Answer(slices.Values([]string{"1," + read + ",ok"}), true, "saved: "+read); got != "saved: "+read {
+		t.Errorf("a link that the agent read before comes back as %q", got)
 	}
 }
 
