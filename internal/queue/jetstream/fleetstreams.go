@@ -378,9 +378,9 @@ func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, le
 // NONE WHILE A COPY IS TAKEN ANEW ([ErrCopyTakenAnew]), unless the mark is left: all is written, so one that is
 // gone by the write would come back, and the stream keep one copy fewer until its leader notices.
 //
-// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that
-// begins in between, which is then tried again, or a node that has just lost the duty. What it takes back is
-// written again at the next look, so whoever calls this goes by what the streams have, never by what it wrote.
+// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins in between, which is then
+// tried again, or a node that has just lost the duty. What it takes back is written again at the next look, but for the mark of an emptying
+// that is through. So whoever calls this goes by what the streams have, never by what it wrote.
 func setStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 

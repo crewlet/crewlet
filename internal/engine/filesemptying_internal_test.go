@@ -100,7 +100,7 @@ func (b *servedBucket) wakes(says string, writes ...string) {
 // away take what the bucket would get by now; take one that says nothing for one that has none; take none that can be asked for all of them; ask them
 // while the files are elsewhere, or where it rests; write at each look; leave out which one lacks what, or what the broker refused it for, or its rest;
 // never write over the mark of a refill that nobody lifts; write over any; count from the last write that met it; take the next refill's for that one,
-// whether a write came through between the two or none was made for a while.
+// whether a write came through between the two or none was made for a while; have the emptying wait for a mark that nobody lifts.
 func TestTheBrokersBucketTakesFilesOnceEachServerHasRoom(t *testing.T) {
 	t.Parallel()
 	const eight, four = natsobj.Stream + "=8589934592", natsobj.Stream + "=4294967296"
@@ -189,6 +189,18 @@ func TestTheBrokersBucketTakesFilesOnceEachServerHasRoom(t *testing.T) {
 			}
 			if err := b.own.Empty(b.t.Context(), 100); !errors.Is(err, jetstream.ErrCopyTakenAnew) {
 				b.t.Errorf("another one begins, and it is emptied with %v, want that waited for as well", err)
+			}
+		},
+		"a copy was taken anew, and nobody lifts its mark": func(b *servedBucket) {
+			b.streams[natsobj.Stream].Refilling = true
+			for range 2 {
+				if err := b.own.Empty(b.t.Context(), 100); !errors.Is(err, jetstream.ErrCopyTakenAnew) {
+					b.t.Errorf("it is emptied with %v, want whoever began that waited for", err)
+				}
+				b.own.marked = b.own.marked.Add(-fleetSettingsQuiet / 2)
+			}
+			if err := b.own.Empty(b.t.Context(), 100); err != nil || !slices.Equal(b.wrote, []string{natsobj.Stream + " from 101"}) {
+				b.t.Errorf("once that has stood for a while it is emptied with %v, and written is %q, want that done", err, b.wrote)
 			}
 		},
 		"another one is, much later": func(b *servedBucket) {
