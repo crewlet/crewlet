@@ -53,12 +53,11 @@ entry on another model on the same plan still answers. The readiness verdict
 and the last answer and refusal are the sign-in's too.
 
 **The id is keyed by the fleet, not the process.** The key is derived from the
-keyring's active key with HKDF (`secrets.Keyring.Derive`, info
+first of the fleet's own keys (ADR-4456) with HKDF (`secrets.Keyring.Derive`, info
 `crewlet/llm-sign-in-id/v1`), so every node and every restart computes one id
 for one credential, which lets a run's row name the sign-in it launched with,
-and nobody without the keyring can test a guessed credential against an id. A
-keyring rotation changes every id, so every sit-out starts clean once: bounded,
-and accepted.
+and nobody without the fleet's keys can test a guessed credential against an id.
+The first stays when a key is renewed, and so does every id.
 
 **A limit is named and dated from the CLI's fields first.** A refused sign-in
 reported in fields (`auth_events`) is read before anything else, in a run the

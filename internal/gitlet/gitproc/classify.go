@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -378,7 +379,7 @@ var formatTable = map[row][]string{
 
 // formats is formatTable keyed by each format's canonical form
 // (canonicalFormat), which is what an event is looked up by.
-var formats = func() map[string]row {
+var formats = sync.OnceValue(func() map[string]row {
 	out := map[string]row{}
 	for r, list := range formatTable {
 		for _, f := range list {
@@ -386,7 +387,7 @@ var formats = func() map[string]row {
 		}
 	}
 	return out
-}()
+})
 
 // canonicalFormat is format with every printf conversion specification — a
 // '%', its flags, width, precision and length, and the conversion — written

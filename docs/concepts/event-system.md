@@ -618,6 +618,10 @@ fleet_settings_changed     # a change of what the whole fleet has one value of,
 object_store_given_up      # an object store that is gone for good, so that the
                            # company's files go on without it, refused ones
                            # included: which one, the outcome and the refusal
+fleet_key_acted            # another key for the whole fleet to encrypt under that
+                           # somebody asked for (renew), refused ones included, or
+                           # that came into use (use), which is Crewlet's own:
+                           # which key, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
                            # change its settings, removed from the fleet or had back,
                            # refused orders included: which node

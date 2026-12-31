@@ -93,11 +93,9 @@ api:
                           #   artifacts, chatlet, gitlet, atlas. Admin runs the
                           #   company and includes every app.
 
-secrets:                  # REQUIRED. Every record on every state log — the
-                          #   tracker's, the knowledge base's — is signed
-                          #   under this keyring, because a record is
-                          #   whatever the next node applies and the broker
-                          #   vouches for a connection, never a record; a
+secrets:                  # REQUIRED. It opens the keys the company makes
+                          #   for itself, which sign every record it keeps
+                          #   and seal its configuration and secrets; a
                           #   fleet's broker admits only keys derived from
                           #   it. `crewlet secrets keygen` mints one and
                           #   prints the export line
@@ -271,7 +269,7 @@ crewlet llm login plan -from-host       # adopt the `claude` login this machine 
 crewlet llm login plan -capture-token   # or mint a headless token into the secret store
 ```
 
-An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed under the keyring [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
+An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed, which needs the key [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
 
 Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_intake` (what a busy seat takes on, where `sandbox.concurrency` is `auto`) at a fast, cheap entry: each call pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model.
 
@@ -630,10 +628,9 @@ stream:
 coordination:
   type: embedded-kv
 secrets:                  # the same keyring as crewlet.yaml — REQUIRED on
-                          #   every node: this one decrypts the company
-                          #   document and the secret store itself, and
-                          #   its leaf link is admitted by a key derived
-                          #   from it
+                          #   every node: it opens the company's own keys,
+                          #   and this one's leaf link is admitted by a key
+                          #   derived from it
   active_key_id: "2026-01"
   keys:
     - id: "2026-01"
@@ -780,11 +777,11 @@ each), then wire them in:
   you already have at the root: add your account at each app you
   connect, under `contact.accounts`, so escalations land in your DMs and agents recognise
   your activity
-- Your config is already encrypted at rest: the keyring every node holds seals
-  the **entire** company document into the DB as one opaque blob on every
-  write, and that seal also lets a peer trust a revision it fetches.
+- Your config is already encrypted at rest: the **entire** company document is
+  sealed into the DB as one opaque blob on every write, and that seal also lets
+  a peer trust a revision it fetches.
   See [Configuration § Secrets](../concepts/configuration.md#secrets)
-- Stop exporting a variable per credential: with that keyring in place,
+- Stop exporting a variable per credential:
   `crewlet secrets set ANTHROPIC_API_KEY` puts the value in the encrypted
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already

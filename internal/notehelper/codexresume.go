@@ -70,7 +70,7 @@ func codexResume(ctx context.Context, config string) error {
 	}
 	if _, err = a.call(ctx, "thread/resume",
 		map[string]any{"threadId": c.Thread, "excludeTurns": true, "modelProvider": providers.InForce}); err != nil {
-		return fmt.Errorf("codex refused thread %s: %w", c.Thread, err)
+		return fmt.Errorf("codex refused thread %s: %w", c.Thread, codexThreadWhy(err))
 	}
 	return holdsItems(ctx, a, c.Thread)
 }

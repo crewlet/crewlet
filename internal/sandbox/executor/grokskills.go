@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/skillname"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // A HOME SKILL MAY NOT HIDE A SEAT SKILL UNSEEN (measured on Grok Build 1.0,
@@ -165,7 +165,7 @@ func grokSkillsSwitchedOff(boxOwn []byte, skills []sandbox.Skill, paths Paths) e
 			Ignore   []string `toml:"ignore"`
 		} `toml:"skills"`
 	}
-	if decoded := toml.Unmarshal(boxOwn, &settings) == nil; !decoded {
+	if decoded := tomltext.Decode(string(boxOwn), &settings) == nil; !decoded {
 		return nil
 	}
 	var said []string

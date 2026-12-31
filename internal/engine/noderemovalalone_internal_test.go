@@ -53,11 +53,6 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 				quietRetention(t, b)
 			}
 
-			duty := func(e *Engine) *nodeRemovalsDuty {
-				return &nodeRemovalsDuty{claim: e.workerDuty(nodeRemovalsDutyName, nodeRemovalsDutyTTL), declines: e.declinesRemovals,
-					giveBack: e.workerGiveBack(nodeRemovalsDutyName), holder: e.dutyHolder(nodeRemovalsDutyName), records: e.backends.Fleet,
-					hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
-			}
 			waitUntil(t, time.Minute, "the evicted node to leave the removals to another", func() bool {
 				b.core.Load().log.publishPositions(t.Context())
 				return b.declinesRemovals(t.Context()).key != "" && len(answersNothing(t, b)) > 0
@@ -70,7 +65,7 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 			if !slices.Contains(said.Warnings, "Nobody sees to it yet: "+says+".") {
 				t.Errorf("whoever asks is told %q", said.Warnings)
 			}
-			alone := duty(b)
+			alone := b.nodeRemovalsHere()
 			alone.free.span = nodeRemovalsDutyTTL
 			if _, err := alone.look(t.Context()); err != nil {
 				t.Fatal(err)
@@ -116,7 +111,7 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 				t.Error("the premise: over a trimmed log it took no snapshot")
 			}
 
-			takes := duty(c)
+			takes := c.nodeRemovalsHere()
 			waitUntil(t, 2*time.Minute, "the removal to be over", func() bool {
 				if _, err := takes.look(t.Context()); err != nil {
 					t.Logf("a look: %v", err)

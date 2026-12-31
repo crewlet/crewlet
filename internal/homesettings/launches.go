@@ -124,7 +124,7 @@ func (r Run) held(path []string, f, l, n entry) int {
 func (r Run) addressed(one laid, n map[string]any) bool {
 	theirs := slices.Collect(maps.Values(texts(n)))
 	return slices.ContainsFunc(slices.Collect(maps.Values(texts(one.l))), func(text string) bool {
-		return bridged.MatchString(text) && slices.Contains(theirs, text)
+		return bridged().MatchString(text) && slices.Contains(theirs, text)
 	})
 }
 

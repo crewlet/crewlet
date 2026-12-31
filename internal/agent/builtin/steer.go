@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -493,7 +494,7 @@ func unverifiedRefusal(ctx context.Context, turnID string, reply steer.Reply) to
 	log.WarnContext(ctx, "steer_turn_unverified", "turn_id", turnID,
 		"running_node", reply.Unverified.Node, "held_keys", reply.Unverified.HeldKeys,
 		"detail", "the node running the turn holds none of the keys the note is "+
-			"signed under; add the key the fleet signs with to its secrets.keys")
+			"signed under; "+keyring.Shut)
 	return refusedBy(tools.RefusalUnavailable, steer.ErrUnverified, "The node running "+
 		"this turn couldn't verify the note, so it took nothing, and sending it again "+
 		"won't change that. Tell the person steering that an administrator needs to "+

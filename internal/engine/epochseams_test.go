@@ -176,7 +176,7 @@ var classified = map[string]struct {
 	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
 	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},
 	"estate.Backend.verifiers": {seamNone, "the keys a machine token's narrowed answer is MAC'd " +
-		"under, derived from the node's Tier A keyring, never from the company's configuration"},
+		"under, derived from the fleet's keys, never from the company's configuration"},
 	"estate.Backend.pageBytes": {seamNone, "how much of a paged read one answer carries"},
 
 	"estate.ServerSeams.Units": {seamValue, "the unit a tracker read renders"},

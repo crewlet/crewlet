@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
@@ -473,7 +472,7 @@ hlauncher() {
     hl="${hp%/*}/../../.hermes/bin"
     if [ -x "$hl/hermes" ] && hmodule "$hl/hermes"; then hd=$(cd "$hl" && pwd); break; fi
   done
-  hs=$(tail -n 3 ` + shellword.Quote(paths.HermesCarryErrors()) + ` 2> /dev/null | tr '\n' ' ' | head -c ` + strconv.Itoa(hermesLauncherSaidMax) + `)
+  hs=$(tail -n 3 ` + shellword.Quote(paths.HermesCarryErrors()) + ` 2> /dev/null | tr '\n' ' ' | ` + saidStart(hermesLauncherSaidMax) + `)
   printf 'crewlet: the first hermes on this box'"'"'s PATH, %s%s, does not run a Python module (--run-module), which a run needs%s. It is likely a virtual environment'"'"'s own, not Hermes Agent'"'"'s launcher: put %s first on PATH. The run was refused before Hermes Agent started.\n' "$hf" "$([ "${ht:-$hf}" = "$hf" ] || printf ' (%s)' "$ht")" "${hs:+ (it said: ${hs% })}" "$hd" >&2
   exit 1
 }

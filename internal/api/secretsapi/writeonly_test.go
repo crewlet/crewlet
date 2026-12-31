@@ -17,7 +17,7 @@ import (
 func TestAWriteOnlyValueIsNeverRevealed(t *testing.T) {
 	t.Parallel()
 	cipher := cipherFor(t, "k1")
-	h, fleet := surface(t, cipher, "k1")
+	h, fleet := surface(t, cipher)
 	const value = "Bearer lin_api_not-a-real-key"
 	if err := fleetsecrets.New(fleet, cipher).SetWriteOnly(t.Context(), "MCP_LINEAR_AUTHORIZATION",
 		value, secrets.Author{Name: "jane-founder", Kind: "human"}, secrets.SourceMCP, clock); err != nil {

@@ -610,8 +610,9 @@ const (
 	LeftOverrules LeftOutReason = "overrules_launch"
 
 	// LeftInvalid is an entry the harness itself reads no setting in ([LeftOut.Entry]), or a
-	// file of entries that is none: Claude Code drops a whole settings file for one value of
-	// a wrong type, so kept it would cost the seat every other.
+	// file it can't read: Claude Code drops a whole settings file for one value of a wrong
+	// type, and Codex every command rule for one file it can't parse, so kept it would cost
+	// the seat every other.
 	LeftInvalid LeftOutReason = "invalid"
 
 	// LeftSetupUnknown is a memory directory the harness shares with the

@@ -156,10 +156,8 @@ func (c *chartView) Seat(_ context.Context, ref string) (session.Seat, bool, err
 // browser would be signed in on whichever node its request happened to reach
 // and signed out on the next one — with nothing in the config looking wrong.
 //
-// And the refusal names the FIELD to edit, by the name Tier A spells it: it
-// named `secrets.active_key`, a key no configuration has, so an operator
-// grepping their file for it found nothing. Mutation: misspell the field in
-// errNoActiveKey and the active-id rows go red.
+// And the refusal says which half of the ring is missing. Mutation: leave the
+// active id out of errNoActiveKey and the active-id rows go red.
 func TestANilKeyIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -170,10 +168,10 @@ func TestANilKeyIsRefused(t *testing.T) {
 		"an active id naming nothing": {runtoken.Material{
 			ActiveID: "k9",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "m"}},
-		}, "`secrets.active_key_id` names \"k9\""},
+		}, "the active key is \"k9\" and the ring holds \"k1\""},
 		"keys with no active id": {runtoken.Material{
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "m"}},
-		}, "`secrets.active_key_id` names \"\""},
+		}, "the active key is \"\" and the ring holds \"k1\""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

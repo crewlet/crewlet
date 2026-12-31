@@ -253,6 +253,15 @@ const status = answersTo(start, "qwen/status/workspace/mcp")
 const disconnected = status.find((m) => JSON.stringify(m).includes('"disconnected"'))
 const connected = status.find((m) => JSON.stringify(m).includes('"mcpStatus":"connected"'))
 let statusAsks = 0
+// servers is the state of each server beside the recorded one, by its name: one for
+// each look, the last for every later look (QWEN_FAKE_SERVERS).
+const servers = Object.entries(JSON.parse(env.QWEN_FAKE_SERVERS ?? "{}"))
+const withServers = (m) => {
+  const told = structuredClone(m)
+  const list = (told.result ?? told).servers
+  for (const [name, states] of servers) list.push({ ...list[0], name, mcpStatus: states[Math.min(statusAsks, states.length) - 1] })
+  return told
+}
 
 let nextID = 1000
 const waiting = new Map()
@@ -917,7 +926,7 @@ process.stdin.on("data", (chunk) => {
         break
       case "qwen/status/workspace/mcp":
         statusAsks++
-        answer(m.id, env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected, sessionOf(start))
+        answer(m.id, withServers(env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected), sessionOf(start))
         break
       case "qwen/status/session/context_usage": {
         for (const step of memorySteps("usage")) memoryStep(step)

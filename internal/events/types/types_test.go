@@ -93,6 +93,8 @@ func catalogue() []events.Payload {
 		FleetSettingsChanged{},
 		// objectstoregivenup.go
 		ObjectStoreGivenUp{},
+		// fleetkeyacted.go
+		FleetKeyActed{},
 		// backup.go
 		ScheduledBackupEnded{}, BackupTested{},
 		// nodechanged.go
@@ -141,6 +143,7 @@ var wireTypes = []string{
 	"node_ordered",
 	"fleet_settings_changed",
 	"object_store_given_up",
+	"fleet_key_acted",
 	"backup_tested",
 	"node_changed",
 	"model_acted",
@@ -405,6 +408,7 @@ var wireTags = map[string][]string{
 		"outcome", "refusal", "remote", "settings", "without_copies", "without_roles"},
 	"fleet_settings_changed": {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "settings"},
 	"object_store_given_up":  {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "store"},
+	"fleet_key_acted":        {"action", "actor", "actor_kind", "failed", "key_id", "operator_id", "outcome", "refusal", "remote"},
 	"scheduled_backup_ended": {"dir", "error", "failed", "outcome", "streams"},
 	"backup_tested":          {"dir", "error", "error_kind", "failed", "outcome"},
 	"node_changed":           {"after", "before", "more", "name", "run_in", "what"},

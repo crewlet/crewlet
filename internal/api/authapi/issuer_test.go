@@ -2,7 +2,6 @@ package authapi_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -161,8 +160,6 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		t.Fatalf("oidc.New: %v", err)
 	}
 	r.signInRig = newSignInRigWith(t, func(o *authapi.Options) {
-		o.Bootstrap.Secrets = config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{{
-			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
 		// THE CLAIMS' STORE ON THE RIG'S CLOCK, which a notice's claim lapses on.
 		claims := memory.NewFleet()

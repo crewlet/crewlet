@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -477,7 +478,7 @@ func (s Sources) liveRuns(ctx context.Context, handle string,
 	}
 	listed, err := s.SessionRuns.ListActiveForSeat(ctx, handle)
 	if err != nil {
-		log.WarnContext(ctx, "executor_session_runs_unreadable", "handle", handle, "error", err,
+		log.Log(ctx, logging.UnreadLevel(ctx), "executor_session_runs_unreadable", "handle", handle, "error", err,
 			"detail", "whether a relaunch continues each live session on the page cannot be said now")
 		return nil, err
 	}
@@ -497,7 +498,7 @@ func (s Sources) runsNow(ctx context.Context) coord.StoreNow[coord.InRuns] {
 	}
 	now, err := s.SessionRuns.RunsNow(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "executor_session_runs_clock_unreadable", "error", err,
+		log.Log(ctx, logging.UnreadLevel(ctx), "executor_session_runs_clock_unreadable", "error", err,
 			"detail", "whether a relaunch continues a session in the box its run ran in cannot be said now")
 	}
 	return now
@@ -516,7 +517,7 @@ func (s Sources) liveRun(ctx context.Context, row executordomain.Session) (*sand
 	run, found, err := s.SessionRuns.Get(ctx, row.Turn)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "executor_session_runs_unreadable", "handle", row.Handle, "turn_id", row.Turn,
+		log.Log(ctx, logging.UnreadLevel(ctx), "executor_session_runs_unreadable", "handle", row.Handle, "turn_id", row.Turn,
 			"error", err, "detail", "whether a relaunch continues the session cannot be said now")
 		return nil, err
 	case !found:
@@ -626,7 +627,7 @@ func (s Sources) relaunchRow(ctx context.Context, row executordomain.Session, he
 	}
 	read, err := s.ExecutorSessions.Session(ctx, row.Handle, row.Turn, executordomain.RelaunchRead())
 	if err != nil {
-		log.WarnContext(ctx, "executor_session_row_unreadable", "handle", row.Handle, "turn_id", row.Turn,
+		log.Log(ctx, logging.UnreadLevel(ctx), "executor_session_row_unreadable", "handle", row.Handle, "turn_id", row.Turn,
 			"error", err, "detail", "whether a relaunch continues the session cannot be said now")
 		c.undecided = unreadRelaunchRow
 		return c

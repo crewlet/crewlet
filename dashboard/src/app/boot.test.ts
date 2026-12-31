@@ -35,7 +35,7 @@ test("the root element holds a boot screen, named for a screen reader", () => {
 // SERVED UNDER, silently, in production only.
 test("the shell carries no inline script or style", () => {
   expect(shell).not.toMatch(/<style|\sstyle=/);
-  for (const tag of shell.match(/<script\b[^>]*>/g) ?? []) expect(tag).toMatch(/\ssrc=/);
+  for (const tag of shell.match(/<script\b[^>]*>/gi) ?? []) expect(tag).toMatch(/\ssrc=/);
 });
 
 // SAFARI ON A PHONE MAKES A LINK OF WHATEVER LOOKS LIKE A PHONE NUMBER, in a stranger's email too,

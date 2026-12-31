@@ -1018,6 +1018,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup
 	// left there listed first, before anything of the seat's is in the box
 	// ([memorySetup]), for the clear to keep and the record to carry.
+	//
+	// RESTORED BEFORE IT where the config is made of a file the seat has a part
+	// of, which it could not hold otherwise ([memoryStore.Composes]): such a
+	// harness's config writes into the scopes what its row names by itself alone
+	// ([memoryStore.Installs]).
 	setup, err := r.clearMemory(ctx, box, paths, req, stated)
 	if err != nil {
 		return sandbox.RunHandle{}, err
@@ -1031,6 +1036,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 			err = r.putBackUnstarted(context.WithoutCancel(ctx), box, paths, err)
 		}
 	}()
+	var memoryLaunch string
+	row, _ := memoryOf(r.harness.Name())
+	if row.Composes != nil {
+		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+			return sandbox.RunHandle{}, err
+		}
+	}
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
 	if err != nil {
 		return sandbox.RunHandle{}, err
@@ -1038,9 +1050,10 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req, setup)
-	if err != nil {
-		return sandbox.RunHandle{}, err
+	if row.Composes == nil {
+		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+			return sandbox.RunHandle{}, err
+		}
 	}
 	// THE CREDIT ON THE RUN'S COMMITS, where its request asks for it: the
 	// hook here, and the wrapper pointing git at it ([installAttribution]).

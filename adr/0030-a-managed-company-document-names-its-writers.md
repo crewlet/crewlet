@@ -51,9 +51,9 @@ take it: `config_writer`, and either `admin` or the lead of the unit
 being edited.
 
 What stays open is what changes no byte of the company: a **reload** (and an
-offline `activate` of the revision already active), the secret store, a
-`/setup` submission that only rotates a value the document already names, and
-`config rekey`. Each stays open to whoever the authority table admits to it,
+offline `activate` of the revision already active), the secret store, and a
+`/setup` submission that only rotates a value the document already names.
+Each stays open to whoever the authority table admits to it,
 and to nobody else. A rotation is the break-glass a person must keep: a leaked
 key needs replacing now, and the managing system cannot know. The engine's own
 writes (`iam.ActorSystem` — the reconcile loop, a chart apply, a provisioning

@@ -84,6 +84,64 @@ func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 	}
 }
 
+// noRoomFor is a [backupschedule.Taker] whose disk has not the needs bytes that every backup wants.
+type noRoomFor struct {
+	backupschedule.Taker
+	needs int64
+}
+
+func (n noRoomFor) TakeScheduled(_ context.Context, dir string) (backup.Manifest, error) {
+	return backup.Manifest{}, &backup.NoRoomError{Dir: dir, Needs: n.needs}
+}
+
+// WHAT THE BROKER KEEPS OF WHOLE COPIES IS NEVER WHY A BACKUP HAS NO ROOM: it leaves what the next one wants on that volume, or
+// what the last was refused for where that is more, and on a node that takes none what the disk alarm asks for.
+//
+// Mutation: leave the backups out, or the refusal.
+func TestWhatTheBrokerKeepsLeavesTheBackupsTheirRoom(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	e.backupLoop.stop()
+	dir, _, err := e.Backups().TakeNow(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs := func() int64 {
+		t.Helper()
+		bytes, err := e.brokerVolumeNeeds()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes
+	}
+	wants, err := e.backups.Wants(filepath.Dir(dir))
+	if got := needs(); err != nil || got != wants {
+		t.Errorf("beside the next backup %d bytes are left, want %d (%v)", got, wants, err)
+	}
+	var ahead time.Duration
+	set, err := e.backupSchedule(func() time.Time { return time.Now().Add(ahead) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.Taker = noRoomFor{set.Taker, wants + 5}
+	schedule, err := backupschedule.New(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead = 24 * time.Hour // PAST ITS FIRST, which it places by its clock as it is made, and past the one that there is
+	schedule.Run(ctx)
+	e.ownBackups.Store(schedule)
+	if got := needs(); got != wants+5 {
+		t.Errorf("with one refused for want of %d bytes %d are left, by a schedule that says %+v", wants+5, got, schedule.Status())
+	}
+	e.ownBackups.Store(nil)
+	room, err := e.backups.Room(e.boot.Stream.StoreDir)
+	if got := needs(); err != nil || got != room.Leaves || got >= wants {
+		t.Errorf("without backups %d bytes are left, want the alarm's %d (%v)", got, room.Leaves, err)
+	}
+}
+
 // THE COMPANY HEARS WHAT A NODE'S SCHEDULE DOES, from anywhere: its record says
 // where its backups and their test restores stand, and its history has a row for
 // each one that ended, with what went wrong in the one that failed. One somebody
@@ -226,8 +284,8 @@ func TestARelativeStorePathNamesOneBackupDirectory(t *testing.T) {
 // ceilings alone cannot tell.)
 //
 // Mutations: leave the backups out of the broker's limit, of the logs' free space
-// or of the cache's; count another node's, or those no schedule gives up; leave
-// out what the broker itself stores.
+// or of the cache's, or the whole copies out of the bucket's; count another node's, or those no schedule gives up; leave
+// out what the broker itself stores, or what it keeps of whole copies.
 func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 	t.Parallel()
 	const tib = int64(1) << 40
@@ -302,8 +360,27 @@ func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 				got, err, config.DerivedLogMaxBytesCeiling)
 		}
 		e := &Engine{boot: b}
-		if got := e.cacheVolume(ctx).backups(b.Stream.StoreDir); got != tib {
-			t.Errorf("the git cache is told of %d bytes of backups, want %d", got, tib)
+		if got, kept := e.cacheVolume(ctx).givesWay(b.Stream.StoreDir); got != tib || kept != 0 {
+			t.Errorf("the git cache is told of %d bytes of backups and %d of whole copies, want %d and none", got, kept, tib)
+		}
+	})
+	t.Run("what its broker keeps of whole copies", func(t *testing.T) {
+		t.Parallel()
+		b, _ := node(t)
+		file(t, tib, b.Stream.StoreDir, "last-whole", "S", "msgs", "1.blk")
+		file(t, 1, b.Stream.StoreDir, "jetstream", "$G", "streams", "S", "msgs", "2.blk")
+		if err := os.Link(filepath.Join(b.Stream.StoreDir, "jetstream", "$G", "streams", "S", "msgs", "2.blk"),
+			filepath.Join(b.Stream.StoreDir, "last-whole", "S", "msgs", "2.blk")); err != nil {
+			t.Fatal(err)
+		}
+		if got := brokerLimit(t.Context(), b); got < tib/4*3 {
+			t.Errorf("a tebibyte that the broker is done with leaves it %d bytes, want three quarters of it at least", got)
+		}
+		if got := (&Engine{boot: b, backends: &Backends{}}).newBucketTakes(t.Context()); got < tib/16*3 {
+			t.Errorf("a bucket that files go into again is given %d bytes, want a quarter of what the broker has at least", got)
+		}
+		if backups, kept := (&Engine{boot: b}).cacheVolume(t.Context()).givesWay(b.Stream.StoreDir); backups != 0 || kept != tib {
+			t.Errorf("the git cache is told of %d bytes of backups and %d of whole copies, want none and %d", backups, kept, tib)
 		}
 	})
 	t.Run("what the broker stores", func(t *testing.T) {

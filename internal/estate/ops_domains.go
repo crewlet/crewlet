@@ -760,8 +760,8 @@ var opIdentityMachineToken = define("identity.machine_token", opRead, identityDo
 		}
 		key, held := b.verifiers.key(a.KeyID)
 		if !held {
-			return TokenFacts{}, declined{cause: fmt.Errorf("it holds no secrets.keys "+
-				"entry %q to answer a machine token's verifier under (it holds %s)",
+			return TokenFacts{}, declined{cause: fmt.Errorf("it holds no key %q to "+
+				"answer a machine token's verifier under (it holds %s)",
 				a.KeyID, words.And(b.verifiers.held()))}
 		}
 		row, err := directory.MachineToken(ctx, a.ID)
