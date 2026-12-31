@@ -233,7 +233,7 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 
 // rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.
 func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time, error) {
-	if s.rows == nil {
+	if s.rows == nil || s.unplaced {
 		return false, time.Time{}, nil
 	}
 	rows, err := s.rows(ctx)

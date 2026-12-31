@@ -602,3 +602,51 @@ func TestAPlaceSaidLastIsReadByABuildThatDoesntKnowTheMark(t *testing.T) {
 		t.Errorf("a build without the mark reads %+v, want the place %+v", read, at)
 	}
 }
+
+// backProbe is the evicting probe whose rows hold node-b's eviction, and its readmission where back says so.
+type backProbe struct {
+	evictingProbe
+	back bool
+}
+
+func (p backProbe) Evictions(context.Context, store.ReplicatedReader) ([]statelog.EvictionRow, error) {
+	return []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: reanchorCreated.Add(time.Second), Back: p.back}}, nil
+}
+
+// ROWS THAT CAN'T SAY WHERE THEY STAND GIVE NOBODY UP BY THEIR OWN WORD: the log's eviction counts, one that they alone
+// hold doesn't, and a readmission that they hold ends the log's.
+//
+// Mutations: take the rows' eviction; leave out their readmission; refuse to say anything over such rows.
+func TestRowsOfNoKnownPlaceAreJudgedByTheLogsWord(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lines   []gateLine
+		back    bool
+		evicted bool
+		gone    bool
+	}{
+		"the log evicts":                    {lines: []gateLine{evictsNode("node-a", "node-b")}, evicted: true, gone: true},
+		"it evicts, and the rows say after": {lines: []gateLine{evictsNode("node-a", "node-b")}, back: true, gone: true},
+		"it readmitted since":               {lines: []gateLine{evictsNode("node-a", "node-b"), readmitsNode("node-a", "node-b")}},
+		"the rows alone evict":              {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			estate, d := rowsAt(t, 9, reanchorCreated, 9), backProbe{back: c.back}
+			placeCursor(t, estate, `UPDATE statelog_cursor SET generation = 'g' WHERE stream = ?`, probeStream)
+			log := gateLog(c.lines...)
+			if _, err := statelog.NewStandings(t.Context(), d, specOf(d), log, estate.Reader()); err == nil {
+				t.Fatal("premise: the rows say where they stand")
+			}
+			s := statelog.StandingsByLog(d, specOf(d), log, estate.Reader())
+			if evicted, err := s.EvictedForGood(t.Context(), "node-b"); err != nil || evicted != c.evicted {
+				t.Errorf("node-b's rows are given up: %v (%v), want %v", evicted, err, c.evicted)
+			}
+			gone, err := s.Gone(t.Context(), "node-b", statelog.Register{
+				Stands: func(context.Context, string) (statelog.PeerStands, error) { return statelog.PeerStands{}, nil }}, 0)
+			if err != nil || gone != c.gone {
+				t.Errorf("this node goes on without node-b: %v (%v), want %v", gone, err, c.gone)
+			}
+		})
+	}
+}

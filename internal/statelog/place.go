@@ -90,6 +90,9 @@ type RowsPlace struct {
 	// later names may be gone, so whoever judges by it weighs what other places say beside it.
 	Newest ConsumedRecord
 	Named  bool
+
+	// Unnamed is why those names can't be read, nil where they were: rows that name none consumed no record.
+	Unnamed error
 }
 
 // PlaceOf reads where db's rows have d's log. ONE ROW THAT CAN'T BE READ IS AN ANSWER
@@ -111,7 +114,8 @@ func PlaceOf(ctx context.Context, db ReadEstate, d Domain) (RowsPlace, error) {
 		if ctx.Err() != nil {
 			return RowsPlace{}, err
 		}
-		out.Newest, out.Named, out.Unread = ConsumedRecord{}, false, errors.Join(out.Unread, err)
+		out.Newest, out.Named, out.Unnamed = ConsumedRecord{}, false, err
+		out.Unread = errors.Join(out.Unread, err)
 	}
 	return out, nil
 }
