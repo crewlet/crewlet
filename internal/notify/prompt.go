@@ -139,8 +139,9 @@ type Inbound struct {
 	// "issue_comment", "message", "pipeline.failed".
 	EventType string
 
-	// Sender is the third-party app's external id for who sent it, resolved to a
-	// colleague through Parties where one is known.
+	// Sender is the external id of whoever sent it, in the source's namespace. What
+	// the app calls them is a label beside it ([ActorNameField]). A colleague is
+	// found by [CausedBy], never by this alone.
 	Sender string
 
 	// Writer is who wrote the record a FIRST-PARTY notice announces — set by

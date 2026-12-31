@@ -145,11 +145,14 @@ type ExternalNotification struct {
 	NotificationSource string `json:"notification_source"`
 	SourceEventType    string `json:"source_event_type"`
 	Agent              string `json:"agent_id"`
-	Sender             string `json:"sender"`
-	// SenderName is the name the company knows Sender by (a seat's name on
-	// the chart), resolved where the wake is built, and empty for a sender
-	// nobody in the company is. A first-party Sender is a seat's handle,
-	// which is no name to title a turn with.
+	// Sender is the one id of whoever caused it, in its source's namespace
+	// (notify.CausedBy): an account, or the actor a first-party record names.
+	// What an app calls them is a label in Metadata (notify.ActorNameField).
+	Sender string `json:"sender"`
+	// SenderName is the name the company knows them by (a seat's name on the
+	// chart), resolved where the wake is built, and empty for anybody it
+	// doesn't know. A first-party Sender is a seat's handle, which is no name
+	// to title a turn with.
 	SenderName string `json:"sender_name,omitempty"`
 	Subject    string `json:"subject"`
 	// SubjectRefs is what Subject names (package named), set by the
@@ -315,7 +318,7 @@ type NotificationFact struct {
 func (ExternalNotification) EventType() string { return "external_notification" }
 
 // AgentID is the seat the notification was routed to. It is the chain's last
-// resort here, since Actor already answers with the human who sent it.
+// resort here, since Actor already answers with whoever caused it.
 func (e ExternalNotification) AgentID() string { return e.Agent }
 
 // Integration is the system the message came from, and the string the dashboard
@@ -340,14 +343,14 @@ func (e ExternalNotification) TriggerOrigins() []TriggerOrigin {
 	return out
 }
 
-// IntegrationSender is the human the integration identified, when it did.
+// IntegrationSender is the id of whoever caused it ([ExternalNotification.Sender]).
 func (e ExternalNotification) IntegrationSender() string { return e.Sender }
 
 // IntegrationEventType is the integration's own name for what happened —
 // "message", "issue_commented" — not one of this catalogue's type strings.
 func (e ExternalNotification) IntegrationEventType() string { return e.SourceEventType }
 
-// Actor is the person who sent it.
+// Actor is the id of whoever caused it.
 //
 // The event carries no role, so without this the chain would report the actor
 // of an inbound comment as "notification_service.desk" — a machine name

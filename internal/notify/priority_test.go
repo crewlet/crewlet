@@ -23,6 +23,8 @@ import (
 // seat owes an answer by the backend's own address rule, and a person wrote
 // what it answers. A colleague's message waits its turn with the rest of the
 // seat's work, and so does a person's remark that asked the seat nothing.
+// Where an app names an account beside its sender, the account says who wrote
+// it, whatever its owner goes by there.
 func TestOnlyAWakeOwedToAPersonRidesThePriorityLane(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -48,6 +50,18 @@ func TestOnlyAWakeOwedToAPersonRidesThePriorityLane(t *testing.T) {
 		meta: map[string]string{"channel": "D1", "channel_type": "D", "ts": "p4"},
 		want: false,
 	}, {
+		name: "a colleague's, under the name it goes by", sender: "The CTO",
+		meta: map[string]string{"channel": "D1", "channel_type": "D", "ts": "p6", notify.ActorField: "U-BACKEND"},
+		want: false,
+	}, {
+		name: "a person's, who goes by a colleague's account", sender: "U-BACKEND",
+		meta: map[string]string{"channel": "D1", "channel_type": "D", "ts": "p7", notify.ActorField: "U-DANA"},
+		want: true,
+	}, {
+		name: "a stranger's, who goes by a colleague's account", sender: "U-BACKEND",
+		meta: map[string]string{"channel": "D1", "channel_type": "D", "ts": "p8", notify.ActorField: "U-OUTSIDE"},
+		want: true,
+	}, {
 		name:   "a person's remark in a room that asks the seat nothing",
 		sender: "dana-founder", kind: iam.ActorHuman,
 		meta: map[string]string{"channel": "C1", "channel_type": "C", "ts": "p5"},
@@ -65,6 +79,11 @@ func TestOnlyAWakeOwedToAPersonRidesThePriorityLane(t *testing.T) {
 					},
 				})
 			})
+			for account, seat := range map[string]string{"U-BACKEND": "backend-engineer", "U-DANA": "dana-founder"} {
+				if err := h.reg.Register("chat", account, seat); err != nil {
+					t.Fatal(err)
+				}
+			}
 			r := to(notify.Recipient{Handle: "engineering-lead"}, "can you look at this?")
 			r.Inbound.Source, r.Inbound.EventType, r.Inbound.Sender = "chat", "message", tc.sender
 			r.Inbound.Metadata = tc.meta

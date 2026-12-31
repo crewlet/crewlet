@@ -107,15 +107,7 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
 	reg := partyRegistry(o)
-	for name, wake := range map[string]func(t *testing.T, author string) *events.Event{
-		"a comment on a native task":    trackerCommentWake,
-		"a remark on a Doclet page":     pageCommentWake,
-		"a message in a room of chat's": chatMessageWake,
-		"an email": func(t *testing.T, author string) *events.Event {
-			return emailDelivery(t, email.Party{Who: email.WhoPerson, Seat: author, Proof: "SPF and DKIM"},
-				author+"@example.com", "Can you check the numbers?")
-		},
-	} {
+	for name, wake := range firstPartyWakes() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			for author, read := range map[string]bool{"ada": true, "bo": false} {
@@ -137,6 +129,37 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 					t.Errorf("an agent %s woke read an artifact shared with ada "+
 						"alone", author)
 				}
+			}
+		})
+	}
+}
+
+// firstPartyWakes is what author, one of the company's people, wakes swe with on
+// each surface of the engine's own, as it reaches the inbound edge.
+func firstPartyWakes() map[string]func(t *testing.T, author string) *events.Event {
+	return map[string]func(t *testing.T, author string) *events.Event{
+		"a comment on a native task":    trackerCommentWake,
+		"a remark on a Doclet page":     pageCommentWake,
+		"a message in a room of chat's": chatMessageWake,
+		"an email": func(t *testing.T, author string) *events.Event {
+			return emailDelivery(t, email.Party{Who: email.WhoPerson, Seat: author, Proof: "SPF and DKIM"},
+				author+"@example.com", "Can you check the numbers?")
+		},
+	}
+}
+
+// A TURN IS TITLED WITH THE NAME OF THE PERSON WHO WOKE IT, on every surface of
+// the engine's own: their notices name a seat by its handle, which is no name.
+func TestATurnAPersonWokeIsTitledWithTheirName(t *testing.T) {
+	t.Parallel()
+	o := firstPartyChart(t)
+	reg := partyRegistry(o)
+	for name, wake := range firstPartyWakes() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			title := deliveredTo(t, o, reg, "swe", wake(t, "ada")).Summary()
+			if !strings.HasPrefix(title, "Message from Ada Okonkwo: ") {
+				t.Errorf("the turn that ada woke is titled %q", title)
 			}
 		})
 	}

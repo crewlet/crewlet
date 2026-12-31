@@ -827,7 +827,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		NotificationSource: r.Source,
 		SourceEventType:    r.EventType,
 		Agent:              party.AgentID.String(),
-		Sender:             r.Sender,
+		Sender:             CausedBy(r.Sender, meta),
 		SenderName:         senderName(reg, r.Inbound),
 		Writer:             r.Writer,
 		SentFor:            r.SentFor,
@@ -1156,16 +1156,20 @@ func (s *Service) skip(ctx context.Context, source, handle string, reason SkipRe
 	}
 }
 
-// senderName is the name the company knows a wake's sender by, the party the
-// registry resolves it to, and "" for a sender nobody in the company is. It
-// titles the turn the wake starts ([types.ExternalNotification.Summary]).
+// senderName is the name on the chart of whoever caused a wake, and "" for anybody the company doesn't know. It
+// titles the turn the wake starts ([types.ExternalNotification.PhraseFor]).
+//
+// BY THE SEAT A FIRST-PARTY NOTICE'S WRITER HOLDS, which a credential and the engine have none of. Such a notice's
+// sender can be a node's name, spelled like a seat's handle. ELSE BY [CausedBy], as [writerOf] tells writers apart.
 func senderName(reg *Registry, in Inbound) string {
 	if reg == nil {
 		return ""
 	}
-	party, ok := reg.ByExternalID(in.Source, strings.TrimSpace(in.Sender))
-	if !ok {
-		return ""
+	var party Party
+	if in.Writer != nil {
+		party, _ = reg.ByHandle(in.Writer.Seat)
+	} else {
+		party, _ = reg.ByExternalID(in.Source, CausedBy(in.Sender, in.Metadata))
 	}
 	return strings.TrimSpace(party.Name)
 }
