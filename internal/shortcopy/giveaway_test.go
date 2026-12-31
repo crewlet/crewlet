@@ -234,6 +234,25 @@ func TestAChangeOfTheCountNobodyHeardOfTakesNothingBack(t *testing.T) {
 	}
 }
 
+// A COUNT THAT ANOTHER MEMBER LOWERED IS NOT THIS ONE'S: two that take their copies anew at once would leave the stream
+// one whole copy.
+//
+// Mutation: take whatever mark the stream has for this member's own.
+func TestACountThatAnotherMemberLoweredIsLeftToIt(t *testing.T) {
+	t.Parallel()
+	g := &groupOfThree{lowering: func() { t.Error("the count is set, which another member lowered") }}
+	w := g.watch(t)
+	g.mu.Lock()
+	g.cfg.Replicas, g.cfg.Metadata = 2, map[string]string{jsprovision.RefillCopies: "3"}
+	g.mu.Unlock()
+	if err := w.lower(t.Context(), "S"); err == nil {
+		t.Error("a member lowers the count that another one had lowered, and takes that for done")
+	}
+	if count, marked := g.copies(); count != 2 || !marked {
+		t.Errorf("the stream is then kept in %d copies, marked %t; want 2, and the other member's mark", count, marked)
+	}
+}
+
 // A STOP OF THIS MEMBER WAITS UNTIL ITS SERVER HAS DROPPED THE COPY, once the count is
 // lowered: a server stopped in between leaves the copy's raft log behind, and the new copy
 // is made on that. It drops the copy a moment after the answer, and only then does the
