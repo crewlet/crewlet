@@ -47,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
@@ -502,6 +503,8 @@ func (r *Receiver) record(ctx context.Context, d filed) {
 			"detail", "the delivery was queued and will wake its seat; its row in the "+
 				"event log stands without the payload, which is too large for one")
 		row.Body = nil
+		row.Text += fmt.Sprintf(" (its payload of %s is left out, too large for a row of the event log)",
+			textcut.Size(len(d.raw)))
 		err = publish()
 	}
 	if err != nil {

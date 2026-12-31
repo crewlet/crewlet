@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // TestAnOversizedDeliveryIsRefusedPermanently pins the difference between the
@@ -59,10 +60,11 @@ func TestATransientPublishFailureStillAsksForARetry(t *testing.T) {
 // WHATEVER IS READ CAN BE QUEUED, up to what its headers take, and whatever is in it:
 // a vendor's long issue is as welcome with a page of markup in it as with plain words.
 // Its row in the event log is there too, without the payload where that is too large
-// for a row.
+// for a row, and says so with the payload's size.
 //
 // Mutations: carry the parsed body beside the bytes, and neither is queued; leave the
-// record at its first refusal, and the delivery of markup has no row.
+// record at its first refusal, and the delivery of markup has no row; leave the row's
+// text as it was, and it doesn't say why it is empty.
 func TestWhateverIsReadCanBeQueued(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -91,6 +93,10 @@ func TestWhateverIsReadCanBeQueued(t *testing.T) {
 			}
 			if whole := bytes.Equal(row.Payload, body); whole != c.whole || len(row.Payload) == 0 {
 				t.Errorf("the row's payload is the delivery's %d bytes: %v (it has %d), want %v", len(body), whole, len(row.Payload), c.whole)
+			}
+			left := "its payload of " + textcut.Size(len(body)) + " is left out"
+			if says := strings.Contains(rows[0].Summary, left); says == c.whole {
+				t.Errorf("the row reads %q; says %q: %v, want %v", rows[0].Summary, left, says, !c.whole)
 			}
 		})
 	}

@@ -11714,7 +11714,7 @@ Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/372
 
 A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
 
-A delivery that is taken may still be too large for its row in the event log, which holds it as JSON, with six bytes for each `<`, `>` and `&`. Its agents wake all the same, and the row is kept without the payload (`webhook_payload_unrecorded` in the log).
+A delivery that is taken may still be too large for its row in the event log, which holds it as JSON, with six bytes for each `<`, `>` and `&`. Its agents wake all the same, and the row is kept without the payload and says so, with its size (`webhook_payload_unrecorded` in the log).
 
 ### Aborted deliveries (client disconnects)
 
