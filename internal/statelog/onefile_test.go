@@ -321,6 +321,36 @@ func TestAWriteDecidedOnTheWholeLogOverAReplacedFileWaitsAgain(t *testing.T) {
 	}
 }
 
+// OVER TWO SWAPS A WRITE SAYS WHAT IS KNOWN OF IT: `behind`, with nothing appended, where it was
+// still being decided, and `pending` at its place where its own record is on the log.
+//
+// Mutation: answer either with the bare error, or the second as `unknown`.
+func TestAWriteOverTwoSwapsSaysWhatIsKnown(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.rows.mu.Lock()
+	h.rows.afterSnapshot = func() { h.rows.opens.Add(1) }
+	h.rows.mu.Unlock()
+	res, err := h.write(probeSubject("a"), "op-1", "x")
+	var refused *statelog.Unavailable
+	if !errors.As(err, &refused) || refused.Reason != statelog.ReasonBehind || h.appends.appends.Load() != 0 {
+		t.Errorf("being decided = %+v (%v) after %d appends, want refused %s", res, err, h.appends.appends.Load(), statelog.ReasonBehind)
+	}
+
+	h = newHarness(t)
+	h.applier.mu.Lock()
+	h.applier.beforeOp = func() error {
+		if h.appends.appends.Load() > 0 {
+			h.rows.opens.Add(1)
+		}
+		return nil
+	}
+	h.applier.mu.Unlock()
+	if res, err = h.write(probeSubject("a"), "op-1", "x"); err != nil || res.Outcome != statelog.OutcomePending || res.Position.Seq == 0 {
+		t.Errorf("once appended = %+v (%v), want %s at its place", res, err, statelog.OutcomePending)
+	}
+}
+
 // ANOTHER NODE'S COPY IS VOUCHED FOR BY ONE FILE'S ROWS: its writer's eviction is in the rows
 // the node now has, though not in those it had when it looked how far they reach.
 //
