@@ -256,10 +256,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 157 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
-// seconds (files with eleven thousand names each), and none needs a process of more than 280 MB,
-// the message in it (a page of nothing but short lines). Of the 76 with a document these are 2.1
-// seconds (formats of numbers with a million letters each) and 240 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 28 December
+// Of 164 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
+// seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
+// the message in it (a page of nothing but short lines). Of the 83 with a document these are 2.1
+// seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
+// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 31 December
 // 2026, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread
