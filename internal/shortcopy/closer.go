@@ -365,6 +365,5 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	r.own = own
 	r.weigh(looked, before, now)
 	r.own = regular
-	r.newLeads(own, now)
 	w.closely(now)
 }

@@ -24,20 +24,70 @@ type led struct {
 	// before is who led since then and gave way to another one while that wasn't known: each is judged beside leader, for it may
 	// have cut down what the next one didn't.
 	before []peerID
-	// met is whether this member's own copy had met every other one when that began, and ended whether that was ended since.
-	met, ended bool
+	// met is whether this member's own copy had met every other one when that began.
+	met bool
 	// but is the one leader in doubt since then, where there is one alone. What this copy may have lost to it, it lacks itself:
 	// SO IT NEEDN'T BE MET AGAIN, and all the others do. Else a member that crashes, leads for a moment and never comes back could
 	// not be removed, for nobody would call a copy whole without it. That ends once its copy may have been filled again
 	// ([record.filledSince]), for then it may hold what the others lost to it.
 	but peerID
-	// from is when another member was last heard before but led, and by whose copies counted as whole then. In doubt by but
-	// alone, those cut nobody down any further.
+	// from is when another member was last heard before but led, and then how each other one's copy stood before this lead.
 	from time.Time
-	by   map[peerID]bool
+	then map[peerID]stood
 	// heard is when another member than but was last heard, and silence the longest that nobody was since open began.
 	heard   time.Time
 	silence time.Duration
+}
+
+// stood is how another member's copy stood when it was last heard before a lead. BY THAT IT IS JUDGED ONCE THE LEAD CHANGES, as the new
+// leader and as one that may have been cut down since, and only what happened since makes that worse: its member crashed or started in
+// doubt, a leader in doubt came, it was found short, stopped being written or was made anew, or this member's own was found short, which
+// it was held against. One look doesn't, for under mail a whole copy shows a few letters less now and then. What nobody knows is in doubt.
+type stood struct {
+	// held is what it showed.
+	held streamCopy
+	// whole is whether it counted as whole ([record.countsWhole]), and seems whether by one look at least ([record.seemsWhole]). whole
+	// outlasts the ONE leader in doubt ([led.but]): in doubt by that alone, a copy cuts nobody down any further.
+	whole, seems bool
+}
+
+// stands notes how the copies of stream's other members stand now, for the next lead. A member's word counts from the next reading of
+// the own log on that still shows the same lead: until then it may have come from after a new one.
+func (r *record) stands(stream string, l *led, mine streamCopy, now time.Time) {
+	maps.DeleteFunc(l.then, func(m peerID, is stood) bool {
+		return !slices.Contains(mine.members, m) || is.held.group != mine.group // A new group has other copies.
+	})
+	_, short := r.fullest(stream)
+	for _, m := range mine.members {
+		if m == r.self {
+			continue
+		}
+		p, is, said := pair{stream, m}, l.then[m], r.said[m]
+		if told := r.told(p); short || told == copyLacking || told == copyStopped {
+			is.whole, is.seems = false, false
+		} else if !l.open && said.at.Before(now) {
+			is.held, is.whole, is.seems = said.copies[stream], is.whole || r.countsWhole(p), is.seems || r.seemsWhole(p)
+		}
+		l.then[m] = is
+	}
+}
+
+// startsInDoubt notes that member's copy may have been cut down as its server started, or before that by a crash. seems is whether
+// each that may have cut it down was found whole at one look at least.
+func (l *led) startsInDoubt(member peerID, crashed, seems bool) {
+	is := l.then[member]
+	is.whole = is.whole && !crashed && l.but != ""
+	is.seems = is.seems && seems
+	l.then[member] = is
+}
+
+// sparesNone ends that one leader alone is in doubt, and with it that a copy it may have cut down is any better for that.
+func (l *led) sparesNone() {
+	l.but = ""
+	for m, is := range l.then {
+		is.whole = false
+		l.then[m] = is
+	}
 }
 
 // newLeads takes what own, this member's copies as they were just read, tell of who leads each mailbox's log.
@@ -52,7 +102,9 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 		}
 		l := r.led[stream]
 		if l == nil {
-			r.led[stream] = &led{term: mine.term, leader: mine.ledBy, open: mine.term > 0 && mine.ledBy == "", since: now, heard: now}
+			l = &led{term: mine.term, leader: mine.ledBy, open: mine.term > 0 && mine.ledBy == "", since: now, heard: now, then: map[peerID]stood{}}
+			r.led[stream] = l
+			r.stands(stream, l, mine, now)
 			continue
 		}
 		before := l.heard
@@ -77,33 +129,39 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 		if l.leader == "" {
 			l.leader = mine.ledBy
 		}
+		r.stands(stream, l, mine, now)
 		if l.open && l.leader != "" && !untold {
 			r.judgesLead(stream, l, mine.members, now)
 		}
 	}
 }
 
-// judgesLead ends what was found of stream's copies where one of its members that may have led since l began to be open doesn't
-// count as whole. One that nobody hears any more is such a one, for nobody can tell what it held.
+// judgesLead ends what was found of stream's copies where one of its members that may have led since l began to be open didn't
+// count as whole before that, or came to be in doubt since ([stood]). One that nobody hears any more is such a one, for nobody can
+// tell what it held.
 func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Time) {
 	may := members
 	if !l.any {
 		may = slices.Compact(slices.Sorted(slices.Values(append([]peerID{l.leader}, l.before...))))
 	}
-	told, bad := true, []peerID(nil)
+	told, bad, seem := true, []peerID(nil), true
 	for _, m := range may {
 		p := pair{stream, m}
 		switch answered := !r.said[m].at.Before(l.since); {
 		case m == r.self:
 		case !answered && now.Sub(l.since) <= freshFor:
 			told = false
-		case answered && (r.countsWhole(p) || (l.ended || l.but != "" && m != l.but) && l.by[m] && r.told(p) != copyLacking):
+		case answered && (l.then[m].whole || r.countsWhole(p)):
 		default:
 			bad = append(bad, m)
+			is := l.then[m]
+			seem = seem && answered && (is.seems || r.seemsWhole(p))
+			is.whole = false
+			l.then[m] = is
 		}
 	}
 	if len(bad) > 0 {
-		r.endsMet(stream, l, members)
+		r.endsMet(stream, l, members, seem)
 	}
 	if !told {
 		return
@@ -113,28 +171,29 @@ func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Ti
 	case len(bad) == 1 && l.met && l.silence <= 2*lookEvery:
 		l.but = bad[0]
 	default:
-		l.but = ""
+		l.sparesNone()
 	}
-	l.open, l.any, l.before, l.ended, l.silence = false, false, nil, false, 0
+	l.open, l.any, l.before, l.silence = false, false, nil, 0
 }
 
-// endsMet has every copy of stream meet the others anew, since any of them may have been cut down.
-func (r *record) endsMet(stream string, l *led, members []peerID) {
-	if r.met[stream] || l.by == nil {
-		l.by = map[peerID]bool{}
-	}
-	l.ended = true
+// endsMet has every copy of stream meet the others anew, since any of them may have been cut down. seem is whether each leader in
+// doubt was heard since and had been found whole at one look at least, which one back from a crash isn't ([record.proves]). THEN THE
+// OTHERS KEEP THEIR OWN ONE LOOK, by which a stop goes ([cut.once]), and lose only what they met: else each member that just started
+// would have to stay up while mail comes.
+func (r *record) endsMet(stream string, l *led, members []peerID, seem bool) {
 	delete(r.met, stream)
 	r.disproves(pair{stream, r.self})
 	for _, m := range members {
 		if m == r.self {
 			continue
 		}
-		p := pair{stream, m}
-		if r.countsWhole(p) {
-			l.by[m] = true
+		p, is := pair{stream, m}, l.then[m]
+		if is.seems || r.seemsWhole(p) {
+			r.cut[p] = cut{held: is.held, once: seem}
 		}
-		r.puts(p, r.said[m].copies[stream])
+		is.seems = is.seems && seem
+		l.then[m] = is
+		r.disproves(p)
 	}
 }
 
@@ -164,7 +223,7 @@ func (r *record) filledSince(stream string, l *led, mine streamCopy, now time.Ti
 	_, holdsMore := r.differs[pair{stream, l.but}].told()
 	if holdsMore || mine.lowered || mine.moving || !slices.Contains(mine.members, l.but) || l.silence > raiseAfter ||
 		!r.runs[l.but].refilledAt(stream).Before(l.from) {
-		l.but = ""
+		l.sparesNone()
 	}
 }
 

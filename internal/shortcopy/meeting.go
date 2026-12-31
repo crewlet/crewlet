@@ -196,7 +196,7 @@ func (r *record) vouched(stream string) {
 	if r.metEvery(stream, r.self) {
 		r.met[stream] = true
 		if l := r.led[stream]; l != nil {
-			l.but, l.by = "", nil
+			l.but = ""
 		}
 	}
 	for again := true; again; {

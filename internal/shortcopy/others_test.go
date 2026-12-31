@@ -430,7 +430,7 @@ func TestWhatAMailboxCopyLacksIsHeldElsewhereOnlyByAProvenOne(t *testing.T) {
 		}},
 		"proven before, and who leads now isn't judged yet": {before: func(r *record, c pair) {
 			r.weighed(c, copyWhole, lack{})
-			r.led["S"] = &led{open: true, since: time.Now(), heard: time.Now()}
+			r.led["S"] = &led{open: true, since: time.Now(), heard: time.Now(), then: map[peerID]stood{}}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

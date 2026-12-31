@@ -29,6 +29,7 @@ func ledFleet() *record {
 		r.weighed(p, copyWhole, lack{})
 	}
 	r.newLeads(r.own, noon)
+	r.newLeads(r.own, noon.Add(time.Millisecond)) // The same lead still, so what they said at noon came before the next one.
 	return r
 }
 
@@ -64,7 +65,7 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 	for name, tc := range map[string]struct {
 		crashed string // Who came back from a crash meanwhile.
 		silent  string
-		cut     string // Whose copy may have been cut down by its start.
+		cut     string // Whose server started beside one whose copy nobody can vouch for, so its own may have been cut down.
 		term    uint64
 		leader  string
 		met     bool
@@ -85,7 +86,9 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 			t.Fatalf("%s: before that %q are called whole, want all three", name, whole)
 		}
 		if tc.cut != "" {
-			r.cut[pair{"S", idOf(tc.cut)}] = cut{}
+			r.cut[pair{"S", idOf("c")}] = cut{}
+			r.doubts(idOf(tc.cut), false)
+			delete(r.cut, pair{"S", idOf("c")})
 		}
 		mine := ledBy(mail("a", 990), tc.term, tc.leader)
 		r.newLeads(copies(mine, false), at)
@@ -226,21 +229,20 @@ func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		bLeads bool
-		read   uint64
+		read   uint64 // How much b's copy, and c's, lost of what a's holds, by a reader or by b's lead.
 		want   []Last
 	}{
 		"c leads on, and mail is read":        {read: 30},
 		"b leads, and nothing is read":        {bLeads: true},
 		"b leads, and mail is read meanwhile": {bLeads: true, read: 30, want: []Last{{Stream: "S", Untold: []string{"b", "c"}}}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		for _, answers := range [][]string{{"b", "c"}, {"c", "b"}} { // Whose word comes first tells nothing.
 			r := ledFleet()
 			mine := stopped(ledBy(mail("a", 990), 1, "c"))
 			r.own = copies(mine, false)
 			r.standsStill(r.own, false, noon)
 			if got := r.lastOnes(r.own, false, noon.Add(time.Second)); got != nil {
-				t.Fatalf("before the crash: %+v, want none", got)
+				t.Fatalf("%s: before the crash: %+v, want none", name, got)
 			}
 			back := noon.Add(relookEvery)
 			r.runs[idOf("b")] = run{crashed: true, began: back}
@@ -250,7 +252,7 @@ func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
 			own := copies(mine, false)
 			for at := back; !at.After(back.Add(time.Hour)); at = at.Add(lookEvery / 2) { //fixedwait:stated the instants the test looks at
 				r.newLeads(own, at)
-				for _, m := range []string{"b", "c"} {
+				for _, m := range answers {
 					server := map[string]string{"b": "2", "c": "1"}[m]
 					shown := mail(m, 990-tc.read)
 					shown.first += tc.read
@@ -260,9 +262,9 @@ func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
 				}
 			}
 			if got := r.lastOnes(own, false, back.Add(time.Hour)); !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("an hour after b came back: %+v, want %+v", got, tc.want)
+				t.Errorf("%s, %s answers first: an hour after b came back: %+v, want %+v", name, answers[0], got, tc.want)
 			}
-		})
+		}
 	}
 }
 

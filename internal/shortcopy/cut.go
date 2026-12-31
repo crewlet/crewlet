@@ -13,8 +13,8 @@ type cut struct {
 	// looked at since, caught up, and showed fewer: no wait tells more then.
 	held streamCopy
 	told bool
-	// once is that no start and no leader may have cut it down, but that it was found whole at one look alone, as any copy is
-	// first. It vouches for none until it met one twice, for a short leader may have made it. A STOP GOES BY THE ONE LOOK
+	// once is that it was found whole at one look alone, as any copy is first, and so was whichever may have cut it down since.
+	// It vouches for none until it met one twice, for a short leader may have made it. A STOP GOES BY THE ONE LOOK
 	// ([record.seemsWhole]) while no copy is known to be short. Else what is stopped may come back cut down ([record.hasIt]).
 	once bool
 }
@@ -38,11 +38,6 @@ func (r *record) startedAnew(member peerID) {
 	delete(r.counted, member)
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
-	for _, l := range r.led {
-		if r.runs[member].crashed {
-			delete(l.by, member) // What it lost now it hands on too.
-		}
-	}
 	r.doubts(member, r.runs[member].crashed)
 }
 
@@ -58,10 +53,17 @@ func (r *record) doubts(member peerID, crashed bool) {
 	for stream, copies := range r.full {
 		p := pair{stream, member}
 		clean := heard && !crashed
-		if copies[member] != copyWhole || clean && r.noneShort(stream, member, r.countsWhole) {
+		if clean && r.noneShort(stream, member, r.countsWhole) {
 			continue
 		}
 		seem := clean && r.noneShort(stream, member, r.seemsWhole)
+		l := r.led[stream]
+		if l != nil {
+			l.startsInDoubt(member, crashed, seem)
+		}
+		if copies[member] != copyWhole {
+			continue
+		}
 		if is, doubt := r.cut[p]; !doubt || is.once {
 			r.cut[p] = cut{held: said.copies[stream], once: seem}
 		}
@@ -69,8 +71,13 @@ func (r *record) doubts(member peerID, crashed bool) {
 			copies[member] = copyUnseen
 		}
 		for other := range copies {
-			if o := (pair{stream, other}); heard && !seem && other != member && r.told(o) == copyWhole && r.said[other].came.After(said.at) {
-				r.puts(o, r.said[other].before[stream])
+			if o := (pair{stream, other}); heard && !seem && other != member && r.said[other].came.After(said.at) {
+				if l != nil {
+					l.startsInDoubt(other, false, false)
+				}
+				if r.told(o) == copyWhole {
+					r.puts(o, r.said[other].before[stream])
+				}
 			}
 		}
 	}
