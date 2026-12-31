@@ -324,6 +324,10 @@ type ReanchorInputs struct {
 	// record of a later generation isn't known then, and only an explicit force opens the next.
 	FloorUnread error
 
+	// Damaged is every log, this one or another, whose trim row is there and doesn't read as one. A node's start reads them all, so
+	// none starts beside one.
+	Damaged []string
+
 	// Generation is THIS DOMAIN's generation, read LOCALLY from its own
 	// checkpoint: the verb runs when coordination may be what was lost, and
 	// the checkpoint is what every other reader of the generation takes.
@@ -512,8 +516,8 @@ func askAgain(damaged []words.Said) string {
 	if len(damaged) == 0 {
 		return "Ask again in a minute"
 	}
-	return fmt.Sprintf("The trim's row for %s is damaged and stays so until its key is removed: see \"An unreadable trim "+
-		"floor\" in docs/guides/retention.md. Ask again after that", words.And(damaged))
+	return fmt.Sprintf(trimRowOf+"%s is damaged and stays so until its key is removed, and %s: see \"An unreadable trim "+
+		"floor\" in docs/guides/retention.md. Ask again after that", words.And(damaged), noneStarts)
 }
 
 // Next is the generation a reanchor opens: the one after every one this domain has used, an
@@ -1734,6 +1738,41 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	if err := ConfirmsStream(guard.Confirm, in.Stream, in.StreamCreatedAt); err != nil {
 		return ReanchorPlan{}, err
 	}
+	plan, err := in.weigh(guard)
+	return plan, in.besideDamage(err)
+}
+
+// noneStarts is what a damaged trim row keeps from happening, on whichever log it is, and trimRowOf how one is named.
+const noneStarts, trimRowOf = "no data node starts while it's there", "The trim's row for "
+
+// besideDamage is refusal, which may be nil, naming each damaged trim row that it doesn't name itself: no node starts beside one. EVERY
+// REFUSAL, since nearly all have somebody start a node, or stop one that has to start again.
+func (in ReanchorInputs) besideDamage(refusal error) error {
+	damaged := damagedFloor(in.Stream, in.FloorUnread)
+	for _, stream := range in.Damaged {
+		if log := words.Said(stream); !slices.Contains(damaged, log) {
+			damaged = append(damaged, log)
+		}
+	}
+	var told *Telling
+	if !errors.As(refusal, &told) {
+		return refusal
+	}
+	named := ""
+	for _, said := range strings.Split(told.Say, trimRowOf)[1:] { // by [askAgain]
+		logs, _, _ := strings.Cut(said, " is damaged")
+		named += logs + "\n"
+	}
+	if damaged = slices.DeleteFunc(damaged, func(log words.Said) bool { return strings.Contains(named, string(log)) }); len(damaged) == 0 {
+		return refusal
+	}
+	return &Telling{Err: told.Err, Say: fmt.Sprintf("%s. "+trimRowOf+"%s is damaged, and %s, this one neither, so stop none before "+
+		"it's gone: \"An unreadable trim floor\" in docs/guides/retention.md says how to remove it, and where nobody can",
+		strings.TrimSuffix(told.Say, "."), words.And(damaged), noneStarts)}
+}
+
+// weigh is permit once the stream is confirmed.
+func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 	// WHICH CASE, BEFORE THE FLEET: a stream holding every record the rows
 	// are missing leaves no guard below anything to weigh.
 	which, cursor, err := in.Case()

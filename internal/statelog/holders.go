@@ -516,11 +516,6 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 		return replaced + " keeps it" + putBackKept
 	}
 	var left string
-	if damaged := damagedFloor(in.Stream, in.FloorUnread); len(damaged) > 0 && len(on) > 0 {
-		left = fmt.Sprintf("the trim's row for %s has to go first. It's damaged, and no data node starts while it's there, this one "+
-			"neither, so stop none before that. \"An unreadable trim floor\" in docs/guides/retention.md says how to remove it, and "+
-			"where nobody can. Then ", words.And(damaged))
-	}
 	if len(on) > 0 {
 		left += fmt.Sprintf("re-run a minute after %s started: once it has read on it counts again, and the answer then offers its "+
 			"snapshot.", words.Or(on))

@@ -195,8 +195,29 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		}
 	}
 	fleet.failing.Store(true)
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil {
-		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil || len(in.Damaged) > 0 {
+		t.Errorf("a floor that can't be read is said to be one that isn't there, or a damaged one: %v (%v)", in.Damaged, err)
+	}
+}
+
+// A DAMAGED TRIM ROW OF ANOTHER LOG KEEPS NODES FROM STARTING TOO, so the verb about this one knows of it.
+//
+// Mutation: read this log's row alone.
+func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
+	t.Parallel()
+	front := &floorsUnreadAtTimes{}
+	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(back *Backends) {
+		front.fleetRegister = back.Fleet
+		back.Fleet = front
+	})
+	quietRetention(t, e)
+	s := e.core.Load().log
+	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
+	damaged := pages.domain.Name()
+	front.unread.Store(&damaged)
+	in, err := e.reanchorInputs(t.Context(), tracker)
+	if err != nil || in.FloorUnread != nil || !slices.Equal(in.Damaged, []string{pages.spec.Name}) {
+		t.Errorf("beside a damaged row of %s the tracker's own is unread %v and %v are damaged (%v)", pages.spec.Name, in.FloorUnread, in.Damaged, err)
 	}
 }
 
