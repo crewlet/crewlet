@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -871,6 +872,58 @@ func TestIntentsOnTwoNodesReserveNoMoreThanTheLimitLeaves(t *testing.T) {
 	}
 }
 
+// THE ROOM IS TOLD WHEN EACH LEDGER WAS ASKED FOR, a read's before the read
+// and a write's before the write, in every round: a room orders two that were
+// on their way at once by revision, and takes the one asked for later else.
+//
+// Mutations: date a read when it is answered; date a write as its round's
+// read, or when it is answered; date every round as the first.
+func TestTheRoomIsToldWhenEachLedgerWasAskedFor(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	room := &countingRoom{limit: 1 << 20}
+	h.objects.LimitRoom(room)
+	ledger := &slowLedger{Fleet: h.fleet, clock: h.clock, loses: 1}
+	if _, err := h.node(h.objects, ledger).Intend(t.Context(), h.person("ada", ""), artifacts.ID{},
+		declare(map[string]string{"index.html": page})); err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.asked) != 3 || !slices.Equal(room.told, ledger.asked) {
+		t.Errorf("the room was told %v\nwant two rounds' reads and the write that landed, as each was asked for: %v",
+			room.told, ledger.asked)
+	}
+}
+
+// slowLedger is a node's view of the fleet's ledger that takes a second to
+// answer whatever is asked of it. Its first loses writes lose their race. It
+// keeps what each read answered, and each write that landed.
+type slowLedger struct {
+	*memory.Fleet
+	clock *clock
+	loses int
+	asked []telling
+}
+
+func (l *slowLedger) UploadLedger(ctx context.Context) ([]byte, uint64, error) {
+	asked := l.clock.Now()
+	raw, rev, err := l.Fleet.UploadLedger(ctx)
+	l.clock.advance(time.Second)
+	l.asked = append(l.asked, telling{asked: asked, rev: rev})
+	return raw, rev, err
+}
+
+func (l *slowLedger) SwapUploadLedger(ctx context.Context, value []byte, revision uint64) (uint64, error) {
+	asked := l.clock.Now()
+	l.clock.advance(time.Second)
+	if l.loses > 0 {
+		l.loses--
+		return 0, nil
+	}
+	wrote, err := l.Fleet.SwapUploadLedger(ctx, value, revision)
+	l.asked = append(l.asked, telling{asked: asked, rev: wrote})
+	return wrote, err
+}
+
 // racingLedger is a node's view of the fleet's ledger whose first write is
 // preceded by first, another node's change landing in between.
 type racingLedger struct {
@@ -938,6 +991,14 @@ type countingRoom struct {
 	named    int64
 	reserved int64
 	rev      uint64
+	told     []telling
+}
+
+// telling is a ledger that a room was told: its revision, and when it was
+// asked for.
+type telling struct {
+	asked time.Time
+	rev   uint64
 }
 
 // counted is everything the room counts against its limit.
@@ -955,6 +1016,7 @@ func (h *harness) ledgerRoom(limit int64) *countingRoom {
 
 func (r *countingRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	if r.ledger != nil {
+		asked := r.now()
 		raw, rev, err := r.ledger.UploadLedger(ctx)
 		if err != nil {
 			return nil, err
@@ -963,14 +1025,15 @@ func (r *countingRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.Reserved(rev, n, held)
+		r.Reserved(asked, rev, n, held)
 	}
 	return &countingHold{room: r}, nil
 }
 
-func (r *countingRoom) Reserved(rev uint64, bytes int64, _ func() bool) {
+func (r *countingRoom) Reserved(asked time.Time, rev uint64, bytes int64, _ func() bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.told = append(r.told, telling{asked: asked, rev: rev})
 	if rev >= r.rev {
 		r.rev, r.reserved = rev, bytes
 	}

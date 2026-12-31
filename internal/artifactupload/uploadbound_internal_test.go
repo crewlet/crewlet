@@ -96,7 +96,7 @@ func typeFor(ext string) (string, bool) {
 // lower coord.MaxUploadRecordBytes below the widest, and this is red.
 func TestTheWidestUploadRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), mono: time.Now, res: memory.NewFleet(), now: func() time.Time { return widestInstant },
 		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	for _, path := range []string{`"`, "\u2028", "<"} {
 		r := widestRecord(t, path)
@@ -158,7 +158,7 @@ func TestTheWidestOutcomeFitsWhatARecordKeepsForIt(t *testing.T) {
 func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), mono: time.Now, res: memory.NewFleet(), now: func() time.Time { return widestInstant },
 		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation,
@@ -220,7 +220,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{leases: memory.New(), res: memory.NewFleet(), objects: objects, now: now,
+	s := &Service{leases: memory.New(), mono: time.Now, res: memory.NewFleet(), objects: objects, now: now,
 		fleet: fleettime.New(now, nil)}
 	body := []byte("p { color: red }")
 	earlier := file{Path: "style.css", ContentType: "text/css; charset=utf-8", SHA256: objstore.HashOf(body),
@@ -273,7 +273,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 func TestAnUploadRecordPastItsBoundIsRefusedByItsWriter(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return widestInstant },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), mono: time.Now, res: fleet, now: func() time.Time { return widestInstant },
 		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	r := widestRecord(t, `"`)
 	r.Files = append(r.Files, r.Files...)

@@ -233,7 +233,7 @@ func TestANodeKeepsNothingWhileNoLimitIsSet(t *testing.T) {
 // AN UPLOAD'S RESERVATION COUNTS AGAINST THE LIMIT until it lapses or a record
 // names its bytes, which then count as this node's own until a count does: a
 // put never takes room a reservation holds, and the bytes are never counted by
-// neither. A ledger older than the one held changes nothing.
+// neither. A ledger older than the one held, answered after it, changes nothing.
 //
 // Mutation: leave the ledger out of what is used, take an older ledger over a
 // newer one, or count a lapsed hold, and a step here names it.
@@ -266,8 +266,8 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 	// A FINALIZE names the 600 bytes, then writes the hold down to none.
 	room.Named(600)
 	second := ledger(0, now.Add(time.Hour))
-	room.Reserved(second, 0, func() bool { return false })
-	room.Reserved(first, 600, func() bool { return true })
+	room.Reserved(clock, second, 0, func() bool { return false })
+	room.Reserved(clock, first, 600, func() bool { return true })
 	room.mu.Lock()
 	used := room.used(false)
 	room.mu.Unlock()
@@ -288,6 +288,99 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 	if got := storageLeft(t, room); got != 400 {
 		t.Errorf("left beside a lapsed reservation = %d, want 400", got)
 	}
+}
+
+// THE LEDGER THAT COUNTS IS THE ONE THE STORE HAS. Of two that were on their
+// way at once that is the one of the higher revision, whichever was answered
+// last. One that was asked for after the other was told counts whatever its
+// revision: a broker put back from an older copy of its store counts on from
+// there.
+//
+// Mutations: go by the revisions alone; by when each was asked for alone; by
+// which was told last.
+func TestTheLedgerThatCountsIsTheOneTheStoreHas(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	type ledger struct {
+		asked, told int // seconds after start
+		revision    uint64
+		bytes       int64
+	}
+	for name, tc := range map[string]struct {
+		is   []ledger
+		want int64
+	}{
+		"a read answered after a write that it missed":      {[]ledger{{2, 3, 6, 700}, {1, 4, 5, 600}}, 700},
+		"a write answered after a read that missed it":      {[]ledger{{2, 3, 5, 600}, {1, 4, 6, 700}}, 700},
+		"a write answered after a read that found more":     {[]ledger{{2, 3, 7, 900}, {1, 4, 6, 700}}, 900},
+		"a read that found more, answered after a write":    {[]ledger{{1, 3, 6, 700}, {2, 4, 7, 900}}, 900},
+		"one after the other":                               {[]ledger{{1, 2, 5, 600}, {3, 4, 6, 100}}, 100},
+		"once the store went back":                          {[]ledger{{1, 2, 500, 900}, {3, 4, 40, 700}}, 700},
+		"once the store went back to before there was one":  {[]ledger{{1, 2, 500, 900}, {3, 4, 0, 0}}, 0},
+		"what follows in a store that went back":            {[]ledger{{1, 2, 500, 900}, {3, 4, 40, 700}, {5, 6, 41, 200}}, 200},
+		"a late answer among those of a store that is back": {[]ledger{{1, 2, 500, 900}, {4, 5, 41, 700}, {3, 6, 40, 200}}, 700},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := start
+			room := &storageRoom{now: func() time.Time { return clock }}
+			for _, l := range tc.is {
+				clock = start.Add(time.Duration(l.told) * time.Second)
+				room.Reserved(start.Add(time.Duration(l.asked)*time.Second), l.revision, l.bytes, func() bool { return true })
+			}
+			if used := room.used(false); used != tc.want {
+				t.Errorf("%d bytes count as reserved, want %d", used, tc.want)
+			}
+		})
+	}
+}
+
+// ledgerOf is a fleet whose upload ledger is what says answers.
+type ledgerOf struct {
+	*coordmemory.Fleet
+	says func() (bytes int64, until time.Time, revision uint64)
+}
+
+func (l *ledgerOf) UploadLedger(context.Context) ([]byte, uint64, error) {
+	bytes, until, revision := l.says()
+	return fmt.Appendf(nil, `{"v":1,"holds":[{"upload":"u-1","principal":"p","bytes":%d,"until":%q,"expires":%q,"attempt":1}]}`,
+		bytes, until.Format(time.RFC3339), until.Format(time.RFC3339)), revision, nil
+}
+
+// A HOLD GOES BY THE LEDGER IT READ, at once where the broker was put back
+// from an older copy of its store: what was reserved in the copy counts for as
+// long as it holds there, and nothing of what was reserved since. What this node
+// wrote while the hold read the ledger stands before what the hold read.
+//
+// Mutations: keep the ledger of the highest revision; date the reading when
+// it was answered.
+func TestAHoldGoesByTheLedgerOfAStoreThatWentBack(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	clock := now
+	fleet := &ledgerOf{Fleet: limitedFleet(t, 1000, 0, now)}
+	room := &storageRoom{records: fleet, now: func() time.Time { return clock },
+		clock: fleettime.New(func() time.Time { return clock }, nil)}
+	left := func(want int64, when string) {
+		t.Helper()
+		clock = clock.Add(time.Second)
+		if got := storageLeft(t, room); got != want {
+			t.Errorf("left %s = %d, want %d", when, got, want)
+		}
+	}
+	fleet.says = func() (int64, time.Time, uint64) { return 600, now.Add(time.Hour), 500 }
+	left(400, "beside a 600-byte reservation")
+	fleet.says = func() (int64, time.Time, uint64) { return 300, now.Add(3 * time.Hour), 40 }
+	left(700, "once the store went back to one of 300 bytes")
+	clock = now.Add(2 * time.Hour)
+	left(700, "once the reservation that is gone would have lapsed")
+	fleet.says = func() (int64, time.Time, uint64) {
+		clock = clock.Add(time.Second)
+		room.Reserved(clock, 41, 800, func() bool { return true })
+		clock = clock.Add(time.Second)
+		return 300, now.Add(3 * time.Hour), 40
+	}
+	left(200, "beside 800 bytes that were reserved while the hold read the ledger")
 }
 
 // A RESERVATION COUNTS ON A NODE AHEAD UNTIL ITS HOLD PASSES ON THE FLEET'S
