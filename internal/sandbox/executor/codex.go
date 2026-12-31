@@ -202,8 +202,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// whether it is a retry's: it is not said, only that it was there. `said all`
 	// is a server's that never listened: it had made no request to retry, and
 	// says why it ended in plain words.
-	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
-		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
+	b.WriteString(saidShell)
+	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | %[4]s; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | %[4]s; fi; }`,
+		serverLog, q(codexRecordOpens), q(codexRetryRecord), saidEnd(codexServerLogShown), q(codexLogUnformed))
 	// The server's log goes too from here on: armed before anything below can end
 	// the script.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)

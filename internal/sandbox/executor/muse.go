@@ -198,6 +198,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// WIRED INTO WHAT THIS RUN'S LAUNCH WROTE, and the file looked at again as
 	// Muse starts.
 	b.WriteString(launchedStands(paths.museSettings(), paths))
+	b.WriteString(saidShell)
 	b.WriteString(musePlugged(paths))
 	b.WriteString(museWiring(paths))
 	line(`ownhome`)
@@ -304,13 +305,17 @@ while IFS= read -r gx; do case "$gx" in ` + strings.Join(names, "|") + `) gk=1; 
 ` + dirUp + `gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
 while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; dirup "$gd"; gd=$dru; done
 [ ! -f ` + settings + ` ] || gf="$gf${gf:+, }"` + settings + `
-gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | head -c 400)
+gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | ` + saidStart(museSaidMax) + `)
 printf 'crewlet: %s%s. The run was ended as it started.\n' "Muse Code started without Crewlet's MCP server, which the run's notes and tools go through: it leaves out every MCP server, saying nothing, where one entry under mcpServers in a file it reads them from is one it does not take (measured on 1.4.25: a type it does not know, a server with no command or url or with both, a field of the wrong kind, a variable it cannot expand in a url or env), or the file is no JSON object, or the home's settings hold mcp_servers beside it, and no setting of the run's undoes that. Fix or remove the entry in ${gf:-the files it reads (each .mcp.json from the root of the repository down to the start directory, and the settings of the home)}" "${gh:+; Muse says of the settings of the home: $gh}" >&2
 end "$harness"
 }
 `)
 	return b.String()
 }
+
+// museSaidMax is how much of a failure's own words a line of the run's quotes, from
+// their start ([saidShell]).
+const museSaidMax = 400
 
 // museRelease opens every Muse Code run's script, as [claudeRelease] opens
 // Claude Code's: `muse --version` read once as v (`Muse Code 1.4.25
@@ -1224,8 +1229,8 @@ func museWiring(paths Paths) string {
 	line(`  [ -f "$f" ] || continue`)
 	line(`  n=${f##*/}; n=${n%%.json}`)
 	line(`  printf '%%s\n' "$n" >> %s; mj=$(cat "$f")`, added)
-	line(`  musealone mcp add-json "$n" "$mj" --user > /dev/null 2> %s && grep -qF "\"$n\"" %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
-		errs, wired, errs)
+	line(`  musealone mcp add-json "$n" "$mj" --user > /dev/null 2> %s && grep -qF "\"$n\"" %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $([ ! -f %s ] || %s < %s)" >&2; exit 1; }`,
+		errs, wired, errs, saidStart(museSaidMax), errs)
 	line(`done`)
 	line(`[ ! -f %s ] || { ( umask 077; cat < %s > %s ) && rm -f %s; } || exit 1`, wired, wired, q(paths.LaunchedSettings()), q(paths.LaunchedSettings()+heldNone))
 	line(`musealoneover; rm -f %s`, errs)
