@@ -280,9 +280,9 @@ first, which costs one more pass). Only a pass still silent a second after that 
 lost. Until the word comes the reader goes on waiting, for as long as the largest value takes to
 cross at the slowest pace allowed, as stored rather than base64-encoded: for the sandbox runs 185
 seconds across a link, and about thirty between two members. Whatever arrives starts the wait again.
-Where not even the word comes in all that time, nothing the leader sends gets through, though its
-answers may: a connection between two members can be dead while the one beside it works. Another pass
-would wait as long, so every key is read by itself at once, not after three passes.
+Where not even the word comes in all that time, what the leader sends may not get through at all,
+though its answers do: a connection between two members can be dead while the one beside it works.
+Another pass could wait as long, so every key is read by itself at once, not after three passes.
 
 The marker sweep reads through a watch, on any member's copy, headers alone: nothing
 certifies it, it owes nobody a complete answer, and what it misses goes on its next tick.

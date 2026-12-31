@@ -34,7 +34,8 @@ import (
 var ErrPassLost = errors.New("jsapi: a pass of the leader's copy did not come to its end")
 
 // errNoWord is a pass lost ([ErrPassLost]) in whose whole [Pass.Quiet] not even a small word of the
-// leader arrived ([word]): what the leader sends does not get here, and another pass would wait as long.
+// leader arrived ([word]): what the leader sends may not get here at all, and another pass could wait as
+// long.
 var errNoWord = errors.New("no word of the leader arrived either")
 
 // ErrLedBefore is a pass lost ([ErrPassLost]) to a server that led before and does not know

@@ -42,8 +42,8 @@ func PassQuiet(messageBytes int, pace time.Duration) time.Duration {
 //
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its own,
 // which waits an election out. After [PassesMost], otherwise reads what the passes did not, given
-// their number and the last one's end. AT ONCE where another pass would be no better: the server makes
-// no such pass ([ErrOtherCopy]), or nothing that the leader sends gets here ([errNoWord]), as over a
+// their number and the last one's end. AT ONCE where another pass is likely no better: the server
+// makes no such pass ([ErrOtherCopy]), or no word of the leader got here ([errNoWord]), as over a
 // connection between two members that is dead while the one that carries the API's answers is not.
 //
 // WITH NO OTHER WAY TO READ (nil) more passes are made, for as long as a read of the leader is
