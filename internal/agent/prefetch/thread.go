@@ -71,8 +71,8 @@ const (
 	ThreadTimeout = 5 * time.Second
 )
 
-// wokeYouLine stands in for the text of the message that woke the turn, which the
-// turn's task has already, where that text is longer than the line.
+// wokeYouLine stands in for the text of the message that woke the turn, where the turn's
+// task has that very text ([Request.MessageText]) and it is longer than the line.
 const wokeYouLine = "(the message that woke you, which your task has)"
 
 // EmptyThreadHint is what the block says when the thread was read and had
@@ -193,8 +193,8 @@ func (f *Fetcher) threadContext(ctx context.Context, r Request) threadBlock {
 // renderThread bounds and renders what came back.
 //
 // Whole messages, but for one past [threadMessageMax] and the one that woke the turn,
-// whose words its task has. Past the bound the middle renders where it fits its share,
-// else is left out and counted. The ROOT and the NEWEST are
+// where its task has the same words. Past the bound the middle renders where it fits
+// its share, else is left out and counted. The ROOT and the NEWEST are
 // exempt from every bound. The root is the first message, never "the first
 // line that rendered" ([notify.ThreadReader]'s answer): one with nothing
 // renderable keeps its slot as [UnrenderableRootLine], else the oldest reply
@@ -217,7 +217,11 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	rootSlot, rootShown := len(read.Messages) > 0, false
 	woke := wokenBy(read, r.Message)
 	for i, m := range read.Messages {
-		line := f.renderPost(m, backend, i == woke)
+		inTask := ""
+		if i == woke {
+			inTask = r.MessageText
+		}
+		line := f.renderPost(m, backend, inTask)
 		if i == 0 {
 			if line == "" {
 				// THE ENGINE'S WORDS in the root's slot, so the engine is
@@ -460,13 +464,14 @@ func splitThread(lines []string) (kept, middle []string) {
 	return kept, lines[1:from]
 }
 
-// renderPost renders one message as a bullet: woke is the one that woke the turn.
-func (f *Fetcher) renderPost(m notify.Message, backend string, woke bool) string {
+// renderPost renders one message as a bullet. inTask is what the turn's task says of it,
+// empty for every message but the one that woke the turn.
+func (f *Fetcher) renderPost(m notify.Message, backend, inTask string) string {
 	text := collapse(m.Text)
 	switch {
 	case text == "":
 		return ""
-	case woke && len(text) > len(wokeYouLine):
+	case len(text) > len(wokeYouLine) && text == collapse(inTask):
 		text = wokeYouLine
 	case len(text) > threadMessageMax:
 		text = textcut.Middle(text, threadMessageMax, "the message is "+textcut.Size(len(m.Text))+
