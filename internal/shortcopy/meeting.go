@@ -187,8 +187,7 @@ func (r *record) unmet(stream string, member peerID) bool {
 func (r *record) apart(member peerID) {
 	for stream, mine := range r.own {
 		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) {
-			delete(r.met, stream)
-			r.disproves(pair{stream, r.self})
+			r.unmeets(stream)
 			r.disproves(pair{stream, member})
 		}
 	}

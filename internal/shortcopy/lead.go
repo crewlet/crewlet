@@ -32,15 +32,31 @@ type led struct {
 	// from is when another member was last heard before but led, and then how each other one's copy stood before this lead.
 	from time.Time
 	then map[peerID]stood
+	// silent is who is in doubt since then for nothing but their silence, and undo what that ended ([record.heardLate]).
+	silent []peerID
+	undo   *undone
+	// short is whether this member's own copy was before this lead, and lacks that a count behind one entry showed it to.
+	short, lacks bool
 	// heard is when another member than but was last heard, and silence the longest that nobody was since open began.
 	heard   time.Time
 	silence time.Duration
 }
 
+// undone is what a lead ended of a stream, noted as it did: how the others' copies stood, which of them were in no doubt, the one leader
+// in doubt before it, and whether this member's own copy had met them all. at is when that lead was first seen.
+type undone struct {
+	at    time.Time
+	then  map[peerID]stood
+	clear []peerID
+	but   peerID
+	met   bool
+}
+
 // stood is how another member's copy stood when it was last heard before a lead. BY THAT IT IS JUDGED ONCE THE LEAD CHANGES, as the new
 // leader and as one that may have been cut down since, and only what happened since makes that worse: its member crashed or started in
-// doubt, a leader in doubt came, it was found short, stopped being written or was made anew, or this member's own was found short, which
-// it was held against. One look doesn't, for under mail a whole copy shows a few letters less now and then. What nobody knows is in doubt.
+// doubt, a leader in doubt came, it held fewer at looks a minute apart or behind the same entry as this member's ([record.lacksLevel]),
+// stopped being written or was made anew, or this member's own was found short, which it was held against. ONE LOOK DOESN'T, for under
+// mail a whole copy shows a few letters less now and then. What nobody knows is in doubt.
 type stood struct {
 	// held is what it showed.
 	held streamCopy
@@ -56,12 +72,15 @@ func (r *record) stands(stream string, l *led, mine streamCopy, now time.Time) {
 		return !slices.Contains(mine.members, m) || is.held.group != mine.group // A new group has other copies.
 	})
 	_, short := r.fullest(stream)
+	if short = short || l.lacks; short || !l.open {
+		l.short = short
+	}
 	for _, m := range mine.members {
 		if m == r.self {
 			continue
 		}
 		p, is, said := pair{stream, m}, l.then[m], r.said[m]
-		if told := r.told(p); short || told == copyLacking || told == copyStopped {
+		if told := r.told(p); short || told == copyLacking || told == copyStopped || r.shorter[p].stands() {
 			is.whole, is.seems = false, false
 		} else if !l.open && said.at.Before(now) {
 			is.held, is.whole, is.seems = said.copies[stream], is.whole || r.countsWhole(p), is.seems || r.seemsWhole(p)
@@ -77,6 +96,9 @@ func (l *led) startsInDoubt(member peerID, crashed, seems bool) {
 	is.whole = is.whole && !crashed && l.but != ""
 	is.seems = is.seems && seems
 	l.then[member] = is
+	if !seems {
+		l.silent, l.undo = nil, nil
+	}
 }
 
 // sparesNone ends that one leader alone is in doubt, and with it that a copy it may have cut down is any better for that.
@@ -140,16 +162,20 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 
 // judgesLead ends what was found of stream's copies where one of its members that may have led since l began to be open didn't
 // count as whole before that, or came to be in doubt since ([stood]). One that nobody hears any more is such a one, for nobody can
-// tell what it held.
+// tell what it held. THIS MEMBER ITSELF IS ONE WHERE ITS COPY WAS SHORT: the others have what it holds then, so its stop goes on by one
+// look, but all of them may lack the same. Not before it leads: until then a full copy has to vouch for it, or its alarm never ends while a
+// third member is away.
 func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Time) {
 	may := members
 	if !l.any {
 		may = slices.Compact(slices.Sorted(slices.Values(append([]peerID{l.leader}, l.before...))))
 	}
-	told, bad, seem := true, []peerID(nil), true
+	told, bad, seem, silent, was := true, []peerID(nil), true, true, maps.Clone(l.then)
 	for _, m := range may {
 		p := pair{stream, m}
 		switch answered := !r.said[m].at.Before(l.since); {
+		case m == r.self && l.short:
+			bad, silent = append(bad, m), false
 		case m == r.self:
 		case !answered && now.Sub(l.since) <= freshFor:
 			told = false
@@ -157,12 +183,14 @@ func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Ti
 		default:
 			bad = append(bad, m)
 			is := l.then[m]
+			silent = silent && (!answered && is.whole || slices.Contains(l.silent, m))
 			seem = seem && answered && (is.seems || r.seemsWhole(p))
 			is.whole = false
 			l.then[m] = is
 		}
 	}
 	if len(bad) > 0 {
+		r.keepsUndone(stream, l, was, bad, silent)
 		r.endsMet(stream, l, members, seem)
 	}
 	if !told {
@@ -170,12 +198,92 @@ func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Ti
 	}
 	switch {
 	case len(bad) == 0, len(bad) == 1 && bad[0] == l.but:
-	case len(bad) == 1 && l.met && l.silence <= 2*lookEvery:
+	case len(bad) == 1 && bad[0] != r.self && l.met && l.silence <= 2*lookEvery:
 		l.but = bad[0]
 	default:
 		l.sparesNone()
 	}
 	l.open, l.any, l.before, l.silence = false, false, nil, 0
+}
+
+// keepsUndone keeps what bad, the leaders in doubt, are about to end of what the others' copies stood like, was. silent is that nothing
+// but their silence speaks against them.
+func (r *record) keepsUndone(stream string, l *led, was map[peerID]stood, bad []peerID, silent bool) {
+	if !silent {
+		l.silent, l.undo = nil, nil
+		return
+	}
+	if l.undo == nil {
+		l.undo = &undone{at: l.since, then: was, but: l.but, met: l.met}
+		for m := range was {
+			if _, cut := r.cut[pair{stream, m}]; !cut {
+				l.undo.clear = append(l.undo.clear, m)
+			}
+		}
+	}
+	for _, m := range bad {
+		if !slices.Contains(l.silent, m) {
+			l.silent = append(l.silent, m)
+		}
+	}
+}
+
+// heardLate judges member anew, whose answer server gave, where a lead of its own was in doubt for its silence alone. IT WAS WHOLE BEFORE
+// THAT, AND A SERVER THAT RUNS ON OR STOPPED CLEANLY LOSES NOTHING, so it had nobody drop anything: all is as if it had answered in time.
+// Else an ordinary restart that takes longer would have every copy meet the others again, and one that stands still meets none.
+//
+// NOT ONE THAT HELD FEWER AT TWO LOOKS IN A ROW BEFORE ITS SILENCE, nor one filled again since, for that was short. And nothing comes back
+// where something else spoke against a copy meanwhile: a crash, a loss, another leader, one copy fewer for a refill.
+func (r *record) heardLate(member peerID, server string) {
+	was, heard := r.said[member]
+	for stream, l := range r.led {
+		if !slices.Contains(l.silent, member) {
+			continue
+		}
+		s := r.shorter[pair{stream, member}]
+		if !heard || was.server != server && r.runs[member].crashed || s.last.After(s.since) || !r.runs[member].refilledAt(stream).Before(l.undo.at) {
+			l.silent, l.undo = nil, nil
+			continue
+		}
+		if l.silent = slices.DeleteFunc(l.silent, func(m peerID) bool { return m == member }); len(l.silent) > 0 {
+			continue
+		}
+		l.then, l.but = l.undo.then, l.undo.but
+		for _, m := range l.undo.clear {
+			delete(r.cut, pair{stream, m})
+		}
+		if l.undo.met {
+			r.met[stream], l.met = true, true
+		}
+		l.silent, l.undo = nil, nil
+	}
+}
+
+// unmeets has this member's own copy of stream meet every other one anew.
+func (r *record) unmeets(stream string) {
+	delete(r.met, stream)
+	r.disproves(pair{stream, r.self})
+	if l := r.led[stream]; l != nil {
+		l.met = false
+		if l.undo != nil {
+			l.undo.met = false
+		}
+	}
+}
+
+// lacksLevel notes that member's copy of the stream p names, the other's or this member's own, holds fewer than the one beside it behind
+// the same entry, by more than was just read: SOMETHING IS GONE FROM IT, before looks a minute apart say so. Once it leads, the others
+// drop that too, and no look tells it any more.
+func (r *record) lacksLevel(p pair, member peerID) {
+	l := r.led[p.stream]
+	if l == nil {
+		return
+	}
+	if l.silent, l.undo = nil, nil; member == r.self {
+		l.lacks = true
+	} else {
+		l.then[member] = stood{held: l.then[member].held}
+	}
 }
 
 // endsMet has every copy of stream meet the others anew, since any of them may have been cut down. seem is whether each leader in
@@ -219,6 +327,9 @@ func (r *record) filledSince(stream string, l *led, mine streamCopy, now time.Ti
 	}
 	l.silence = gap
 	l.heard = last
+	if mine.lowered || mine.moving {
+		l.silent, l.undo = nil, nil
+	}
 	if l.but == "" {
 		return
 	}

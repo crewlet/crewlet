@@ -746,6 +746,7 @@ func (w *Watch) fills(a *aside) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.record.filling[a.Stream] = a.short()
+	w.record.unmeets(a.Stream) // The new copy met none.
 	delete(w.record.known, a.Stream)
 }
 

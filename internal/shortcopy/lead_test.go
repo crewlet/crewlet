@@ -567,3 +567,247 @@ func TestAReadingOfTheOwnCopiesTellsOfANewLeader(t *testing.T) {
 		}
 	}
 }
+
+// A COPY THAT LOST LETTERS WHILE ITS SERVER RAN IS IN DOUBT ONCE IT LEADS, though it had been whole for long: the others drop what it
+// lacks, all are alike then, and the one that is away may hold the rest alone. That it is short shows before, at looks a minute apart or
+// behind one entry. A copy that shows a few letters less now and then, as under mail, stays whole.
+//
+// Mutations: let what was whole once last whatever the looks show since; keep what the own copy met though it was found short; make
+// nothing of two counts behind one entry; or put a leader in doubt for one look.
+func TestALeaderFoundShortBeforeItLedIsInDoubt(t *testing.T) {
+	t.Parallel()
+	const all, left = 990, 980
+	for name, tc := range map[string]struct {
+		short  string        // Whose copy loses ten letters.
+		shows  time.Duration // For how long that shows before it leads.
+		level  bool          // Both are counted behind one entry meanwhile.
+		starts bool          // Its server restarts cleanly before it leads.
+		mended bool          // It is found alike again behind one entry before it leads.
+		now    int           // It shows them less at each so many looks alone, for it lost none.
+		whole  string
+	}{
+		"another one's, for over a minute":        {short: "b", shows: lookEvery + 2*relookEvery},
+		"the same, and it restarts before":        {short: "b", shows: lookEvery + 2*relookEvery, starts: true},
+		"another one's, counted behind one entry": {short: "b", shows: 2 * relookEvery, level: true},
+		"this one's, for over a minute":           {short: "a", shows: lookEvery + 2*relookEvery},
+		"this one's, counted behind one entry":    {short: "a", shows: 2 * relookEvery, level: true},
+		"the same, and it was made up for":        {short: "a", shows: 2 * relookEvery, level: true, mended: true, whole: "a b"},
+		"none, but it shows less now and then":    {short: "b", shows: 10 * time.Minute, now: 3, whole: "a b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := &Watch{record: ledFleet(), closer: make(chan struct{}, 1)}
+			r, at, server := w.record, noon.Add(relookEvery), "1"
+			look := func(mine, theirs streamCopy) {
+				own, others := copies(mine, false), copies(theirs, false)
+				r.before = own
+				r.newLeads(own, at)
+				r.hears(idOf("b"), server, others, at)
+				r.look(own, others, at)
+			}
+			counts := map[string]uint64{"a": all, "b": all}
+			for n, led := 1, at.Add(tc.shows); at.Before(led); n, at = n+1, at.Add(relookEvery) { //fixedwait:stated the instants the test looks at
+				counts[tc.short] = left
+				if tc.now > 0 && n%tc.now != 0 {
+					counts[tc.short] = all
+				}
+				mine, theirs := underLead(mail("a", counts["a"]), 1, "c"), mail("b", counts["b"])
+				look(mine, theirs)
+				for i := range 2 * readsApart {
+					if !tc.level || i >= readsApart && !tc.mended {
+						break
+					}
+					if i >= readsApart {
+						mine.msgs, theirs.msgs = all, all
+					}
+					mine.place, theirs.place = place{1, 2000}, place{1, 2000}
+					own := copies(mine, false)
+					r.closerAsked[idOf("b")] = question{at: at, own: own}
+					w.answeredCloser(idOf("b"), own, copies(theirs, false), at.Add(time.Duration(i+1)*closeEvery))
+				}
+			}
+			if tc.starts {
+				server = "2"
+				r.runs[idOf("b")] = run{began: at}
+				look(underLead(mail("a", all), 1, "c"), mail("b", left))
+				at = at.Add(relookEvery)
+			}
+			holds, whole := uint64(left), 0
+			if tc.whole != "" {
+				holds = all
+			}
+			if tc.now > 0 { // By chance again as it begins to lead.
+				look(underLead(mail("a", all), 2, tc.short), mail("b", left))
+				at = at.Add(relookEvery)
+			}
+			for end := at.Add(10 * time.Minute); at.Before(end); at = at.Add(relookEvery) { //fixedwait:stated the instants the test looks at
+				look(underLead(mail("a", holds), 2, tc.short), mail("b", holds))
+				if got := strings.TrimSuffix(calledWhole(r), " c"); got == tc.whole {
+					whole++
+				} else if tc.whole == "" {
+					t.Fatalf("%s after it led, c being away, the copies of %q are called whole", at.Sub(end.Add(-10*time.Minute)), got) //fixedwait:stated the instants the test looks at
+				}
+			}
+			if l := r.led["S"]; tc.whole == "" && l.but == r.self {
+				t.Error("this member's own copy needn't be met again, by itself")
+			}
+			if tc.whole != "" && whole < 117 {
+				t.Errorf("the copies of %q are called whole in %d of 120 answers", tc.whole, whole)
+			}
+		})
+	}
+}
+
+// A LEADER THAT NOBODY HEARS IN TIME IS IN DOUBT UNTIL IT ANSWERS, not for good: it counted as whole before, and a server that ran on or
+// stopped cleanly lost nothing by then. So all is as if it had answered at once, for a copy that is written and one that isn't any more,
+// which can meet none anew. ONE THAT CRASHED stays in doubt.
+//
+// ONLY WHAT ITS SILENCE ENDED COMES BACK: nothing that another one ended which led as well and was short, nor where it held fewer itself
+// before that or was filled again since, nor while the group has one copy fewer for a refill.
+//
+// Mutations: judge a silent leader for good; bring all back whatever else happened: a crash, a loss that was seen, a refill, another
+// leader; or before all that may have led are heard; or not what was met.
+func TestALeaderHeardLateIsJudgedByItsAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		terms   []string // Who leads, a second apart, "" where the term goes by unseen.
+		away    time.Duration
+		crashed bool
+		runsOn  bool // b's server, which was cut off or too busy.
+		// before is what happened until it led, meanwhile until it is heard, and then with its answer.
+		before, meanwhile, then func(r *record, mine *streamCopy, at time.Time)
+		cAway                   bool   // Nobody hears c from the lead on.
+		unmet                   bool   // This member's copy hadn't met the others before.
+		writes                  bool   // Of a copy that is written alone.
+		but                     string // Who needn't be met before and after.
+		whole                   bool
+	}{
+		"it stops for half a minute, and another one leads": {terms: []string{"b", "c"}, away: 30 * time.Second, whole: true},
+		"the same, and nobody saw who led between":          {terms: []string{"", "c"}, away: 30 * time.Second, whole: true},
+		"it leads on, and is silent for a while":            {terms: []string{"b"}, away: 15 * time.Second, runsOn: true, whole: true},
+		"it crashes":                                        {terms: []string{"b", "c"}, away: 30 * time.Second, crashed: true},
+		"it crashes, and nobody saw who led":                {terms: []string{"", "c"}, away: 30 * time.Second, crashed: true},
+		"c is silent as well, and stays away":               {terms: []string{"b", "c"}, away: 30 * time.Second, cAway: true},
+		"c was in doubt before, and leads after it": {terms: []string{"b", "c"}, away: 30 * time.Second, before: func(r *record, _ *streamCopy, _ time.Time) {
+			c := pair{"S", idOf("c")}
+			r.puts(c, r.said[c.member].copies["S"])
+			r.led["S"].then[c.member] = stood{held: r.led["S"].then[c.member].held}
+		}},
+		"c needn't be met since a lead before": {terms: []string{"b", "c"}, away: 30 * time.Second, but: "c", writes: true, whole: true, before: func(r *record, _ *streamCopy, at time.Time) {
+			r.led["S"].but, r.led["S"].from = idOf("c"), at
+		}},
+		"this one was cut off meanwhile": {terms: []string{"b", "c"}, away: 30 * time.Second, writes: true, meanwhile: func(r *record, _ *streamCopy, _ time.Time) {
+			r.unmeets("S")
+		}},
+		"its copy is filled again, and none had met": {terms: []string{"b", "c"}, away: 30 * time.Second, unmet: true, then: func(r *record, _ *streamCopy, at time.Time) {
+			r.runs[idOf("b")] = run{began: at, refilled: map[string]time.Time{"S": at}}
+		}},
+		"one copy fewer for a while, and none had met": {terms: []string{"b", "c"}, away: 30 * time.Second, unmet: true, meanwhile: func(_ *record, mine *streamCopy, _ time.Time) {
+			mine.lowered = !mine.lowered
+		}},
+		"it showed fewer at two looks before": {terms: []string{"b", "c"}, away: 30 * time.Second, before: func(r *record, _ *streamCopy, at time.Time) {
+			r.shorter[pair{"S", idOf("b")}] = difference{since: at.Add(-relookEvery), last: at}
+		}},
+		"it showed fewer at one look": {terms: []string{"b", "c"}, away: 30 * time.Second, whole: true, before: func(r *record, _ *streamCopy, at time.Time) {
+			r.shorter[pair{"S", idOf("b")}] = difference{since: at, last: at}
+		}},
+		"its copy is filled again as it starts": {terms: []string{"b", "c"}, away: 30 * time.Second, then: func(r *record, _ *streamCopy, at time.Time) {
+			r.runs[idOf("b")] = run{began: at, refilled: map[string]time.Time{"S": at}}
+		}},
+		"the group has one copy fewer for a while": {terms: []string{"b", "c"}, away: 30 * time.Second, meanwhile: func(_ *record, mine *streamCopy, _ time.Time) {
+			mine.lowered = !mine.lowered
+		}},
+		"c crashes meanwhile, and leads once b is heard": {terms: []string{"b", "a"}, away: 30 * time.Second, runsOn: true, writes: true, meanwhile: func(r *record, _ *streamCopy, at time.Time) {
+			if !r.runs[idOf("c")].crashed {
+				r.runs[idOf("c")] = run{crashed: true, began: at}
+			}
+		}, then: func(r *record, mine *streamCopy, back time.Time) {
+			if !r.said[idOf("b")].at.Before(back) && mine.ledBy != idOf("c") { //fixedwait:stated the instants the test looks at
+				mine.term, mine.ledBy = mine.term+1, idOf("c")
+			}
+		}},
+		"c, which leads after it, crashed and is short": {terms: []string{"b", "c"}, away: 30 * time.Second, meanwhile: func(r *record, mine *streamCopy, at time.Time) {
+			if r.runs[idOf("c")].crashed {
+				return
+			}
+			r.runs[idOf("c")] = run{crashed: true, began: at}
+			mine.term++
+		}},
+	} {
+		for _, stands := range []bool{false, true} {
+			if tc.writes && stands || tc.unmet && !stands {
+				continue
+			}
+			r, at := ledFleet(), noon.Add(relookEvery)
+			if tc.unmet {
+				delete(r.met, "S")
+			}
+			mine := underLead(mail("a", 990), 1, "c")
+			look := func(m, server string) {
+				own := mine
+				if stands {
+					own = stopped(mine)
+				}
+				theirs := mail(m, 990)
+				if stands { // What was read since, this one's copy still holds.
+					theirs.msgs, theirs.first = theirs.msgs-30, theirs.first+30
+				}
+				r.before = copies(own, false)
+				r.standsStill(r.before, false, at)
+				r.newLeads(r.before, at)
+				r.hears(idOf(m), server, copies(theirs, false), at)
+				r.look(copies(own, false), copies(theirs, false), at)
+			}
+			if tc.before != nil {
+				tc.before(r, &mine, at)
+			}
+			serverOfC := "1"
+			for _, leads := range tc.terms {
+				if mine.term++; leads != "" {
+					mine.ledBy = idOf(leads)
+					r.newLeads(copies(mine, false), at)
+				}
+				at = at.Add(time.Second)
+			}
+			back, server := at.Add(tc.away), "2"
+			if tc.runsOn {
+				server = "1"
+			}
+			for ; !at.After(back.Add(relookEvery)); at = at.Add(relookEvery) { //fixedwait:stated the instants the test looks at
+				if at.Before(back) { //fixedwait:stated the instants the test looks at
+					if tc.meanwhile != nil && at.After(back.Add(-tc.away/2)) { //fixedwait:stated the instants the test looks at
+						tc.meanwhile(r, &mine, at)
+					}
+					if r.runs[idOf("c")].crashed {
+						serverOfC = "2"
+					}
+					if !tc.cAway {
+						look("c", serverOfC)
+					}
+					continue
+				}
+				if mine.lowered = false; !tc.runsOn {
+					r.runs[idOf("b")] = run{crashed: tc.crashed, began: back}
+				}
+				if tc.then != nil {
+					tc.then(r, &mine, back)
+				}
+				if look("b", server); !tc.cAway {
+					look("c", serverOfC)
+				}
+			}
+			got := calledWhole(r) == "a b c"
+			if stands {
+				got = r.lastOnes(copies(stopped(mine), false), false, at) == nil
+			} else if is := calledWhole(r); !tc.whole && is != "" {
+				t.Errorf("%s: %q count as whole, and nobody met a leader in doubt since", name, is)
+			}
+			if tc.but != "" && !r.needsNot("S", r.self, idOf(tc.but)) {
+				t.Errorf("%s: %s, which needn't be met before, has to be now", name, tc.but)
+			}
+			if got != tc.whole {
+				t.Errorf("%s, this one's copy is stopped: %t; once b is heard again all is as before: %t, want %t", name, stands, got, tc.whole)
+			}
+		}
+	}
+}

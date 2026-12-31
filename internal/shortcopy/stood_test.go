@@ -293,14 +293,15 @@ func TestWhatCameBeforeTheJudgementCounts(t *testing.T) {
 	}
 }
 
-// ONE THAT WAS IN DOUBT AS IT LED IS THAT STILL when it leads again: b, which nobody heard then, and c, which b may have cut down, once
-// b's copy was filled and is met as any other. What the others met in between is void then.
+// ONE THAT WAS IN DOUBT AS IT LED IS THAT STILL when it leads again: b, which showed fewer before that and wasn't heard then, and c,
+// which b may have cut down, once b's copy was filled and is met as any other. What the others met in between is void then.
 //
 // Mutations: take one that nobody heard for as whole as it was before; or have c stay any better for having b alone to thank.
 func TestALeaderInDoubtIsThatWhenItLeadsAgain(t *testing.T) {
 	t.Parallel()
 	b, c := idOf("b"), idOf("c")
 	r, at := ledFleet(), noon.Add(relookEvery)
+	r.shorter[pair{"S", b}] = difference{since: noon, last: at}
 	mine := underLead(mail("a", 990), 2, "b")
 	r.newLeads(copies(mine, false), at)
 	for after := relookEvery; after <= lookEvery+staysFor; after += relookEvery {
@@ -317,7 +318,7 @@ func TestALeaderInDoubtIsThatWhenItLeadsAgain(t *testing.T) {
 	r.hears(b, "1", copies(atWork(mail("b", 990)), false), at.Add(time.Second))
 	r.newLeads(copies(mine, false), at.Add(2*time.Second))
 	if r.met["S"] {
-		t.Error("nobody heard b when it led, it leads again, and what was met in between stands")
+		t.Error("b showed fewer and nobody heard it when it led, it leads again, and what was met in between stands")
 	}
 
 	r, at = ledFleet(), noon.Add(relookEvery)

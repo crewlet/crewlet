@@ -480,7 +480,22 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 		p := pair{stream, member}
 		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
 			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
-			r.levels(p, was.alike(c) || is.alike(c), !lacks(was) && !lacks(is), now)
+			alike := was.alike(c) || is.alike(c)
+			if l := r.led[stream]; alike && l != nil {
+				l.lacks = false
+			}
+			if r.levels(p, alike, !lacks(was) && !lacks(is), now) && c.dropsOnAcks {
+				mine := is
+				if !is.level(c) {
+					mine = was
+				}
+				if mine.msgs <= c.msgs {
+					r.lacksLevel(p, r.self)
+				}
+				if c.msgs <= mine.msgs {
+					r.lacksLevel(p, member)
+				}
+			}
 		}
 		other, mine := r.opens(stream, member, underWay, now)
 		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {

@@ -420,20 +420,21 @@ func (r *record) strays(p pair, short bool, now time.Time) {
 
 // levels ends it where the two were counted behind one entry: they are alike, or one lacks something, which is known at once unless it
 // may have been read ([readsApart]). WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a
-// mailbox's has to stand ([record.fullest]). NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
-func (r *record) levels(p pair, alike, read bool, now time.Time) {
+// mailbox's has to stand ([record.fullest]). NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that. short is
+// whether it showed at now that one of them lacks something.
+func (r *record) levels(p pair, alike, read bool, now time.Time) (short bool) {
 	d, open := r.parted[p]
 	d.apart++
-	short := !alike && (!read || d.apart == readsApart)
+	short = open && !alike && (!read || d.apart == readsApart)
 	switch {
 	case !open:
-		return
+		return false
 	case d.server != r.said[p.member].server, short:
 		r.strays(p, short, now)
-		return
+		return short
 	case !alike:
 		r.parted[p] = d
-		return
+		return false
 	}
 	delete(r.parted, p)
 	delete(r.shorter, p)
@@ -443,6 +444,7 @@ func (r *record) levels(p pair, alike, read bool, now time.Time) {
 			r.weighed(p, copyWhole, lack{})
 		}
 	}
+	return false
 }
 
 // levelling is whether that look at p's copy goes on still.

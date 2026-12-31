@@ -862,6 +862,7 @@ type report struct {
 
 // hears keeps what a member just reported.
 func (r *record) hears(member peerID, server string, copies map[string]streamCopy, now time.Time) {
+	r.heardLate(member, server)
 	was, heard := r.said[member]
 	is := report{at: now, copies: copies, before: was.before, server: server, came: was.came, began: was.began, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
 	if !heard || was.server != server {
