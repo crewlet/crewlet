@@ -59,9 +59,10 @@ const routeReadLimit = 64
 // routeReadsAtOnce is how many held inboxes this node's routers read at a time. A
 // node whose link was down has all of them read at once ([queue.EventQueue.Hear]):
 // four requests a seat where nothing waits and one more for each letter, one after
-// the other. Sixteen reads at a time take two hundred busy seats some two seconds
-// where the leader is forty milliseconds away, and keep a node that comes back from
-// asking the leader for all of it at once.
+// the other. Where an answer takes forty milliseconds, two hundred busy seats' reads,
+// sixteen at a time, take some two seconds with nothing waiting and eight with ten
+// letters in each inbox (measured). A node that comes back doesn't ask for all of it
+// at once.
 const routeReadsAtOnce = 16
 
 // routeOutcome is what a router decided for one wake and job, the
@@ -880,7 +881,7 @@ type seatRouters struct {
 	// marks is the receipts being written off a read's path ([Engine.tookOver]),
 	// waited out as the routers stop.
 	marks sync.WaitGroup
-	// reads holds a place for each read of an inbox now under way ([Engine.heldMail]).
+	// reads holds a place for each read of an inbox now under way ([seatRoute.lockToRead]).
 	reads chan struct{}
 }
 
@@ -903,6 +904,32 @@ type seatRoute struct {
 }
 
 func newSeatRoute() *seatRoute { return &seatRoute{memo: newRouteMemo()} }
+
+// lockToRead takes r's lock and one of places, for a read of the seat's inbox, and
+// false where ctx ended first. IT WAITS FOR EITHER HOLDING NEITHER: whoever has the
+// lock keeps a dispatch of the seat waiting, which a node with every seat to read would
+// make as long as all the reads before it, and whoever has a place keeps another seat's
+// read waiting, which a dispatch deciding its own mail here would.
+func (r *seatRoute) lockToRead(ctx context.Context, places chan struct{}) bool {
+	for {
+		select {
+		case places <- struct{}{}:
+		case <-ctx.Done():
+			return false
+		}
+		if r.mu.TryLock() {
+			return true
+		}
+		<-places
+		r.mu.Lock()
+		select {
+		case places <- struct{}{}:
+			return true
+		default:
+			r.mu.Unlock()
+		}
+	}
+}
 
 // seatRoute is handle's, made on first use and let go once no run holds it.
 func (e *Engine) seatRoute(handle string) *seatRoute {
@@ -1086,12 +1113,19 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 	}
 }
 
-// routeSeat reads handle's held inbox (subject, group) under route's lock, and has
-// the seat's boxes asked what the read left open, waiting for no answer
-// ([Engine.askMakers]). It answers as [Engine.readSeat] does.
+// routeSeat reads handle's held inbox (subject, group) under route's lock, one of
+// [routeReadsAtOnce] such reads of this node at most, and has the seat's boxes asked
+// what the read left open, waiting for no answer ([Engine.askMakers]). Nothing is read
+// before its place is there, so what the inbox holds is weighed against the runs of now.
+// It answers as [Engine.readSeat] does, and zero where ctx ended before its turn.
 func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) time.Duration {
-	route.mu.Lock()
-	next, asks := e.readSeat(ctx, handle, subject, group, route.memo)
+	places := e.wakeRouters.readsAtOnce()
+	if !route.lockToRead(ctx, places) {
+		return 0
+	}
+	leave := sync.OnceFunc(func() { <-places })
+	next, asks := e.readSeat(ctx, handle, subject, group, route.memo, leave)
+	leave()
 	route.mu.Unlock()
 	if len(asks) > 0 {
 		e.askMakers(ctx, handle, route, asks)
@@ -1107,10 +1141,12 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, r
 // run may not have recorded its own triggers worked yet ([Dispatcher.Idle]
 // nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.workOf]): a
 // wake is decided once per job, so one decided without it is never weighed
-// with it. It answers how long the router waits for a nudge before the next
-// read ([routeBackstopFor]), zero where it could not list the seat's runs.
-func (e *Engine) readSeat(ctx context.Context, handle, subject, group string,
-	memo *routeMemo) (time.Duration, boxAsks) {
+// with it. It calls inboxRead once it has read the inbox: what is left to decide is
+// no read another seat's should wait for. It answers how long the router waits for a
+// nudge before the next read ([routeBackstopFor]), zero where it could not list the
+// seat's runs.
+func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, memo *routeMemo,
+	inboxRead func()) (time.Duration, boxAsks) {
 
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return 0, nil
@@ -1120,7 +1156,7 @@ func (e *Engine) readSeat(ctx context.Context, handle, subject, group string,
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
 		return 0, nil
 	}
-	return routeBackstopFor(listed), e.routeRuns(ctx, handle, subject, group, memo, listed)
+	return routeBackstopFor(listed), e.routeRuns(ctx, handle, subject, group, memo, listed, inboxRead)
 }
 
 // routeBackstopFor is [routeMeetBackstop] where any of runs, parked rows
@@ -1135,10 +1171,11 @@ func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
 // routeRuns is [Engine.readSeat]'s read of the inbox for listed, the seat's
 // active listing.
 func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	listed []sandbox.PendingRun) boxAsks {
+	listed []sandbox.PendingRun, inboxRead func()) boxAsks {
 
 	memo.prune(listed)
-	mail, err := e.heldMail(ctx, subject, group)
+	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
+	inboxRead()
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
 		return nil
@@ -1179,19 +1216,6 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		}
 	}
 	return asks
-}
-
-// heldMail reads what an inbox (subject, group) holds for its seat's router, one of
-// [routeReadsAtOnce] such reads of this node at most.
-func (e *Engine) heldMail(ctx context.Context, subject, group string) ([]*events.Event, error) {
-	reads := e.wakeRouters.readsAtOnce()
-	select {
-	case reads <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-reads }()
-	return e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 }
 
 // workedOn reports whether worked, the completion ledger's answer, has a key of
