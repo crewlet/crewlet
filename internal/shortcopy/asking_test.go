@@ -277,6 +277,61 @@ func TestALateAnswerIsHeldAgainstItsOwnQuestion(t *testing.T) {
 	}
 }
 
+// A LATE ANSWER THAT LEAVES SOMETHING OPEN PUTS NO QUESTION BESIDE THE ONE ON ITS WAY: it is one more after that one's answer. Each of two
+// would lead to the next, for as long as they leave something open.
+//
+// Mutation: ask again at once for what an answer leaves open; or forget it where a question is on its way.
+func TestALateAnswerPutsNoSecondQuestion(t *testing.T) {
+	t.Parallel()
+	mine, b := held("a", 98, 1, 98), idOf("b")
+	mine.leader = idOf("a")
+	asks, asked := systemOf(t)
+	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in", closer: make(chan struct{}, 1)}
+	w.record.groups["S"], w.record.asks["S"] = ids("a", "b"), electionAsks
+	w.record.isThere(b, "B1", time.Now())
+	from := &server.ServerInfo{Name: "b", ID: "B1", Time: time.Now()}
+	says := func(end string, v any) {
+		t.Helper()
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.said(&nats.Msg{Subject: w.answers + end, Data: body})
+	}
+	counts := func(number int, last uint64) {
+		t.Helper()
+		theirs := held("b", last, 1, last)
+		theirs.leader = idOf("a")
+		info, err := ownCopy{&theirs}.Jsz(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.ID = "B1"
+		says(fmt.Sprintf(".%d%s", number, countsSaid), server.ServerAPIJszResponse{Server: from, Data: info})
+	}
+	says(".1"+writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: &server.HealthStatus{StatusCode: 200, Status: "ok"}})
+	once := []string{"$SYS.REQ.SERVER.B1.HEALTHZ ", "$SYS.REQ.SERVER.B1.JSZ "}
+
+	w.ask("B1")
+	w.ask("B1") // The first one's answer wasn't waited for any longer.
+	asked()
+	counts(1, 100)
+	if left := w.record.asks["S"]; left != electionAsks-1 {
+		t.Fatalf("the late answer left %d askings, want %d: it was to leave something open", left, electionAsks-1)
+	}
+	if got := asked(); len(got) > 0 {
+		t.Errorf("beside the question on its way it asks %q", got)
+	}
+	counts(2, 98)
+	if got := asked(); !slices.Equal(got, once) {
+		t.Errorf("after that one's answer it asks %q, want %q", got, once)
+	}
+	counts(3, 98)
+	if got := asked(); len(got) > 0 {
+		t.Errorf("with nothing open any more it asks %q", got)
+	}
+}
+
 // A CLOSER LOOK GIVES THE READERS UP TOO, since it finds a single letter where the regular one can't tell. Whole copies that it finds to
 // differ by what was read meanwhile give up none.
 //

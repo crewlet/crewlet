@@ -79,15 +79,24 @@ func (r *record) mayBeAsked(now time.Time) (whom []string) {
 		return []string{everyServer}
 	}
 	for member, s := range r.servers {
-		if q, asked := r.waits[member]; asked && now.Sub(q.at) < answersIn {
-			q.again = true
-			r.waits[member] = q
-			continue
+		if r.isFree(member, now) {
+			whom = append(whom, s.id)
 		}
-		whom = append(whom, s.id)
 	}
 	slices.Sort(whom)
 	return whom
+}
+
+// isFree is whether no answer of member's is waited for, so that it may be asked now. Else what asks for it is one more question after
+// that answer.
+func (r *record) isFree(member peerID, now time.Time) bool {
+	q, asked := r.waits[member]
+	if !asked || now.Sub(q.at) >= answersIn {
+		return true
+	}
+	q.again = true
+	r.waits[member] = q
+	return false
 }
 
 // asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
@@ -156,6 +165,17 @@ func (w *Watch) ask(whom ...string) {
 	w.mu.Unlock()
 	for _, id := range whom {
 		w.unasked(w.asksOne(id, inbox, groups))
+	}
+}
+
+// asksAgain asks member, which runs the server of that id, once more after an answer. NOT BESIDE A QUESTION THAT IS ON ITS WAY, as where
+// the answer was a late one: each of the two would lead to the next, for as long as they leave something open.
+func (w *Watch) asksAgain(member peerID, id string) {
+	w.mu.Lock()
+	free := w.record.isFree(member, time.Now())
+	w.mu.Unlock()
+	if free {
+		w.ask(id)
 	}
 }
 
