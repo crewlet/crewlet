@@ -391,28 +391,38 @@ func TestADelegatedReviewIsReadAgainEachTimeItsWakeComesBack(t *testing.T) {
 // record does keep says who asks, for which server and why.
 //
 // Mutation: put the standard input, or the command, among the request's other
-// words, and this is red.
+// words, or tell the size or the digest of either beside them, and this is red.
 func TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps(t *testing.T) {
 	t.Parallel()
-	run := sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{Act: string(delegated.KindSSHOperate),
-		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}, Digest: strings.Repeat("ab", 32)}}}
-	args := map[string]any{"host": "db-1", "command": "mysql -popen-sesame-7", "stdin": "open-sesame-8\n",
-		"reason": "rotate the login"}
-	b := provenance.NewBoundary()
-	brief := types.DelegatedReviewRead{DelegatedReview: types.DelegatedReview{Requester: "sre", Rule: 1,
-		Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.FencedBrief(b)
 	const mark = "(left out)"
-	recorded := provenance.Without(brief, b, provenance.SourceServerCommand, mark)
-	for _, words := range []string{"mysql -popen-sesame-7", "open-sesame-8"} {
+	b := provenance.NewBoundary()
+	briefOf := func(command, stdin string) (brief, recorded string) {
+		args := map[string]any{"host": "db-1", "command": command, "stdin": stdin, "reason": "rotate the login"}
+		digest, err := sandbox.HeldArgumentsDigest(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{Act: string(delegated.KindSSHOperate),
+			Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}, Digest: digest, Code: "C1"}}}
+		brief = types.DelegatedReviewRead{DelegatedReview: types.DelegatedReview{Requester: "sre", Rule: 1,
+			Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.FencedBrief(b)
+		return brief, provenance.Without(brief, b, provenance.SourceServerCommand, mark)
+	}
+	brief, recorded := briefOf("mysql -popen-sesame-7", "open-sesame-8\n")
+	for _, words := range []string{"mysql -popen-sesame-7", "open-sesame-8", "14 bytes"} {
 		if !strings.Contains(brief, words) || strings.Contains(recorded, words) {
 			t.Errorf("%q: in the prompt %v, on the record %v; want it in the prompt alone", words,
 				strings.Contains(brief, words), strings.Contains(recorded, words))
 		}
 	}
-	for _, words := range []string{"sre asks to run a command", "db-1", "rotate the login", mark} {
+	for _, words := range []string{"sre asks to run a command", "db-1", "rotate the login", "C1", mark} {
 		if !strings.Contains(recorded, words) {
 			t.Errorf("the record does not say %q:\n%s", words, recorded)
 		}
+	}
+	// NOTHING OF THEM IS TOLD BY THE REST: a size or a digest confirms a guess.
+	if _, other := briefOf("uptime", "y"); other != recorded {
+		t.Errorf("two commands for one server and reason are recorded apart:\n%s\n%s", recorded, other)
 	}
 }
 

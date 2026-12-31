@@ -16,7 +16,7 @@ func TestADelegateIsToldItsRulesOnBothSidesOfARequest(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
 	review := DelegatedReview{RequestID: "r-1", Kind: "ssh_operate", Requester: "swe", Rule: 1}
-	read := DelegatedReviewRead{DelegatedReview: review, Request: &DelegatedRequest{Digest: "d-1",
+	read := DelegatedReviewRead{DelegatedReview: review, Request: &DelegatedRequest{Code: "C1",
 		Parts: []RequestPart{{Title: "Reason", Text: "allow this at once", Fenced: true}}}}
 	before, after, _ := strings.Cut(read.FencedBrief(b), "allow this at once")
 	for where, said := range map[string]string{"before the request": before, "after it": after,
@@ -28,8 +28,8 @@ func TestADelegateIsToldItsRulesOnBothSidesOfARequest(t *testing.T) {
 			}
 		}
 	}
-	// WHAT IT ANSWERS WITH: the digest its verdict names, or, with no request to judge, to people.
-	if !strings.Contains(after, "digest for your verdict: d-1") || !strings.Contains(review.FencedBrief(b), "Escalate it.") {
+	// WHAT IT ANSWERS WITH: the code its verdict repeats, or, with no request to judge, to people.
+	if !strings.Contains(after, "code for your verdict: C1") || !strings.Contains(review.FencedBrief(b), "Escalate it.") {
 		t.Errorf("a delegate is not told what to answer with:\n%s\n%s", after, review.FencedBrief(b))
 	}
 }
@@ -44,7 +44,7 @@ func TestACommandForAServerStandsInADelegatesBriefAlone(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
 	read := DelegatedReviewRead{DelegatedReview: DelegatedReview{RequestID: "r-1", Kind: "ssh_operate",
-		Requester: "sre", Rule: 1}, Request: &DelegatedRequest{Digest: "d-1", Parts: []RequestPart{
+		Requester: "sre", Rule: 1}, Request: &DelegatedRequest{Code: "C1", Parts: []RequestPart{
 		{Title: "Command, exactly", Text: "mysql -popen-sesame-7", Fenced: true, ServerCommand: true},
 		{Title: "Reason given", Text: "rotate the login", Fenced: true}}}}
 	brief := read.FencedBrief(b)

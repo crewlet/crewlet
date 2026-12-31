@@ -63,8 +63,9 @@ type DelegatedRequest struct {
 	// Parts are the request's pieces in order, each titled; a Fenced part is
 	// the requester's words.
 	Parts []RequestPart
-	// Digest is the SHA-256 a verdict names.
-	Digest string
+	// Code is what a verdict of this request repeats. It says nothing of the
+	// request, since the record of the delegate's turn keeps it.
+	Code string
 	// Escalates is each always-escalate rule the request matches, as the
 	// sentence the delegate reads: an allow of it goes to people anyway.
 	Escalates []string
@@ -216,7 +217,7 @@ func (r DelegatedReview) brief(b provenance.Boundary, q *DelegatedRequest) strin
 		tail.WriteString("The engine's always-escalate rules match this request, so an allow of it goes " +
 			"to people anyway: " + strings.Join(q.Escalates, " ") + "\n\n")
 	}
-	fmt.Fprintf(&tail, "digest for your verdict: %s\n\n%s", q.Digest, delegatedRules)
+	fmt.Fprintf(&tail, "code for your verdict: %s\n\n%s", q.Code, delegatedRules)
 	parts = append(parts, provenance.Neutralise(b, tail.String()))
 	return strings.Join(parts, "\n\n")
 }

@@ -146,6 +146,9 @@ func (d *fakeDesk) RecordVerdict(_ context.Context, v builtin.DelegatedVerdict) 
 	return true, nil
 }
 
+// reviewCode is the code a fixture's delegates are told to answer with.
+const reviewCode = "KRRJAWRR3VQFQPYIXAFM6ZOPVE"
+
 // delegatedDesk is a desk holding sre's ssh_operate call of command and stdin
 // on api-1, put to delegates under a live rule.
 func delegatedDesk(t *testing.T, command, stdin, reason string, delegates ...string) *fakeDesk {
@@ -161,7 +164,7 @@ func delegatedDesk(t *testing.T, command, stdin, reason string, delegates ...str
 	held := &sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: "launch-7",
 		Server: "crewlet", Tool: builtin.SSHOperateTool, Raw: builtin.SSHOperateTool, Fixed: true,
 		Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate), HeldAt: delegatedAt,
-		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest}}
+		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest, Code: reviewCode}}
 	return &fakeDesk{
 		run: sandbox.PendingRun{TurnID: "run-sre", LaunchID: "launch-7", AgentHandle: "sre",
 			Status: sandbox.StatusAwaiting, HeldCall: held,
@@ -195,7 +198,7 @@ func review(t *testing.T, o *org.Organization, desk *fakeDesk, delegate string, 
 func verdict(desk *fakeDesk, v delegated.Verdict, c delegated.Confidence) map[string]any {
 	return map[string]any{"request": desk.run.HeldCall.ID, "verdict": string(v), "confidence": string(c),
 		"reason": "a routine restart the item asks for", "findings": []any{"restarts one service"},
-		"digest": desk.run.HeldCall.Delegation.Digest}
+		"code": desk.run.HeldCall.Delegation.Code}
 }
 
 // putToPeople reports whether desk's request reached people with word among
@@ -360,21 +363,25 @@ func TestARequestOnASensitiveItemReachesPeople(t *testing.T) {
 	}
 }
 
-// A verdict acts only on the request its delegate was shown: a digest that
-// names other arguments decides nothing, and nothing is recorded.
+// A verdict acts only on the request its delegate was shown: one with another request's
+// code, with the digest its record keeps, or with none decides nothing, and nothing is
+// recorded.
 //
-// Mutation: skip the digest, and a delegate shown one command allows another.
+// Mutation: skip the code, and a delegate shown one command allows another.
 func TestAVerdictActsOnlyOnTheRequestItWasShown(t *testing.T) {
 	t.Parallel()
 	_, o, _ := sshFixture(t)
 	desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
-	args := verdict(desk, delegated.Allow, delegated.High)
-	args["digest"] = strings.Repeat("0", 64)
-	res := review(t, o, desk, "dev", args)
-	if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
-		len(desk.run.HeldCall.Delegation.Given) != 0 {
-		t.Fatalf("a verdict on another digest answered %q and wrote %+v %+v %+v", res.Output, desk.answers,
-			desk.escalated, desk.verdicts)
+	for name, code := range map[string]string{"another's code": strings.Repeat("A", len(reviewCode)),
+		"the digest": desk.run.HeldCall.Delegation.Digest, "no code": ""} {
+		args := verdict(desk, delegated.Allow, delegated.High)
+		args["code"] = code
+		res := review(t, o, desk, "dev", args)
+		if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
+			len(desk.run.HeldCall.Delegation.Given) != 0 {
+			t.Fatalf("a verdict with %s answered %q and wrote %+v %+v %+v", name, res.Output, desk.answers,
+				desk.escalated, desk.verdicts)
+		}
 	}
 }
 

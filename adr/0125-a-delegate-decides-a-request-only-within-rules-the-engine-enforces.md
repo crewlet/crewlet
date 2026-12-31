@@ -17,6 +17,7 @@
   - `internal/config.TestADelegatedLimitIsTheDocumentsWithinItsRange`
   - `internal/agent/builtin.TestARequestOnASensitiveItemReachesPeople`
   - `internal/agent/builtin.TestAVerdictActsOnlyOnTheRequestItWasShown`
+  - `internal/agent/builtin.TestADelegatesCodeSaysNothingOfTheCall`
   - `internal/agent/builtin.TestAVerdictActsOnlyOnceRecorded`
   - `internal/agent/builtin.TestWordsInsideARequestChangeNoEnforcedOutcome`
   - `internal/agent/builtin.TestAnApprovalAtTheDecisionRunsOnlyTheExactCall`
@@ -75,8 +76,10 @@ A request of a delegated kind goes to its delegates first, as a
 call's sealed arguments, never the stream) and fences the requester's words
 as data. It is put to nobody's Inbox until escalated. A delegate answers with
 `review_delegated` (`allow`, `escalate` or `deny`, a confidence, its reason
-and findings, and the request's digest, which binds the verdict to the exact
-request shown). The engine then decides, not the model:
+and findings, and the code its brief gives, which binds the verdict to the exact
+request shown). The code is random and the arguments sealed under a held call
+never change, so it binds as a digest of them would, and it tells whoever reads
+the delegate's turn nothing of them. The engine then decides, not the model:
 
 - **Low confidence escalates**, and so does a panel's disagreement; a panel
   allows only when both delegates allow.

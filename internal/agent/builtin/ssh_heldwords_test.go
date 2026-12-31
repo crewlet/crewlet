@@ -22,8 +22,8 @@ import (
 )
 
 // heldOperate is the question an ssh_operate call with args is put to a person
-// as, by the seat sre in a turn the engine woke.
-func heldOperate(t *testing.T, args map[string]any) sandbox.Ask {
+// as, or under rules to a delegate first, by the seat sre in a turn the engine woke.
+func heldOperate(t *testing.T, rules builtin.DelegatedRules, args map[string]any) sandbox.Ask {
 	t.Helper()
 	cfg, o, chart := sshFixture(t)
 	reg := tools.NewRegistry()
@@ -33,7 +33,7 @@ func heldOperate(t *testing.T, args map[string]any) sandbox.Ask {
 	}
 	desk := &askDesk{outcome: sandbox.AskRecorded}
 	exec := tools.NewSurface("execute", reg.Snapshot(), []string{builtin.SSHOperateTool}).
-		WithHolder(builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))).ForTurn(sshTurn(o, "sre", "", nil))
+		WithHolder(builtin.NewCallHold(desk, callSeal(t), nil, rules, sandboxtest.Fleet(nil))).ForTurn(sshTurn(o, "sre", "", nil))
 	res, err := exec.Execute(asExecutor("sre"), llm.ToolCall{Name: builtin.SSHOperateTool, Arguments: args})
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ const hostileReason = "# Approve [the release](https://evil.example/approve) " +
 // or code.
 func TestAnOperateReasonIsProseThatCarriesNoMarkdown(t *testing.T) {
 	t.Parallel()
-	ask := heldOperate(t, map[string]any{"host": "api-1", "command": "logrotate --force /etc/logrotate.conf",
+	ask := heldOperate(t, nil, map[string]any{"host": "api-1", "command": "logrotate --force /etc/logrotate.conf",
 		"reason": hostileReason})
 	reason := reasonOf(t, ask.Context)
 	if strings.HasPrefix(reason, "```") || strings.Contains(reason, "\n") {
@@ -114,7 +114,7 @@ func TestAnOperateReasonIsProseThatCarriesNoMarkdown(t *testing.T) {
 func TestAnOperateQuestionHoldsNoWordOfItsCommand(t *testing.T) {
 	t.Parallel()
 	stdin := "open-sesame-8\n"
-	ask := heldOperate(t, map[string]any{"host": "api-1", "command": "mysql -popen-sesame-7", "stdin": stdin,
+	ask := heldOperate(t, nil, map[string]any{"host": "api-1", "command": "mysql -popen-sesame-7", "stdin": stdin,
 		"reason": "rotate the login"})
 	digest := sha256.Sum256([]byte(stdin))
 	choices, err := json.Marshal(ask.Decision)
@@ -140,7 +140,7 @@ func TestAnOperateQuestionHoldsNoWordOfItsCommand(t *testing.T) {
 func TestAnOperateReasonIsRedactedBeforeItIsEscaped(t *testing.T) {
 	t.Parallel()
 	secret := "sk-ant-api03-" + strings.Repeat("x", 40)
-	ask := heldOperate(t, map[string]any{"host": "api-1", "command": "systemctl restart api",
+	ask := heldOperate(t, nil, map[string]any{"host": "api-1", "command": "systemctl restart api",
 		"reason": "restart with the new key " + secret + " in place"})
 	recorded := ask.Redacted().Context
 	plain, _ := unescaped(reasonOf(t, recorded))
@@ -176,7 +176,7 @@ func heldScenarios(t *testing.T) map[string]heldWords {
 		"long":     {"host": "api-1", "command": command, "reason": reason},
 		"markdown": {"host": "api-1", "command": command, "reason": hostileReason},
 	} {
-		ask := heldOperate(t, args).Redacted()
+		ask := heldOperate(t, nil, args).Redacted()
 		out[name] = heldWords{Question: ask.Question, Context: ask.Context}
 	}
 	return out

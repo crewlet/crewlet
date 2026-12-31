@@ -5,10 +5,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,7 +24,8 @@ import (
 
 // A delegate's verdict (ADR-0125): review_delegated answers a request a
 // delegated-decisions rule put to the seat, allow, escalate or deny, with a
-// confidence and the digest of the request it was shown.
+// confidence and the code its brief gives beside the request, so the verdict is of
+// the request it was shown.
 //
 // THE ENGINE BOUNDS WHAT AN ALLOW CARRIES OUT, not the model: a low confidence,
 // a request the delegate made, asked for, handed on or leads, one on an item
@@ -115,14 +114,11 @@ type DelegatedDesk interface {
 
 // verdictArgs is one verdict, read and held to its bounds.
 type verdictArgs struct {
-	request, reason, digest string
-	verdict                 delegated.Verdict
-	confidence              delegated.Confidence
-	findings                []string
+	request, reason, code string
+	verdict               delegated.Verdict
+	confidence            delegated.Confidence
+	findings              []string
 }
-
-// sha256Hex is a SHA-256 in hex, compiled at first use.
-var sha256Hex = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
 
 // verdictArgsOf reads a verdict's arguments, refusing what their bounds refuse.
 func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
@@ -134,7 +130,7 @@ func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
 		verdict:    delegated.Verdict(strings.TrimSpace(argString(args, "verdict"))),
 		confidence: delegated.Confidence(strings.TrimSpace(argString(args, "confidence"))),
 		reason:     strings.TrimSpace(argString(args, "reason")),
-		digest:     strings.ToLower(strings.TrimSpace(argString(args, "digest")))}
+		code:       strings.ToUpper(strings.TrimSpace(argString(args, "code")))}
 	switch {
 	case a.request == "":
 		return refuse("`request` is the request's id, as your brief names it.")
@@ -142,9 +138,9 @@ func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
 		return refuse("`verdict` is " + words.Or(delegated.Verdicts()) + ".")
 	case !a.confidence.Valid():
 		return refuse("`confidence` is high or low.")
-	case !sha256Hex().MatchString(a.digest):
-		return refuse("`digest` is the 64 hex digits your brief gives beside the request, so your verdict " +
-			"is of the request you were shown.")
+	case a.code == "":
+		return refuse("`code` is the code your brief gives beside the request, so your verdict is of the " +
+			"request you were shown.")
 	}
 	if n := utf8.RuneCountInString(a.reason); n == 0 || n > sandbox.MaxReviewReasonRunes || hasControl(a.reason, false) {
 		return refuse(fmt.Sprintf("`reason` is 1 to %d characters on one line.", sandbox.MaxReviewReasonRunes))
@@ -220,9 +216,9 @@ func (t *reviewDelegated) Parameters() map[string]any {
 				"items": map[string]any{"type": "string"},
 				"description": fmt.Sprintf("One line each, at most %d of %d characters, most serious first.",
 					sandbox.MaxReviewFindings, sandbox.MaxReviewFindingRunes)},
-			"digest": map[string]any{"type": "string", "description": "Exactly as your brief gives it."},
+			"code": map[string]any{"type": "string", "description": "Exactly as your brief gives it."},
 		},
-		"required":             []string{"request", "verdict", "confidence", "reason", "digest"},
+		"required":             []string{"request", "verdict", "confidence", "reason", "code"},
 		"additionalProperties": false,
 	}
 }
@@ -275,9 +271,9 @@ func (t *reviewDelegated) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalForbidden, t.Name()+" didn't decide anything: delegated decisions for "+
 			string(kind)+" are off, or you are no longer its delegate, so the request goes to people."), nil
 	}
-	if subtle.ConstantTimeCompare([]byte(a.digest), []byte(held.Delegation.Digest)) != 1 {
-		return refused(tools.RefusalConflict, t.Name()+" didn't decide anything: the digest does not name "+
-			"the request as it waits, so this verdict is not of the request you were shown. Escalate it."), nil
+	if subtle.ConstantTimeCompare([]byte(a.code), []byte(held.Delegation.Code)) != 1 {
+		return refused(tools.RefusalConflict, t.Name()+" didn't decide anything: the code is not the one "+
+			"given beside this request, so this verdict is not of the request you were shown. Escalate it."), nil
 	}
 	callArgs, err := desk.RawArguments(run)
 	if err != nil {

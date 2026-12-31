@@ -33,6 +33,7 @@
   - `internal/agent/runner.TestAPromptIsShownWithAllButTheCommandItsTaskHandsOver`
   - `internal/sandbox/executor.TestADelegatesSessionReadBackShowsNoCommandForAServer`
   - `internal/sandbox/executor.TestAKeptSessionReadsWholeButForTheCommandItsBriefHandsOver`
+  - `internal/engine.TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -97,8 +98,10 @@ the verdicts on commands are shown in words to whoever may read the audit
 what, how sure, on which server and when. A delegate reads the command it
 decides whole, in its prompt, under a fence of its own source
 (`server_command`). The record of its turn and its session read back leave out
-what that one request's fence holds and nothing else: words that only look
-fenced so are somebody's text, and stay as they stand.
+what that one request's fences hold, the size of its standard input among it,
+and nothing else: words that only look fenced so are somebody's text, and stay
+as they stand. What the delegate answers with is a random code and no digest
+(ADR-0125).
 
 ## Why the obvious alternative is wrong
 

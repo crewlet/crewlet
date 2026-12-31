@@ -106,6 +106,31 @@ func TestNoRecordOfATurnHoldsACommandForAServer(t *testing.T) {
 	}
 }
 
+// decidedBy is a live rule that puts every act to one seat.
+type decidedBy string
+
+func (d decidedBy) Rule(delegated.Kind) ([]string, int, int, bool) {
+	return []string{string(d)}, 1, 0, true
+}
+
+// WHAT A DELEGATE ANSWERS WITH SAYS NOTHING OF THE CALL IT DECIDES, since the record of its
+// turn keeps it: one call held twice is told under two codes, and the digest the access
+// log keeps of it is neither.
+//
+// Mutation: make the code of the call's arguments.
+func TestADelegatesCodeSaysNothingOfTheCall(t *testing.T) {
+	t.Parallel()
+	args := map[string]any{"host": "api-1", "command": recordCommand, "stdin": recordStdin, "reason": "disk"}
+	one, two := heldOperate(t, decidedBy("dev"), args).Held.Delegation, heldOperate(t, decidedBy("dev"), args).Held.Delegation
+	if one == nil || two == nil || one.Digest != two.Digest {
+		t.Fatalf("one call was put to a delegate as %+v and %+v, want it put to one twice", one, two)
+	}
+	if one.Code == "" || one.Code == two.Code || strings.EqualFold(one.Code, one.Digest) {
+		t.Errorf("one call is told under the codes %q and %q beside the digest %q, want two of its own", one.Code,
+			two.Code, one.Digest)
+	}
+}
+
 // WHAT A RECORD KEEPS OF A CALL FOR A SERVER IS READ OFF THE TOOL'S OWN
 // ARGUMENTS: every tool that takes a command is one whose record leaves it out,
 // and what is kept is an argument the tool still takes, so one renamed is left

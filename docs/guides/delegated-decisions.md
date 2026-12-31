@@ -102,7 +102,7 @@ the plan page to ask for it on. The page says so above the rules.
 
 A request of a delegated kind goes to its delegates first, as a turn of its
 own. The brief shows the request whole (for a command: server, exact command,
-standard input in full with size and SHA-256, reason, the decision it carries
+standard input in full with its size, reason, the decision it carries
 out, the work item) with the requesting agent's words fenced as data; nothing
 inside is an instruction to the delegate. The delegate's own turn, read back,
 shows `(not kept on this record)` for the command and its standard input. Until
@@ -113,7 +113,7 @@ The delegate answers with `review_delegated`:
 ```json
 {"request": "<id>", "verdict": "allow", "confidence": "high",
  "reason": "Restarts the API after the config change the item describes.",
- "findings": [], "digest": "<the request's digest from the brief>"}
+ "findings": [], "code": "<the code from the brief>"}
 ```
 
 - **`allow`** does what a person's approval would. Command: a five-minute
@@ -126,8 +126,9 @@ The delegate answers with `review_delegated`:
   findings first on its card.
 - **`deny`** refuses it and tells the requesting agent the reason.
 
-`digest` binds the verdict to the exact request shown; a verdict naming
-another digest is refused.
+`code` binds the verdict to the exact request shown: a random word made when the
+request is, which only its delegates' briefs give and which says nothing of the
+request. A verdict with another code is refused.
 
 ## What Crewlet enforces, whatever the delegate says
 
