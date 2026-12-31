@@ -231,11 +231,15 @@ func (in ReanchorInputs) thenReadmit(lead string, nodes ...string) string {
 	if !can {
 		return ""
 	}
-	goesOn := ""
-	if strings.Contains(verb, "-force`") {
-		goesOn = ", and re-anchor there what it names"
+	return fmt.Sprintf("%swait a minute, so that this node has seen it, and readmit it (%s)%s", lead, verb, thenReanchor(verb))
+}
+
+// thenReanchor is what follows a readmission by verb that takes the force flag, or may.
+func thenReanchor(verb string) string {
+	if !strings.Contains(verb, "-force`") {
+		return ""
 	}
-	return fmt.Sprintf("%swait a minute, so that this node has seen it, and readmit it (%s)%s", lead, verb, goesOn)
+	return ", and re-anchor there what it names"
 }
 
 // evictedOthers is every node evicted from the log but this one, by its row in the register.

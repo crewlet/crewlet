@@ -107,12 +107,15 @@ func (in ReanchorInputs) forcedPast(which ReanchorCase, opens, whole bool) bool 
 // node goes on with a snapshot that this one took earlier, where it did.
 const noneFollows = "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"
 
+// flagAlone is what is said where the force flag takes an evicted node's rows on, which asks nobody.
+const flagAlone = "If no node that counts is left for that, re-run with the force flag"
+
 // aloneThere is what is left to do about this node's eviction where no node that counts is left to readmit it, on a log that begins
 // at first: the force flag where that takes it past, and else a new node, where the log still has its beginning.
 func aloneThere(first uint64, forced bool) string {
 	switch {
 	case forced:
-		return "If no node that counts is left to do that, re-run with the force flag"
+		return flagAlone
 	case first <= 1:
 		return "If there's none, start a data node under another id with an empty database and do it there. What " +
 			"only this node's rows hold is lost if that one has to re-anchor the log first"
@@ -466,11 +469,10 @@ func (back readmission) first(domain, said, open, alone string) string {
 	if others {
 		first += ". The flag goes past other logs too: run the readmission without it first, which names them and what that costs there"
 	}
-	if back.left != "" {
-		first = "It can't go on from its rows: " + back.refuse + ". " + back.left
-	} else if back.refuse != "" {
-		first = "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by " +
-			"itself, which gives up what only its rows hold. Keep a copy of its database before that"
+	if cannot := back.cannot(); cannot != "" {
+		if first = cannot; alone == flagAlone {
+			first += ". " + flagAlone
+		}
 	}
 	return fmt.Sprintf("%s, so every node would drop what this one writes there.%s %s", said, open, first)
 }

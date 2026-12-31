@@ -166,6 +166,7 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 	row := func(node string, runs bool) RegisterRow {
 		return RegisterRow{Node: node, Held: held, Evicted: true, Runs: runs}
 	}
+	counted := map[string]error{"node-b": nil, "node-c": nil} // each readmission is allowed as it stands
 	for name, tc := range map[string]struct {
 		runs  bool
 		first uint64
@@ -178,7 +179,7 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 		lost := LostRecord{Held: held, Holders: []LostHolder{{RegisterRow: rows[0]}, {RegisterRow: rows[1]}}}
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
 			Position: 6, FirstSeq: tc.first, LastSeq: 20, RegisterReadable: true, Others: rows, ReanchoredPeers: []string{"node-d"},
-			Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
+			Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}, Readmits: counted}
 		if !in.belowFloor() || !in.evicts("node-b") || in.evicts("node-c") {
 			t.Fatalf("the premise: below the floor %v, a gate of node-b lands %v, of node-c %v", in.belowFloor(), in.evicts("node-b"), in.evicts("node-c"))
 		}
@@ -195,7 +196,8 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 	for first, none := range map[uint64]string{1: "start a data node under another id", 5: "run the verb on it all the same"} {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
 			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
-			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
+			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8},
+			Readmits: counted}
 		said := in.evictedBefore(refuseReanchor("node-b holds more")).Error()
 		for _, want := range []string{`"node-b" is evicted, but that eviction doesn't cover all it has read`, "stop it and evict it again", `"node-c" is evicted, but that eviction doesn't cover all it has read`,
 			"follows the log, which this one doesn't. If there's none, " + none, "stop it and re-run with the force flag"} {
@@ -246,7 +248,8 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 //
 // Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
 // followed, or that another node serves to it; of one that only gives up what its own database asks about; send to an empty node that
-// can't read on; to one that is evicted as well; to the force flag where that is refused.
+// can't read on; to one that is evicted as well; to the force flag where that is refused; to a readmission that is refused, or to one
+// without the flag it takes; leave out the force flag of the verb beside a refused one.
 func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -255,6 +258,9 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		return PeerStanding{GivenUp: GivenUp{Node: node}, Serves: serves, Evicts: evicts, Runs: runs}
 	}
 	out := func(p PeerStanding) PeerStanding { p.Evicted = true; return p }
+	back := &ReadmissionRefusal{NodeID: "node-a", Domain: "probe", Published: true, Seq: 9, Generation: 1, Bound: ReadmissionBound{Domain: "probe", Generation: 2, First: 1}}
+	below := &ReadmissionRefusal{NodeID: "node-a", Domain: "probe", Published: true, Seq: 9, Generation: 1,
+		Bound: ReadmissionBound{Domain: "probe", Generation: 1, Floor: 12, First: 11}}
 	for name, tc := range map[string]struct {
 		alters func(*ReanchorInputs)
 		says   string // "" where nothing is said
@@ -281,6 +287,15 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		"the flag wouldn't go through on this log": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.LastSeq, in.ReadBefore = 4, 20, &HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 12}
 		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		"its readmission takes the flag": {func(in *ReanchorInputs) {
+			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": back}
+		}, "readmit it FIRST on \"node-c\" (`crewlet retention readmit node-a -confirm node-a -force`), and ask here again"},
+		"its readmission is refused": {func(in *ReanchorInputs) {
+			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": below}
+		}, "It can't go on from its rows: " + below.Tell() + ". It takes the snapshot of a node that has one to give by itself"},
+		"so it is, and the flag goes past that": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.Readmits = 4, map[string]error{"node-a": below}
+		}, "Keep a copy of its database before that. " + flagAlone},
 		"it isn't evicted":   {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
 		"it follows the log": {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
 		"another node serves the log": {func(in *ReanchorInputs) {
@@ -291,7 +306,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
 	} {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
-			Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true}
+			Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true, Readmits: map[string]error{"node-a": nil}}
 		tc.alters(&in)
 		const rest = `Evict "node-b" here`
 		fault := errors.New("the broker is gone")

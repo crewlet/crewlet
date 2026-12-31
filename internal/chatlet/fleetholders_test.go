@@ -1103,7 +1103,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			case strings.Contains(said, "run the verb on it all the same"), strings.Contains(said, "run the verb on one of them all the same"): // to where the force flag is named, and nobody readmitted
 				for _, n := range w.nodes {
 					if n.id == gone[len(gone)-1] {
-						n.says(n.asksUnflagged(), "If no node that counts is left to do that, re-run with the force flag")
+						n.says(n.asksUnflagged(), "If no node that counts is left for that, re-run with the force flag")
 						if said, _, done := n.goesOnAnyhow(); !done {
 							w.fails("a sent the operator to %s, which can't go on: %s", n.id, said)
 						}
@@ -1403,7 +1403,7 @@ func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 			said := b.asksUnflagged()
 			b.says(said, "`crewlet retention readmit b -confirm b`")
 			named := strings.Contains(said, "If there's none, the force flag takes them on all the same") ||
-				strings.Contains(said, "If no node that counts is left to do that, re-run with the force flag")
+				strings.Contains(said, "If no node that counts is left for that, re-run with the force flag")
 			after, _, done := b.goesOnAnyhow()
 			if named != done || done == c.replaced {
 				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,

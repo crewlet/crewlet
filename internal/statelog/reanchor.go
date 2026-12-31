@@ -776,7 +776,7 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 
 // evictedBefore is refusal, which may be nil, saying of each evicted node further along, or among those it sends to, why this
 // doesn't count: it may have read on since, and NOBODY HAD GIVEN THAT UP when it was evicted. Its rows go on only once it's readmitted, so
-// that is the first step to them.
+// that is the first step to them, BY THE RULE THAT JUDGES IT ([ReanchorInputs.readmits]).
 func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 	ahead := in.further()
 	var told *Telling
@@ -791,10 +791,10 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 	}
 	said := strings.TrimSuffix(told.Say, ".")
 	for _, group := range in.byGate(nodes) {
-		is, it, its, named, all := "is evicted, but that eviction doesn't cover all it has read", "it", "its", group[0], "it"
+		is, it, its, all := "is evicted, but that eviction doesn't cover all it has read", "it", "its", "it"
 		up := "stop it and evict it again here"
 		if len(group) > 1 {
-			is, it, its, named, all = "are evicted, but that doesn't cover all they have read", "one of them", "their", "<node>", words.And(group)
+			is, it, its, all = "are evicted, but that doesn't cover all they have read", "one of them", "their", words.And(group)
 			up = "stop each of them and evict it again here"
 		}
 		here, where := " here", ""
@@ -807,9 +807,16 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 			}
 			up = fmt.Sprintf("stop %s and re-run with the force flag", all) // which goes past none that runs
 		}
-		said += fmt.Sprintf(". %s %s: an eviction gives up nothing of what came after it. To go on with %s rows, "+
-			"readmit %s%s FIRST (`crewlet retention readmit %s -confirm %s`)%s. To give them up, %s", words.And(group), is, its, it, here,
-			named, named, where, up)
+		verb, can := in.readmitVerb(group...)
+		way := fmt.Sprintf("To go on with %s rows, readmit %s%s FIRST (%s)%s%s", its, it, here, verb, thenReanchor(verb), where)
+		if !can {
+			ways := make([]string, len(group))
+			for i, node := range group {
+				ways[i] = fmt.Sprintf("Of %s: %s", node, in.readmits(node).cannot())
+			}
+			way = strings.Join(ways, ". ")
+		}
+		said += fmt.Sprintf(". %s %s: an eviction gives up nothing of what came after it. %s. To give them up, %s", words.And(group), is, way, up)
 	}
 	return &Telling{Say: said, Err: told.Err}
 }
@@ -1797,8 +1804,9 @@ func (in ReanchorInputs) told(refusal error) error {
 // where shown, what else the operator reads, says how, and where nobody is evicted or outlasted: it follows the log, or takes up a
 // generation that is there, or gives up what its own database asks about.
 func (in ReanchorInputs) OutFirst(shown ...string) string {
-	readmit := fmt.Sprintf("`crewlet retention readmit %s -confirm %s`", in.Node, in.Node)
-	if !in.OwnEvicted || strings.Contains(strings.Join(shown, "\n"), readmit) {
+	back, all := in.readmits(in.Node), strings.Join(shown, "\n")
+	says := fmt.Sprintf("`crewlet retention readmit %s -confirm %s", in.Node, in.Node) // with the flag or without
+	if !in.OwnEvicted || strings.Contains(all, says) || back.refuse != "" && strings.Contains(all, back.refuse) {
 		return ""
 	}
 	which, _, err := in.Case()
@@ -1818,22 +1826,27 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 			}
 		}
 	}
-	const out = "This node is evicted, so no node applies what it writes: no eviction made here, and no reanchor of its rows. To go on " +
-		"with its rows, "
-	switch {
+	const evicted = "This node is evicted, so no node applies what it writes: no eviction made here, and no reanchor of its rows. "
+	const out = evicted + "To go on with its rows, "
+	forced := in.FirstSeq > 1 && err == nil && in.forcedPast(which, which == ReanchorReplaced && in.opensOver(), false)
+	switch cannot := back.cannot(); {
+	case cannot != "" && forced:
+		return evicted + cannot + ". " + flagAlone
+	case cannot != "":
+		return evicted + cannot
 	case len(runs) > 0:
-		return fmt.Sprintf(out+"readmit it FIRST on %s (%s), and ask here again", words.Or(runs), readmit)
+		return fmt.Sprintf(out+"readmit it FIRST on %s (%s), and ask here again", words.Or(runs), back.verb)
 	case len(away) > 0:
-		return fmt.Sprintf(out+"start %s and readmit it there FIRST (%s), and ask here again", words.Or(away), readmit)
+		return fmt.Sprintf(out+"start %s and readmit it there FIRST (%s), and ask here again", words.Or(away), back.verb)
 	}
 	none := noneFollows
 	if in.FirstSeq <= 1 {
 		none = "If there's none, start a data node under another id with an empty database for it"
-	} else if err == nil && in.forcedPast(which, which == ReanchorReplaced && in.opensOver(), false) {
+	} else if forced {
 		none = "If there's none, the force flag takes them on all the same"
 	}
 	return fmt.Sprintf(out+"readmit it FIRST (%s) on a node that isn't evicted and follows the log, and ask here again. The register "+
-		"shows no such node. %s", readmit, none)
+		"shows no such node. %s", back.verb, none)
 }
 
 // weigh is permit once the stream is confirmed.
