@@ -83,9 +83,9 @@ func codexSkills(dir string) memoryScope {
 		Folder: &memoryFolder{Own: []string{".system", "**/__pycache__"}, Trees: fetchedTrees, Links: true}}
 }
 
-// codexMemoryScopes are Codex's carried scopes: its skills, what it reads of the directory a run
-// starts in though nobody trusted that, where it is no repository's checkout
-// ([memoryScope.WorkspaceRepo]), and then the folder around the first.
+// codexMemoryScopes are Codex's carried scopes: its skills and those of the directory a run starts in,
+// where it is no repository's checkout ([memoryScope.WorkspaceRepo]), that directory's instructions, and
+// then the folders around them.
 var codexMemoryScopes = func() []memoryScope {
 	scopes := []memoryScope{codexSkills(codexSkillsStored), codexSkills(agentsSkillsStored)}
 	for _, dir := range []string{codexSkillsStored, agentsSkillsStored} {
@@ -97,7 +97,7 @@ var codexMemoryScopes = func() []memoryScope {
 		scopes = append(scopes, memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: executorkeep.FileInstructions,
 			File: true, Shared: true, WorkspaceRepo: true})
 	}
-	return append(scopes, codexFolderScope)
+	return append(scopes, codexFolderScope, codexWorkFolderScope)
 }()
 
 // codexSkillName is the name Codex lists a skill by (read, skills/src/parser.rs at rust-v0.180.0):
@@ -113,6 +113,12 @@ func codexReserved(name string) bool { return strings.HasPrefix(name, sandbox.Sk
 // turn waits for: it answers of one in a tenth of a second (measured, 0.180.0).
 const codexRulesWait = 20 * time.Second
 
+// codexRulesRead is the shell asking whether Codex reads file, in the shell's words, as command rules: it
+// ends with status 1 for one it can't read.
+func codexRulesRead(file string) string {
+	return "codex execpolicy check --rules " + file + " -- true < /dev/null > /dev/null 2>&1"
+}
+
 // codexFaults is each of files, by stored path, that box's Codex can't read as command rules
 // ([memoryStore.Faults]). ONE COSTS EVERY RULE, the box's setup's too, which only the run's
 // stream says (measured, 0.180.0): kept, it would start each later run without a guard its
@@ -120,13 +126,14 @@ const codexRulesWait = 20 * time.Second
 // nothing.
 func codexFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error) {
 	rules := slices.DeleteFunc(slices.Clone(files), func(p string) bool {
-		return path.Dir(p) != codexFolder+"/rules" || path.Ext(p) != ".rules"
+		in, name := path.Split(p)
+		return in != codexFolder+"/rules/" && in != codexWorkFolder+"/rules/" || path.Ext(name) != ".rules"
 	})
 	if len(rules) == 0 {
 		return nil, nil
 	}
 	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; for f in ` + shellQuoteAll(under(paths.Home, rules)) +
-		`; do codex execpolicy check --rules "$f" -- true < /dev/null > /dev/null 2>&1; echo "$?"; done`
+		`; do ` + codexRulesRead(`"$f"`) + `; echo "$?"; done`
 	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: codexRulesWait.Seconds()})
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking Codex about the seat's command rules: %w", err)

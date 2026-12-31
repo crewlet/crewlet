@@ -1769,10 +1769,8 @@ type priorMemory struct {
 // `.git` the run has since removed making nothing there the seat's. EVERY LAUNCH LOOKS,
 // whether or not the seat's memory was read, since its run may be the one to remove it,
 // and what it finds is kept before that run starts, for whichever harness is next
-// ([Paths.memoryCheckouts]). It looks at each scope's directory and above it, a placed
-// one's where one of places has it. The file is the run's to break, as the box's other
-// records are: one that does not read is none kept, and what it names outside the
-// workspace is nothing.
+// ([repositoriesFound]). It looks at each scope's directory and above it, a placed
+// one's where one of places has it.
 func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	places ...map[string]string) (repoScopes, error) {
 	ws := path.Join(paths.Home, sandbox.WorkspaceSubdir)
@@ -1794,18 +1792,9 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 	if len(looks) == 0 {
 		return repoScopes{}, nil
 	}
-	at := paths.memoryCheckouts()
-	raw, err := box.ReadFile(ctx, at)
-	if err != nil && !setupRecordRefused(err) {
-		return repoScopes{}, fmt.Errorf("executor: reading which of the box's directories are a repository's: %w", err)
-	}
-	var kept []string
-	_ = json.Unmarshal(raw, &kept)
-	var repos repoScopes
-	for _, dir := range kept {
-		if within(dir, ws) {
-			repos.dirs = append(repos.dirs, dir)
-		}
+	repos, err := repositoriesFound(ctx, box, paths)
+	if err != nil {
+		return repoScopes{}, err
 	}
 	var cmd strings.Builder
 	for _, dir := range looks {
@@ -1840,7 +1829,9 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 	if len(repos.dirs) == known {
 		return repos, nil
 	}
-	if raw, err = json.Marshal(repos.dirs); err != nil {
+	at := paths.memoryCheckouts()
+	raw, err := json.Marshal(repos.dirs)
+	if err != nil {
 		return repoScopes{}, err
 	}
 	if err = execOK(ctx, box, clearLaunchFiles(paths.WorkDir(), at), "clearing "+path.Base(at)); err != nil {
@@ -1850,6 +1841,22 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 		return repoScopes{}, fmt.Errorf("executor: keeping which of the box's directories are a repository's: %w", err)
 	}
 	return repos, nil
+}
+
+// repositoriesFound is each directory of the workspace that a launch in this box found to be a checkout
+// ([Paths.memoryCheckouts]), its launch's own among them once [Runner.clearMemory] has looked. The file is the
+// run's to break, as the box's other records are: one that does not read is none kept, and what it names
+// outside the workspace is nothing.
+func repositoriesFound(ctx context.Context, box sandbox.Sandbox, paths Paths) (repoScopes, error) {
+	raw, err := box.ReadFile(ctx, paths.memoryCheckouts())
+	if err != nil && !setupRecordRefused(err) {
+		return repoScopes{}, fmt.Errorf("executor: reading which of the box's directories are a repository's: %w", err)
+	}
+	var kept []string
+	_ = json.Unmarshal(raw, &kept)
+	return repoScopes{dirs: slices.DeleteFunc(kept, func(dir string) bool {
+		return !within(dir, path.Join(paths.Home, sandbox.WorkspaceSubdir))
+	})}, nil
 }
 
 // memoryLaunchFiles is what a launch's memory setup clears once it has read

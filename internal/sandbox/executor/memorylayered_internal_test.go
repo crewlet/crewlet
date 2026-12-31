@@ -52,15 +52,7 @@ func launchSettings(t *testing.T, r *Runner, box sandbox.Sandbox, stored string,
 		at, _ := settingsOf(r)
 		req.Memory = memoryOfFiles(sandbox.HarnessMemoryFile{Path: at, Content: stored})
 	}
-	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return digest
+	return launchBy(t, r, box, req)
 }
 
 // newBox is a box this launch is the first in.

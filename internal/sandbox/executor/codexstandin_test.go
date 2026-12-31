@@ -382,18 +382,17 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 // session it starts.
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
-// codexStandIn is a box's stand-in `codex`: `--version` prints release; `features list` ends with 1 for
-// settings that hold record/unreadable's text, else 0; `app-server` over stdio (the guard) records
-// argv, directory, home, environment and requests (none under the box's own home) and prints
-// record/config-read, else the run's layers; `--listen` records argv and runs this binary as the
-// server; `exec` appends its argv to record/execs and its environment to record/env-every, the first
-// records argv, stdin and environment, clones ([codexStandInClone]), answers `done` on its thread (or
-// [codexStandInThread]), appends one turn's rollout (300 in, 200 cached, 40 out, a 258400 window, two
-// plan windows; else record/turn-lines) and record/spawn's `thread|line` lines (SESSION the run's,
-// `thread!|line` torn), waits for record/wait-steer's steer or record/final's refused interrupt;
-// record/block works until interrupted (exit 1, turn_aborted), its server stops or SIGTERM, once
-// (record/order), or stand-one's second. Its turns' hooks: [codexStandInHooked]. Later:
-// [codexSubAgentBox].
+// codexStandIn is a box's stand-in `codex`: `--version` prints release; `features list` ends with 1 for settings
+// that hold record/unreadable's text, else 0; `app-server` over stdio (the guard) records argv, directory, home,
+// environment and requests (none under the box's own home) and prints record/config-read, else the run's layers,
+// each of those names ending in `-trusted` where it is told to trust a directory; `--listen` records argv and runs
+// this binary as the server; `exec` appends its argv to record/execs and its environment to record/env-every, the
+// first records argv, stdin and environment, clones ([codexStandInClone]), answers `done` on its thread (or
+// [codexStandInThread]), appends one turn's rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows;
+// else record/turn-lines) and record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
+// for record/wait-steer's steer or record/final's refused interrupt; record/block works until interrupted (exit 1,
+// turn_aborted), its server stops or SIGTERM, once (record/order), or stand-one's second. Its turns' hooks:
+// [codexStandInHooked]. Later: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -418,10 +417,11 @@ if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; 
   printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; exit 0
 fi
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
-  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"; env > "$rec/guard-env"
-  cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
-  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin"; i=$((i+1)); done
-  if [ -e "$rec/config-read" ]; then cat "$rec/config-read"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
+  as=; case "$*" in *trust_level*) as=-trusted;; esac
+  printf '%%s\n' "$@" > "$rec/guard-argv$as"; pwd -P > "$rec/guard-cwd$as"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home$as"; env > "$rec/guard-env$as"
+  cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml$as" 2> /dev/null
+  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin$as"; i=$((i+1)); done
+  if [ -e "$rec/config-read$as" ]; then cat "$rec/config-read$as"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
 fi
 case "$1" in
 --version) helped; echo 'codex-cli %[2]s'; exit 0;;

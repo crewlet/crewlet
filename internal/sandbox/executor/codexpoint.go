@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 			return point, nil
 		}
 	}
-	kept, catalogue := codexPointKept(come)
+	given, catalogue := codexPointKept(come)
 	if catalogue {
 		return pointMarked(sandbox.PointSettings, "the seat keeps a model catalogue of its own, which the box has once the run "+
 			"starts"), nil
@@ -91,14 +92,15 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
 	release := ask.Release
-	if release == "" {
-		answer, _ := shellword.LoginSaid(res.Stdout)
-		for l := range strings.Lines(answer) {
-			if said, ok := strings.CutPrefix(l, pointRelease); ok {
-				release = releaseOf(said)
-				break
-			}
+	answer, _ := shellword.LoginSaid(res.Stdout)
+	for l := range strings.Lines(answer) {
+		if said, ok := strings.CutPrefix(l, pointRelease); ok {
+			release = releaseOf(said)
+		} else if said, ok := strings.CutPrefix(l, codexPointStart); ok {
+			_ = json.Unmarshal([]byte(said), &given.start) // the shell's own quoting ([codexHere])
 		}
+	}
+	if ask.Release == "" {
 		if point, marked := codexReleaseMarked(release, ask.Writer); marked {
 			return point, nil
 		}
@@ -110,7 +112,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 				file, err)), nil
 		}
 	}
-	point := codexPointOf(answers[0], answers[1], kept)
+	point := codexPointOf(answers[0], answers[1], given)
 	point.Release = release
 	return point, nil
 }
@@ -118,21 +120,40 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 // codexMovesPoint reports whether the setting of key is one [codexPointConfig] reads, or names the catalogue.
 func codexMovesPoint(key string) bool {
 	return slices.Contains([]string{"model", "model_context_window", "model_auto_compact_token_limit",
-		"model_auto_compact_token_limit_scope", "features.token_budget", "model_catalog_json"}, key)
+		"model_auto_compact_token_limit_scope", "features.token_budget", codexCatalogueKey}, key)
 }
 
-// codexPointKept is the settings of come, those [codexMovesPoint] names of the home's file, as [codexPointConfig]
-// reads them, nil for none; and whether they name a catalogue.
-func codexPointKept(come []sandbox.HarnessMemoryFile) (kept []byte, catalogue bool) {
-	if len(come) == 0 {
-		return nil, false
+// codexCatalogueKey names a file Codex reads its models from in the place of its own catalogue.
+const codexCatalogueKey = "model_catalog_json"
+
+// codexPointStart opens the line the question prints of the directory it is asked in, a quoted string, where
+// that has a `.codex` of its own and is no repository's checkout.
+const codexPointStart = "start "
+
+// codexPointGiven is what the run will have that the question's Codex does not: the settings its start brings
+// the home and the start directory, as [codexPointConfig] reads them, each nil for none; and start, that
+// directory where it has a `.codex` that its launch may trust, "" where not.
+type codexPointGiven struct {
+	home, work []byte
+	start      string
+}
+
+// codexPointKept is the settings of come, those [codexMovesPoint] names, and whether they name a catalogue.
+func codexPointKept(come []sandbox.HarnessMemoryFile) (given codexPointGiven, catalogue bool) {
+	for _, f := range come {
+		var settings map[string]any
+		if err := tomltext.Decode(f.Content, &settings); err != nil {
+			continue // none is joined so
+		}
+		catalogue = catalogue || settings[codexCatalogueKey] != nil
+		kept, _ := json.Marshal(settings) // what JSON has no number for, no run is given
+		if f.Path == codexWorkConfigStored {
+			given.work = kept
+		} else {
+			given.home = kept
+		}
 	}
-	var settings map[string]any
-	if err := tomltext.Decode(come[0].Content, &settings); err != nil {
-		return nil, false // none is joined so
-	}
-	kept, _ = json.Marshal(settings) // what JSON has no number for, no run is given
-	return kept, settings["model_catalog_json"] != nil
+	return given, catalogue
 }
 
 // codexReleaseMarked is no point where box is no release this build reads, or one
@@ -173,6 +194,8 @@ func codexPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (s
 	line(`gt=%s; ( %s ) && mkdir -p "$gt" && mkfifo "$gt/in" || exit 70`, shellword.Quote(paths.CodexPoint()),
 		clearLaunchFiles(paths.WorkDir(), paths.CodexPoint()))
 	b.WriteString(codexConfigAsk("", req, codexPointConfigWait))
+	line(`if %s && ! { %s; }; then printf '%s"%%s"\n' "$gc"; fi`, codexStartOwn,
+		holdsGit(path.Join(paths.Home, sandbox.WorkspaceSubdir)), codexPointStart)
 	line(`codex debug models %s < /dev/null > "$gt/%s" 2> /dev/null`, strings.Join(codexPosture(req), " "),
 		codexCatalogueFile)
 	line(`exit 0`)
@@ -227,7 +250,34 @@ func (c codexPointConfig) budgeted(m codexModel) bool {
 	return string(raw) != "false"
 }
 
-// codexPointOf is the point the question's two answers state, as Codex decides
+// codexPointOf is the point the question's two answers state for the run that starts with given: where its
+// launch has yet to tell whether it trusts the start directory ([codexStartAsked]), THE LOWER OF THE TWO IT MAY
+// HAVE. No point where the settings there name a catalogue, which the question did not ask under, or have the
+// run on a model that would first summarise another session than the box's would.
+func codexPointOf(settled, listed []byte, given codexPointGiven) sandbox.BoxPoint {
+	configs, catalogue := codexPointConfigsOf(settled, given)
+	switch {
+	case len(configs) == 0:
+		return pointMarked(sandbox.PointUnread, "the box's Codex did not answer which configuration it runs under")
+	case catalogue:
+		return pointMarked(sandbox.PointSettings, "the settings where the run starts name a model catalogue of their own, which "+
+			"counts once its launch trusts them")
+	}
+	point := codexPointUnder(configs[0], listed)
+	for _, config := range configs[1:] {
+		switch other := codexPointUnder(config, listed); {
+		case point.Mark != "":
+		case other.Mark == "" && other.Anchor != point.Anchor:
+			point = pointMarked(sandbox.PointSettings, "the settings where the run starts name another model, which counts only "+
+				"where its launch trusts them")
+		case other.Mark != "" || other.Tokens < point.Tokens:
+			point = other
+		}
+	}
+	return point
+}
+
+// codexPointUnder is the point under config, as Codex decides
 // it before a turn (measured on both releases): its count ([codexCounting])
 // against the configuration's limit, else the catalogue's, held to the usable
 // part and nine tenths of the model's window, which the configuration may move up
@@ -237,11 +287,7 @@ func (c codexPointConfig) budgeted(m codexModel) bool {
 // summary. NO POINT for a model neither names, or the catalogue does not list by
 // that name, and where the limit may count a part of the session or a budget is
 // on. A configuration can hold a credential: nothing of it but the model is quoted.
-func codexPointOf(settled, listed, kept []byte) sandbox.BoxPoint {
-	config, ok := codexPointConfigOf(settled, kept)
-	if !ok {
-		return pointMarked(sandbox.PointUnread, "the box's Codex did not answer which configuration it runs under")
-	}
+func codexPointUnder(config codexPointConfig, listed []byte) sandbox.BoxPoint {
 	if config.Model == nil || *config.Model == "" {
 		return pointMarked(sandbox.PointNoModel, "neither the launch nor the box's Codex configuration names a model")
 	}
@@ -288,47 +334,67 @@ func codexPointOf(settled, listed, kept []byte) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Tokens: point, Anchor: model.Hash}
 }
 
-// codexPointConfigOf is what answer, an app-server's stdout, settles on
-// (`config/read`), and false where it holds no answer that reads. KEPT, what the
-// box's home gets as its run starts ([codexPointKept]), stands where Codex ranks the
-// home: over what it settled on, and under each layer over the home's, such as the
-// launch's own flags.
-func codexPointConfigOf(answer, kept []byte) (codexPointConfig, bool) {
+// codexPointConfigsOf is what answer, an app-server's stdout, settles on (`config/read`) for a run that starts
+// with given: none where it holds no answer that reads, and two where its launch has yet to tell whether it
+// trusts the start directory, with that directory's settings and without. GIVEN STANDS WHERE CODEX RANKS IT:
+// what the home gets over all that was settled, what the start directory gets over that, and over both each
+// layer above the home's, such as the launch's own flags. catalogue is whether the settings there that the
+// question's Codex did not load name one.
+func codexPointConfigsOf(answer []byte, given codexPointGiven) (configs []codexPointConfig, catalogue bool) {
 	for l := range bytes.Lines(answer) {
 		var said struct {
 			ID     json.RawMessage `json:"id"`
 			Result *struct {
-				Config *codexPointConfig `json:"config"`
+				Config json.RawMessage `json:"config"`
 				Layers []struct {
 					Name struct {
-						Type string `json:"type"`
+						Type           string `json:"type"`
+						DotCodexFolder string `json:"dotCodexFolder"`
 					} `json:"name"`
 					Config         json.RawMessage `json:"config"`
 					DisabledReason string          `json:"disabledReason"`
 				} `json:"layers"`
 			} `json:"result"`
 		}
-		if json.Unmarshal(l, &said) != nil || string(said.ID) != codexConfigAskID ||
-			said.Result == nil || said.Result.Config == nil {
+		if json.Unmarshal(l, &said) != nil || string(said.ID) != codexConfigAskID || said.Result == nil ||
+			len(said.Result.Config) == 0 || json.Unmarshal(said.Result.Config, &codexPointConfig{}) != nil {
 			continue
 		}
-		config := *said.Result.Config
-		if len(kept) == 0 {
-			return config, true
-		}
-		var over [][]byte
-		for _, layer := range said.Result.Layers { // the highest first
-			if layer.Name.Type == "user" {
+		// The layers over the home's, the highest first, with the start directory's and without. ITS OWN IS THE
+		// HIGHEST OF THE PROJECTS'.
+		var with, without [][]byte
+		placed, unsettled := false, len(given.work) > 0
+		for _, layer := range said.Result.Layers {
+			home, project := layer.Name.Type == "user", layer.Name.Type == "project"
+			if !placed && (home || project) {
+				with, placed = append(with, given.work), true
+			}
+			if home {
 				break
 			}
-			if layer.DisabledReason == "" {
-				over = append(over, layer.Config)
+			own := project && given.start != "" && layer.Name.DotCodexFolder == path.Join(given.start, codexFolder)
+			switch {
+			case layer.DisabledReason == "":
+				with, without = append(with, layer.Config), append(without, layer.Config)
+				unsettled = unsettled && !own // the home itself trusts it
+			case own && strings.Contains(layer.DisabledReason, codexUndecided):
+				with, unsettled = append(with, layer.Config), true
+				var names map[string]json.RawMessage
+				catalogue = json.Unmarshal(layer.Config, &names) == nil && names[codexCatalogueKey] != nil
 			}
 		}
-		for _, raw := range slices.Backward(append(over, kept)) {
-			_ = json.Unmarshal(raw, &config) // a value of another shape is no setting of Codex's either
+		under := func(over [][]byte) (config codexPointConfig) {
+			for _, raw := range slices.Backward(slices.Concat(over, [][]byte{given.home, said.Result.Config})) {
+				if len(raw) > 0 {
+					_ = json.Unmarshal(raw, &config) // a value of another shape is no setting of Codex's either
+				}
+			}
+			return config
 		}
-		return config, true
+		if configs = append(configs, under(with)); unsettled {
+			configs = append(configs, under(without))
+		}
+		return configs, catalogue
 	}
-	return codexPointConfig{}, false
+	return nil, false
 }

@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,63 @@ func TestCodexsNestedHookSwitchedOffStartsTheRunWithoutIt(t *testing.T) {
 				t.Errorf("the skip log names the guard's own home, not the box's:\n%s", stderr)
 			}
 		})
+	}
+}
+
+// A CODEX RUN LOADS THE `.codex` OF WHERE IT STARTS, which Codex loads only where somebody trusts the directory: the
+// launch's guard asks once more as if it were trusted, and the server, and the note helper that asks it for its
+// hooks, are started so, for that run alone. WHERE THE GUARD WOULD NOT HAVE IT LOADED the run starts as it did before,
+// on a server that is told nothing of the directory, and its error stream says why.
+//
+// Mutations, each red: tell the server nothing; tell it after the hooks are asked for; refuse the run; say nothing.
+func TestACodexRunLoadsTheFolderOfWhereItStarts(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantFile(t, filepath.Join(work, ".codex", "agents", "a.toml"), "")
+	answer := func(why string) string {
+		return `{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"project",` +
+			`"dotCodexFolder":"` + work + `/.codex"},"config":{}` + why + `},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}`
+	}
+	const said = "crewlet: Codex loads no settings, subagents, hooks or command rules of "
+	trusts := `projects={"` + work + `"={trust_level="trusted"}}`
+	for _, tc := range []struct{ name, first, second, says string }{
+		{"a directory nobody decided about", answer(`,"disabledReason":"To load it, add it as a trusted project in /h/config.toml."`), answer(""), ""},
+		{"one with settings Codex can't read", answer(`,"disabledReason":"To load it, add it as a trusted project in /h/config.toml."`),
+			`{"id":2,"error":{"message":"missing field"}}`, work + "/.codex in this run: it can't read them: missing field"},
+		{"the first again", answer(`,"disabledReason":"To load it, add it as a trusted project in /h/config.toml."`), answer(""), ""},
+		{"one its home decided about", answer(`,"disabledReason":"It is marked as untrusted."`), "", ""},
+	} {
+		plantFile(t, filepath.Join(record, "config-read"), tc.first)
+		plantFile(t, filepath.Join(record, "config-read-trusted"), tc.second)
+		if err := os.Remove(filepath.Join(record, "hooks-argv")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err) // it would hold the last run's too
+		}
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge}); !res.Success {
+			t.Fatalf("%s: the run failed: %s", tc.name, res.Error)
+		}
+		want := 0
+		if tc.second != "" && tc.says == "" {
+			want = 1
+		}
+		for _, argv := range []string{"server-argv", "hooks-argv"} {
+			told := 0
+			for i, arg := range recorded(t, record, argv) {
+				if arg == trusts && i > 0 && recorded(t, record, argv)[i-1] == "-c" {
+					told++
+				}
+			}
+			if told != want {
+				t.Errorf("%s: %s trusts the directory %d times, want %d:\n%s", tc.name, argv, told, want, recordedFile(t, record, argv))
+			}
+		}
+		if stderr := boxFile(t, box, executor.PathsFor(box).Err()); strings.Contains(stderr, said) != (tc.says != "") ||
+			!strings.Contains(stderr, tc.says) {
+			t.Errorf("%s: the run's error stream is\n%s\nwant it to say %q", tc.name, stderr, tc.says)
+		}
 	}
 }
 

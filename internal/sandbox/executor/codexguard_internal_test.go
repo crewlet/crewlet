@@ -306,8 +306,8 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 			if strings.HasSuffix(name, "no layers read") {
 				out = "\n" + codexRequirementsMark + "\n" + tc.requirements
 			}
-			answer, requirements, _ := codexGuardAnswers(out)
-			off := codexHooksSwitchedOff(codexConfigAnswer(answer), requirements, "/home/box/.codex/config.toml")
+			answered := codexGuardAnswers(out)
+			off := codexHooksSwitchedOff(codexConfigAnswer(answered.own), answered.requirements, "/home/box/.codex/config.toml")
 			if (len(off) > 0) != tc.off {
 				t.Fatalf("switched off by %q, want %t", off, tc.off)
 			}

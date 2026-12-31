@@ -35,20 +35,28 @@ while read -r line; do
 done
 `
 
-// codexSettledStandIn is a Codex that settles on the settings of its home, whose limit it states as that layer's
-// own too, under a layer over that home's where the box holds one's limit in `managed`.
+// codexSettledStandIn is a Codex that settles on the settings of its home, under a layer over that home's where the
+// box holds one's limit in `managed`, and between the two on those of the directory it is asked in where its home
+// trusts one, which it else states as a layer that is not loaded, as Codex does, and always states so one of a
+// directory above it, where the box holds that one's limit in `above`.
 const codexSettledStandIn = `#!/bin/sh
-said() { sed -n "s/^$1 = //p" "$CODEX_HOME/config.toml" 2> /dev/null; }
+said() { sed -n "s/^$2 = //p" "$1/config.toml" 2> /dev/null; }
+own() { o=; for k in model model_context_window model_auto_compact_token_limit model_auto_compact_token_limit_scope model_catalog_json; do
+	v=$(said "$1" "$k"); [ -z "$v" ] || o=$o${o:+,}\"$k\":$v; done; echo "{$o}"; }
+settled() { v=; [ -z "$loads" ] || v=$(said .codex "$1"); [ -n "$v" ] || v=$(said "$CODEX_HOME" "$1"); echo "${v:-$2}"; }
 case "$1" in
 app-server)
-	over=; limit=$(said model_auto_compact_token_limit); own=${limit:+\"model_auto_compact_token_limit\":$limit}
+	over=; there=; loads=; why='To load it, add \"it\" as a trusted project in /home/config.toml.'
+	case $(said "$CODEX_HOME" trust_level) in '"trusted"') loads=1 ;; '"untrusted"') why='\"it\" is marked as untrusted' ;; esac
+	[ ! -d .codex ] || { there='{"name":{"type":"project","dotCodexFolder":"'$(pwd -P)'/.codex"},"config":'$(own .codex)
+		[ -n "$loads" ] || there=$there',"disabledReason":"'$why'"'; there=$there'},'; }
+	[ ! -f "$HOME/above" ] || there=$there'{"name":{"type":"project","dotCodexFolder":"/above/.codex"},"config":{"model_auto_compact_token_limit":'$(cat "$HOME/above")'},"disabledReason":"'$why'"},'
+	limit=$(settled model_auto_compact_token_limit null)
 	[ ! -f "$HOME/managed" ] || { limit=$(cat "$HOME/managed"); over='{"name":{"type":"mdm"},"config":{"model_auto_compact_token_limit":'$limit'}},'; }
-	model=$(said model); window=$(said model_context_window); scope=$(said model_auto_compact_token_limit_scope)
 	while read -r line; do
 		case $line in
 		*'"method":"initialize"'*) echo '{"id":1,"result":{"userAgent":"stand-in"}}' ;;
-		*'"method":"config/read"'*) printf '{"id":2,"result":{"config":{"model":%s,"model_context_window":%s,"model_auto_compact_token_limit":%s,"model_auto_compact_token_limit_scope":%s},"layers":[%s{"name":{"type":"user"},"config":{%s}}]}}\n' \
-			"${model:-\"raisable\"}" "${window:-null}" "${limit:-null}" "${scope:-null}" "$over" "$own" ;;
+		*'"method":"config/read"'*) printf '%s\n' '{"id":2,"result":{"config":{"model":'"$(settled model '"raisable"')"',"model_context_window":'"$(settled model_context_window null)"',"model_auto_compact_token_limit":'"$limit"',"model_auto_compact_token_limit_scope":'"$(settled model_auto_compact_token_limit_scope null)"'},"layers":['"$over$there"'{"name":{"type":"user"},"config":'"$(own "$CODEX_HOME")"'}]}}' ;;
 		esac
 	done ;;
 debug) cat "$HOME/models" ;;
@@ -94,8 +102,9 @@ func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
 	t.Parallel()
 	const (
 		home, work, local = claudeSettingsStored, claudeWorkSettingsStored, claudeWorkLocalSettingsStored
-		codexs            = codexConfigStored
+		codexs, there     = codexConfigStored, codexWorkConfigStored
 		dark              = `{"theme":"dark"}`
+		limit             = "model_auto_compact_token_limit = "
 	)
 	window := func(n int) string { return `{"autoCompactWindow":` + strconv.Itoa(n) + `}` }
 	type files = map[string]string
@@ -163,12 +172,31 @@ func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
 		"deleted since a Codex job": {before: files{codexs: "model_auto_compact_token_limit = 100000\n"}, seats: files{},
 			undone: "model_auto_compact_token_limit in " + codexs},
 		"deleted since, and none that moves it": {before: files{codexs: "file_opener = \"none\"\n"}, seats: files{}, tokens: 244_800},
+		"over what a Codex seat keeps, the setup's where its home trusts the start": {
+			setups: files{codexs: "[projects.\"/w\"]\ntrust_level = \"trusted\"\n", there: limit + "200000\n"},
+			seats:  files{codexs: limit + "100000\n"}, tokens: 200_000},
+		"over the setup's there, the seat's, the higher": {
+			setups: files{codexs: "[projects.\"/w\"]\ntrust_level = \"trusted\"\n", there: limit + "150000\n"},
+			seats:  files{codexs: limit + "100000\n", there: limit + "200000\n"}, tokens: 200_000},
+		"in a start its home would have untrusted": {
+			setups: files{codexs: "[projects.\"/w\"]\ntrust_level = \"untrusted\"\n", there: limit + "90000\n"},
+			seats:  files{codexs: limit + "100000\n"}, tokens: 100_000},
+		"below a directory whose settings no launch has loaded": {
+			setups: files{"above": "90000", there: "file_opener = \"none\"\n"},
+			seats:  files{codexs: limit + "100000\n"}, tokens: 100_000},
+		"in a repository, whose settings Codex does not load": {
+			setups: files{"workspace/.git/HEAD": "ref: refs/heads/main\n", there: limit + "90000\n"},
+			seats:  files{codexs: limit + "100000\n"}, tokens: 100_000},
+		"behind a link, where no launch trusts it": {setups: files{"dotfiles/codex/config.toml": limit + "90000\n"},
+			links: files{codexWorkFolder: "../dotfiles/codex"}, seats: files{codexs: limit + "100000\n"}, tokens: 100_000},
+		"deleted since a Codex job, where it starts": {before: files{there: limit + "100000\n"}, seats: files{},
+			undone: "model_auto_compact_token_limit in " + there},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := NewClaudeCode()
 			for _, set := range []files{tc.before, tc.seats} {
-				if set[codexs] != "" {
+				if set[codexs] != "" || set[there] != "" {
 					r = NewCodex()
 				}
 			}
@@ -339,6 +367,50 @@ func TestASessionsOwnModelIsAskedForUnderWhatTheStartBrings(t *testing.T) {
 	}
 	if args := readAt(saw + "/args"); !strings.Contains(args, "--model claude-of-last-year-1") {
 		t.Errorf("the last question was asked by %q, want it for the session's own model", args)
+	}
+}
+
+// WHERE A CODEX RUN STARTS, ITS LAUNCH MAY COME TO TRUST WHAT THE DIRECTORY SETS OR MAY NOT ([codexStartAsked]), and
+// the question comes before it: so the point is the lower of the two, of what the seat keeps there and of what the
+// setup left; and none where they would have it run on a model that first summarises a session of another's.
+//
+// Mutations, each red: go by the directory's settings alone, or by those without them; pass over what the seat keeps
+// there, or what the setup left; take the lower for a model of another hash.
+func TestACodexPointIsTheLowerOfWhatALaunchMayTrust(t *testing.T) {
+	t.Parallel()
+	limit := func(n int) string { return "model_auto_compact_token_limit = " + strconv.Itoa(n) + "\n" }
+	for name, tc := range map[string]struct {
+		home, setups, seats string // the home's settings, and those of the start directory by whose they are
+		tokens              int64
+		names               string // in a mark
+	}{
+		"what the seat keeps there, the lower": {home: limit(150_000), seats: limit(120_000), tokens: 120_000},
+		"and the higher":                       {home: limit(100_000), seats: limit(200_000), tokens: 100_000},
+		"what the setup left there, the lower": {home: limit(150_000), setups: limit(90_000), tokens: 90_000},
+		"the higher":                           {home: limit(100_000), setups: limit(200_000), tokens: 100_000},
+		"the seat's over the setup's":          {setups: limit(90_000), seats: limit(120_000), tokens: 120_000},
+		"another model of the same kind":       {seats: "model = \"limited\"\n", tokens: 244_800},
+		"one of another kind":                  {setups: "model = \"gpt-of-next-year\"\n", names: "another model"},
+		"one the catalogue lacks":              {seats: "model = \"gone\"\n", names: "lists no gone"},
+		"in the place of one it lacks":         {home: "model = \"gone\"\n", seats: "model = \"limited\"\n", names: "lists no gone"},
+		"a catalogue of the setup's":           {setups: "model_catalog_json = \"/models.json\"\n", names: "a model catalogue"},
+		"one of the seat's":                    {seats: "model_catalog_json = \"/models.json\"\n", names: "a model catalogue"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := NewCodex()
+			box, _ := settledBox(t, r)
+			if tc.setups != "" {
+				put(t, PathsFor(box).Home, codexWorkConfigStored, tc.setups)
+			}
+			seats := map[string]string{codexConfigStored: tc.home, codexWorkConfigStored: tc.seats}
+			maps.DeleteFunc(seats, func(_, text string) bool { return text == "" })
+			point, err := r.ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Release: codexCarryRelease, Writer: codexCarryRelease,
+				Memory: setOfFiles(seats), MemorySetup: sandbox.MemorySetup{Made: true}})
+			if err != nil || point.Tokens != tc.tokens || (point.Mark == "") != (tc.names == "") || !strings.Contains(point.Why, tc.names) {
+				t.Errorf("the point reads %+v (%v), want %d tokens, or a mark that names %q", point, err, tc.tokens, tc.names)
+			}
+		})
 	}
 }
 
