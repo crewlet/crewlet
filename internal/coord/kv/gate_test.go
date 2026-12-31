@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -312,12 +313,15 @@ func TestTheViewStopsWhenIdleAndStartsAgainWhenAsked(t *testing.T) {
 		t.Fatal("a gate judged after the view stopped did not start a new one")
 	}
 
-	// AND CLOSE WAITS FOR IT.
+	// AND CLOSE WAITS FOR IT, after which none begins any more.
 	s.Close()
 	select {
 	case <-restarted.exited:
 	default:
 		t.Fatal("Close returned with the view's watch still running")
+	}
+	if _, _, err := s.FleetProtocolFloor(t.Context()); !errors.Is(err, coord.ErrUnavailable) || s.gate.run != nil {
+		t.Errorf("a gate of a closed store = %v, with a view begun = %v; want that it can't be told, and none", err, s.gate.run != nil)
 	}
 }
 

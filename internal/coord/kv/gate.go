@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // gateView is the protocol gate's view of the seat lease bucket: a WATCH that
@@ -18,12 +21,12 @@ import (
 // judged, [Store.streamEnd] reads the bucket's last sequence and clock from
 // the stream leader and the gate waits until the view has consumed through it
 // with no revision skipped above what it had applied when the read began, so it
-// sees what a certified listing would, whatever member the watch reads.
+// sees what a certified listing would.
 // A listing per claim costs a function of the leases held, and the cheaper
 // shapes break the gate (package doc, "The protocol gate's view").
 // It runs only while this node judges gates, stopping [gateViewIdle] after the
-// last; a view that cannot reach the leader, does not catch up within the read
-// budget, or whose watch dies answers UNKNOWN, and the next gate restarts it.
+// last. A gate that finds it over, or reading the copy of a member that leads no
+// more, begins it anew; one whose time ends before the view is exact is UNKNOWN.
 type gateView struct {
 	s *Store
 
@@ -36,6 +39,8 @@ type gateView struct {
 	// stop measures from.
 	lastUse time.Time
 	idle    *time.Timer
+	// closed is that no run begins any more ([gateView.close]).
+	closed bool
 }
 
 // gateRun is one start of the view: its watch and what the watch has taken
@@ -63,7 +68,11 @@ type gateRun struct {
 	// advanced is closed and replaced whenever applied moves or the run
 	// fails, so a barrier waits on it rather than polling.
 	advanced chan struct{}
-	// failed is why the watch stopped, when it stopped on its own.
+	// open is whether the watch has begun, and under the lead whose copy it reads,
+	// none where nobody says.
+	open  bool
+	under jsapi.Reign
+	// failed is why the run is over, when nobody stopped it.
 	failed error
 
 	stop context.CancelFunc
@@ -159,31 +168,28 @@ func (c gateClock) live(e entry) bool {
 }
 
 // settle is the barrier: it reads the seat lease bucket's last sequence and
-// clock from its stream leader, waits until the view has taken in every
-// message through that sequence, and hands back the run it waited on and the
-// clock. The view is started if it is not running.
+// clock from its stream leader, waits until the view has taken in every message
+// through that, and hands back the run it waited on and the clock.
 //
 // The watch walks the stream by sequence and passes over a message already
 // removed, so a record a later write replaced before the walk reached it is
 // never delivered, and that write may lie past the target. Reaching the target
 // is exact only when nothing above what the view had applied before the read
 // was skipped; otherwise the barrier reads the leader again.
+//
+// A CALLER WITH NO DEADLINE waits as long as one that has a cluster make a
+// consumer ([jsprovision.MakeOwn]), since the view may be yet to have its own.
 func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
-	run, err := v.ensure(ctx)
-	if err != nil {
-		return nil, gateClock{}, err
-	}
-	// A CALLER WITH NO DEADLINE waits the client's default, as the one-request
-	// read it waits on does ([leaderInfo], [jsprovision.ReadBoundedWith] says
-	// why): the rest is the running view taking in lease records the leader
-	// has committed, kilobytes, never a metadata write. The watch's create,
-	// which is one, came before, in ensure, at its own term.
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, v.s.view.Options().DefaultTimeout)
+		ctx, cancel = context.WithTimeout(ctx, jsprovision.AskTerm(true))
 		defer cancel()
 	}
-	for behind := 1; ; {
+	for rests := 0; ; {
+		run := v.ensure(ctx)
+		if run == nil {
+			return nil, gateClock{}, unavailable("judge the protocol gate", errors.New("this node's store is closed"))
+		}
 		v.mu.Lock()
 		seen, seenAt := run.applied, run.appliedAt
 		v.mu.Unlock()
@@ -191,24 +197,25 @@ func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
 		if err != nil {
 			return nil, gateClock{}, err
 		}
-		if end.last != 0 && (end.last < seen || end.last == seen && !end.written.Equal(seenAt)) {
-			if err = v.askAgain(ctx, run, end.last, seen, behind); err != nil {
-				return nil, gateClock{}, err
-			}
-			behind++
+		exact, why := v.reach(ctx, run, end, seen, seenAt)
+		switch {
+		case exact:
+			return run, gateClock(end.at), nil
+		case why == nil:
 			continue
 		}
-		exact, err := v.reach(ctx, run, end.last, seen)
-		if err != nil {
-			return nil, gateClock{}, err
-		}
-		if exact {
-			return run, gateClock(end.at), nil
+		rests++
+		rest := time.NewTimer(backoff.Doubling(rests, askAgainFirst, askAgainMost))
+		select {
+		case <-rest.C:
+		case <-ctx.Done():
+			rest.Stop()
+			return nil, gateClock{}, unavailable("judge the protocol gate", fmt.Errorf("%w: %w", why, ctx.Err()))
 		}
 	}
 }
 
-// The rests before the leader is asked again whose word was below what the view had taken in: from
+// The rests before the leader is asked again where the view couldn't be told by its word: from
 // what it takes to apply a write that is committed, some milliseconds, up to the tenth of a second
 // that a read of the leader's rests between its tries (internal/jsapi's betweenTries).
 const (
@@ -216,119 +223,122 @@ const (
 	askAgainMost  = 100 * time.Millisecond
 )
 
-// askAgain rests before the leader is asked once more, by whose word the bucket ends at target, below
-// seen, what run had taken in before, or there with another message: NOTHING IS JUDGED BY A WORD THAT
-// KNOWS LESS THAN THE VIEW. A leader that is yet to apply a write it committed, which the member that the
-// view hears has, says so for a moment, and one that leads no more for longer. A bucket that came back
-// from an older copy says so until others wrote past the view, and need not hold what that has: the
-// view's watch went with the broker ([jsapi.Leader.Follow]), and until it has ended no gate can be told.
-func (v *gateView) askAgain(ctx context.Context, run *gateRun, target, seen uint64, behind int) error {
-	v.mu.Lock()
-	failed := run.failed
-	v.mu.Unlock()
-	if failed != nil {
-		return unavailable("judge the protocol gate", failed)
-	}
-	rest := time.NewTimer(backoff.Doubling(behind, askAgainFirst, askAgainMost))
-	defer rest.Stop()
-	select {
-	case <-rest.C:
-		return nil
-	case <-ctx.Done():
-		return unavailable("judge the protocol gate", fmt.Errorf(
-			"%s ends at %d by its leader's word, and this node has seen other messages there, up to %d: %w",
-			v.s.leases.kv.Bucket(), target, seen, ctx.Err()))
-	}
-}
-
-// reach waits until run has taken in every message through target, and
-// reports whether it skipped none above seen, what it had applied before
-// target was read.
-func (v *gateView) reach(ctx context.Context, run *gateRun, target, seen uint64) (bool, error) {
+// reach waits until run has taken in every message through end, by the word of the leader, and reports whether
+// the gate can be judged by it then: not where it skipped one above seen, what it had applied before that word
+// was asked for. why is what else keeps it from that, for as long as the leader says no more or the run is over.
+//
+// NOTHING IS JUDGED BY A WORD THAT KNOWS LESS THAN THE VIEW. A leader that is yet to apply a write it committed
+// says so for a moment. A bucket that came back from an older copy says so until others wrote past the view, and
+// need not hold what that has: its watch went with the broker ([jsapi.Leader.Follow]), and ends the run. One that
+// came back with no lease in it, or lost them all to age, is judged at once, by the deadlines the view has.
+//
+// NOR BY A VIEW OF ANOTHER'S COPY than the one that leads now, which may stand still: that ends the run at once.
+func (v *gateView) reach(ctx context.Context, run *gateRun, end streamEnd, seen uint64, seenAt time.Time) (exact bool, why error) {
+	bucket := v.s.leases.kv.Bucket()
+	below := end.last != 0 && (end.last < seen || end.last == seen && !end.written.Equal(seenAt))
 	for {
 		v.mu.Lock()
+		if run.open && run.failed == nil && run.under != (jsapi.Reign{}) && run.under != end.under {
+			v.fail(run, fmt.Errorf("the view reads %s on %s, and %s leads it now", bucket, run.under.Leader, end.under.Leader))
+		}
 		failed, advanced := run.failed, run.advanced
-		caught, skipped := run.applied >= target, run.skipped
+		caught, skipped := run.open && run.applied >= end.last, run.skipped
 		v.mu.Unlock()
 		switch {
 		case failed != nil:
-			return false, unavailable("judge the protocol gate", failed)
+			return false, failed
+		case below:
+			return false, fmt.Errorf("%s ends at %d by its leader's word, and this node has seen other messages there, up to %d", bucket, end.last, seen)
 		case caught:
 			return skipped <= seen, nil
 		}
 		select {
 		case <-advanced:
 		case <-ctx.Done():
-			return false, unavailable("judge the protocol gate", fmt.Errorf(
-				"the view did not catch up with %s's last write: %w",
-				v.s.leases.kv.Bucket(), ctx.Err()))
+			return false, fmt.Errorf("the view did not catch up with %s's last write", bucket)
 		}
 	}
 }
 
-// ensure starts the view's watch if it is not running — or if the run that
-// was running failed — and marks the use the idle stop measures from.
+// ensure is the view's run: the one there is, or a new one where there is none or it is over, and none once the
+// view is closed. It marks the use the idle stop measures from.
 //
-// The watch OUTLIVES the gate that starts it, ended by the idle stop or Close,
-// so it takes the caller's context without its cancellation: a claim that
-// gives up must not stop the view every later claim reads.
-func (v *gateView) ensure(ctx context.Context) (*gateRun, error) {
+// A NEW ONE BEGINS ITS WATCH BY ITSELF, which can take a metadata write's term where nobody leads: no gate waits
+// for that past its own time or holds up another, and the next goes on with what one that gave up had begun. The
+// watch OUTLIVES the gate that starts it, ended by the idle stop or Close, so it takes the caller's context
+// without its cancellation.
+func (v *gateView) ensure(ctx context.Context) *gateRun {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.lastUse = time.Now()
-	if v.run != nil && v.run.failed == nil {
-		return v.run, nil
+	switch {
+	case v.closed:
+		return nil
+	case v.run != nil && v.run.failed == nil:
+		return v.run
 	}
 	v.halt()
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	l := v.s.leases
-	//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
-	w, err := l.list.WatchAll(ctx)
-	if err != nil {
-		cancel()
-		return nil, unavailable("watch "+l.kv.Bucket()+" for the protocol gate", err)
-	}
+	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	run := &gateRun{
 		records:    map[string]entry{},
 		byProtocol: map[int]map[string]struct{}{},
 		advanced:   make(chan struct{}),
-		stop:       cancel,
+		stop:       stop,
 		exited:     make(chan struct{}),
 	}
 	v.run = run
 	go func() {
 		defer close(run.exited)
-		v.consume(ctx, run, l, w)
+		why := v.consume(ctx, run, v.s.leases)
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.fail(run, why)
 	}()
 	if v.idle == nil {
 		v.idle = time.AfterFunc(gateViewIdle, v.stopIfIdle)
 	} else {
 		v.idle.Reset(gateViewIdle)
 	}
-	return run, nil
+	return run
 }
 
-// consume applies the bucket's watch to its run until the watch ends.
-func (v *gateView) consume(ctx context.Context, run *gateRun, l *lane, w jetstream.KeyWatcher) {
-	for kve := range w.Updates() {
-		if kve == nil {
-			// The end of the initial values — the client's guess, which
-			// the barrier does not rely on.
-			continue
-		}
-		v.apply(ctx, run, l, kve)
+// consume applies the bucket's watch to run until it ends, and answers with what.
+func (v *gateView) consume(ctx context.Context, run *gateRun, l *lane) error {
+	//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
+	w, err := l.list.WatchAll(ctx)
+	if err != nil {
+		return fmt.Errorf("watch %s: %w", l.kv.Bucket(), err)
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if ctx.Err() == nil && run.failed == nil {
-		// Ended on its own: the connection closed, or the consumer was
-		// lost for good. Every gate waiting on this run answers unknown,
-		// and the next gate starts a new one.
-		run.failed = fmt.Errorf("the watch of %s ended", l.kv.Bucket())
-		run.stop()
-		close(run.advanced)
-		run.advanced = make(chan struct{})
+	if of, says := w.(interface{ under() jsapi.Reign }); says {
+		run.under = of.under()
 	}
+	run.open = true
+	run.tell()
+	v.mu.Unlock()
+	for kve := range w.Updates() {
+		if kve != nil { // The end of the first answer, which the barrier does not go by.
+			v.apply(ctx, run, l, kve)
+		}
+	}
+	return fmt.Errorf("the watch of %s ended", l.kv.Bucket())
+}
+
+// fail ends run for why, if nothing has yet: every gate waiting on it hears so, and the next begins
+// another. Held under the view's mutex.
+func (v *gateView) fail(run *gateRun, why error) {
+	if run.failed != nil {
+		return
+	}
+	run.failed = why
+	run.stop()
+	run.tell()
+}
+
+// tell wakes every gate that waits on r. Held under the view's mutex.
+func (r *gateRun) tell() {
+	close(r.advanced)
+	r.advanced = make(chan struct{})
 }
 
 // apply takes one message of the bucket into a run. Every message advances
@@ -369,8 +379,7 @@ func (v *gateView) apply(ctx context.Context, run *gateRun, l *lane, kve jetstre
 			run.skipped = r - 1
 		}
 		run.applied, run.appliedAt = r, kve.Created()
-		close(run.advanced)
-		run.advanced = make(chan struct{})
+		run.tell()
 	}
 }
 
@@ -406,9 +415,10 @@ func (v *gateView) stopIfIdle() {
 	v.halt()
 }
 
-// close stops the view and waits for its goroutines.
+// close stops the view for good and waits for its goroutines.
 func (v *gateView) close() {
 	v.mu.Lock()
+	v.closed = true
 	if v.idle != nil {
 		v.idle.Stop()
 	}
@@ -435,10 +445,11 @@ func (v *gateView) halt() {
 }
 
 // streamEnd is where a lease bucket ends: its last message, zero for none, that
-// one's instant, and the clock of the leader that said so.
+// one's instant, and the clock and the lead of who said so.
 type streamEnd struct {
 	last        uint64
 	written, at time.Time
+	under       jsapi.Reign
 }
 
 // streamEnd reads a lease bucket's end and clock from its stream
@@ -456,7 +467,7 @@ func (s *Store) streamEnd(ctx context.Context, l *lane) (streamEnd, error) {
 		return streamEnd{}, fmt.Errorf("%w: the broker did not report %s's stream state",
 			coord.ErrUnavailable, l.kv.Bucket())
 	}
-	end := streamEnd{at: info.TimeStamp.UTC()}
+	end := streamEnd{at: info.TimeStamp.UTC(), under: jsapi.ReignOf(info)}
 	if info.State.Msgs > 0 {
 		end.last, end.written = info.State.LastSeq, info.State.LastTime
 	}
@@ -464,8 +475,7 @@ func (s *Store) streamEnd(ctx context.Context, l *lane) (streamEnd, error) {
 }
 
 // Close stops what the store runs in the background — the gate's view of the
-// seat lease bucket — and waits for it. The store answers nothing after it that
-// needs the view without starting it again.
+// seat lease bucket — and waits for it. The store judges no gate after it.
 func (s *Store) Close() {
 	s.gate.close()
 }

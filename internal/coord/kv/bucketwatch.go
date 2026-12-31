@@ -168,7 +168,7 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom)
 	}
 	w := &bucketWatcher{bucket: b.Bucket(), pre: pre, updates: make(chan jetstream.KeyValueEntry, watchBuffer),
 		end: end, over: life.Done(), why: func() error { return context.Cause(life) },
-		pending: on.Pending, answered: !from.answer}
+		reads: on.Under, pending: on.Pending, answered: !from.answer}
 	go w.run(life, on)
 	return w, nil
 }
@@ -184,6 +184,7 @@ type bucketWatcher struct {
 	end         context.CancelCauseFunc // ends the watcher's life
 	over        <-chan struct{}         // closed once that ended
 	why         func() error            // what ended it
+	reads       jsapi.Reign             // the lead whose copy it reads
 
 	// [bucketWatcher.run]'s alone: whether the first answer has ended, how many entries it has, and
 	// how many of them have come.
@@ -203,6 +204,9 @@ func (w *bucketWatcher) Stop() error {
 // lost reports whether the watcher ended with its consumer, and not by its caller or with
 // the connection.
 func (w *bucketWatcher) lost() bool { return errors.Is(w.why(), jsapi.ErrConsumerLost) }
+
+// under is the lead whose copy the watcher reads, which goes on once that is over until its consumer is given up.
+func (w *bucketWatcher) under() jsapi.Reign { return w.reads }
 
 // run hands on what the watcher's consumer delivers for as long as both live.
 func (w *bucketWatcher) run(life context.Context, on *jsapi.Following) {
@@ -235,7 +239,7 @@ func (w *bucketWatcher) deliver(d jsapi.Delivery) {
 
 // hand waits for the watcher's reader to have room for e, or for the watch to
 // end: a reader that gave up partway reads no more, and a delivery still waiting
-// for it would keep the client's goroutine and the whole buffer for good.
+// for it would keep the watcher's goroutine and its whole buffer for good.
 func (w *bucketWatcher) hand(e jetstream.KeyValueEntry) {
 	select {
 	case w.updates <- e:

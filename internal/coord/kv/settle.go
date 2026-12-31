@@ -123,7 +123,7 @@ type keyClass struct {
 // class of a bucket that declares no other, and in one that does a small
 // value no key the store writes reaches (TestFleetContract). It
 // bounds every write ([settledBucket.carriedBack]) and times every read
-// ([leaderReader.leaderFor]), pass and watch ([settledBucket.quiet]). Per
+// ([leaderReader.leaderFor]) and pass ([settledBucket.passQuiet]). Per
 // bucket, never per key name: one name means different things in different
 // buckets.
 type holding struct {

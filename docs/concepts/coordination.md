@@ -291,7 +291,7 @@ Where not even the word comes in all that time, what the leader sends may not ge
 though its answers do: a connection between two members can be dead while the one beside it works.
 Another pass could wait as long, so every key is read by itself at once, not after three passes.
 
-The marker sweep reads through a watch, on any member's copy, headers alone: nothing
+The marker sweep reads through a watch, headers alone: nothing
 certifies it, it owes nobody a complete answer, and what it misses goes on its next tick.
 
 The **watches** the store hands its callers all begin with exactly this
@@ -311,8 +311,8 @@ again rather than leaving the node with no answer
 — and deferring every delivery it receives — until somebody next pauses or
 resumes a seat. The changes then come from a consumer that begins right after the
 revision the listing began at, so none can fall between the answer and the first
-change, whichever copy serves it, and a revision of a record no newer
-than the one the answer holds is not passed on as a change — an older read
+change, and a revision of a record no newer than the one the answer holds is not
+passed on as a change — an older read
 state pushed late would put a tab back on a cursor its person had moved past.
 It costs what a listing costs, once for each watch a node starts — a family's
 at boot, a run's each time the node takes the run up — and again whenever a
@@ -325,14 +325,14 @@ when nothing arrived in ten; no heartbeat passes a value still crossing, so
 across a link a value longer than ten seconds to arrive is cut and sent again
 for ever. Measured, a run's record taking 20 or 25 seconds to cross never
 arrived, and about four copies of it were carried in four times its crossing.
-The store's consumer beats at a pass's quiet for what it watches, so the same
-records arrived once, at 20.5 and 25.6 seconds. The cost is a lost consumer
-noticed after up to twice that quiet: six minutes for a run's watch across a
-link, ten seconds in process. One lost before it was made, with a broker member
-that left, costs
-[two seconds](../guides/deployment.md#a-clustered-node-is-given-longer-to-create-them). The marker sweep's consumer carries headers
-alone, which cross in milliseconds, and beats every five seconds. The pass of
-the sandbox runs' **standing** carries headers alone too: the seat, the
+The store's consumer beats every five seconds as well, but a beat that is late
+is no loss by itself. The node then asks the leader for a small word, as it does
+in a pass, and only a consumer still silent a second after that word is lost.
+So such a record arrives once, and a loss is noticed within some ten seconds, on
+any link that isn't carrying something large at that moment. One lost before it
+was made, with a broker member that left, costs
+[two seconds](../guides/deployment.md#a-clustered-node-is-given-longer-to-create-them). The pass of
+the sandbox runs' **standing** carries headers alone: the seat, the
 handle's SHA-256 and the lease epoch a run's writer states as headers in the
 same message as its record, which the boot's epoch floor and one seat's
 listings read in place of the records. It keeps the runs' quiet,
@@ -349,14 +349,21 @@ half it read, and each key is handed over once, at the newest revision the
 listing read. What a listing may do is **lag** — a key claimed or deleted while
 it ran can be seen late, which is a placement that converges one tick later.
 
-**A broker put back from an older copy of its store** holds other records than a
-node has heard of. Every watch reads through a consumer that the stream's leader
-keeps in memory, so it is gone once the broker has restarted or the bucket was
-put back. The node sees that within some ten seconds, begins another one from
-where it was, and compares the keys' headers with what it had heard. Where the
-bucket still holds all of that, as after any other restart, the watch goes on and
-no record is read again. Where it doesn't, the watch begins again with a whole
-listing, so the node holds what the store does, whatever was written since.
+**A watch reads the copy of the member that leads its stream**, through a consumer
+that member keeps in memory. So the consumer is gone once that member has restarted
+or the bucket was put back, which the node sees within some ten seconds. It isn't
+gone when another member takes over the lead, though the copy it reads may stand
+still from then on, or hold what the others lost. So the node asks twice a minute
+who leads, and gives the consumer up once that is another member.
+
+The watch of a family, a run or a meet then begins another consumer from where it
+was, and compares the keys' headers with what it had heard. Where the bucket still
+holds all of that, as after most restarts, the watch goes on and no record is read
+again. Where it doesn't, as in **a broker put back from an older copy of its store**,
+the watch begins again with a whole listing, so the node holds what the store does,
+whatever was written since. The other watches end there, and whoever reads them
+begins anew: the leases', the marker sweep's, and the view by which a node takes no
+seat [beside an older build](seat-ownership.md#mixed-version-fleets).
 
 The certification costs one index read — one API request for each hundred
 thousand keys of the class — and one leader read for each key the pass lost.
@@ -666,7 +673,7 @@ findings by size and SHA-256, so the readers that keep a beat's, a turn's or
 a boot's window (the duty's tick, the atlas, the credential judgement) read
 statuses alone
 ([Integration reconcile](integration-reconcile.md#what-a-surfaces-records-keep)).
-A pass or a watch over a class waits the raw crossing of its bound. Each
+A pass over a class waits the raw crossing of its bound. Each
 record of the positions register is held to its class by its own fields, each
 bounded where its record is validated: an engine-written sentence is cut to
 what it takes as stored, and a value a person or the configuration gives is

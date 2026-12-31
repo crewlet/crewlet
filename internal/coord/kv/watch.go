@@ -43,8 +43,13 @@ func heardOf(kve jetstream.KeyValueEntry) heard {
 	return heard{revision: kve.Revision(), created: kve.Created(), removed: removed(kve)}
 }
 
-// errWentBack is a watch whose bucket ends before what it had when the watch began.
-var errWentBack = errors.New("coord/kv: the bucket ends before where it did as the watch of it began")
+// errWentBack is a bucket that is no more the one that a watch of it knew.
+var errWentBack = errors.New("coord/kv: the bucket does not hold what was known of it")
+
+// errUntold is a record that a watch knew and the bucket has no word of. Who removed it may have been swept since,
+// or the store went back: nobody can tell which.
+var errUntold = errors.New("coord/kv: a record is gone with nothing that says so: removed so long ago that its " +
+	"marker was swept, or lost where the broker came back from an older copy of its store")
 
 // watchUnder opens a watch. The caller owns the watcher and stops it; on a failure
 // there is none.
@@ -147,36 +152,47 @@ func (w *watching) again(ctx context.Context) bool {
 		log.InfoContext(ctx, "coord_kv_watch_not_resumed", "watch", w.what, "error", err)
 		return false
 	}
-	switch now, err := w.list(ctx, true); {
-	case err != nil:
-		log.InfoContext(ctx, "coord_kv_watch_not_resumed", "watch", w.what, "error", err)
-	case !w.holds(now):
+	now, err := w.list(ctx, true)
+	if err == nil {
+		err = w.holds(now)
+	}
+	switch {
+	case err == nil:
+		w.w = on
+		return true
+	case errors.Is(err, errWentBack):
 		log.WarnContext(ctx, "coord_kv_went_back", "watch", w.what, "heard_up_to", w.seen, "ends_at", now.upTo,
 			"detail", "the broker came back with other records than this node had heard of, as after its store was "+
 				"put back from an older copy; the watch begins anew, so what this node knows is what the store holds now")
 	default:
-		w.w = on
-		return true
+		log.InfoContext(ctx, "coord_kv_watch_not_resumed", "watch", w.what, "error", err)
 	}
 	_ = on.Stop()
 	return false
 }
 
-// holds reports whether the bucket that now is the answer of is still the one the watch heard: each key
-// is at the very message heard, or at one that is news. A removal's own message may be gone, swept since.
-func (w *watching) holds(now answer) bool {
+// holds is nil where the bucket that now is the answer of is still the one the watch heard: each key is at the
+// very message heard, or at one that is news. A removal's own message may be gone, swept since. Else it is
+// [errWentBack], or [errUntold] where more was written since and only a record is missing.
+func (w *watching) holds(now answer) error {
+	if now.upTo < w.seen {
+		return errWentBack
+	}
 	for key, kve := range now.latest {
 		if was := w.held[key]; kve.Revision() <= w.known(key) &&
 			(was.revision != kve.Revision() || !was.created.Equal(kve.Created())) {
-			return false
+			return errWentBack
 		}
 	}
 	for key, was := range w.held {
 		if _, there := now.latest[key]; !there && !was.removed {
-			return false
+			if now.upTo == w.seen {
+				return errWentBack // Its removal would have been written past that.
+			}
+			return errUntold
 		}
 	}
-	return now.upTo >= w.seen
+	return nil
 }
 
 // recordWatch is what one family hands [watchRecords].
@@ -208,9 +224,10 @@ type recordWatch[U any] struct {
 // count guess, or never once a consumer's pending messages are removed, leaving
 // nodes waiting. The call returns once that answer is in hand; failing to
 // certify it, or an unreadable record in it, is the call's error, not a closed
-// channel. Later changes come off a consumer of the stream leader's: LATE but in
-// order, and none undoes a newer one ([watching.news]). Each family's doc says
-// why it can carry that lag.
+// channel. Later changes come off the stream leader's own copy: in order, none
+// undoing a newer one ([watching.news]), and LATE while a member that leads no
+// more is still read (internal/jsapi's Follow). Each family's doc says why it can
+// carry that lag.
 func watchRecords[U any](ctx context.Context, f *FleetStore, kv jetstream.KeyValue,
 	filter string, family recordWatch[U]) (<-chan U, error) {
 

@@ -50,7 +50,9 @@ func (b *returningBroker) Dial(network, address string) (net.Conn, error) {
 
 func newReturningBroker(t *testing.T) *returningBroker {
 	t.Helper()
-	b := &returningBroker{t: t, srv: externaltest.Start(t, int32(queue.MaxPayloadBytes)),
+	// It keeps its name, as an operator's does: by another a gate knows at once that its view is over.
+	named := func(o *server.Options) { o.ServerName = "the-operators" }
+	b := &returningBroker{t: t, srv: externaltest.Start(t, int32(queue.MaxPayloadBytes), named),
 		copied: filepath.Join(t.TempDir(), "copy")}
 	var clients [2]jetstream.JetStream
 	for i := range b.conns {
@@ -180,6 +182,7 @@ type watchedByMine struct {
 	reads        *follower[coord.ChatReadUpdate]
 	meets        *follower[coord.MeetUpdate]
 	runs         *follower[coord.SandboxRunUpdate]
+	settings     *follower[coord.FleetSettingsUpdate] // of the families that go through [watchEntries]
 	paused       pausesBook
 }
 
@@ -207,6 +210,7 @@ func (w *watchedByMine) watch(t *testing.T) {
 	w.runs = follow(t, func(ctx context.Context) (<-chan coord.SandboxRunUpdate, error) {
 		return w.mine.WatchSandboxRun(ctx, watchedRun)
 	})
+	w.settings = follow(t, w.mine.WatchFleetSettings)
 }
 
 // takes has a write taken, as a node writes again what its store could not answer, on a busy machine or while
@@ -257,6 +261,18 @@ func (w *watchedByMine) written(t *testing.T, n int) {
 		})
 		return err
 	})
+	takes(t, "write the settings", func() error {
+		s, _, err := w.theirs.FleetSettings(t.Context())
+		if err != nil {
+			return err
+		}
+		s.Settings, s.By, s.ByKind, s.At = fmt.Appendf(nil, `{"n":%d}`, n), "omar-ali", iam.ActorHuman, time.Now().UTC()
+		_, taken, err := w.theirs.SetFleetSettings(t.Context(), s)
+		if err == nil && !taken {
+			t.Errorf("the settings were written by somebody else")
+		}
+		return err
+	})
 }
 
 // heard waits until each watch has heard of the change that n tells from every other.
@@ -271,6 +287,9 @@ func (w *watchedByMine) heard(t *testing.T, n int) {
 	w.meets.hears(t, "the meet's change", func(u coord.MeetUpdate) bool { return u.Found && u.Meet.Seq == n })
 	w.runs.hears(t, "the run's change", func(u coord.SandboxRunUpdate) bool {
 		return u.Found && string(u.Record.Value) == fmt.Sprintf(`{"n":%d}`, n)
+	})
+	w.settings.hears(t, "the settings", func(u coord.FleetSettingsUpdate) bool {
+		return u.Settings != nil && string(u.Settings.Settings) == fmt.Sprintf(`{"n":%d}`, n)
 	})
 }
 
@@ -336,7 +355,7 @@ func (b *pausesBook) is(t *testing.T, store *FleetStore) {
 // openings is how often each watch was opened.
 func (w *watchedByMine) openings() map[string]int64 {
 	return map[string]int64{"pauses": w.pauses.opened.Load(), "chat reads": w.reads.opened.Load(),
-		"meet": w.meets.opened.Load(), "run": w.runs.opened.Load()}
+		"meet": w.meets.opened.Load(), "run": w.runs.opened.Load(), "settings": w.settings.opened.Load()}
 }
 
 // A NODE THAT RUNS THROUGH ITS BROKER'S RETURN FROM AN OLDER COPY HEARS WHAT IS WRITTEN AFTER IT, and holds
@@ -428,19 +447,34 @@ func TestABrokerThatComesBackWithAllItHadEndsNoWatch(t *testing.T) {
 	}
 }
 
+// watchersKV keeps hold of the watchers that it hands out.
+type watchersKV struct {
+	settledBucket
+	made chan *bucketWatcher
+}
+
+func (k watchersKV) watchPast(ctx context.Context, keys string, revision uint64) (jetstream.KeyWatcher, error) {
+	w, err := k.settledBucket.watchPast(ctx, keys, revision)
+	if err == nil {
+		k.made <- w.(*bucketWatcher)
+	}
+	return w, err
+}
+
 // A WATCH WHOSE BUCKET ENDS BEFORE WHERE IT DID AS THE WATCH BEGAN is none, and is asked for again: its
-// watcher waits for what lies past that.
+// watcher waits for what lies past that. That one is over with it.
 //
-// Mutation: leave the comparison out of [watchUnder].
+// Mutations: in [watchUnder] leave the comparison out; leave the watcher be where there is no watch.
 func TestAWatchOfABucketThatWentBackAsItBeganIsNone(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	putBudget(t.Context(), t, f.meets, "org", 1)
 	held := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(f.meets)))
+	kept := watchersKV{f.meets.(settledBucket), make(chan *bucketWatcher, 1)}
 	opened := make(chan error, 1)
 	go func() {
-		on, err := watchUnder(t.Context(), f.js, f.meets, jetstream.AllKeys, "the case")
+		on, err := watchUnder(t.Context(), f.js, kept, jetstream.AllKeys, "the case")
 		if err == nil {
 			_ = on.w.Stop()
 		}
@@ -456,6 +490,11 @@ func TestAWatchOfABucketThatWentBackAsItBeganIsNone(t *testing.T) {
 	held.Release()
 	if err := <-opened; !errors.Is(err, errWentBack) || !errors.Is(err, coord.ErrUnavailable) {
 		t.Errorf("the watch = %v, want that it can't be had now", err)
+	}
+	select {
+	case <-(<-kept.made).over:
+	default:
+		t.Error("its watcher reads on, and nobody has a hold of it")
 	}
 }
 
@@ -477,7 +516,8 @@ func (w *stoppedWatcher) Stop() error { w.stopped = true; return nil }
 
 // A WATCH GOES ON WITH ANOTHER CONSUMER ONLY WHERE ITS BUCKET IS STILL THE ONE IT HEARD: each key at the very
 // message heard or at one that is yet to be delivered. Told by its headers alone, from where it had heard up
-// to. Any other is over, and leaves no watcher behind.
+// to. Any other is over, and leaves no watcher behind. NO OPERATOR IS TOLD OF A STORE THAT WENT BACK where a
+// record alone is missing and more was written since: whoever removed it may have been swept.
 //
 // Mutations: each comparison of [watching.holds] left out by itself; the end of [watching.again] that stops
 // what it had begun.
@@ -498,23 +538,28 @@ func TestAWatchGoesOnOnlyWhereItsBucketIsTheOneItHeard(t *testing.T) {
 		noNext error
 		noList error
 		goesOn bool
+		is     error // of [watching.holds]
 	}{
 		"the same":                                    {now: same, upTo: 10, goesOn: true},
 		"written since":                               {now: append([]jetstream.KeyValueEntry{entry("b", 13, 0)}, same...), upTo: 13, goesOn: true},
 		"a key written again since":                   {now: []jetstream.KeyValueEntry{entry("a", 13, 0), same[1], same[2]}, upTo: 13, goesOn: true},
 		"a removal's message swept":                   {now: same[:2], upTo: 10, goesOn: true},
-		"it ends before, and all else is the same":    {now: same[:2], upTo: 9},
-		"a key it holds is gone":                      {now: same[1:], upTo: 10},
-		"a key it never heard of":                     {now: append([]jetstream.KeyValueEntry{entry("b", 5, 0)}, same...), upTo: 10},
-		"a key at an older message":                   {now: []jetstream.KeyValueEntry{entry("a", 2, 0), same[1], same[2]}, upTo: 10},
-		"another message at the same revision":        {now: []jetstream.KeyValueEntry{entry("a", 3, time.Second), same[1], same[2]}, upTo: 10},
-		"another where one was read late":             {now: []jetstream.KeyValueEntry{same[0], entry("read-late", 12, time.Second), same[2]}, upTo: 12},
-		"one read late at a message from before that": {now: []jetstream.KeyValueEntry{same[0], entry("read-late", 11, 0), same[2]}, upTo: 12},
+		"it ends before, and all else is the same":    {now: same[:2], upTo: 9, is: errWentBack},
+		"a key it holds is gone":                      {now: same[1:], upTo: 10, is: errWentBack},
+		"a key it holds is gone, and more is there":   {now: same[1:], upTo: 11, is: errUntold},
+		"a key it never heard of":                     {now: append([]jetstream.KeyValueEntry{entry("b", 5, 0)}, same...), upTo: 10, is: errWentBack},
+		"a key at an older message":                   {now: []jetstream.KeyValueEntry{entry("a", 2, 0), same[1], same[2]}, upTo: 10, is: errWentBack},
+		"another message at the same revision":        {now: []jetstream.KeyValueEntry{entry("a", 3, time.Second), same[1], same[2]}, upTo: 10, is: errWentBack},
+		"another where one was read late":             {now: []jetstream.KeyValueEntry{same[0], entry("read-late", 12, time.Second), same[2]}, upTo: 12, is: errWentBack},
+		"one read late at a message from before that": {now: []jetstream.KeyValueEntry{same[0], entry("read-late", 11, 0), same[2]}, upTo: 12, is: errWentBack},
 		"no other consumer is to be had":              {now: same, upTo: 10, noNext: errors.New("none")},
 		"its bucket can't be listed":                  {noList: errors.New("none")},
 		"its caller ended it":                         {now: same, upTo: 10, caller: true},
 	} {
-		next, past := &stoppedWatcher{}, uint64(0)
+		next, past, now := &stoppedWatcher{}, uint64(0), answer{upTo: tc.upTo, latest: map[string]jetstream.KeyValueEntry{}}
+		for _, kve := range tc.now {
+			now.latest[kve.Key()] = kve
+		}
 		on := &watching{w: endedWatcher{consumer: !tc.caller}, seen: 10, held: map[string]heard{
 			"a": {revision: 3, created: at}, "read-late": {revision: 12, created: at}, "removed": {revision: 7, created: at, removed: true}},
 			past: func(_ context.Context, revision uint64) (jetstream.KeyWatcher, error) {
@@ -525,12 +570,11 @@ func TestAWatchGoesOnOnlyWhereItsBucketIsTheOneItHeard(t *testing.T) {
 				if !headers {
 					t.Errorf("%s: its values were read", name)
 				}
-				now := answer{upTo: tc.upTo, latest: map[string]jetstream.KeyValueEntry{}}
-				for _, kve := range tc.now {
-					now.latest[kve.Key()] = kve
-				}
 				return now, tc.noList
 			}}
+		if err := on.holds(now); tc.noList == nil && !errors.Is(err, tc.is) {
+			t.Errorf("%s: the bucket is told by %v, want %v", name, err, tc.is)
+		}
 		if goesOn := on.again(t.Context()); goesOn != tc.goesOn {
 			t.Errorf("%s: it goes on = %v, want %v", name, goesOn, tc.goesOn)
 		}
@@ -642,36 +686,6 @@ func TestAClaimIsAnsweredWhereTheLeaderIsAWriteBehindTheView(t *testing.T) {
 	}
 }
 
-// THE GATE IS JUDGED WHERE THE BUCKET ENDS WITH THE VERY MESSAGE THAT ITS VIEW TOOK IN LAST: at the same revision
-// another's is that of a bucket that went back, and what the view holds need not be there.
-//
-// Mutation: hold the revisions alone against each other in [gateView.settle].
-func TestTheGateIsNotJudgedByAnotherMessageAtItsLastRevision(t *testing.T) {
-	t.Parallel()
-	ns, nc := embeddedServer(t)
-	s := openStore(t, nc, coordtest.LongTTL)
-	t.Cleanup(s.Close)
-	claimUngated(t.Context(), t, s, coord.ClassSeat.Resource("ada"), "node-a/1", coordtest.LongTTL)
-	if _, err := s.gate.blocked(t.Context(), newerProtocol); err != nil {
-		t.Fatal(err)
-	}
-	held := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(s.leases.kv)))
-	go func() {
-		for {
-			read, err := held.Next(t.Context())
-			if err != nil {
-				return
-			}
-			_ = read.Changed(func(info *server.StreamInfo) { info.State.LastTime = info.State.LastTime.Add(time.Second) })
-		}
-	}()
-	bounded, enough := context.WithTimeout(t.Context(), time.Second)
-	defer enough()
-	if blocked, err := s.gate.blocked(bounded, newerProtocol); !errors.Is(err, coord.ErrUnavailable) {
-		t.Errorf("the gate = %v, %v; want that it can't be told", blocked, err)
-	}
-}
-
 // A BUCKET WITH NOTHING IN IT ENDS NOWHERE, whatever the view took in before every lease of it ran out: its gate
 // is judged at once, by the deadlines that the view has.
 //
@@ -696,45 +710,155 @@ func TestTheGateOfAnEmptiedBucketIsJudged(t *testing.T) {
 	}
 }
 
-// A GATE THAT WAITS FOR ITS LEADER TO SAY MORE ENDS WITH ITS VIEW, and not with its caller's time: the next one
-// begins another view.
-//
-// Mutation: leave the view's end out of [gateView.askAgain].
-func TestAGateThatAsksAgainEndsWithItsView(t *testing.T) {
-	t.Parallel()
+// gateOver is a store whose gate has a view, and a hand on every word of its lease bucket's leader: change
+// alters each, for as long as it isn't nil, and asked counts them.
+type gateOver struct {
+	*Store
+	ns     *server.Server
+	change atomic.Pointer[func(*server.StreamInfo)]
+	asked  atomic.Int64
+}
+
+func newGateOver(t *testing.T) *gateOver {
+	t.Helper()
 	ns, nc := embeddedServer(t)
-	s := openStore(t, nc, coordtest.LongTTL)
-	t.Cleanup(s.Close)
-	claimUngated(t.Context(), t, s, coord.ClassSeat.Resource("ada"), "node-a/1", coordtest.LongTTL)
-	if _, err := s.gate.blocked(t.Context(), newerProtocol); err != nil {
+	g := &gateOver{Store: openStore(t, nc, coordtest.LongTTL), ns: ns}
+	t.Cleanup(g.Close)
+	claimUngated(t.Context(), t, g.Store, coord.ClassSeat.Resource("ada"), "node-a/1", coordtest.LongTTL)
+	if _, err := g.gate.blocked(t.Context(), newerProtocol); err != nil {
 		t.Fatal(err)
 	}
-	held := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(s.leases.kv)))
-	asked := make(chan struct{}, 1)
+	held := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(g.leases.kv)))
 	go func() {
 		for {
 			read, err := held.Next(t.Context())
 			if err != nil {
 				return
 			}
-			_ = read.Changed(func(info *server.StreamInfo) { info.State.LastSeq-- })
-			select {
-			case asked <- struct{}{}:
-			default:
+			g.asked.Add(1)
+			if change := g.change.Load(); change != nil {
+				_ = read.Changed(*change)
+			} else {
+				_ = read.Pass()
 			}
 		}
 	}()
-	judged := make(chan error, 1)
-	go func() {
-		_, err := s.gate.blocked(t.Context(), newerProtocol)
-		judged <- err
-	}()
-	<-asked
-	ended := errors.New("its watch ended")
+	return g
+}
+
+func (g *gateOver) says(change func(*server.StreamInfo)) { g.change.Store(&change) }
+
+// view is the run of the gate's view.
+func (g *gateOver) view() *gateRun {
+	g.gate.mu.Lock()
+	defer g.gate.mu.Unlock()
+	return g.gate.run
+}
+
+// THE GATE IS JUDGED WHERE THE BUCKET ENDS WITH THE VERY MESSAGE THAT ITS VIEW TOOK IN LAST: at the same revision
+// another's is that of a bucket that went back, and what the view holds need not be there. The leader is asked
+// again meanwhile, and not as fast as it answers.
+//
+// Mutations: hold the revisions alone against each other in [gateView.reach]; ask again without a rest.
+func TestTheGateIsNotJudgedByAnotherMessageAtItsLastRevision(t *testing.T) {
+	t.Parallel()
+	g := newGateOver(t)
+	g.says(func(info *server.StreamInfo) { info.State.LastTime = info.State.LastTime.Add(time.Second) })
+	bounded, enough := context.WithTimeout(t.Context(), time.Second)
+	defer enough()
+	if blocked, err := g.gate.blocked(bounded, newerProtocol); !errors.Is(err, coord.ErrUnavailable) {
+		t.Errorf("the gate = %v, %v; want that it can't be told", blocked, err)
+	}
+	if most := int64(2 * time.Second / askAgainMost); g.asked.Load() > most {
+		t.Errorf("the leader was asked %d times in a second, want %d at most", g.asked.Load(), most)
+	}
+}
+
+// A GATE WHOSE VIEW IS OVER GOES ON WITH ANOTHER, within its own time: one whose watch ended while the gate waited,
+// and one that reads the copy of a member that leads no more, which may stand still. That one is ended by the
+// first word of who leads now, or every claim waited until the view found it out by itself.
+//
+// Mutations: in [gateView.settle] answer unknown once the view is over; in [gateView.reach] leave out who leads.
+func TestAGateGoesOnWithAnotherViewWhereItsOwnIsOver(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]func(*gateOver, *gateRun){
+		"its watch ended": func(g *gateOver, first *gateRun) {
+			g.says(func(info *server.StreamInfo) { info.State.LastSeq-- })
+			pollUntil(t, "the gate to ask again", func() bool { return g.asked.Load() > 1 })
+			g.change.Store(nil)
+			g.gate.mu.Lock()
+			defer g.gate.mu.Unlock()
+			g.gate.fail(first, errors.New("its watch ended"))
+		},
+		"another leads": func(g *gateOver, _ *gateRun) {
+			since := time.Now()
+			g.says(func(info *server.StreamInfo) {
+				info.Cluster = &server.ClusterInfo{Leader: "another", LeaderSince: &since}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGateOver(t)
+			first := g.view()
+			ended := make(chan struct{})
+			go func() { defer close(ended); over(g, first) }()
+			if name == "another leads" {
+				<-ended
+			}
+			_, err := g.gate.blocked(t.Context(), newerProtocol)
+			<-ended
+			if err != nil {
+				t.Errorf("the gate = %v", err)
+			}
+			if now := g.view(); now == first {
+				t.Error("the gate was judged by the view that is over")
+			}
+		})
+	}
+}
+
+// NO GATE WAITS PAST ITS OWN TIME FOR A VIEW TO BEGIN, or holds up another: where nobody leads the bucket its
+// watch is asked for as long as a metadata write is. The view that one gave up on is the next one's.
+//
+// Mutation: in [gateView.ensure] ask for the watch under the lock.
+func TestAGateDoesNotWaitPastItsTimeForItsViewToBegin(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	s := openStore(t, nc, coordtest.LongTTL)
+	t.Cleanup(s.Close)
+	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(bucketStream(s.leases.kv)))
+	began := time.Now()
+	var gates sync.WaitGroup
+	for range 3 {
+		gates.Go(func() {
+			bounded, enough := context.WithTimeout(t.Context(), time.Second)
+			defer enough()
+			if _, err := s.gate.blocked(bounded, newerProtocol); !errors.Is(err, coord.ErrUnavailable) {
+				t.Errorf("a gate without a view = %v, want that it can't be told", err)
+			}
+		})
+	}
+	create, err := creates.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates.Wait()
+	if took := time.Since(began); took > 15*time.Second { //fixedwait:liveness half of what one create may take here
+		t.Errorf("three gates of a second each took %v together", took)
+	}
 	s.gate.mu.Lock()
-	s.gate.run.failed = ended
+	beginning := s.gate.run
 	s.gate.mu.Unlock()
-	if err := <-judged; !errors.Is(err, ended) {
-		t.Errorf("the gate = %v, want that its view ended", err)
+	if err := create.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.gate.blocked(t.Context(), newerProtocol); err != nil {
+		t.Errorf("the gate once its view can begin = %v", err)
+	}
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	if s.gate.run != beginning {
+		t.Error("the next gate began another view beside the one that was beginning")
 	}
 }
