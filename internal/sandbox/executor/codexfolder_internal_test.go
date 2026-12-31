@@ -56,14 +56,15 @@ func codexHomeNames(t *testing.T) (codexs, persons []string) {
 // skills of `~/.agents`, and what Codex reads where a run starts, each by its kind and with its
 // executable bit; and one the run deletes is gone from it. NEVER WHAT CODEX KEEPS THERE FOR ITSELF,
 // which no take names either, a closed directory of its among them; nor a repository's skill, which
-// the run's script copied there and a killed run left; nor the rest of the directory a run starts
-// in, its work and its repositories.
+// the run's script copied there and a killed run left; nor a settings text kept beside its file, before
+// the launch or since; nor the rest of the directory a run starts in, its work and its repositories.
 //
 // Mutations, each red: drop any one of codexMemoryScopes; keep its instructions as configuration;
-// walk a directory of Codex's own, which the closed one fails; take a copied skill for the seat's.
+// walk a directory of Codex's own, which the closed one fails; take a copied skill for the seat's; or a kept text.
 func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	t.Parallel()
 	r, box, home := codexFolderBox(t)
+	put(t, home, ".codex/config.toml"+heldAside+"-0a1b2c3d", "{}\n")
 	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 	codexs, persons := codexHomeNames(t)
 	seats := map[string]executorkeep.FileKind{}
@@ -83,6 +84,7 @@ func TestWhatACodexRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	for _, p := range slices.Concat(under(codexFolder, codexs), []string{".codex/hooks/__pycache__/format.pyc",
 		".codex/skills/mine/__pycache__/x.pyc", ".codex/skills/repo:lint/SKILL.md", ".codex/skills" + heldShared + ".lock",
 		".codex/skills" + heldShared + ".d/0a1b", ".codex/config.toml" + heldShared + ".d/0a1b", "workspace/notes.txt",
+		".codex/config.toml" + heldAside + "-4e5f6a7b", ".codex/config.toml" + heldAside, ".codex/shared/mine.toml" + heldAside + "-8c9d0e1f",
 		"workspace/repo/AGENTS.md", "workspace/repo/.codex/skills/lint/SKILL.md", "workspace/.codex/config.toml",
 		"workspace/.codex/agents/a.toml", ".agents/plugins/marketplace.json"}) {
 		put(t, home, p, "{}\n")
@@ -163,7 +165,7 @@ func TestTheNamesCodexKeepsForItselfAreItsPrograms(t *testing.T) {
 	}
 	for _, own := range codexFolderScope.Folder.Own {
 		one := &memoryFolder{Own: []string{own}}
-		if own != "**/__pycache__" && !strings.Contains(own, heldShared) && !slices.ContainsFunc(codexs, one.own) {
+		if own != "**/__pycache__" && !strings.Contains(own, heldShared) && !strings.Contains(own, heldAside) && !slices.ContainsFunc(codexs, one.own) {
 			t.Errorf("%s is left out as Codex's own, which its program does not keep there", own)
 		}
 	}
