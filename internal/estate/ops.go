@@ -456,9 +456,10 @@ type Backend struct {
 	// barrier's own commit is nothing the request reads.
 	Reached func(ctx context.Context, at statelog.Position) error
 
-	// File is this node's replicated file, whose openings a read is held to
-	// ([Backend.onOneFile]). Nil holds none.
-	File statelog.Opened
+	// Replaced is whether this node's replicated file was opened again since this backend was
+	// handed out, counted BEFORE its rows were asked where they stand ([LocalBackends.For]): a
+	// read over the two answers nothing ([Backend.onOneFile]). Nil holds none to it.
+	Replaced func() bool
 
 	// Beyond reports whether at, a position on a log this node follows that
 	// somebody held before asked, lies past that log's end, and where the end is

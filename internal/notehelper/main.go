@@ -30,12 +30,12 @@
 //
 // # It confirms nothing
 //
-// The helper never posts the route's read. The engine confirms a note from
-// the harness's own record of the run (internal/sandbox/executor's
+// The helper never posts the route's read. The engine confirms a note from the
+// harness's own record of the run (internal/sandbox/executor's
 // recordConfirmer), never from the helper's word, so there is one confirm
 // path. A note the harness refused is logged and handed over again on a later
-// poll (the bridge serves it again until the run's record shows it); one the
-// harness took is not asked for again, since the cursor passes it.
+// poll (the bridge serves it until the run's record shows it); one it took is
+// not asked for again, since the cursor passes it.
 //
 // # The routes are secrets
 //
@@ -53,24 +53,24 @@
 // never in the helper. The pauses are the plugin's: a failed poll or refused
 // note waits a second, doubling to thirty, reset by the next success, and a
 // poll that handed nothing over starts the next no sooner than a second after
-// it began, so no answer can drive the helper into a loop of requests.
+// it began, so no answer makes the helper loop.
 //
 // # The step cap
 //
-// -step-cap N ends a run that goes on past its Nth model response, counted over
-// all its turns, a note's included, and never a context compaction's: the
+// -step-cap N ends a run that goes on past its Nth model response, counted
+// over all its turns, a note's included, and never a context compaction's: the
 // adapter counts the responses ([events]), and once the turn shows it goes on
 // the helper writes -cap-marker, by a rename, and then interrupts the turn
 // ([stepCap]); a turn started after that is interrupted as it starts. An Nth
-// response that called no tool may be the answer, so it fires nothing itself.
-// The marker says the cap fired, never that a turn was cut short: a turn may
+// response that called no tool may be the answer, so it fires nothing.
+// The marker says the cap fired, never that a turn was cut short: one may
 // complete before the interrupt reaches it, and the run reads its cap only
-// where its record of the turn says the interrupt aborted it. An interrupt that
-// fails is asked again at the turn's next item or response. -interrupt-once
-// stands in for a helper that ended before its turn did: it joins, interrupts
-// the turn in flight and exits, saying whether it cut one short, and the run's
-// guard stops the harness where it did not, so killing the helper never leaves
-// a turn without its bound.
+// where its record says the interrupt aborted it. An interrupt that fails is
+// asked again at the turn's next item or response. -interrupt-once stands in
+// for a helper that ended before its turn did: it joins, interrupts the turn
+// in flight and exits, saying whether it cut one short, and the run's guard
+// stops the harness where it did not, so killing the helper never leaves a
+// turn without its bound.
 //
 // # Skill loads
 //
@@ -91,9 +91,10 @@
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
 // codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
-// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), every
-// one as codex-hooks before its server starts (codexhooks.go), and
-// codex-memories waits for Codex's memory (codexmemories.go).
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go),
+// every one as codex-hooks before its server starts (codexhooks.go), after
+// codex-plugins where it has plugins (codexplugins.go), and codex-memories
+// waits for Codex's memory (codexmemories.go).
 //
 // # Checkouts in the workspace
 //

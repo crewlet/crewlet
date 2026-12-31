@@ -68,6 +68,33 @@ func TestAParticipantWhoseCopyIsOutOfServiceCoversNothing(t *testing.T) {
 	}
 }
 
+// goesOut serves until it was asked times times.
+type goesOut struct{ times int }
+
+func (g *goesOut) Serves(context.Context, search.Source) bool {
+	g.times--
+	return g.times >= 0
+}
+
+// A COPY THAT GOES OUT WHILE IT IS SCANNED COVERS NOTHING either: a file put in place meanwhile may
+// not say where its rows stand.
+//
+// Mutation: ask before the scan alone.
+func TestACopyThatGoesOutUnderAScanCoversNothing(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	page(t, db, "p.one", "ENG", "Rollback", "roll back a deploy by release", 1)
+	x := search.NewIndexerOver(db, db.Replicated().Reader(), []search.LexicalSource{search.PageSource{}})
+	indexAll(t, x)
+	for times, out := range map[int]bool{1: true, 2: false} {
+		got, err := search.NodeScanner{Index: x, Copies: &goesOut{times: times}}.Scan(t.Context(),
+			search.FanQuery{Text: "rollback"}, search.Everything())
+		if err != nil || got.OutOfService != out || (len(got.Hits) == 0) != out {
+			t.Errorf("a copy that served %d times = (%+v, %v), want it out of service: %v", times, got, err, out)
+		}
+	}
+}
+
 // AN OUT-OF-SERVICE SLICE IS COUNTED MISSING, its hits dropped and its node
 // named with the reason it gave — a range cannot be both scanned and
 // unscanned, and merged under "complete" it is the answer that is quietly

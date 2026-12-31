@@ -19,7 +19,7 @@ import (
 // Codex keeps there for itself, by its program's own names (testdata/codex/0.180.0/folder/home.json):
 // sign-ins, databases, sessions, caches and logs. The seat's too are the settings its runs make in
 // config.toml (codexkeptsettings.go), its skills of `~/.agents/skills`, where an installer keeps one for
-// several harnesses, and what it reads where a run starts.
+// several harnesses, the marketplace of its own plugins, and what it reads where a run starts.
 
 // codexFolder is where the set keeps Codex's folder, and where every box has it ([Paths.CodexHome]).
 const codexFolder = ".codex"
@@ -29,6 +29,11 @@ const (
 	codexSkillsStored  = codexFolder + "/skills"
 	agentsSkillsStored = ".agents/skills"
 )
+
+// agentsPluginsStored is where Codex finds a person's own marketplace, the home's alone, whose list names
+// plugins by their folders below the home. Its guide has those lie in `~/.codex/plugins`, beside what
+// Codex keeps there for itself.
+const agentsPluginsStored = ".agents/plugins"
 
 // codexFolderScope holds what of the folder no other scope of Codex's does.
 var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConfig, Shared: true, Around: true,
@@ -51,8 +56,8 @@ var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConf
 			"installation_id", "ipc", "log", "managed-config-*", "mention_usage.json", "models_cache.json",
 			"organization-message-dismissals*", "packages", "slash_command_usage.json", "tmp",
 			"tui-thread-reference-capabilities", "version.json", "worktrees",
-			// What its configuration has it fetch.
-			"plugins",
+			// Of plugins: what it is still fetching, the copies it runs them from, and what these keep.
+			"plugins/.*", "plugins/cache", "plugins/data",
 			// Where a run's commands run: one Codex can't read ends every start.
 			"environments.toml",
 			// What a run's hold of its settings keeps beside them (homehold.go).
@@ -84,10 +89,12 @@ func codexSkills(dir string) memoryScope {
 }
 
 // codexMemoryScopes are Codex's carried scopes: its skills and those of the directory a run starts in,
-// where it is no repository's checkout ([memoryScope.WorkspaceRepo]), that directory's instructions, and
-// then the folders around them.
+// where it is no repository's checkout ([memoryScope.WorkspaceRepo]), the marketplace of its own plugins,
+// that directory's instructions, and then the folders around them.
 var codexMemoryScopes = func() []memoryScope {
-	scopes := []memoryScope{codexSkills(codexSkillsStored), codexSkills(agentsSkillsStored)}
+	scopes := []memoryScope{codexSkills(codexSkillsStored), codexSkills(agentsSkillsStored),
+		{Dir: agentsPluginsStored, Kind: executorkeep.FileConfig, Shared: true,
+			Folder: &memoryFolder{Own: []string{"**/__pycache__"}, Trees: fetchedTrees}}}
 	for _, dir := range []string{codexSkillsStored, agentsSkillsStored} {
 		work := codexSkills(path.Join(sandbox.WorkspaceSubdir, dir))
 		work.WorkspaceRepo = true

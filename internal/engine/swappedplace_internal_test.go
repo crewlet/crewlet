@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -94,6 +95,52 @@ func (n *swapRig) putsBack(t *testing.T) {
 	if err := errors.Join(n.back.Store.CloseReplicated(),
 		store.AdoptFile(t.Context(), n.back.Store.ReplicatedFile(), n.older)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// outAtOnce holds the copies of out, and no other, to be out of service over a verdict that has them
+// all sound and isn't read again: for another node, for a search and for the seats alike.
+func outAtOnce(t *testing.T, e *Engine, out ...string) {
+	t.Helper()
+	landed(e.local)
+	sound := copyVerdict{domains: map[string]domainVerdict{}}
+	running := e.core.Load().log.running()
+	for _, on := range running {
+		sound.domains[on.domain.Name()] = domainVerdict{answers: true, gates: on.domain.GatesSeatAdmission()}
+	}
+	e.local.mu.Lock()
+	was := e.local.slot
+	e.local.slot = verdictSlot{held: heldVerdict{at: time.Now().Add(time.Hour), copyVerdict: sound}, known: true}
+	e.local.mu.Unlock()
+	defer func() {
+		e.local.mu.Lock()
+		defer e.local.mu.Unlock()
+		e.local.slot = was
+	}()
+	seats := true
+	for _, on := range running {
+		name := on.domain.Name()
+		want := !slices.Contains(out, name)
+		seats = seats && (want || !on.domain.GatesSeatAdmission())
+		b, serves := e.local.For(t.Context(), name)
+		_, unanswered := e.copyUnanswered(t.Context(), name)
+		_, declined := e.copyOutOfService(t.Context(), name)
+		watched := len(e.local.outOfService(t.Context(), name)) == 0
+		if serves != want || unanswered == want || declined == want || watched != want || want && !b.Answers(t.Context()) {
+			t.Errorf("%s: served %v, answered %v, a duty goes by it %v, a watch does %v; want %v of each",
+				name, serves, !unanswered, !declined, watched, want)
+		}
+	}
+	for src, domain := range sourceDomains {
+		if got := e.copies().Serves(t.Context(), src); got == slices.Contains(out, domain) {
+			t.Errorf("a search of %s is answered from this node's rows: %v", src, got)
+		}
+	}
+	if got := e.local.servesUnasked(t.Context()); got != seats {
+		t.Errorf("the seats are answered from this node's rows: %v, want %v", got, seats)
+	}
+	if held := e.local.slot.held.domains[out[0]]; held.wrong {
+		t.Error("the verdict held was written to, which others read")
 	}
 }
 
@@ -256,8 +303,12 @@ const (
 // the register's row holds the trim at its beginning, the trim publishes nothing and purges nothing
 // there, no snapshot is taken, and no other log is re-anchored and no node readmitted by it.
 //
+// Its copy is out of service AT ONCE, whatever the verdict held says, and a read begun on the file
+// before knows that it is another.
+//
 // Mutation: open nothing over the damaged row, and the identity log takes no write; leave out any
-// one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows.
+// one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows; go by
+// the verdict held alone, and that copy serves.
 func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -270,9 +321,21 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	writesIdentity(t, e, "before")
 	pages, identity := n.s.Domain(doclet.Domain{}.Name()), n.s.Domain(iamdomain.Domain{}.Name())
 	n.own = pages.runner.Reached()
+	var begun estate.Backend
+	waitUntil(t, 20*time.Second, "the pages to be served", func() (serves bool) {
+		begun, serves = e.local.For(t.Context(), pages.domain.Name())
+		return serves
+	})
+	if begun.Replaced() {
+		t.Error("a file nobody replaced is said to be another")
+	}
 	damaged(t, n, pages)
 	if err := n.s.restoreEstate(n.s.run); err != nil || !n.s.estateOpen() {
 		t.Fatalf("over one damaged row = %v, open: %v; want it open", err, n.s.estateOpen())
+	}
+	outAtOnce(t, e, pages.domain.Name())
+	if !begun.Replaced() {
+		t.Error("a read begun on the file before isn't told that it was replaced")
 	}
 	writesIdentity(t, e, "after")
 	if got := identityWrites(t, e); got["before"] != 1 || got["after"] != 1 {
@@ -445,6 +508,7 @@ func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 	if err := n.s.restoreEstate(n.s.run); err != nil {
 		t.Fatal(err)
 	}
+	outAtOnce(t, e, identity.domain.Name(), days.domain.Name())
 	if err := ask(); !errors.Is(err, statelog.ErrStoreUnreadable) {
 		t.Errorf("a caller's rows = %v, want nothing answered", err)
 	}

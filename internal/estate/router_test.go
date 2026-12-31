@@ -585,15 +585,20 @@ func (f *fakeNode) halves() Backend {
 			defer f.mu.Unlock()
 			return !f.behindConfig
 		},
-		File: f,
+		Replaced: f.replacedSince(),
 	}
 }
 
-// Opening is how often this node's replicated file was opened ([Backend.File]).
-func (f *fakeNode) Opening() uint64 {
+// replacedSince is whether this node's replicated file was opened again since ([Backend.Replaced]).
+func (f *fakeNode) replacedSince() func() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return uint64(f.openings)
+	from := f.openings
+	return func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.openings != from
+	}
 }
 
 // swapped is a snapshot put in place just now, where the case has one left.
