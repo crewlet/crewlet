@@ -241,8 +241,9 @@ var stopWords = map[StopCause][2]string{
 		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. A restart " +
 			"doesn't repair it. With another data node, or where the logs still " +
 			"begin at their first record: stop this node, put the database (`store.replicated_path`, with its `-wal`) " +
-			"aside and start it, and it takes a peer's snapshot or reads the logs again. A node alone with trimmed " +
-			"logs is restored from its backup instead. Keep the database that was put aside until the node serves again"},
+			"aside and start it, and it takes a peer's snapshot or reads the logs again. On a node alone with trimmed " +
+			"logs, copy `store-replicated.db` of its newest backup there first, and the logs bring what came after: " +
+			"`crewlet restore` would replace them too. Keep the database that was put aside until the node serves again"},
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
 		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
 		"and database"},

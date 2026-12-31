@@ -725,7 +725,7 @@ func TestALogWithoutAPlaceSaysWhetherAgentsWaitForIt(t *testing.T) {
 		halt := statelog.Halt{Cause: statelog.StopUnplaced, At: statelog.Position{Stream: probeStream}, Why: "damaged", Gates: gates}
 		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
 		if len(fired) != 1 || strings.Contains(fired[0].Detail, "takes on no more agents") != gates ||
-			!strings.Contains(fired[0].Detail, probeStream) || !strings.Contains(fired[0].Detail, "restored from its backup") {
+			!strings.Contains(fired[0].Detail, probeStream) || !strings.Contains(fired[0].Detail, "`crewlet restore` would replace them too") {
 			t.Errorf("over a log that gates seats (%v) the alarm says %+v", gates, fired)
 		}
 	}
