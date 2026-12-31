@@ -147,7 +147,8 @@ func addressPassword[T textual](text T, i, from int) int {
 	}
 	at = max(at, from)
 	k := passwordRule()
-	for j, next := keyedBeginsBefore(k, text, i, end), 0; j >= 0; j = keyedBeginsBefore(k, text, next, end) {
+	var next int
+	for j := keyedBeginsBefore(k, text, i, end); j >= 0; j = keyedBeginsBefore(k, text, next, end) {
 		next = beyond(text, j)
 		if !keyedMatchesAt(k, text, j) {
 			continue
