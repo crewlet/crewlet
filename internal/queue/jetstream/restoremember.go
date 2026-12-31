@@ -127,9 +127,9 @@ func (c *Coordination) Counted(ctx context.Context, in []shortcopy.Restored) ([]
 	}
 	all := slices.Clone(in)
 	err = meta.StreamNames(ctx, func(name string) error {
-		info, err := jsapi.LookupStreamWith(ctx, c.timing, c.js, name)
-		if err != nil {
-			return fmt.Errorf("jetstream: count %s: %w", name, err)
+		info, unread := jsapi.LookupStreamWith(ctx, c.timing, c.js, name)
+		if unread != nil {
+			return fmt.Errorf("jetstream: count %s: %w", name, unread)
 		}
 		if i := slices.IndexFunc(all, func(r shortcopy.Restored) bool { return r.Stream == name }); i >= 0 {
 			all[i].Last = info.State.LastSeq
