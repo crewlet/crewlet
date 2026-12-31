@@ -4389,7 +4389,7 @@ func reportForSkip(reason, reported statelog.SkipReason, holds bool) noSnapshotR
 		return noSnapshotReport{
 			Event:  "statelog_snapshot_sole_node",
 			Reason: reason,
-			Detail: "this node is the only member the fleet counts, so there " +
+			Detail: "no other data node runs and the fleet counts none, so there " +
 				"is nobody to donate a snapshot to and none is taken; a single " +
 				"node is recovered from a backup, which it takes of itself " +
 				"(`backup`), rather than a donor snapshot, and this ends when a " +
@@ -4506,15 +4506,12 @@ const snapshotSkipRetry = 30 * time.Second
 // booting node five register reads.
 const snapshotSkipFirstRetry = time.Second
 
-// counted is the nodes the fleet counts on the estate's logs now, sorted,
-// which decides whether there is anybody to donate to: the trim's own counted
-// set ([statelog.CountedSet]), so the loop and the trim's snapshot term ask
-// one question. Rows naming the log, plus every live data node (a joiner has
-// no row until it adopts), less tombstones past their window (an evicted
-// node's row never expires). The live half comes from the watched view
-// ([Engine.watchedHolders]); one that cannot answer is left out, a lower bound
-// that declines a copy for a tick rather than failing a take over a
-// coordination blip. Unreadable eviction rows subtract none, erring toward an
+// counted is the nodes the fleet counts on the estate's logs now, sorted: the
+// trim's own counted set ([statelog.CountedSet]), so whoever the trim's snapshot
+// term waits for is somebody to donate to ([Engine.recipients]). Rows naming the
+// log, plus every live data node (a joiner has no row until it adopts), less
+// tombstones past their window (an evicted node's row never expires). A view of
+// the live ones that cannot answer is left out ([Engine.liveData]). Unreadable eviction rows subtract none, erring toward an
 // unneeded copy, and a node whose own row can't be read counts for the same
 // reason; tombstones are aged on each log's clock as clockOf reads it.
 func (e *Engine) counted(ctx context.Context, s *stateLog, clockOf logReader) ([]string, error) {
@@ -4526,30 +4523,41 @@ func (e *Engine) counted(ctx context.Context, s *stateLog, clockOf logReader) ([
 		return nil, err
 	}
 	rows = append(rows, mayHoldEveryLog(unread)...)
-	var live []statelog.Presence
-	if nodes, err := e.watchedHolders().LiveData(ctx); err == nil {
-		live = nodes
-	}
-	return slices.Sorted(maps.Keys(e.countedOn(ctx, rows, live, clockOf))), nil
+	return slices.Sorted(maps.Keys(e.countedOn(ctx, rows, e.liveData(ctx), clockOf))), nil
 }
 
-// recipients is how many nodes other than this one the fleet counts on the
-// estate's logs now ([Engine.counted]), who an artefact could be donated to
-// ([statelog.SnapshotDeps.Recipients]). Others, since this node need not be
-// counted: an evicted, barred node back with its files may hold the fleet's
-// only copy, and "fewer than two counted" read its one joiner as nobody.
+// liveData is every data node the watched view names ([Engine.watchedHolders]), and none where it can't answer: a lower bound
+// that declines a copy for a tick, rather than failing a take over a coordination blip.
+func (e *Engine) liveData(ctx context.Context) []statelog.Presence {
+	live, err := e.watchedHolders().LiveData(ctx)
+	if err != nil {
+		return nil
+	}
+	return live
+}
+
+// recipients is how many nodes other than this one an artefact could be donated
+// to ([statelog.SnapshotDeps.Recipients]): those the fleet counts on the
+// estate's logs ([Engine.counted]), and every live data node, EVICTED OR NOT. An
+// eviction lets the trim go on without a node, and one that runs still takes a
+// peer's rows after a reanchor, which this node may be the only one to have.
+// Others, since this node need not be counted: an evicted, barred node back with
+// its files may hold the fleet's only copy, and "fewer than two counted" read
+// its one joiner as nobody.
 func (e *Engine) recipients(ctx context.Context, s *stateLog) (int, error) {
 	counted, err := e.counted(ctx, s, e.domainLogReading)
 	if err != nil {
 		return 0, err
 	}
-	others := 0
+	others := map[string]bool{}
 	for _, node := range counted {
-		if node != s.nodeID {
-			others++
-		}
+		others[node] = true
 	}
-	return others, nil
+	for _, node := range e.liveData(ctx) {
+		others[node.NodeID] = true
+	}
+	delete(others, s.nodeID)
+	return len(others), nil
 }
 
 // newestSnapshot reads the newest complete manifest in a directory. The
