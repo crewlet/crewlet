@@ -55,6 +55,7 @@ import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { SecretDialog } from "./SecretDialog.tsx";
 import { RemoveSecretDialog } from "./RemoveSecretDialog.tsx";
+import { KeyTile, KeyWaits, readsKeyEvery, RenewKeyDialog } from "./EncryptionKey.tsx";
 import { readReferenceIndex } from "./secretReferences.ts";
 import { setupKeyIsFor, setupKeyMayGo, setupKeyWasRun, waitsFor } from "./setupKey.ts";
 import { fmtDateTime, plural, tsKey } from "~/lib/format.ts";
@@ -64,7 +65,7 @@ import { AuthorCell, Credential } from "~/components/Credential.tsx";
 import { authorityWords, refusalText } from "~/lib/refusal.ts";
 import { rest, RestError } from "~/protocol/index.ts";
 import { restErrorCode, useRest } from "~/lib/useRest.ts";
-import type { LogRefusal, QueryRefusal, SecretRow } from "~/protocol/index.ts";
+import type { KeyRenewal, LogRefusal, QueryRefusal, SecretRow } from "~/protocol/index.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 
@@ -104,6 +105,8 @@ function refusal(err: unknown): string {
 interface Credentials {
   /** Null until the first answer — never an empty list standing in for one. */
   rows: SecretRow[] | null;
+  /** How the key that they are sealed under stands, null until the first answer. */
+  renewal: KeyRenewal | null;
   loading: boolean;
   /** The refusal as a machine code, which is what [QueryState] renders from. */
   error: QueryErrorCode | null;
@@ -144,13 +147,17 @@ function useCredentials(enabled = true): Credentials {
   // ONE READ FOR THE PAIR, because the list and its reference index are one
   // refresh: two loaders would let the second answer land beside a first
   // that a newer refresh already superseded.
-  const answer = useRest(enabled ? "/secrets+/config/references" : null, async (signal) => {
+  const read = async (signal: AbortSignal) => {
     const [list, index] = await Promise.all([
-      rest.get("/secrets", signal) as Promise<{ secrets?: SecretRow[] } | null>,
+      rest.get("/secrets", signal) as Promise<{
+        secrets?: SecretRow[];
+        renewal?: KeyRenewal;
+      } | null>,
       readReferenceIndex(signal),
     ]);
     return {
       rows: list?.secrets ?? [],
+      renewal: list?.renewal ?? null,
       // THE INDEX IS THREE-VALUED ([readReferenceIndex]), and collapsing it to
       // two is the one mistake this screen must not make: `references` null is
       // a question not answered, never "nothing", and the removal confirmation
@@ -161,7 +168,12 @@ function useCredentials(enabled = true): Credentials {
         ? { references: null, unknown: refusal(index.refused) }
         : { references: index.references, unknown: null }),
     };
-  });
+  };
+  // Nothing here but the key moves by itself.
+  const [pollMs, setPollMs] = useState<number | undefined>();
+  const answer = useRest(enabled ? "/secrets+/config/references" : null, read, { pollMs });
+  const every = readsKeyEvery(answer.data?.renewal);
+  if (every !== pollMs) setPollMs(every);
 
   // Grouped by name, because one credential routinely has several readers: a
   // seat's bot_token and its mcp_env entry are two pointers at one row, and
@@ -184,6 +196,7 @@ function useCredentials(enabled = true): Credentials {
   const { reload } = answer;
   return {
     rows: answer.data?.rows ?? null,
+    renewal: answer.data?.renewal ?? null,
     loading: answer.loading,
     error: refusalCode(answer.error),
     refusal: answer.refusal,
@@ -420,10 +433,11 @@ export function CredentialPeek({ name }: { name: string }) {
 export function Secrets({ name }: { name?: string }) {
   const now = useNow();
   const toast = useToast();
-  const { rows, loading, error, refusal, unknown, readersOf, reload } = useCredentials();
+  const { rows, renewal, loading, error, refusal, unknown, readersOf, reload } = useCredentials();
 
   const [writing, setWriting] = useState<{ editing: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [renewing, setRenewing] = useState(false);
 
   const list = useMemo(() => rows ?? [], [rows]);
   // THE NAMES NO FIELD POINTS AT, or null where the reference check did not
@@ -500,12 +514,14 @@ export function Secrets({ name }: { name?: string }) {
         </Button>
       </PageActions>
 
+      {renewal && <KeyWaits renewal={renewal} />}
+
       {/* NO STRIP OF ZEROS OVER AN EMPTY PAGE: three zero tiles whose
           sublines read as all-clear stood above the empty state and pushed
           it a screen down on a phone. */}
       {list.length > 0 && (
         <Card padding="none">
-          <StatGroup columns={3}>
+          <StatGroup columns={renewal ? 3 : 2}>
             <StatCard label="Credentials" value={list.length} sub="names the fleet holds" />
             {/* NOT WHERE THE VALUES LIVE. This tile once counted rows whose
                 source read "store" — a word no writer stamps, since `source`
@@ -525,11 +541,7 @@ export function Secrets({ name }: { name?: string }) {
                   : "no config field names them"
               }
             />
-            <StatCard
-              label="Distinct key ids"
-              value={new Set(list.map((r) => r.key_id)).size}
-              sub="a rekey moves every value onto the one in use"
-            />
+            {renewal && <KeyTile renewal={renewal} now={now} onRenew={() => setRenewing(true)} />}
           </StatGroup>
         </Card>
       )}
@@ -709,6 +721,8 @@ export function Secrets({ name }: { name?: string }) {
           }}
         />
       )}
+
+      {renewing && <RenewKeyDialog onAsked={reload} onClose={() => setRenewing(false)} />}
 
       {removing && (
         <RemoveSecretDialog

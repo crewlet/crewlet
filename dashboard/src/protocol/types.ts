@@ -6611,6 +6611,24 @@ export interface SetupListing {
   };
 }
 
+/** A node that the next encryption key waits for (`fleetkeys.Waiting`). */
+export interface KeyWaiting {
+  node: string;
+  /** The keys, by name, that its file lacks and the other nodes have. Empty for one that
+   *  just hasn't said yet that it has the new key. */
+  needs: string[];
+}
+
+/** How the company's encryption key stands, as `GET /secrets` says it and as whoever asks
+ *  for another one is answered (`secretsapi.Renewal`). */
+export interface KeyRenewal {
+  in_use_since: string;
+  /** When the next one comes by itself. */
+  due_at: string;
+  /** The one that is made and comes into use once every node has it, null where none is. */
+  next: { waits_for: KeyWaiting[] } | null;
+}
+
 export interface SecretRow {
   name: string;
   key_id: string;
