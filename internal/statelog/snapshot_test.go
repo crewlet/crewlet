@@ -949,6 +949,7 @@ func TestADomainWithNoCheckpointIsSnapshottedAtZero(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("clear the checkpoint: %v", err)
 	}
+	h.health.Position = statelog.Position{Stream: probeStream}
 	m, err := h.snap.Take(t.Context())
 	if err != nil {
 		t.Fatalf("Take: %v", err)
@@ -964,6 +965,47 @@ func TestADomainWithNoCheckpointIsSnapshottedAtZero(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.dir, m.Artifact)); err != nil {
 		t.Fatalf("the artefact the manifest names is not there: %v", err)
+	}
+}
+
+// A COPY WITHOUT THE CHECKPOINT OF A LOG THIS NODE APPLIED IS NO SNAPSHOT OF IT.
+//
+// So looks an empty database that opened where somebody removed the copy during the
+// take, as a second taker in the same directory does first. At zero on every log it
+// would pass for this node's newest snapshot for a whole interval, and the last good
+// one would be rotated away for it.
+//
+// Mutation: place every absent row at zero.
+func TestACopyWithoutTheCheckpointOfAnAppliedLogIsNoSnapshot(t *testing.T) {
+	t.Parallel()
+	h := newSnapHarness(t)
+	if _, err := h.snap.Take(t.Context()); err != nil {
+		t.Fatalf("the first take: %v", err)
+	}
+	before := entryNames(t, h.dir)
+	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DELETE FROM statelog_cursor`)
+		return err
+	}); err != nil {
+		t.Fatalf("clear the checkpoint: %v", err)
+	}
+	h.clock = h.clock.Add(time.Hour)
+	h.rebuild(time.Nanosecond)
+
+	m, err := h.snap.Take(t.Context())
+	if err == nil {
+		t.Fatalf("a take whose copy lost the checkpoint answers %+v, want an error", m.Domains)
+	}
+	if reason, skipped := statelog.Skipped(err); skipped {
+		t.Errorf("it skips as %q, want a failure that somebody is told of", reason)
+	}
+	for _, said := range []string{probeStream, "store.snapshot_dir"} {
+		if !strings.Contains(err.Error(), said) {
+			t.Errorf("the error doesn't name %s: %v", said, err)
+		}
+	}
+	if after := entryNames(t, h.dir); !slices.Equal(after, before) {
+		t.Errorf("the directory holds %q after it, want the last good snapshot alone: %q", after, before)
 	}
 }
 

@@ -696,7 +696,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
 | `recent` | the newest artefact is younger than `snapshot_interval`, **names every domain this node runs, at the generation this node is on, and every log still goes on from it**; any other is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
-| `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory |
+| `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory. Two nodes with one `store.snapshot_dir` are another: each needs its own |
 
 `recent` is the one reason a healthy node reaches, so it is **not** published: a node whose newest artefact is inside the interval can donate, so its row carries the artefact and an empty reason. The column answers "why can this node not donate", and a skip answers that only when no current artefact stands behind it.
 
