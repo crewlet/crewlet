@@ -271,9 +271,8 @@ type ReanchorInputs struct {
 	// node included ([WhoHolds]).
 	Kept []LostRecord
 
-	// Voids is what each generation that this reanchor goes past was opened over and neither the log nor these rows hold, the newest
-	// first, and who may hold it ([WhoHolds]). WHO TOOK THE ROWS IT WAS OPENED OVER HAS IT, and loses it with these ones. Not what
-	// [Followed.Held] names.
+	// Voids is which of Kept goes void: what each generation that this reanchor goes past was opened over and these rows don't hold,
+	// the newest first. WHO TOOK THE ROWS IT WAS OPENED OVER HAS IT, and loses it with these ones. Not what [Followed.Held] names.
 	Voids []LostRecord
 
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.

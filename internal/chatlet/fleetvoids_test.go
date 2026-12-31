@@ -115,7 +115,7 @@ func TestWhatAGenerationThatGoesVoidWasOpenedOverIsNamed(t *testing.T) {
 // and the second over room-4, which it lost too. a left the second one and was told of that then, and opened the third over room-3,
 // which the log still has. So room-2 alone is named to d.
 //
-// Mutations: name what the log has; name what the generation was opened over that was left before.
+// Mutations: name what the log has; go by the generation that was left.
 func TestWhatTheLogHasOrWasGivenUpBeforeIsNotLostWithAGeneration(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")

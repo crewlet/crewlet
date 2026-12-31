@@ -3,7 +3,6 @@ package statelog
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -160,9 +159,6 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			}
 		}
 	}
-	if in.Voids, err = in.voids(ctx, append(slices.Clip(register), own), lines, dropped, count, onLog); err != nil {
-		return err
-	}
 	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
 	if err != nil || len(lost) == 0 {
 		return err
@@ -170,46 +166,32 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog); err != nil {
 		return err
 	}
-	return count.each(ctx, lost, lines.of[newest].rows, in.Kept)
+	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
+		return err
+	}
+	in.Voids = in.voids(lost)
+	return nil
 }
 
-// voids is [ReanchorInputs.Voids] over register, this node's own row included. NOT OF A DROPPED GENERATION, whose rows nobody took.
-func (in ReanchorInputs) voids(ctx context.Context, register []RegisterRow, lines openedLines, dropped map[uint32]standingRecord,
-	count *lostCount, onLog func(context.Context, HeldRecord) (bool, error)) (voids []LostRecord, err error) {
-
+// voids is [ReanchorInputs.Voids], those of Kept whose generation this reanchor goes past. lost is Kept's, in its order: what the newest
+// generation and each one it stands after were opened over. NOT WHAT ONE WAS THAT THE NEWEST LEFT: who opened it gave that up then.
+func (in ReanchorInputs) voids(lost []ReanchoredRows) (voids []LostRecord) {
 	if in.served() {
-		return nil, nil
+		return nil
 	}
-	if _, _, caseErr := in.Case(); caseErr != nil {
-		return nil, nil //nolint:nilerr // nothing is re-anchored, so nothing goes void
+	if _, _, err := in.Case(); err != nil {
+		return nil // nothing is re-anchored, so nothing goes void
 	}
-	named := func(r LostRecord) bool {
+	for i, r := range in.Kept {
 		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
-		return slices.ContainsFunc(voids, is) || in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) ||
-			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven })
-	}
-	for _, gen := range slices.Backward(slices.Sorted(maps.Keys(lines.of))) {
-		if _, out := dropped[gen]; out || !in.goesPast(in.StreamCreatedAt, gen) {
+		if !in.goesPast(in.StreamCreatedAt, lost[i].Opened) || slices.ContainsFunc(voids, is) ||
+			in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) ||
+			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven }) {
 			continue
 		}
-		lost, lostErr := lines.of[gen].lost(ctx, gen, in.StreamCreatedAt, onLog)
-		if lostErr != nil {
-			return nil, lostErr
-		}
-		of, lostErr := lostRecords(ctx, lost, register, lines, onLog)
-		if lostErr != nil {
-			return nil, lostErr
-		}
-		if lostErr = count.each(ctx, lost, lines.of[gen].rows, of); lostErr != nil {
-			return nil, lostErr
-		}
-		for _, r := range of {
-			if !named(r) {
-				voids = append(voids, r)
-			}
-		}
+		voids = append(voids, r)
 	}
-	return voids, nil
+	return voids
 }
 
 // recordsOf is lost as an answer lists it.
