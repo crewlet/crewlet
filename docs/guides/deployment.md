@@ -908,6 +908,7 @@ What this doesn't cover:
 - **A member that was away while every other copy counted as whole.** Its own goes on counting as whole. That rests on the last look at each of the others: if one of them had lost messages since, unseen, the start may have cut this one down as well.
 - **A copy that fails right after another one lost messages.** A loss is told of once it has lasted a minute, or half a minute where the copy that showed it fails then. A shorter one goes unnoticed until this node is back.
 - **A copy that stops while its node is already going down.** Nothing holds the node any more once its work is done, or, where it goes [back to its settings from before](node-settings.md#changing-a-setting) by itself, once it begins to. What only that copy held can be lost then. From the order to the end of the broker it takes 11 to 13 s in an idle fleet of three, 48 to 67 s where the broker has no majority, and at most 150 s and up to 20 s of judging.
+- **A single read that any copy may answer**, such as a look at a seat's waiting mail from a [satellite node](satellite-nodes.md), across its link. It can miss what is new, where the broker places it on the failed copy: repeat it.
 
 ##### When it is the list of streams
 
