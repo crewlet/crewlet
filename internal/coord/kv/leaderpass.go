@@ -54,5 +54,5 @@ func (b settledBucket) passOf(keys []string, headers bool, index jsapi.Index) js
 		filters[i] = bucketSubjects(b) + key
 	}
 	return jsapi.Pass{Filters: filters, HeadersOnly: headers, Term: b.timing.OwnTerm, UpTo: index.Last,
-		Mark: mark, Quiet: b.quietUnder(keys)}
+		Mark: mark, Quiet: b.passQuiet(keys)}
 }

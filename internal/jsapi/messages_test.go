@@ -193,3 +193,39 @@ func TestAReadingBringsNoMoreThanItsLimit(t *testing.T) {
 		return
 	}
 }
+
+// THE LEADER'S NEXT WORD IS ASKED FOR AGAIN where the first asking was lost: what a pass waits on says
+// that nothing is on its way, and a link that lost the pass's consumer may have lost that word too.
+//
+// Mutation: ask for it once.
+func TestTheLeadersNextWordIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	srv, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	spoken := make(chan error, 1)
+	go func() { spoken <- leader.Spoken(ctx) }()
+	if _, err := creates.Next(ctx); err != nil { // Lost: nobody answers it.
+		t.Fatalf("no word was asked for: %v", err)
+	}
+	again, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatalf("the word that was lost was not asked for again: %v", err)
+	}
+	select {
+	case err := <-spoken:
+		t.Fatalf("it is taken for said before the leader said anything: %v", err)
+	default:
+	}
+	if err := again.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-spoken; err != nil {
+		t.Errorf("the leader's word = %v", err)
+	}
+}

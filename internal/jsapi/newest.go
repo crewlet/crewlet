@@ -25,7 +25,7 @@ import (
 // leader makes, from its own copy and by the check a message read passes
 // (JetStreamIsStreamLeader). Nothing is proposed to the metadata group and nothing is
 // stored, so none is removed either: the leader drops it once nobody has listened to it for
-// [passLinger].
+// [passStays].
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.
@@ -58,8 +58,9 @@ type Pass struct {
 	// ([passBeat]) later; visit is handed what the filters cover alone.
 	Mark string
 	// Quiet is the longest that nothing may arrive, not even a heartbeat ([passBeat]), before the
-	// consumer is taken for lost: across a link, the crossing of the largest message too. Where
-	// the leader shows that nothing is crossing, it is taken for lost sooner ([word]).
+	// consumer is taken for lost: [PassIdle], and the crossing of the largest message that may be on
+	// its way on top ([PassQuiet]). Where the leader shows that nothing is, it is taken for lost after
+	// [PassIdle] ([word]).
 	Quiet time.Duration
 
 	// from has the pass deliver every message from that sequence on, and 0 the newest of every
@@ -87,13 +88,16 @@ type Delivery struct {
 // delivering beats too, now and then, and is not cut by it ([deliveries]).
 const passBeat = 100 * time.Millisecond
 
-// passLinger is how long the leader keeps a pass's consumer once nobody listens to it. A QUARTER
-// OF A SECOND, where the server's own is five: one that is left before its end still counts as a
-// reader that wants the rest, so a stream that keeps what somebody wants holds on to messages
-// everybody else is done with. Nothing ends it sooner: in a cluster a request to delete it finds
-// no such consumer (measured on v2.15.4). None is dropped before it began, since the server hears
-// of its inbox before it is asked for the consumer, on one connection.
-const passLinger = 250 * time.Millisecond
+// passStays is how long the leader keeps a pass's consumer once nobody listens to it. Its own
+// five to six seconds are for a client that connects again and reads on; a pass whose reader is
+// gone is over or lost. A listing of some of a bucket's keys makes two ([Leader.IndexAndNewest]),
+// so kept that long, what a fleet lists would stand on the leader by the dozen.
+//
+// NO SHORTER THAN A SECOND: through a member that doesn't lead, word of the listener goes by
+// another connection than the request for the consumer, and behind whatever that member is sending
+// the leader. Behind an upload of 2 MiB at a time over 50 Mbit/s a quarter of a second lost every
+// pass, and a second none at 25 Mbit/s.
+const passStays = time.Second
 
 // Newest hands visit the newest message of every subject under p's filters as the leader
 // holds them, in stream order.
@@ -160,7 +164,7 @@ func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, 
 		return err
 	}
 	resume := func(subject string) error { return l.nc().Publish(subject, nil) }
-	heard := func(ctx context.Context) (*nats.Msg, error) { return word(ctx, p.Quiet, next, behind{l, p.Quiet}) }
+	heard := func(ctx context.Context) (*nats.Msg, error) { return word(ctx, p.Quiet, next, l.spoken) }
 	if err := deliveries(ctx, pending, p, heard, resume, visit); err != nil {
 		return l.lost(ctx, err)
 	}
@@ -169,33 +173,72 @@ func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, 
 
 // word is the next word of a pass's consumer, waited for as long as quiet.
 //
-// SILENT FOR [PassIdle] ACROSS A LINK, a message of megabytes may be crossing, for minutes, or the
-// consumer is gone, as one is that a link lost for longer than [passLinger]. So ask puts a small
-// question to the leader: its answer comes after all that was sent before it, and a consumer that
-// is there says so every [passBeat]. A second of silence more is a consumer that is gone.
+// PAST [PassIdle] A MESSAGE OF MEGABYTES MAY BE CROSSING, a link or a slow route between two members,
+// or the consumer is gone, as one is that a link lost for longer than [passStays]. So shortly
+// before, ask has the leader say another word, which comes behind all that it sent until then. A
+// consumer that is there says something every [passBeat]: one still silent a [jsprovision.ReadTerm]
+// after that word is gone.
 func word(ctx context.Context, quiet time.Duration, next func(context.Context) (*nats.Msg, error),
-	ask jsprovision.Question) (*nats.Msg, error) {
+	ask func(context.Context) error) (*nats.Msg, error) {
 
-	ctx, cancel := context.WithTimeout(ctx, quiet)
+	if quiet <= PassIdle {
+		return waited(ctx, quiet, next)
+	}
+	bounded, cancel := context.WithTimeout(ctx, quiet)
 	defer cancel()
-	msg, err := waited(ctx, PassIdle, next)
-	if err == nil || quiet <= PassIdle || ctx.Err() != nil {
+	msg, err := waited(bounded, PassIdle-jsprovision.ReadTerm, next)
+	if err == nil || bounded.Err() != nil {
 		return msg, err
 	}
 	var asking sync.WaitGroup
 	defer asking.Wait()
-	ctx, heard := context.WithCancel(ctx)
+	waiting, heard := context.WithCancel(bounded)
 	defer heard()
 	asking.Go(func() {
-		if ask.Ask(ctx) != nil {
+		if ask(waiting) != nil {
 			return
 		}
 		select {
-		case <-ctx.Done():
+		case <-waiting.Done():
 		case <-time.After(jsprovision.ReadTerm):
 			heard()
 		}
 	})
+	if msg, err = next(waiting); err != nil && bounded.Err() != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("nothing arrived for %v, nor did the leader's word that nothing is on its way: %w", quiet, err)
+	}
+	return msg, err
+}
+
+// spoken returns once a word of the leader has arrived behind all that it had sent, or with why
+// ctx ended.
+//
+// BY ANOTHER CONSUMER'S FIRST WORD, never by an answer of the API: that comes over the system
+// account's connection between two members, and overtakes a message on the account's own
+// (nats-server route.go). One word may be lost, which says nothing of the pass, so another is asked
+// for after [PassIdle], and then at doubling waits: one given up sooner than what is ahead of it has
+// crossed says nothing either. ONE AT A TIME: the leader drops the one given up ([passStays]).
+func (l *Leader) spoken(ctx context.Context) error {
+	for patience := PassIdle; ; patience *= 2 {
+		if _, err := waited(ctx, patience, l.firstWord); err == nil {
+			return nil
+		}
+		if err := pause(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// firstWord is the first word of a pass over the headers of the stream's newest message.
+func (l *Leader) firstWord(ctx context.Context) (*nats.Msg, error) {
+	inbox, next, stop, err := openInbox(l.nc())
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+	if _, err := l.pass(ctx, inbox, server.DeliverLast, Pass{HeadersOnly: true, Term: jsprovision.ReadTerm}); err != nil {
+		return nil, err
+	}
 	return next(ctx)
 }
 
@@ -301,7 +344,7 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 	}
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
 		DeliverPolicy: policy, OptStartSeq: p.from, AckPolicy: server.AckNone, MaxDeliver: 1,
-		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passLinger,
+		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
 		MemoryStorage: true}
 	if p.most > 0 {
 		// THE SERVER STOPS AT THE LIMIT: it sends no more than it waits to hear of, and nobody

@@ -16,9 +16,8 @@ import (
 // each time.
 const PassesMost = 3
 
-// PassIdle is how long a pass or a watch may go without a word from its consumer in process
-// before it is taken for lost; across a link the crossing of its largest message comes on top
-// ([PassQuiet]).
+// PassIdle is how long a pass or a watch may go without a word from its consumer before it is taken
+// for lost, where no message on its way takes longer to cross ([PassQuiet]).
 //
 // Five seconds is the client's own idleness interval for an ordered consumer (nats.go js.go,
 // orderedHeartbeatsInterval), where the broker calls it idle. Shorter, a busy server's pause
@@ -26,10 +25,17 @@ const PassesMost = 3
 // correctness one.
 const PassIdle = 5 * time.Second
 
-// PassQuiet is [Pass.Quiet] where a message of messageBytes may be what is crossing: RAW, since
-// a delivery carries it as it is stored ([Sending]).
+// RoutePace is how long a mebibyte is given to cross from one member to another: 2 Mbit/s. Nothing
+// says how fast a route is, and a member's own connection carries what the leader sends as fast as
+// that did. At this pace the largest message, 8 MiB, is waited for about as long as a reader of an
+// ordinary consumer waits for one ([jsprovision.LookupBudget]). It only bounds the wait for a leader
+// that says nothing: one that answers ends it sooner ([word]).
+const RoutePace = 4 * time.Second
+
+// PassQuiet is [Pass.Quiet] where a message of messageBytes may be what is crossing, at pace across a
+// link and at [RoutePace] at the least: RAW, since a delivery carries it as it is stored ([Sending]).
 func PassQuiet(messageBytes int, pace time.Duration) time.Duration {
-	return PassIdle + Sending(messageBytes, pace)
+	return PassIdle + Sending(messageBytes, max(pace, RoutePace))
 }
 
 // Passes has one make a pass until one comes to its end.
@@ -80,7 +86,7 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// Its consumer counts as a reader of the stream for [passLinger] past its end, and no longer.
+// Its consumer counts as a reader of the stream for [passStays] past its end, and no longer.
 func (l *Leader) Messages(ctx context.Context, p Pass, from uint64, most int) ([]Delivery, error) {
 	p.from, p.most = max(from, 1), most
 	var found []Delivery

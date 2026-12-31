@@ -416,13 +416,13 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 //
 // A run's change reads a reply of 8 MiB at the bound: four minutes at the
 // slowest link pace, none of its handling. A body's read gets its arrival, the
-// pointer and claims the term, each positions class its own. A pass over the
+// pointer and claims the term, each positions class its own. A watch over the
 // runs, values or headers, is quiet and beats 185 s across a link, 5 s in
-// process. A class is one key at most, at the term only if it crosses in it.
+// process, and a pass there 29 s. A class is one key at most, at the term only if it crosses in it.
 //
 // Mutation: let leaderFor or most ignore a class, undeclare any class above,
 // read bodies or an integration's findings at the term, declare a class past
-// one key, or give a headers pass jsapi.PassIdle.
+// one key, give a headers pass jsapi.PassIdle, or a pass the watch's quiet.
 func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	t.Parallel()
 	// THE FIGURES STATED, not derived again: a full value with the most header,
@@ -478,7 +478,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 			if got := c.bucket.(settledBucket).quiet(c.keys); got != c.idle {
-				t.Errorf("a pass over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys,
+				t.Errorf("a watch over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys,
 					reach, got, c.idle)
 			}
 		}
@@ -644,7 +644,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 			if got := c.bucket.(settledBucket).quiet(c.keys); got != c.idle {
-				t.Errorf("a pass over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys, reach,
+				t.Errorf("a watch over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys, reach,
 					got, c.idle)
 			}
 		}
@@ -696,14 +696,28 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			for _, keys := range []string{coord.DocumentFilter(string(class)),
 				coord.DocumentFilter(string(class), "n1"), jetstream.AllKeys} {
 				if got := store.nodeStatus.(settledBucket).quiet(keys); got != jsapi.PassIdle {
-					t.Errorf("a pass over the node status bucket's %q %s is quiet after %v, want %v", keys,
+					t.Errorf("a watch over the node status bucket's %q %s is quiet after %v, want %v", keys,
 						reach, got, jsapi.PassIdle)
 				}
 			}
 		}
-		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true, jsapi.Index{}).Quiet; got != quiet {
-			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
-				reach, got, quiet)
+		// A PASS WAITS LONGER THAN A WATCH IN PROCESS, where a run's value may be crossing between two
+		// members: 24 s at the slowest, beside the five in which a pass of small values is lost.
+		if reach == InProcess {
+			quiet = 29 * time.Second
+		}
+		for what, c := range map[string]struct {
+			bucket jetstream.KeyValue
+			keys   []string
+			want   time.Duration
+		}{
+			"the runs' standing":        {store.runs, []string{runRecordKeys}, quiet},
+			"a claim beside a run":      {store.runs, []string{coord.SessionClaimKey("session-1"), partKeys(turnID)[0]}, quiet},
+			"the claims, small as each": {store.claims, []string{jetstream.AllKeys}, jsapi.PassIdle},
+		} {
+			if got := c.bucket.(settledBucket).passOf(c.keys, true, jsapi.Index{}).Quiet.Round(100 * time.Millisecond); got != c.want.Round(100*time.Millisecond) {
+				t.Errorf("a pass of %s %s is taken for lost after %v without a word, want %v", what, reach, got, c.want)
+			}
 		}
 	}
 	for _, h := range openedHoldings(t, nc) {
