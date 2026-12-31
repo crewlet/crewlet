@@ -161,6 +161,9 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		if to, good := p.kept(); good {
 			t.Errorf("gone by up to %d, though a write to that stream may be past it", to.upTo)
 		}
+		if p.trip > time.Millisecond {
+			t.Errorf("an answer is expected in %v, though none took longer than one millisecond", p.trip)
+		}
 	})
 }
 

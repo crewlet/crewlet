@@ -143,6 +143,7 @@ func (p *Proof) known() known {
 func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.took(time.Since(asked))
 	end := min(before.end, p.end) // One that was let go of since is held against nobody.
 	older := index.Made.Before(p.made)
 	lower := index.Last < end && (index.Made.Equal(before.made) || before.made.IsZero())
@@ -173,7 +174,6 @@ func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	if asked.After(p.asked) && !asked.Before(p.over) {
 		p.asked = asked
 	}
-	p.took(time.Since(asked))
 	return nil
 }
 
