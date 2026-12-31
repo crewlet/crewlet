@@ -547,7 +547,8 @@ func (in ReanchorInputs) Lacking() error {
 	case errors.Is(in.LacksUnread, ErrRemovedUnstated):
 		return refuseReanchor("%s starts at %d now, and whether records that this node's rows lack are gone from below "+
 			"that isn't known: no trim's row says any more what was removed. This node adopts a peer's snapshot by itself, "+
-			"which brings them. If no node has one to give, re-run with the force flag, which goes on without them",
+			"which brings them. If no node has one to give, re-run with the force flag: what those records held is then missing "+
+			"here for good",
 			in.Stream, in.FirstSeq)
 	case in.LacksUnread != nil:
 		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+

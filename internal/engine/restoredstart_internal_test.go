@@ -615,6 +615,83 @@ func TestARestoredLogWithoutTheTrimsWordCountsAsTrimmed(t *testing.T) {
 	}
 }
 
+// A NODE ALONE GOES ON WITH ALL BUT ITS USAGE DAYS there: nobody has a snapshot for it and its own is no help, so it asks in
+// vain, and neither that nor a start may cost it its seats or any other log's writes. The force flag ends it.
+//
+// Mutation: let the usage log gate the seats.
+func TestANodeAloneServesBesideARestoredLogWithoutTheTrimsWord(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, true, true, false)
+	a, back := bootNode(t, &d.a, d.cfg)
+	quietRetention(t, a)
+	s := a.core.Load().log
+	running := s.Domain(usageName)
+	asked := make(chan error, 64)
+	s.rejoinMu.Lock()
+	asks := s.rejoin
+	s.rejoin = func(ctx context.Context) error {
+		err := asks(ctx)
+		asked <- err
+		return err
+	}
+	s.rejoinMu.Unlock()
+	trimBelow(t, back, running, d.since+2)
+	removesRow(t, back, usageName)
+	at := time.Now().UTC()
+	serves := func(e *Engine, op string) {
+		t.Helper()
+		waitUntil(t, 20*time.Second, "the node to admit seats "+op, hydrated(t, e))
+		mustApply(t, e, "a task "+op, func() (worklet.WriteResult, error) {
+			return e.native.Load().writer.CreateTask(t.Context(), "op-"+op, worklet.Task{V: worklet.DocumentVersion,
+				ID: "t-" + op, Project: "ENG", Type: "task", Title: op, Status: worklet.StatusTodo,
+				StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+		})
+		writesIdentity(t, e, op)
+		for _, held := range e.core.Load().log.running() {
+			name := held.domain.Name()
+			if _, out := e.copyOutOfService(t.Context(), name); out != (name == usageName) {
+				t.Errorf("%s: %s's copy is out of service: %v, want the usage days' alone", op, name, out)
+			}
+		}
+	}
+	waitUntil(t, 10*time.Second, "node A to say that its rows may lack some", func() bool {
+		s.publishPositions(t.Context())
+		return running.lacksSince.Load()
+	})
+	select {
+	case err := <-asked:
+		if !errors.Is(err, errNoDonor) || adoptions(t, back) != 0 {
+			t.Fatalf("asking alone answers %v and it adopted %d, want no donor and nothing", err, adoptions(t, back))
+		}
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("it asked for no snapshot")
+	}
+	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, a))
+	mustApply(t, a, "the project", func() (worklet.WriteResult, error) {
+		return a.native.Load().writer.WriteDocument(t.Context(), "op-project", worklet.ProjectSubject("ENG"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	serves(a, "after-asking")
+	stopNode(a, back)
+
+	a, _ = bootNode(t, &d.a, d.cfg)
+	serves(a, "after-a-start")
+	s = a.core.Load().log
+	quietHeartbeat(s)
+	running = s.Domain(usageName)
+	waitUntil(t, 10*time.Second, "node A to find again that its rows may lack some", func() bool {
+		s.publishPositions(t.Context())
+		return running.lacksSince.Load()
+	})
+	reanchorForced(t, a, running)
+	waitUntil(t, 10*time.Second, "its usage days to be served again", func() bool {
+		s.publishPositions(t.Context())
+		_, out := a.copyOutOfService(t.Context(), usageName)
+		return !out && !running.lacksSince.Load()
+	})
+}
+
 // A LOG THAT NOBODY RESTORED IS READ ON WITHOUT A ROW, where age alone took its beginning and no trim ever wrote one: the
 // rows hold all below its start, so they lack nothing, before a trim's first row and after it.
 //

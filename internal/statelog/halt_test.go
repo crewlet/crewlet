@@ -215,6 +215,23 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 	}
 }
 
+// THE WAY OUT OF A RESTORED LOG THAT EACH NODE KEEPS ITS OWN COPY OF is named where nobody has a snapshot too.
+//
+// Mutation: leave out what a node without peers does.
+func TestARestoredCopyOfOnesOwnNamesTheWayOnWithoutAPeer(t *testing.T) {
+	t.Parallel()
+	for _, each := range []bool{true, false} {
+		fired := statelog.Evaluate(statelog.Reading{Stopped: &statelog.Halt{Cause: statelog.StopDiverged, EachOwn: each,
+			At: statelog.Position{Stream: probeStream, Seq: 3}}})
+		if len(fired) != 1 {
+			t.Fatalf("it raised %+v, want log_stopped alone", fired)
+		}
+		if named := strings.Contains(fired[0].Detail, "If no node has one, run it with `-force`"); named != each {
+			t.Errorf("a copy of one's own %v: the alarm says %q", each, fired[0].Detail)
+		}
+	}
+}
+
 // A HALT OUTLIVES THE RUN IT ENDED. A rejoin that found no donor starts every
 // loop again over the same rows, and until the broker hands one a record it can
 // apply nothing has been repaired, so the alarm may not clear. The record that

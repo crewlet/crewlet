@@ -134,6 +134,11 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
+// ownMayLack follows it where such a log was restored: a trim may have removed records since that these rows lack, and
+// once its row is lost nobody can tell. A lone node has no peer to wait for.
+const ownMayLack = ". If it says that records are gone, or that nobody can tell, another data node's snapshot brings them, " +
+	"and this node asks for one by itself. If no node has one, run it with `-force`: those records' usage figures are then missing for good"
+
 // rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
 // re-anchored by a peer. The reanchor waits for the peer's eviction ([PermitReanchor]),
 // which this node writes itself ([Publisher.gateRebuilt]).
@@ -297,6 +302,9 @@ func (h Halt) said() string {
 	remedy := cmp.Or(h.Way, words[1])
 	if h.EachOwn {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
+		if h.Cause == StopDiverged {
+			remedy += ownMayLack
+		}
 	}
 	where := fmt.Sprintf("this node applies nothing past %s", h.At)
 	if h.Cause == StopReadBefore {

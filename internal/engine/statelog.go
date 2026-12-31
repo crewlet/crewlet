@@ -2514,7 +2514,8 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		log.WarnContext(ctx, "statelog_below_the_floor",
 			"node", s.nodeID, "domains", behind,
 			"detail", "these logs no longer hold every record this node is "+
-				"missing, so it cannot replay them and needs a peer's snapshot")
+				"missing, or nothing says any more whether they do, so it cannot replay them and needs a peer's "+
+				"snapshot. Where no node has one, crewlet retention reanchor with -force goes on without them")
 	}
 	if len(passed) > 0 {
 		generations := make(map[string]uint32, len(passed))
