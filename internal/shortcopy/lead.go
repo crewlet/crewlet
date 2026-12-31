@@ -312,9 +312,9 @@ func refillsIn(storeDir string, now time.Time) string {
 	return string(body)
 }
 
-// refilledAt is when is's member last had its copy of stream made anew, by this member's clock, zero where it told of none.
-func (is run) refilledAt(stream string) time.Time {
-	at, rest := is.refilled[stream], is.refilled[""]
+// refilledAt is when r's member last had its copy of stream made anew, by this member's clock, zero where it told of none.
+func (r run) refilledAt(stream string) time.Time {
+	at, rest := r.refilled[stream], r.refilled[""]
 	if rest.After(at) {
 		return rest
 	}
