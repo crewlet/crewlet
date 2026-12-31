@@ -152,6 +152,57 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	}
 }
 
+// OF TWO EVICTED NODES EACH IS NAMED WITH ITS OWN WAY: behind a trim's floor these rows readmit only the one of which the log still
+// holds a word. The same goes for two that read on after their evictions.
+//
+// Mutations: let one decide for all; send all to another node; name a new data node though the log lost its beginning.
+func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	held := HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 9, StoredAt: live.Add(time.Hour)}
+	row := func(node string, runs bool) RegisterRow {
+		return RegisterRow{Node: node, Held: held, Evicted: true, Runs: runs}
+	}
+	for name, tc := range map[string]struct {
+		runs  bool
+		first uint64
+		here  string
+	}{
+		"they run":      {true, 1, "readmit it here (`crewlet retention readmit node-b -confirm node-b`), and re-run."},
+		"they are away": {false, 1, "and readmit it (`crewlet retention readmit node-b -confirm node-b`), and re-run."},
+	} {
+		rows := []RegisterRow{row("node-b", tc.runs), row("node-c", tc.runs)}
+		lost := LostRecord{Held: held, Holders: []LostHolder{{RegisterRow: rows[0]}, {RegisterRow: rows[1]}}}
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 6, FirstSeq: tc.first, LastSeq: 20, RegisterReadable: true, Others: rows, ReanchoredPeers: []string{"node-d"},
+			Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
+		if !in.belowFloor() || !in.evicts("node-b") || in.evicts("node-c") {
+			t.Fatalf("the premise: below the floor %v, a gate of node-b lands %v, of node-c %v", in.belowFloor(), in.evicts("node-b"), in.evicts("node-c"))
+		}
+		f := &Followed{Generation: 1, Lost: []ReanchoredRows{{Held: held}}, Held: []LostRecord{lost}}
+		said := f.held(in)
+		for _, want := range []string{tc.here, "(`crewlet retention readmit node-c -confirm node-c`) on another node that isn't evicted"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("where %s: %s, want it to say %q", name, said, want)
+			}
+		}
+	}
+	ahead := []AheadPeer{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold},
+		{GivenUp: GivenUp{Node: "node-c", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold}}
+	for first, none := range map[uint64]string{1: "start a data node under another id", 5: "those rows can't go on"} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
+			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
+		said := in.evictedBefore(refuseReanchor("node-b holds more")).Error()
+		for _, want := range []string{`"node-b" is evicted, but that eviction doesn't cover all it has read`, "stop it and evict it again", `"node-c" is evicted, but that eviction doesn't cover all it has read`,
+			"follows the log, which this one doesn't. If there's none, " + none, "stop it and re-run with the force flag"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("where the log begins at %d: %s, want it to say %q", first, said, want)
+			}
+		}
+	}
+}
+
 // WHAT GOES WITH A LOST RECORD IS COUNTED FROM THE FIRST THAT ANYTHING SHOWS TO BE LOST, isn't known where a trim took that place or
 // the record was of another log, and is "at least" that many where nothing shows that the one before it was the rows' own.
 //

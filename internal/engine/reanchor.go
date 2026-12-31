@@ -441,8 +441,14 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	rows := register.judged()
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
-	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
+	floors := readFloorsOf(ctx, c.log.fleet, registeredNames())
+	floor, published, floorErr := floors.row(domain)
 	in.FloorUnread = floorErr
+	for _, d := range registeredDomains() { // a node's start reads every one of them
+		if _, _, unread := floors.row(d.Name()); errors.Is(unread, coord.ErrFloorUnreadable) {
+			in.Damaged = append(in.Damaged, d.Stream().Name)
+		}
+	}
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}

@@ -17,6 +17,10 @@ package keyring
 
 import "sync/atomic"
 
+// Shut tells a person what to do about a key of the fleet's that a node hasn't. Each reaches every node by itself, so one that stays
+// away is one that nothing in the node's file opens, and the node says in its log which key would (internal/fleetkeys).
+const Shut = "the node's warning fleet_key_shut names the key that its secrets.keys needs"
+
 // Source is a ring as it stands.
 type Source[K any] interface {
 	// Ring is the ring, and its version: another one whenever the ring is.
@@ -78,6 +82,13 @@ func Derive[K, T any](from Source[K], derive func(K) (T, error)) (*Derived[K, T]
 	d := &Derived[K, T]{from: from, derive: derive}
 	d.at.Store(&versioned[T]{value: value, version: version})
 	return d, nil
+}
+
+// Version is that of the ring as it stands ([Source.Ring]): another one whenever
+// [Derived.Get] may be.
+func (d *Derived[K, T]) Version() uint64 {
+	_, version := d.from.Ring()
+	return version
 }
 
 // Get is what the ring as it stands derives. One use takes it once: two calls

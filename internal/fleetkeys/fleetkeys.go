@@ -43,6 +43,8 @@
 // It writes its copy before it goes by them, so whatever it sealed opens for as long as the store or its own disk is there. What
 // the store turns out to lack it puts back, as it starts and as it runs. A command that is run while the engine is stopped goes by
 // the copy alone ([Kept]).
+//
+// ADR-4456 records what the rest of the engine is held to by it.
 package fleetkeys
 
 import (
@@ -110,9 +112,10 @@ type Config struct {
 
 // Keys is the fleet's keys as one node goes by them. Its rings are safe for concurrent use.
 type Keys struct {
-	cfg    Config
-	under  map[string]secrets.Cipher // what seals under each key in the node's file, by its name
-	opened map[string][]byte         // each of the fleet's keys that the node ever opened or made, by its name
+	cfg     Config
+	under   map[string]secrets.Cipher // what seals under each key in the node's file, by its name
+	reading chan struct{}             // holds one while they are read, which one caller does at a time
+	opened  map[string][]byte         // each of the fleet's keys that the node ever opened or made, by its name. The reader's
 
 	sealing *keyring.Live[secrets.Keyring]
 	signing *keyring.Live[recordseal.Keyring]
@@ -176,7 +179,7 @@ func newKeys(cfg Config) (*Keys, error) {
 	if err := cfg.File.Validate(); err != nil {
 		return nil, fmt.Errorf("fleetkeys: the keys in this node's file: %w", err)
 	}
-	k := &Keys{cfg: cfg, under: map[string]secrets.Cipher{}, opened: map[string][]byte{},
+	k := &Keys{cfg: cfg, under: map[string]secrets.Cipher{}, reading: make(chan struct{}, 1), opened: map[string][]byte{},
 		sealing: keyring.NewLive(secrets.Keyring{}), signing: keyring.NewLive(recordseal.Keyring{}),
 		tokens: keyring.NewLive(runtoken.Material{})}
 	for name := range cfg.File.Keys {
@@ -197,6 +200,11 @@ func (k *Keys) Signing() recordseal.Source { return k.signing }
 
 // Tokens is the ring that every other token and request is signed under. It has the same keys.
 func (k *Keys) Tokens() runtoken.Source { return k.tokens }
+
+// Look has the node read them now, instead of once it hears of a change. AFTERWARDS IT HAS EACH KEY THAT WAS IN USE AS IT WAS
+// CALLED and that its file opens. So whoever meets something under a key that the node lacks calls this before that key counts as
+// unknown.
+func (k *Keys) Look(ctx context.Context) error { return k.read(ctx, false) }
 
 // Follow has the node go by each change of them until ctx ends, hearing of it from watch ([coord.FleetKeyRecords]). While it
 // can't, it goes on with what it has, and tries again.
@@ -247,6 +255,12 @@ func (k *Keys) follow(ctx context.Context, watch func(context.Context) (<-chan c
 // read reads them until nothing is left to do about them, keeps them, and has the node go by them. A node that starts is refused
 // where one doesn't open, and one that runs goes by the others.
 func (k *Keys) read(ctx context.Context, starts bool) error {
+	select {
+	case k.reading <- struct{}{}:
+		defer func() { <-k.reading }()
+	case <-ctx.Done():
+		return fmt.Errorf("fleetkeys: wait for another reading of the fleet's keys: %w", ctx.Err())
+	}
 	own, err := k.kept(ctx)
 	if err != nil {
 		return err

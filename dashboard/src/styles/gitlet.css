@@ -840,14 +840,6 @@
   gap: var(--spacing-2);
 }
 
-.code-merge-check__details {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-}
-
 .code-merge-paths {
   padding-inline-start: var(--spacing-4);
   font-size: var(--font-size-xs);
@@ -3957,7 +3949,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0 var(--spacing-1);
-  color: var(--color-text-secondary);
 }
 
 .code-queue__ejection-acts {
@@ -4312,10 +4303,6 @@
 /* A NAME AND ITS FACE stay together when a sentence wraps. */
 .code-prov__who {
   white-space: nowrap;
-}
-
-.code-prov__ref {
-  font-weight: var(--font-weight-semibold);
 }
 
 .code-prov__bound {

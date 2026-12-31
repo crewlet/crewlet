@@ -85,7 +85,7 @@ func newVerifierKeys(ring recordseal.Keyring) (verifierKeys, error) {
 		keys[key.ID] = runtoken.DeriveKey(verifierDomain, key.ID, key.Material)
 	}
 	if _, held := keys[ring.ActiveID]; !held {
-		return verifierKeys{}, fmt.Errorf("%w: secrets.active_key_id %q names none of secrets.keys",
+		return verifierKeys{}, fmt.Errorf("%w: the active key %q is none of the ring's",
 			recordseal.ErrUnsigned, ring.ActiveID)
 	}
 	return verifierKeys{active: ring.ActiveID, keys: keys}, nil

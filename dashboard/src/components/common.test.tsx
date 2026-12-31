@@ -185,11 +185,11 @@ test("a revision the node cannot open shows what fixes it", () => {
   render(
     <QueryState
       error="unreadable_fleet_revision"
-      detail="Add the key to this node's secrets.keys and restart it."
+      detail="The node's warning fleet_key_shut names the key that its secrets.keys needs."
       loading={false}
     />,
   );
-  expect(screen.getByText("Add the key to this node's secrets.keys and restart it.")).toBeTruthy();
+  expect(screen.getByText(/fleet_key_shut names the key/)).toBeTruthy();
   cleanup();
   render(<QueryState error="unsealed_fleet_revision" loading={false} />);
   expect(screen.getByText(/arrived without a seal/)).toBeTruthy();

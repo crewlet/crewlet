@@ -440,9 +440,8 @@ func TestTheSealedCensusCountsWhatTheRowsName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Values["k1"] != 1 || got.Values["k2"] != 1 || got.Outside("k2") != 1 {
-		t.Errorf("the census is %v, want one session under each key and one outside k2",
-			got.Values)
+	if got.Values["k1"] != 1 || got.Values["k2"] != 1 {
+		t.Errorf("the census is %v, want one session under each key", got.Values)
 	}
 }
 

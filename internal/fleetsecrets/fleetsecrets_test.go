@@ -256,7 +256,7 @@ func TestTheOperatorsViewDoesNotReachTheEnginesKeys(t *testing.T) {
 
 	// A REKEY MOVES IT, and counts rather than names it.
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	rekeyed, err := rotated.Rekey(t.Context(), "k2")
+	rekeyed, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestTheOperatorsViewDoesNotReachTheEnginesKeys(t *testing.T) {
 	}
 	if held, err := rotated.Inventory(t.Context()); err != nil ||
 		held.Engine.StaleUnder("k2") != 0 {
-		t.Errorf("after the rekey %d engine keys are still under a retired key "+
+		t.Errorf("after the rekey %d engine keys are still under an older key "+
 			"(%v)", held.Engine.StaleUnder("k2"), err)
 	}
 	if got, err := rotated.Estate().Get(t.Context(), key); err != nil ||
@@ -326,9 +326,8 @@ func TestWithoutAKeyringEveryWriteAndReadIsRefused(t *testing.T) {
 	}
 }
 
-// A REKEY MOVES ONLY STALE ROWS AND REPORTS THE NAMES, which is what an
-// operator confirms before retiring the old key. A count cannot answer "which
-// one did not move".
+// A REKEY MOVES ONLY STALE ROWS AND REPORTS THE NAMES: a count cannot answer
+// "which one did not move".
 func TestARekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 	t.Parallel()
 	old := ring(t, "k1", "k2")
@@ -338,16 +337,16 @@ func TestARekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 
 	// The same key material, with k2 active.
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	moved, err := rotated.Rekey(t.Context(), "k2")
+	moved, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
-	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 0 {
-		t.Fatalf("moved = %v, want both names", moved)
+	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 0 || moved.Under != "k2" {
+		t.Fatalf("moved = %+v, want both names, to the key that seals now", moved)
 	}
 	// A SECOND RUN IS A NO-OP, which is what makes this safe in a deploy
 	// script.
-	again, err := rotated.Rekey(t.Context(), "k2")
+	again, err := rotated.Rekey(t.Context())
 	if err != nil || len(again.Moved) != 0 || again.EngineKeys != 0 {
 		t.Fatalf("a second rekey moved %v (err %v), want nothing", again, err)
 	}
@@ -409,7 +408,7 @@ func TestARekeyNeverUndoesAWriteThatLandedWhileItRan(t *testing.T) {
 			t.Errorf("delete mid-pass: %v", err)
 		}
 	}
-	moved, err := rotated.Rekey(t.Context(), "k2")
+	moved, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
@@ -447,7 +446,7 @@ func TestARekeyKeepsWhoStoredEachRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	if moved, err := rotated.Rekey(t.Context(), "k2"); err != nil ||
+	if moved, err := rotated.Rekey(t.Context()); err != nil ||
 		len(moved.Moved) != 1 {
 		t.Fatalf("Rekey moved %+v (%v), want the one row", moved, err)
 	}
@@ -468,8 +467,7 @@ func TestARekeyKeepsWhoStoredEachRow(t *testing.T) {
 }
 
 // A REKEY ABORTS ON A ROW IT CANNOT OPEN, rather than reporting success over
-// a secret that is now unreadable for ever — which is the state the operator
-// is about to retire the old key on the strength of.
+// a secret that is now unreadable for ever.
 func TestARekeyRefusesToLeaveARowBehind(t *testing.T) {
 	t.Parallel()
 	s, fleet := fleetStore(t, ring(t, "k1"))
@@ -479,7 +477,7 @@ func TestARekeyRefusesToLeaveARowBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.Rekey(t.Context(), "k1"); err == nil {
+	if _, err := s.Rekey(t.Context()); err == nil {
 		t.Fatal("a rekey reported success while leaving a row under a key " +
 			"this node cannot open")
 	}

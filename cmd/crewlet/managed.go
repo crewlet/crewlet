@@ -20,10 +20,10 @@ import (
 // no credential, so they read the same Tier A and honour it: a revision
 // written here would be replaced at the next reconcile.
 //
-// What stays open changes no byte of the company: `config rekey`, and `config
-// activate` of the company's own revision, the one the fleet runs
-// ([store.Configs.Restorable]), which is the offline re-publish a rotated
-// credential needs. Any other revision is a change of document.
+// What stays open changes no byte of the company: `config activate` of its own
+// revision, the one the fleet runs ([store.Configs.Restorable]), which is the
+// offline re-publish a rotated credential needs. Any other revision is a change
+// of document.
 
 // managedRefusal is what a host-side write of a managed document is told:
 // who manages it, why the write is refused, and the two ways forward.

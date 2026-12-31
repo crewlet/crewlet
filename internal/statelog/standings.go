@@ -45,6 +45,9 @@ type Standings struct {
 
 	// rows lists the evictions these rows hold.
 	rows func(ctx context.Context) ([]EvictionRow, error)
+
+	// holds is [RowsHold] of these rows.
+	holds func(ctx context.Context, at GivenUp) (Held, error)
 }
 
 // evictionLister is a domain that lists the evictions its rows hold, as each that keeps an
@@ -79,6 +82,7 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	}
 	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
 	s.db, s.tables = db, tables{stream: spec.Name}
+	s.holds = func(ctx context.Context, at GivenUp) (Held, error) { return RowsHold(ctx, d, spec, db, at) }
 	return s, nil
 }
 

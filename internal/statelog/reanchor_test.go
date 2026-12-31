@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -810,6 +811,56 @@ func TestRowsRightBelowTheLogArePromisedNothing(t *testing.T) {
 	}
 }
 
+// NO NODE STARTS BESIDE A DAMAGED TRIM ROW, of whichever log, and nearly every refusal has somebody start one. So each says it, once.
+//
+// Mutations: say it of the asked log alone; say it twice; say it where every row reads.
+func TestEveryRefusalSaysThatNoNodeStartsBesideADamagedRow(t *testing.T) {
+	t.Parallel()
+	const starts = "no data node starts while it's there"
+	names := regexp.MustCompile(`The trim's row for (.*?) is damaged`)
+	for name, tc := range map[string]struct {
+		unread  error
+		damaged []string
+	}{
+		"every row reads":     {},
+		"the store is silent": {unread: errNoAnswer},
+		"this log's":          {coord.ErrFloorUnreadable, []string{probeStream}},
+		"another log's":       {nil, []string{"OTHER"}},
+		"both":                {coord.ErrFloorUnreadable, []string{"OTHER", probeStream}},
+	} {
+		for what, refuses := range map[string]func(*statelog.ReanchorInputs){
+			"a peer is further on": func(in *statelog.ReanchorInputs) {
+				in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: in.Generation, Seq: in.Position + 5}}}
+			},
+			"a peer re-anchored it":        func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-b"} },
+			"the next number may be taken": func(*statelog.ReanchorInputs) {},
+		} {
+			in := reanchorInputs()
+			in.FloorUnread, in.Damaged = tc.unread, tc.damaged
+			refuses(&in)
+			_, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)})
+			if err == nil {
+				if what == "the next number may be taken" && tc.unread == nil {
+					continue // nothing is in doubt
+				}
+				t.Fatalf("%s, %s: nothing is refused", name, what)
+			}
+			said, named := err.Error(), ""
+			for _, row := range names.FindAllStringSubmatch(err.Error(), -1) {
+				named += row[1] + "\n"
+			}
+			if strings.Contains(said, starts) != (len(tc.damaged) > 0) {
+				t.Errorf("%s, %s: %s, want a word on starting beside a damaged row alone", name, what, said)
+			}
+			for _, stream := range []string{probeStream, "OTHER"} {
+				if want := slices.Contains(tc.damaged, stream); strings.Count(named, stream) != map[bool]int{true: 1}[want] {
+					t.Errorf("%s, %s: %s, want %s named as damaged once: %v", name, what, said, stream, want)
+				}
+			}
+		}
+	}
+}
+
 // WAITING IS SAID ONLY WHERE IT HELPS, on a log each node re-anchors for itself too: a damaged row of the trim's stays.
 //
 // Mutation: ask for another try whatever kept it from being read.
@@ -820,7 +871,7 @@ func TestWhatATrimRemovedIsWaitedForOnlyWhereThatHelps(t *testing.T) {
 		says, no string
 	}{
 		"the store didn't answer": {errNoAnswer, "couldn't be read. Ask again in a minute, or re-run with the force flag", "damaged"},
-		"a damaged row": {coord.ErrFloorUnreadable, "is damaged and stays so until its key is removed: see " +
+		"a damaged row": {coord.ErrFloorUnreadable, "is damaged and stays so until its key is removed, and no data node starts while it's there: see " +
 			"\"An unreadable trim floor\" in docs/guides/retention.md. Ask again after that, or re-run with the force flag", "in a minute"},
 	} {
 		in := reanchorInputs()

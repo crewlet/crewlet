@@ -2905,52 +2905,52 @@ func diskSizes(ctx context.Context, box sandbox.Sandbox, root string, dirs []str
 	return sizes
 }
 
-// shadowing is each file read lists in a skill of a shared skill scope that
-// takes, from another directory, the name of a skill the launch left there
+// shadowing is each file read lists in a skill of row's shared skill scopes that
+// takes, from another directory, the name of a skill the launch left in one of them
 // (launched: its config's, the box's setup's or the run's script's, by stored
 // path), even one the run has since removed, or a name the row reserves for
-// the launch's skills kept elsewhere ([memoryStore.Reserved]). Hermes,
-// Antigravity CLI and Qwen Code each load one skill of a name, so a seat's
-// would hide the launch's, and is never the seat's
+// the launch's skills ([memoryStore.Reserved]). ONE NAME, WHICHEVER FOLDER: Hermes,
+// Antigravity CLI and Qwen Code each load one skill of a name, Claude Code the
+// home's before the start directory's, and Codex takes the first where a text names
+// one, so a seat's would hide the launch's, and is never the seat's
 // ([executorkeep.LeftDelivered]; condition 4 of #2612). A skill the harness
 // never loads ([memoryStore.Unloaded]) hides none.
 func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[string]string) map[string]bool {
-	out := map[string]bool{}
+	inSkills := func(p string) bool {
+		return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+			return s.Shared && s.Kind == executorkeep.FileSkill && s.holds(p)
+		})
+	}
 	listed := read.listed()
-	for _, sc := range row.Scopes {
-		if !sc.Shared || sc.Kind != executorkeep.FileSkill {
-			continue
+	names := map[string]string{} // a skill's directory: its name
+	for p := range listed {
+		if path.Base(p) == executorkeep.SkillFile && inSkills(p) && !row.unloaded(paths, p) {
+			names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 		}
-		names := map[string]string{} // a skill's directory: its name
-		for p := range listed {
-			if path.Base(p) == executorkeep.SkillFile && sc.holds(p) &&
-				!row.unloaded(paths, p) {
-				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
+	}
+	launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
+	isLaunched := func(p string) bool { _, ok := launched[p]; return ok }
+	for p, digest := range launched {
+		dir := path.Dir(p)
+		if path.Base(p) != executorkeep.SkillFile {
+			// A LINK IN A SKILL'S PLACE, whose SKILL.md no listing reads, takes the name
+			// it stands at.
+			if _, inSkill := executorkeep.SkillDir(p, isLaunched); digest != "" || inSkill {
+				continue
 			}
+			dir = p
 		}
-		launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
-		isLaunched := func(p string) bool { _, ok := launched[p]; return ok }
-		for p, digest := range launched {
-			dir := path.Dir(p)
-			if path.Base(p) != executorkeep.SkillFile {
-				// A LINK IN A SKILL'S PLACE, whose SKILL.md no listing reads, takes the name
-				// it stands at.
-				if _, inSkill := executorkeep.SkillDir(p, isLaunched); digest != "" || inSkill {
-					continue
-				}
-				dir = p
-			}
-			if sc.holds(p) {
-				launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
-			}
+		if inSkills(p) {
+			launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
 		}
-		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
-		for p := range listed {
-			dir, ok := executorkeep.SkillDir(p, isSkill)
-			reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
-			if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
-				out[p] = true
-			}
+	}
+	out := map[string]bool{}
+	isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
+	for p := range listed {
+		dir, ok := executorkeep.SkillDir(p, isSkill)
+		reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
+		if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
+			out[p] = true
 		}
 	}
 	return out
@@ -3183,6 +3183,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	read.unread = slices.DeleteFunc(read.unread, func(p string) bool { return linked.doubles[p] })
 	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
 	// no longer holds is not told from what it did not reach.
 	for _, p := range read.unlisted {
@@ -3257,7 +3258,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		take.LeftOut.AddSized(p, executorkeep.LeftOtherKey, sizes[i])
 	}
 	take.LeftOut.Count(len(read.otherKeys) - len(named))
-	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
+	if take.Web, err = r.readWeb(ctx, box, paths, row); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	var own harnessOwn
@@ -3335,17 +3336,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		})
 	}
 	shadowing := row.shadowing(paths, read, launched)
-	var overruling []string
-	if row.Overruling != nil {
-		overruling = row.Overruling(read.files, func(p string) bool { left, _ := theirs(p); return !left }, rec.Own)
-	}
-	for _, dir := range overruling {
-		name(dir, executorkeep.LeftOverrules)
-	}
-	// overrules reports whether p is of a skill left out whole for that.
-	overrules := func(p string) bool {
-		return slices.ContainsFunc(overruling, func(dir string) bool { return within(p, dir) })
-	}
 	// nameEntry names an entry of a layered file once for each reason: a list's go by one name.
 	entries := map[executorkeep.LeftOut]bool{}
 	nameEntry := func(left executorkeep.LeftOut) {
@@ -3367,7 +3357,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			}
 			continue
 		}
-		if own.files[p] || held.holds(p) || overrules(p) {
+		if own.files[p] || held.holds(p) {
 			continue
 		}
 		if shadowing[p] {
@@ -3435,6 +3425,10 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		take.Changes = append(take.Changes, change)
 	}
+	for _, p := range r.faulty(ctx, box, paths, row, take.Changes) {
+		take.Changes = slices.DeleteFunc(take.Changes, func(c executorkeep.FileChange) bool { return c.Path == p })
+		leave(p, executorkeep.LeftInvalid)
+	}
 	if len(take.Changes) > 0 {
 		take.Changes = append(take.Changes, unchanged...)
 	}
@@ -3446,7 +3440,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if changed {
 			name(p, executorkeep.LeftDelivered)
 		}
-		return left || own.files[p] || held.holds(p) || overrules(p)
+		return left || own.files[p] || held.holds(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
@@ -3492,7 +3486,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	seats := func(p string) bool {
 		_, delivered := rec.Delivered[p]
-		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p] && !overrules(p)
+		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p]
 	}
 	// The trees the launch found standing are the setup's, whatever is in them now.
 	never := slices.Concat(row.neverInEntries(paths, read, seats),
@@ -3507,7 +3501,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		name(p, executorkeep.LeftNeverCarried)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		if !gone(p) || overrules(p) {
+		if !gone(p) {
 			continue
 		}
 		if inHeld(own.fetched, p) { // what the harness fetched there has none: the run deleted nothing
@@ -3547,6 +3541,25 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 	}
 	return take, nil
+}
+
+// faulty is each file of changes, a take's so far, that box's harness can't read
+// ([memoryStore.Faults]). ONE IT DID NOT ANSWER FOR IS KEPT: a word lost is worse than a word
+// that has to be put right.
+func (r *Runner) faulty(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	changes []executorkeep.FileChange) []string {
+	if row.Faults == nil || len(changes) == 0 {
+		return nil
+	}
+	files := make([]string, len(changes))
+	for i, c := range changes {
+		files[i] = c.Path
+	}
+	faults, err := row.Faults(ctx, box, paths, files)
+	if err != nil {
+		log.WarnContext(ctx, "harness_files_unchecked", "harness", r.harness.Name(), "detail", err.Error())
+	}
+	return faults
 }
 
 // nameChangedSkills names in take each of installed, the skill files the
@@ -3764,20 +3777,21 @@ func (row memoryStore) overlapping(rel, dir string, places map[string]string,
 	}
 }
 
-// streamShows reports whether the run's stream at stream holds any of marks.
-func streamShows(ctx context.Context, box sandbox.Sandbox, stream string, marks []string) (bool, error) {
-	if len(marks) == 0 {
+// readWeb reports whether the run called a web tool of its harness's own: whether its stream,
+// the file its harness's stdout goes to ([Output]), holds any of row's WebMarks.
+func (r *Runner) readWeb(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (bool, error) {
+	if len(row.WebMarks) == 0 {
 		return false, nil
 	}
 	// A RUN WITH NO STREAM SHOWS NOTHING (exit 1); one whose stream will not
 	// read may have hidden its web use, so it shows it (exit 0). grep's own
 	// failure is 2.
-	q := shellword.Quote
-	cmd := "[ -f " + q(stream) + " ] || exit 1; [ -r " + q(stream) + " ] || exit 0; grep -q -F"
-	for _, m := range marks {
+	q, stream := shellword.Quote, shellword.Quote(r.harness.Output(paths).Stdout)
+	cmd := "[ -f " + stream + " ] || exit 1; [ -r " + stream + " ] || exit 0; grep -q -F"
+	for _, m := range row.WebMarks {
 		cmd += " -e " + q(m)
 	}
-	res, err := box.Exec(ctx, cmd+" -- "+q(stream), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, cmd+" -- "+stream, sandbox.ExecOptions{})
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("executor: reading whether the run used its web tools: %w", err)

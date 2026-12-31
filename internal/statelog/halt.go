@@ -170,12 +170,11 @@ var stopWords = map[StopCause][2]string{
 	StopNewerBuild: {"a newer build wrote the next record, which decides what later records may do and " +
 		"which this build cannot read", "Upgrade this node"},
 	StopUnknownKey: {"the next record decides what later records may do and is signed under a key this node " +
-		"does not hold", "Give this node every key of the fleet's `secrets.keys` and restart it"},
-	StopForged: {"a record on it fails its signature under the key it names, so either this node holds " +
-		"other material for that key id than its peers or something outside this fleet wrote the record",
-		"Check first that this node's `secrets.keys` holds what its peers hold for that id: if not, " +
-			"correct it and restart this node. If it does, find what wrote the record and cut its access " +
-			"to the broker" + unrepaired},
+		"does not hold", "This node's warning `fleet_key_shut` names the key that its `secrets.keys` needs. " +
+		"Add it there and restart the node"},
+	StopForged: {"a record on it fails its signature under the key it names, so something outside this " +
+		"fleet wrote the record",
+		"Find what wrote the record and cut its access to the broker" + unrepaired},
 	StopUnreadable: {"a record on it is not one any build of this engine writes",
 		"Check first what else writes the broker's stream %s, since only the engine should, and cut its " +
 			"access" + unrepaired},

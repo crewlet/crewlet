@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/homesettings"
-	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -898,11 +897,6 @@ func musePutBack(paths Paths) string {
 	return paths.museSettings().putBack()
 }
 
-// museCallLimit is the note helper's limit for one call to a server of the
-// company's: the engine's own ceiling for one, and what Muse cuts an HTTP
-// server's call at where nothing is stated (measured on 1.5.5).
-const museCallLimit = mcp.DefaultRequestTimeout
-
 // museMCPServer is one server as Muse's settings read it (1.4.25): an HTTP
 // server by its url and headers, a command `type: stdio`; the engine's own
 // REQUIRED, so a run that cannot reach it fails before its model ("Required MCP
@@ -1024,7 +1018,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if noHelper != nil {
 		return "", noHelper
 	}
-	served, err := runServers(ctx, box, paths, paths.MuseNoteHelper(), noHelper, museCallLimit, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.MuseNoteHelper(), noHelper, true, req.MCPServers)
 	if err != nil {
 		return "", err
 	}

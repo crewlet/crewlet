@@ -39,14 +39,10 @@ func identityEngine(t *testing.T) (*engine.Engine, *fleetsecrets.Estate) {
 	})
 	e := newEngine(t, engine.Options{Bootstrap: boot,
 		Company: parsedCompany(t, peopleDoc)})
-	cipher, err := boot.Secrets.Cipher()
-	if err != nil {
-		t.Fatalf("keyring: %v", err)
-	}
 	if e.IAMWriter() == nil {
 		t.Fatal("the node runs no identity domain")
 	}
-	return e, fleetsecrets.New(e.Backends().Fleet, cipher).Estate()
+	return e, fleetsecrets.New(e.Backends().Fleet, peersCipher(t, boot, e.Backends().Fleet)).Estate()
 }
 
 // enrolAddress creates one person with an address on a human seat through the

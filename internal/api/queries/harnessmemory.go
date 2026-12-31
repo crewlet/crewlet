@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -646,7 +647,7 @@ func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemo
 	defer cancel()
 	listing, err := s.HarnessWaiting.ListHarnessPending(asking, handle)
 	if err != nil {
-		log.WarnContext(ctx, "harness_memory_waiting_unknown", "seat", handle, "error", err.Error(),
+		log.Log(ctx, logging.UnreadLevel(ctx), "harness_memory_waiting_unknown", "seat", handle, "error", err.Error(),
 			"detail", "the coordination store did not say whether harness memory of the seat waits to be "+
 				"applied, so its page says that is not known")
 		return nil

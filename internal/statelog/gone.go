@@ -123,10 +123,17 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if err != nil {
 		return false, err
 	}
-	eviction := word.at
-	if !found {
-		if word.evicts, eviction, err = s.rowsEvict(ctx, node); err != nil {
-			return false, err
+	eviction, read := word.at, EvictionRow{}
+	if !found || word.names == nil {
+		held, evicts, rowsErr := s.rowsEvict(ctx, node)
+		if rowsErr != nil {
+			return false, rowsErr
+		}
+		if evicts {
+			read = held
+		}
+		if !found {
+			word.evicts, eviction = evicts, held.At
 		}
 	}
 	if !word.evicts {
@@ -148,7 +155,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		}
 		stood = last.names
 	}
-	past, err := s.past(ctx, node, row, stood)
+	past, err := s.past(ctx, node, row, stood, read, reg.Passing)
 	if err != nil || !past {
 		return err == nil, err
 	}
@@ -193,10 +200,13 @@ func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && 
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
 // a register that lost the row can't take that back, or by a generation record of its that
-// they haven't settled.
-func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands) (bool, error) {
+// they haven't settled. For a reanchor also one that has READ WHAT THE LOG LOST since
+// ([Standings.readLost]): its eviction was no consent to lose what came after it, and was one to lose
+// what the node held by then ([unchanged], or [readNothingSince] of read, the eviction that these rows
+// hold where the log names no place).
+func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands, read EvictionRow, passing bool) (bool, error) {
 	own := s.cp.At.Generation
-	created, _, _, err := s.gates.log.Span(ctx)
+	created, first, _, err := s.gates.log.Span(ctx)
 	if err != nil {
 		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
 	}
@@ -219,6 +229,12 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	if further(row) || stood != nil && further(*stood) {
 		return true, nil
 	}
+	if passing && s.held && !unchanged(stood, row) && !readNothingSince(s.gates.stream, read, row) &&
+		IdentityOf(row.StreamCreatedAt, s.cp.KeyedTo, true) == StreamSame {
+		if lost, lostErr := s.readLost(ctx, node, row, first); lost || lostErr != nil {
+			return lost, lostErr
+		}
+	}
 	gates, err := s.folded(ctx)
 	if err != nil || gates == nil {
 		return false, err
@@ -231,21 +247,44 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	return false, nil
 }
 
-// rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.
-func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time, error) {
+// readNothingSince is whether row stands no further than read, an eviction that these rows hold, zero for none: they went through all
+// that comes before it. FOR ONE WHOSE PLACE THE LOG DOESN'T NAME ([unchanged]): the log was built again, or a reanchor brought it along.
+func readNothingSince(stream string, read EvictionRow, row PeerStands) bool {
+	at := Position{Stream: stream, Generation: row.Generation, Seq: row.Seq}
+	return read.From > 0 && at.Packed() <= int64(read.From) && !row.StoredAt.After(read.At)
+}
+
+// readLost is whether row stands on a record that the log lost and that these rows aren't shown to hold ([RowsHold]), in their own
+// generation or in one before it, whose tail was lost to everybody else when the next one was opened. NOT ONE THAT THE LOG HOLDS, which
+// is a healthy evicted node's, nor one that a trim may have taken, which shows no loss. A log built again lost them all.
+func (s *Standings) readLost(ctx context.Context, node string, row PeerStands, first uint64) (bool, error) {
+	if row.Generation > s.cp.At.Generation || !s.rebuilt && row.Seq < first {
+		return false, nil
+	}
+	if !s.rebuilt {
+		if on, err := HoldsRecord(ctx, s.gates.log, row.Seq, row.StoredAt); on || err != nil {
+			return false, err
+		}
+	}
+	held, err := s.holds(ctx, GivenUp{Node: node, Generation: row.Generation, Seq: row.Seq, StoredAt: row.StoredAt})
+	return held != HeldThere && err == nil, err
+}
+
+// rowsEvict is the eviction of node that this node's own rows hold, and whether it's in force there.
+func (s *Standings) rowsEvict(ctx context.Context, node string) (EvictionRow, bool, error) {
 	if s.rows == nil {
-		return false, time.Time{}, nil
+		return EvictionRow{}, false, nil
 	}
 	rows, err := s.rows(ctx)
 	if err != nil {
-		return false, time.Time{}, err
+		return EvictionRow{}, false, err
 	}
 	for _, row := range rows {
 		if row.NodeID == node {
-			return !row.Back, row.At, nil
+			return row, !row.Back, nil
 		}
 	}
-	return false, time.Time{}, nil
+	return EvictionRow{}, false, nil
 }
 
 // SpokeAgainst remembers which eviction of a peer that peer's row spoke against as it last read:

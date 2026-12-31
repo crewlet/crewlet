@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
@@ -381,6 +382,12 @@ func TestTheKeyInTheFilesChangesWithoutTheFleets(t *testing.T) {
 	}
 }
 
+// A KEY WITH THE LONGEST NAME THAT A FILE TAKES seals the fleet's too: the record has room for it.
+func TestAKeyOfTheLongestNameSealsTheFleets(t *testing.T) {
+	t.Parallel()
+	opens(t, node("node-a", coordmemory.NewFleet(), nil, strings.Repeat("k", config.MaxSecretKeyID)))
+}
+
 // WHAT A STORE LOST IS PUT BACK BY A NODE THAT KEEPS IT, and the one that it went by is gone by again. No other comes into use:
 // nobody who doesn't know of it yet may be handed what is sealed under it.
 func TestWhatTheStoreLostIsPutBack(t *testing.T) {
@@ -568,6 +575,54 @@ func TestARunningNodeGoesByANewKey(t *testing.T) {
 				t.Errorf("%s is sealed %d times, want once under each key in the node's file", is.Name(), len(is.Sealed))
 			}
 		}
+	})
+}
+
+// waited is a store that doesn't answer while hold is open, and counts how often it was asked.
+type waited struct {
+	*coordmemory.Fleet
+	asked atomic.Int64
+	hold  chan struct{}
+}
+
+func (w *waited) FleetKeys(ctx context.Context) ([]coord.FleetKey, error) {
+	w.asked.Add(1)
+	if w.hold != nil {
+		select {
+		case <-w.hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return w.Fleet.FleetKeys(ctx)
+}
+
+// A NODE THAT LOOKS HAS THE KEY THAT IS IN USE, heard of or not. ONE READING RUNS AT A TIME: what a reading knows of the keys is
+// its own, and two would each put into the store what the other did. Whoever waits for that waits no longer than it may.
+func TestALookHasTheKeyThatIsInUse(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &waited{Fleet: coordmemory.NewFleet()}
+		k := opens(t, node("node-a", store, &disk{}, "k1"))
+		first := active(k)
+		brings(t, store, second, 2, 2, "k1")
+		store.asked.Store(0)
+		store.hold = make(chan struct{})
+		looked := make(chan error, 1)
+		go func() { looked <- k.Look(t.Context()) }()
+		synctest.Wait()
+		impatient, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := k.Look(impatient); !errors.Is(err, context.DeadlineExceeded) || store.asked.Load() != 1 {
+			t.Errorf("a second look beside one that waits for the store ends with %v, and the store was asked %d times; want it to give up, "+
+				"having asked nothing", err, store.asked.Load())
+		}
+		goesBy(t, k, first)
+		close(store.hold)
+		if err := <-looked; err != nil {
+			t.Fatalf("Look: %v", err)
+		}
+		goesBy(t, k, second, first)
 	})
 }
 

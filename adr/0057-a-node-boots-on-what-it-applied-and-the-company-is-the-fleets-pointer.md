@@ -89,7 +89,7 @@ is a race; a writer that read no pointer passes `ExpectAbsent`; and
 `ExpectEpoch` pins a publish to the very activation it read, so one planned at
 an instant lands at exactly that instant or not at all, and a crash after it
 landed is told from the pointer. An offline command (`crewlet config import`,
-`activate`, `rekey`) makes an offer, and the next boot publishes it only over
+`activate`) makes an offer, and the next boot publishes it only over
 its base, or over an offer an earlier start sent and never confirmed, which
 the fleet may run already: the rules are the table in
 `cmd/crewlet/bootpublish.go`, 1a to 1e for an offer and 2a to 2c for a boot row

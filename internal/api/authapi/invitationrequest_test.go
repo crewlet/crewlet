@@ -16,14 +16,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
-	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // AN INVITATION HANDED TO THE ISSUER IN A SIGNED REQUEST (ADR-0208), driven end
@@ -94,19 +93,19 @@ var founderSeats = companySeats{"founder": {Handle: "founder", Kind: session.Sea
 
 // ring is a keyring of ids, active the one that seals and signs, each key's
 // material derived from its id so two nodes given one ring hold one keyring.
-func ring(active string, ids ...string) config.Secrets {
-	out := config.Secrets{ActiveKeyID: active}
+func ring(active string, ids ...string) runtoken.Material {
+	out := runtoken.Material{ActiveID: active}
 	for _, id := range ids {
 		sum := sha256.Sum256([]byte(id))
-		out.Keys = append(out.Keys, config.SecretKey{ID: id,
+		out.Keys = append(out.Keys, runtoken.KeyMaterial{ID: id,
 			Material: base64.StdEncoding.EncodeToString(sum[:])})
 	}
 	return out
 }
 
-// handedNode is a node at issuer holding h, its keyring secrets, inviting
+// handedNode is a node at issuer holding h, whose fleet has keys, inviting
 // address; the issuer reads its key set from the node itself.
-func handedNode(t *testing.T, issuer *oidctest.Issuer, secrets config.Secrets, h handedEstate,
+func handedNode(t *testing.T, issuer *oidctest.Issuer, keys runtoken.Material, h handedEstate,
 	address string) *issuerRig {
 
 	t.Helper()
@@ -114,7 +113,7 @@ func handedNode(t *testing.T, issuer *oidctest.Issuer, secrets config.Secrets, h
 		h.estate = o.Directory.(*estate)
 		o.Directory, o.Seats = h, founderSeats
 		o.Sealer = stubSealer{address: address}
-		o.Bootstrap.Secrets = secrets
+		o.Keys = keys
 	})
 	r.issuer.RegisterKeys(issuerClient, r.keySet(t))
 	return r
@@ -417,20 +416,22 @@ func TestAnInvitationNoPersonIssuedKeepsThePlainRequest(t *testing.T) {
 }
 
 // THE KEY SET PUBLISHES A KEY PER KEYRING ENTRY AND THE ACTIVE ONE SIGNS, so
-// the keyring's rotation rotates it with nothing in flight lost: a key added
-// to the ring is published before any node signs with it; after the flip, a
-// request a node signed before it still verifies against a flipped node's set;
-// once the old key leaves the ring it is withdrawn. Every node given one ring
-// publishes one set, and a ring of more keys than the issuer reads is refused.
+// a newer key takes over with nothing in flight lost: a key added to the ring
+// is published before any node signs with it; after the flip, a request a node
+// signed before it still verifies against a flipped node's set; once the old
+// key leaves the ring it is withdrawn. Every node given one ring publishes one
+// set, and of more keys than it has room for the newest and the one that signs.
 //
 // Mutation: publish the active key alone, and the request signed before the
 // flip is refused by the flipped node's set; derive a key from the whole ring
-// rather than its entry, and every key id moves at the first add.
+// rather than its entry, and every key id moves at the first add; drop the
+// newest instead of the oldest, or the one that signs, and the ring of six is
+// red.
 func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T) {
 	t.Parallel()
 	issuer := oidctest.New(t, oidctest.WithClock(func() time.Time { return clock }))
-	node := func(secrets config.Secrets) *issuerRig {
-		return handedNode(t, issuer, secrets, handed(), "dana@example.com")
+	node := func(keys runtoken.Material) *issuerRig {
+		return handedNode(t, issuer, keys, handed(), "dana@example.com")
 	}
 	before := node(ring("k1", "k1"))
 	_, _, k1 := before.startHanded(t, handedForm)
@@ -483,20 +484,16 @@ func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T)
 		t.Errorf("a ring of four publishes %v", got)
 	}
 
-	b := bootstrapFor(t)
-	b.Secrets = ring("k1", "k1", "k2", "k3", "k4", "k5")
-	b.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: issuerClient}
-	rp, err := oidc.New(oidc.Settings{Issuer: issuer.URL, ClientID: issuerClient,
-		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath, Client: issuer.Client(),
-		Fleet: fleettime.New(nil, nil)})
-	if err != nil {
-		t.Fatal(err)
+	alone := func(ids ...string) (kids []string) {
+		for _, id := range ids {
+			kids = append(kids, kidsOf(t, node(ring(id, id)))...)
+		}
+		return kids
 	}
-	_, err = tryBuild(t, b, func(o *authapi.Options) {
-		o.Issuer, o.Claims, o.Checks = rp, memory.NewFleet(), &filedChecks{}
-	})
-	if err == nil || !strings.Contains(err.Error(), "secrets.vault") {
-		t.Errorf("a ring of five was answered %v, want refused naming the Vault keyring", err)
+	for active, want := range map[string][]string{"k1": alone("k1", "k4", "k5", "k6"), "k5": alone("k3", "k4", "k5", "k6")} {
+		if got := kidsOf(t, node(ring(active, "k1", "k2", "k3", "k4", "k5", "k6"))); !slices.Equal(got, want) {
+			t.Errorf("a ring of six that signs under %s publishes %v, want %v", active, got, want)
+		}
 	}
 }
 

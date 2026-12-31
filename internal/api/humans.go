@@ -210,12 +210,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
 	policy := signInPolicyOf(boot, engineCompany(e))
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
-	}
 	signer, err := session.New(session.Options{
-		Material: material,
+		Material: e.TokenKeys(),
 		Clock:    e.FleetTime(),
 		Limits:   sessionLimits(policy),
 	})
@@ -230,8 +226,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	// the surface's interface would pass its own refusal.
 	sealer := e.PersonSealer()
 	if sealer == nil {
-		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
-			"`secrets.keys` in this node's config file")
+		return nil, nil, errors.New("api: sign-in needs the fleet's keys")
 	}
 	// A NODE WITH NO ISSUER hands the surface no interface, rather than one holding nil.
 	var issuer authapi.RelyingParty
@@ -249,6 +244,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	guard := auth.New(boot, e.FleetTime()).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
+		Keys:      e.TokenKeys(),
 		SignIn:    policy,
 		// THE READER, with a named session's standing asked of the ENGINE,
 		// which reads the identity log's end first so a lineage this
@@ -457,8 +453,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	// panic.
 	sealer := e.PersonSealer()
 	if sealer == nil {
-		return nil, errors.New("api: the people directory needs a keyring. " +
-			"Set `secrets.keys` in this node's config file")
+		return nil, errors.New("api: the people directory needs the fleet's keys")
 	}
 	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
 	// the same company the request guard reads.

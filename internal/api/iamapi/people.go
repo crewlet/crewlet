@@ -44,12 +44,10 @@ type personView struct {
 	Name  string `json:"name,omitempty"`
 	Email string `json:"email,omitempty"`
 
-	// Sealed reports ciphertext this node's keyring cannot open — a key
-	// dropped from the ring before `crewlet secrets rekey` moved the
-	// values off it, or a restore under a different keyring. A STATE the
-	// operator can end by putting the key back, and never an empty name,
-	// which would read as somebody who never gave one. There is no
-	// "removed" row to render: a removal deletes the row it would be.
+	// Sealed reports ciphertext under a key this node does not hold. A
+	// STATE, which ends once it does, and never an empty name, which would
+	// read as somebody who never gave one. There is no "removed" row to
+	// render: a removal deletes the row it would be.
 	Sealed bool `json:"sealed,omitempty"`
 
 	// Seat is the bound seat's handle, which is what a binding records
