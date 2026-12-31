@@ -28,17 +28,14 @@ import (
 // A CLUSTER THAT TOOK A LONE SERVER'S BACKUP IS WHOLE WITH ITS CONSUMERS: once nothing is short, all of its servers stop at once, and any
 // two of them have each stream, and each reader where it had got to. So has the third, which comes back with an empty store.
 //
-// EVERY OTHER ONE IS A MAILBOX with a second reader that has confirmed all of it, while the first has the third and the fourth message still out.
-// What nobody is owed is no server's to have. AND WHAT THE RESTORE MADE ITSELF counts, though no backup says so.
+// EVERY OTHER ONE IS A MAILBOX, whose reader has the third and the fourth of its five messages still out: these two alone are any server's to
+// have. AND WHAT THE RESTORE MADE ITSELF counts, though no backup says so.
 //
-// Mutations: find nothing short; hold a mailbox to what nobody is owed; leave out what the restore made; keep the copies that the backup has; want as many copies of every consumer; go by the leader's word.
+// Mutations: find nothing short; leave out what the restore made; keep the copies that the backup has; want as many copies of every consumer; go by the leader's word.
 func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	const streams, records, read, servers = 20, 5, 2, 3
 	name := func(i int) string { return fmt.Sprintf("CREWLET_PROBE_%02d", i) }
 	mailbox := func(i int) bool { return i%2 == 1 }
-	durable := func(name string) natsjs.ConsumerConfig {
-		return natsjs.ConsumerConfig{Durable: name, AckPolicy: natsjs.AckExplicitPolicy}
-	}
 	confirms := func(reader natsjs.Consumer, which ...int) { // It is given every message.
 		t.Helper()
 		for at := range records {
@@ -55,35 +52,23 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 		for i := range streams {
 			is := natsjs.StreamConfig{Name: name(i), Subjects: []string{name(i)}}
 			if mailbox(i) {
-				is.Retention = natsjs.InterestPolicy
+				is.Retention = natsjs.WorkQueuePolicy
 			}
 			if _, err := from.CreateStream(t.Context(), is); err != nil {
 				t.Fatal(err)
-			}
-			var both []natsjs.Consumer
-			for _, one := range []string{"reader", "ahead"} {
-				if !mailbox(i) {
-					break
-				}
-				reader, err := from.CreateConsumer(t.Context(), name(i), durable(one))
-				if err != nil {
-					t.Fatal(err)
-				}
-				both = append(both, reader)
 			}
 			for range records {
 				if _, err := from.Publish(t.Context(), name(i), []byte("record")); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if mailbox(i) {
-				confirms(both[0], 1, 2, 5)
-				confirms(both[1], 1, 2, 3, 4, 5)
-				continue
-			}
-			reader, err := from.CreateConsumer(t.Context(), name(i), durable("reader"))
+			reader, err := from.CreateConsumer(t.Context(), name(i), natsjs.ConsumerConfig{Durable: "reader", AckPolicy: natsjs.AckExplicitPolicy})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if mailbox(i) {
+				confirms(reader, 1, 2, 5)
+				continue
 			}
 			for range read {
 				msg, err := reader.Next()

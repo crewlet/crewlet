@@ -129,7 +129,7 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 		if err = json.Unmarshal(artifact.Config, &is); err != nil {
 			return nil, fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
 		}
-		was, err := readersIn(ctx, v.dir, artifact, is.Retention)
+		was, err := readersIn(ctx, v.dir, artifact, is.Retention == server.WorkQueuePolicy)
 		if err != nil {
 			return nil, err
 		}

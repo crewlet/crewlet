@@ -46,14 +46,14 @@ type snapshotted struct {
 	unlisted bool // whether owed isn't known: an older server's snapshot has its files instead of its messages
 }
 
-// readersIn is every consumer that the snapshot a holds, by its name, and of a stream that keeps its messages by them, what each is owed.
+// readersIn is every consumer that the snapshot a holds, by its name, and of a stream that drops what is confirmed, what each is owed.
 //
 // FROM THE SNAPSHOT, BEFORE IT IS SENT. The broker can have lost one by the time that it answers the restore, with its count and its
 // place ([lostReaders]), so nothing that it says afterwards can be held against the backup.
 //
 // Both of nats-server's forms: its own archive, consumers first, since 2.15 (stream_backup.go), and the tar that a 2.14 writes, which a
 // backup of an external broker can be, with the consumers behind the messages (filestore.go streamSnapshot).
-func readersIn(ctx context.Context, dir string, a StreamArtifact, keeps server.RetentionPolicy) (is snapshotted, err error) {
+func readersIn(ctx context.Context, dir string, a StreamArtifact, drops bool) (is snapshotted, err error) {
 	file, _, err := openIn(dir, a.File)
 	if err != nil {
 		return is, err
@@ -64,9 +64,9 @@ func readersIn(ctx context.Context, dir string, a StreamArtifact, keeps server.R
 	if _, err = io.ReadFull(content, begins); err == nil {
 		all := io.MultiReader(bytes.NewReader(begins), content)
 		if string(begins) == archive.MagicBytes {
-			is, err = archivedReaders(all, keeps)
+			is, err = archivedReaders(all, drops)
 		} else {
-			is.unlisted = keeps != server.LimitsPolicy
+			is.unlisted = drops
 			is.readers, err = tarredReaders(all)
 		}
 		if err == nil {
@@ -80,7 +80,7 @@ func readersIn(ctx context.Context, dir string, a StreamArtifact, keeps server.R
 }
 
 // archivedReaders reads them where they stand first, behind the stream's state, which has their number.
-func archivedReaders(from io.Reader, keeps server.RetentionPolicy) (is snapshotted, err error) {
+func archivedReaders(from io.Reader, drops bool) (is snapshotted, err error) {
 	entries := archive.NewReader(from)
 	if _, err = entries.Next(); err != nil {
 		return is, err
@@ -111,17 +111,18 @@ func archivedReaders(from io.Reader, keeps server.RetentionPolicy) (is snapshott
 		readers[name] = one
 	}
 	is.readers = readers
-	if keeps != server.LimitsPolicy {
-		is.owed, err = owedIn(entries, readers, keeps)
+	if drops {
+		is.owed, err = owedIn(entries, readers)
 	}
 	return is, err
 }
 
-// owedIn reads the messages that entries goes on with, adds to each of readers what it is owed, and answers what anybody is.
+// owedIn reads the messages that entries goes on with, adds to each of readers what it is owed, and answers all that nobody has confirmed.
 //
-// WHAT EACH HAS CONFIRMED ITSELF counts, never how far another one is: that one's messages are others. A message may be there that all have
-// confirmed, since the server deletes it a little later. A reader that ends by itself is owed nothing, as its messages go with it.
-func owedIn(entries *archive.Reader, readers map[string]reader, keeps server.RetentionPolicy) (owed []shortcopy.Owed, err error) {
+// WHAT EACH HAS CONFIRMED ITSELF counts, never how far another one is: that one's messages are others. What was given out and not confirmed
+// is owed too. A reader that ends by itself is owed nothing. A message may be there that is confirmed, since the server deletes it a
+// little later, and one that nobody reads yet, which it keeps.
+func owedIn(entries *archive.Reader, readers map[string]reader) (owed []shortcopy.Owed, err error) {
 	reading := map[string][]string{} // who reads a subject
 	for {
 		message, err := entries.Next()
@@ -141,18 +142,18 @@ func owedIn(entries *archive.Reader, readers map[string]reader, keeps server.Ret
 			reading[message.Name] = who
 		}
 		stored := time.Unix(0, message.Timestamp)
-		lacks, confirmed := false, false
+		confirmed := false
 		for _, name := range who {
 			one := readers[name]
 			switch {
 			case one.confirmed(message.Sequence):
 				confirmed = true
 			case !one.over() && one.config.InactiveThreshold == 0:
-				one.owed, lacks = shortcopy.OwedToo(one.owed, stored), true
+				one.owed = shortcopy.OwedToo(one.owed, stored)
 				readers[name] = one
 			}
 		}
-		if lacks || keeps == server.WorkQueuePolicy && !confirmed { // One of those goes once somebody has it, and not for want of a reader.
+		if !confirmed {
 			owed = shortcopy.OwedToo(owed, stored)
 		}
 	}

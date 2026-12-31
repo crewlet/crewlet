@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -58,10 +59,10 @@ func TestAReaderIsWantedWhereItIsKept(t *testing.T) {
 }
 
 // WHAT A READER IS OWED IS WHAT IT DIDN'T CONFIRM ITSELF of the messages that the snapshot holds: beyond its floor what it was given and is out, and all
-// that it wasn't given. How far another one is doesn't matter, nor what a reader is owed that is gone with whoever made it.
+// that it wasn't given. How far another one is doesn't matter. The stream has to have all that nobody confirmed, whether or not anybody reads it.
 //
 // Mutations: go by the furthest reader; by where each was given to; by its floor alone; give everybody every subject; count a reader that ends;
-// have a queue drop what nobody ever had; read on without the end's mark; list a log's messages.
+// leave out what nobody reads; read on without the end's mark; list a log's messages.
 func TestWhatAReaderIsOwedIsWhatItDidntConfirm(t *testing.T) {
 	t.Parallel()
 	place := func(at uint64) server.SequencePair { return server.SequencePair{Consumer: at, Stream: at} }
@@ -72,12 +73,13 @@ func TestWhatAReaderIsOwedIsWhatItDidntConfirm(t *testing.T) {
 		{ConsumerConfig: &server.ConsumerConfig{Durable: "new", FilterSubject: "mail.a"}, ConsumerState: &server.ConsumerState{}},
 		{ConsumerConfig: durable("far", "mail.b", "mail.c"), ConsumerState: &server.ConsumerState{AckFloor: place(3), Delivered: place(9),
 			Pending: map[uint64]*server.Pending{8: {}, 5: {}}}},
-		{ConsumerConfig: durable("every", "mail.*"), ConsumerState: &server.ConsumerState{AckFloor: place(5), Delivered: place(9)}},
-		{ConsumerConfig: durable("ended", "mail.>"), ConsumerState: &server.ConsumerState{}},
-		{ConsumerConfig: &server.ConsumerConfig{Name: "watch"}, ConsumerState: &server.ConsumerState{}},
+		{ConsumerConfig: durable("late", "mail.d"), ConsumerState: &server.ConsumerState{AckFloor: place(11), Delivered: place(11)}},
+		{ConsumerConfig: durable("ended", "mail.e"), ConsumerState: &server.ConsumerState{}},
+		{ConsumerConfig: &server.ConsumerConfig{Name: "watch", FilterSubject: "mail.f"}, ConsumerState: &server.ConsumerState{}},
 	}
 	readers[3].InactiveThreshold = time.Hour
-	subjects := map[uint64]string{1: "mail.a", 2: "mail.b", 4: "mail.a", 5: "mail.b", 6: "mail.b", 8: "mail.c", 9: "mail.a", 10: "mail.b", 11: "mail.d", 12: "mail.d", 13: "other"}
+	subjects := map[uint64]string{1: "mail.a", 2: "mail.b", 4: "mail.a", 5: "mail.b", 6: "mail.b", 8: "mail.c", 9: "mail.a", 10: "mail.b", 11: "mail.d", 12: "mail.d", 13: "other",
+		14: "mail.e", 15: "mail.f"}
 	stored := func(seq uint64) time.Time { return time.Unix(0, 0).Add(time.Duration(seq) * time.Hour) }
 	snapshot := func(whole bool) string {
 		var out bytes.Buffer
@@ -119,18 +121,16 @@ func TestWhatAReaderIsOwedIsWhatItDidntConfirm(t *testing.T) {
 		}
 		return file
 	}
-	for keeps, want := range map[server.RetentionPolicy]struct {
-		all, first, far, every []uint64 // by their sequences
+	for drops, want := range map[bool]struct {
+		all, first, far, late []uint64 // by their sequences
 	}{
-		server.InterestPolicy: {all: []uint64{1, 4, 5, 8, 9, 10, 11, 12}, first: []uint64{1, 4, 9}, far: []uint64{5, 8, 10}, every: []uint64{10, 11, 12}},
-		server.WorkQueuePolicy: {all: []uint64{1, 4, 5, 8, 9, 10, 11, 12, 13}, first: []uint64{1, 4, 9}, far: []uint64{5, 8, 10},
-			every: []uint64{10, 11, 12}},
-		server.LimitsPolicy: {},
+		true:  {all: []uint64{1, 4, 5, 8, 9, 10, 12, 13, 14, 15}, first: []uint64{1, 4, 9}, far: []uint64{5, 8, 10}, late: []uint64{12}},
+		false: {},
 	} {
 		file := snapshot(true)
-		is, err := readersIn(t.Context(), filepath.Dir(file), StreamArtifact{Name: "S", File: filepath.Base(file)}, keeps)
+		is, err := readersIn(t.Context(), filepath.Dir(file), StreamArtifact{Name: "S", File: filepath.Base(file)}, drops)
 		if err != nil {
-			t.Fatalf("%s: %v", keeps, err)
+			t.Fatalf("drops %t: %v", drops, err)
 		}
 		one := func(seqs []uint64) (owed []shortcopy.Owed) {
 			for _, seq := range seqs {
@@ -139,16 +139,16 @@ func TestWhatAReaderIsOwedIsWhatItDidntConfirm(t *testing.T) {
 			return owed
 		}
 		if is.unlisted || !slices.Equal(is.owed, one(want.all)) {
-			t.Errorf("%s: owed are %v, unlisted %t, want %v", keeps, is.owed, is.unlisted, want.all)
+			t.Errorf("drops %t: owed are %v, unlisted %t, want %v", drops, is.owed, is.unlisted, want.all)
 		}
-		for name, owed := range map[string][]uint64{"new": want.first, "far": want.far, "every": want.every, "ended": nil, "watch": nil} {
+		for name, owed := range map[string][]uint64{"new": want.first, "far": want.far, "late": want.late, "ended": nil, "watch": nil} {
 			if got := is.readers[name].owed; !slices.Equal(got, one(owed)) {
-				t.Errorf("%s: %q is owed %v, want %v", keeps, name, got, owed)
+				t.Errorf("drops %t: %q is owed %v, want %v", drops, name, got, owed)
 			}
 		}
 	}
 	file := snapshot(false)
-	if is, err := readersIn(t.Context(), filepath.Dir(file), StreamArtifact{Name: "S", File: filepath.Base(file)}, server.InterestPolicy); err == nil {
+	if is, err := readersIn(t.Context(), filepath.Dir(file), StreamArtifact{Name: "S", File: filepath.Base(file)}, true); err == nil {
 		t.Errorf("a snapshot without its end is read as whole: %v", is)
 	}
 }
@@ -164,7 +164,7 @@ func TestAnOlderSnapshotSaysWhatWasOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, err := readersIn(t.Context(), "testdata", StreamArtifact{Name: "CREWLET_OLD", File: file, Bytes: is.Size()}, server.InterestPolicy)
+	was, err := readersIn(t.Context(), "testdata", StreamArtifact{Name: "CREWLET_OLD", File: file, Bytes: is.Size()}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +243,11 @@ func TestSilenceAboutAReaderIsNoLoss(t *testing.T) {
 		}}
 	}
 	seldom := func() func(int32) bool {
+		var one sync.Mutex // A question that nobody answers is asked again beside the first.
 		var last time.Time
 		return func(int32) bool {
+			one.Lock()
+			defer one.Unlock()
 			if !last.IsZero() && time.Since(last) < restoreConsumersWait/2 { //fixedwait:measure the stand-in answers by the bubble's clock: no claim rests on it
 				return false
 			}
