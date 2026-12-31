@@ -196,7 +196,8 @@ kept, as does a write whose answer was lost, so the next read asks anew.
 **A member that says nothing**, because its disk hangs or it was just cut off, is waited for a round
 trip and 30 ms. Then others are asked beside it, one every 30 ms and four in all, and a pass over the
 leader's copy begins, as a listing makes one, for an account in which no member answers. A bucket of
-an external cluster that allows neither has its keys read from whoever answers as the leader, and the log says so once a bucket
+an external cluster that allows neither has its keys read from whoever answers as the leader, so a
+node may miss its own last write there too, and the log says so once a bucket
 (`coordination_key_read_unproven`).
 
 The moment that is left for a listing (above) is left here too.
@@ -412,7 +413,8 @@ bucket's stream leader**, which has applied every write it acknowledged. The
 guarantee is *read-your-writes across the fleet*: a read reflects every write
 acknowledged anywhere before the read began, but for
 [a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
-may miss what other nodes wrote and never what its own did.
+may miss what other nodes wrote and never what its own did, unless an external cluster
+[allows nothing that would show it](#the-three-valued-answer).
 
 The client's own reads do not give that. Measured on a three-member cluster
 under load:
@@ -522,7 +524,8 @@ A leader cut off from its quorum does not know it at once, and one whose disk ha
 long as it hangs. Its answers are not taken ([The three-valued answer](#the-three-valued-answer)),
 but for one moment: **an answer can be up to half a second old where a leader was replaced within
 it and doesn't know**, and about two seconds old where only its link to its successor is cut. That
-goes for what other nodes wrote; a node's own writes are held against every answer.
+goes for what other nodes wrote; a node's own writes are held against every answer that shows how
+far its copy reaches.
 Every **write** through such a leader fails, since it has nothing to commit against. This is the
 isolated former leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).

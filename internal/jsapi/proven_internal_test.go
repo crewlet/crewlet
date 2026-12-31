@@ -68,9 +68,9 @@ func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 // lost its last messages is read again. Questions that cross are not held against each other, and nothing
 // known of one stream is held against another of its name, but the word of the one before it is not taken.
 //
-// Mutations: hold a write for [provenFor] only, or for good; keep whatever write is told last; hold a word
-// to what was known as it came; let what is known of a stream before stand; take an older stream's word;
-// have [Proof.End] drop what is known.
+// Mutations: hold a write for [provenFor] only, or for good; have each write renew the end; keep whatever
+// write is told last; hold a word to what was known as it came; let what is known of a stream before
+// stand; take an older stream's word; have [Proof.End] drop what is known.
 func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -106,6 +106,15 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		if to, good := p.kept(); !good || to.upTo != 11 {
 			t.Errorf("then gone by %v up to %d, want the 11 the leader has left", good, to.upTo)
 		}
+
+		// OWN WRITES BELOW WHAT WAS LOST don't hold it, however long they go on.
+		p.Wrote(100, time.Now())
+		for i := range uint64(4) {
+			says("while it may be an old leader's", Index{Last: 95, Made: first}, false)
+			p.Wrote(92+i, time.Now())
+			time.Sleep(knownFor / 4)
+		}
+		says("of a stream that lost its last messages and is written to", Index{Last: 95, Made: first}, true)
 
 		second := first.Add(time.Second)
 		says("of a stream made anew", Index{Last: 1, Made: second}, true)

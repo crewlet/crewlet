@@ -50,12 +50,22 @@ const knownFor = heardWithin
 func (p *Proof) Wrote(sequence uint64, sent time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.end, p.seen = max(p.end, sequence), time.Now()
+	now := time.Now()
+	p.heard(sequence, now)
 	if sent.After(p.asked) && !sent.Before(p.over) {
 		p.asked = sent
 	}
 	if p.trip == 0 { // The leader wasn't asked yet, and this went the same way.
-		p.took(p.seen.Sub(sent))
+		p.took(now.Sub(sent))
+	}
+}
+
+// heard takes that the stream was at end at now. A LOWER ONE THAN IS KNOWN RENEWS NOTHING, a write's
+// neither: a node that goes on writing to a stream that lost its last messages would hold the end it
+// lost for as long as it does. So the one that is known is let go of after [knownFor], and this taken.
+func (p *Proof) heard(end uint64, now time.Time) {
+	if end >= p.end || now.Sub(p.seen) >= knownFor {
+		p.end, p.seen = end, now
 	}
 }
 
@@ -138,9 +148,7 @@ func (p *Proof) keep(index Index, asked time.Time, before known) error {
 		p.made = index.Made
 	}
 	now := time.Now()
-	if index.Last >= p.end || now.Sub(p.seen) >= knownFor {
-		p.end, p.seen = index.Last, now
-	}
+	p.heard(index.Last, now)
 	if asked.After(p.asked) && !asked.Before(p.over) {
 		p.asked = asked
 	}
