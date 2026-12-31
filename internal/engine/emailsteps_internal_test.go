@@ -2554,7 +2554,7 @@ func TestAnEndThatNeverLandsHoldsUpNoStop(t *testing.T) {
 }
 
 // steps takes the step that m waits for on e, as this server saw it.
-func steps(ctx, work context.Context, e *Engine, b allEmails, road emailRoad, m email.Message) error {
+func steps(ctx, work context.Context, e *Engine, b allEmails, road emailWayOut, m email.Message) error {
 	if m.State == email.StateChecking {
 		return e.checkEmail(ctx, work, b, e.now(), m)
 	}
@@ -2607,7 +2607,7 @@ func TestWhoeverWasSlowerWithACheckTakesNoDelivery(t *testing.T) {
 		seen.State = email.StateChecking
 		for _, may := range []bool{false, true} {
 			w.addressFits(may)
-			if err := steps(t.Context(), t.Context(), s.e, s.e.email.book, s.e.email.road, seen); !errors.Is(err, email.ErrLost) {
+			if err := steps(t.Context(), t.Context(), s.e, s.e.email.book, s.e.emailRoad(), seen); !errors.Is(err, email.ErrLost) {
 				t.Errorf("a server that saw the email before its check, and may send %t: %v", may, err)
 			}
 			if out, came := s.message(id), s.message(in); out.State != email.StateWaiting || out.Tries != 0 || came.AnswerBy.IsZero() {
@@ -2684,7 +2684,7 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		e.stopEmail() // So that no lane is faster than the test.
 		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
-		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); !errors.Is(err, context.Canceled) {
+		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.emailRoad(), seen); !errors.Is(err, context.Canceled) {
 			t.Errorf("a step that email's end broke off: %v, want that it was", err)
 		}
 		if m := s.message(id); m.Tries != 1 || m.Due.After(w.shared.now()) || w.outside.has(words) != 0 {
