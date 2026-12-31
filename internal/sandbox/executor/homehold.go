@@ -329,12 +329,14 @@ func homePut() string {
 			`[ -z "$hqk" ] || [ "$#" != 0 ] || hname "$hwa"; fi; hno 1 ) || hly=$?; hlfree; exit "$hly" ) || { [ "$?" != 8 ] || return 8; return 1; }; return 0; }; ` + homeRests)
 }
 
-// homeRests is the shell function `hrests [UPTO]` seeing to each further link on the way ([homeVia]), up to UPTO, the last
-// first, for [homePut], whose words it is written in: one that is gone is made the link again as the home's path is, where what it led
-// to is there. One that is another link or a directory by now is SOMEBODY'S OWN DOING, no run having written there, so it stays,
+// homeRests is the shell function `hrests [UPTO]` seeing to each further link on the way ([homeVia]), up to UPTO, the
+// last first, for [homePut], whose words it is written in: one that is gone is made the link again as the home's path
+// is, wherever that one lies by now, where the file is there and what the link led to, a link that leads nowhere among
+// it. One that is another link or a directory by now is SOMEBODY'S OWN DOING, no run having written there, so it stays,
 // and is named. One that is a file is `hzmid`'s, and one that is another run's own path that run's (`hrest LINK TO`).
-const homeRests = `hrests() { [ -n "$hwk" ] && [ -z "$hqa$hqt$hqu" ] && [ -f PLACE ] && { OWN || [ -e "$crn" ] || [ -e "$crt" ] || [ -n "$hzlate" ]; } || return 0; ` +
-	`( hru=${1-}; { IFS= read -r hwt; IFS= read -r hwt; IFS= read -r hwt; hrwalk; } < PLACE ); }; ` +
+// With hrm set none is made, the file being gone: that is said alone.
+const homeRests = `hrests() { [ -n "$hwk" ] && [ -z "$hqu" ] && [ -f PLACE ] && { OWN || [ -e "$crn" ] || [ -e "$crt" ] || [ -n "$hzlate" ]; } || return 0; ` +
+	`( hru=${1-}; { IFS= read -r hwt; IFS= read -r hwt; IFS= read -r hwt; hrn=; if [ -n "$hqt" ]; then hrn="$hwt lies elsewhere by now"; elif [ -n "${hrm-}" ] || ! hhas "$hwt"; then hrn="$hwt is gone"; fi; hrwalk; } < PLACE ); }; ` +
 	`hrwalk() { IFS= read -r hqe && IFS= read -r hqk && [ "$hqe" != "$hru" ] || return 0; set -- "$hqe" "$hqk"; hrwalk || return 1; hrest "$1" "$2" < /dev/null; }; ` +
 	`hrest() { if [ -L "$1" ]; then [ "$(readlink "$1")" != "$2" ] || return 0; elif [ -f "$1" ]; then return 0; fi; ` +
 	`for hqf in "$hwtSHARED.d"/*; do [ -f "$hqf" ] && [ ! -L "$hqf" ] || continue; hqe=; { IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; } < "$hqf" || :; [ "$hqe" != "$1" ] || return 0; done; ` +
@@ -342,9 +344,10 @@ const homeRests = `hrests() { [ -n "$hwk" ] && [ -z "$hqa$hqt$hqu" ] && [ -f PLA
 	`if [ -e "$1" ]; then echo "crewlet: $1, a link to $2 as the run started, is no link any more, and is left so" >&2; return 0; fi; ` +
 	`hlm="was not made the link to $2 again that it was"; hstill "$1" || { echo "crewlet: $1 $hlm: its directory leads elsewhere by now, or cannot be looked into" >&2; return 0; }; ` +
 	`dirup "$1"; [ -d "$dru" ] || { echo "crewlet: $1 $hlm: its directory is gone" >&2; return 0; }; ` +
-	`case $2 in /*) hwhere "$2";; *) hwhere "${dru%/}/$2";; esac; [ -n "$hwp" ] && [ -e "$hwp" ] || { echo "crewlet: $1 $hlm: ${hwp:-what it led to} is gone" >&2; return 0; }; ` +
+	`[ -z "$hrn" ] || { echo "crewlet: $1 $hlm: $hrn" >&2; return 0; }; ` +
+	`case $2 in /*) hwhere "$2";; *) hwhere "${dru%/}/$2";; esac; [ -n "$hwp" ] && hhas "$hwp" || { echo "crewlet: $1 $hlm: ${hwp:-what it led to} is gone" >&2; return 0; }; ` +
 	`if hheld "$1" && [ ! -f "$1SHARED` + heldNone + `" ]; then echo "crewlet: $1 $hlm: another run holds it as a file" >&2; return 0; fi; ` +
-	`( hwa=$1 hwk=$2 crl=$1; hrelink ); }; `
+	`( hwa=$1 hwk=$2 crl=$1 hqa=; hrelink ); }; `
 
 // heldByAny is the shell function `hheld FILE`: some run holds FILE.
 const heldByAny = `hheld() { for hqf in "$1` + heldShared + `.d"/*; do [ ! -e "$hqf" ] && [ ! -L "$hqf" ] || return 0; done; return 1; }; `

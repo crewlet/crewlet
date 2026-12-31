@@ -955,6 +955,57 @@ func TestEveryDeletedLinkOnTheWayIsTheLinkAgain(t *testing.T) {
 	}
 }
 
+// WHERE SOMETHING ELSE ON THE WAY CHANGED TOO, a deleted link is made again if the file and what it led to are there, or it is
+// said why not, by what is so: never that a link is gone that stands and leads nowhere.
+//
+// Mutations, each red: ask whether what it led to leads to a file; go by where the home's path or the file lies; go by the file
+// alone; forget the links on the way as the hold becomes one of the path.
+func TestADeletedLinkBesideAnotherChangeOnTheWay(t *testing.T) {
+	t.Parallel()
+	const again, not = " was deleted during the run, and is the link to ../between/tool.json again\n", " was not made the link to ../between/tool.json again that it was: "
+	for name, c := range map[string]struct {
+		does func(s *sharedLink, live, third string)
+		said string
+		made bool
+	}{
+		"the next leads nowhere": {func(s *sharedLink, _, third string) { s.do(os.Remove(third)); linkTo(s.t, "nowhere.json", third) }, again, true},
+		"the home's directory moved, a link there": {func(s *sharedLink, live, _ string) {
+			s.do(os.Rename(filepath.Dir(live), s.root+"/one/dot"))
+			linkTo(s.t, "dot", filepath.Dir(live))
+		}, again, true},
+		"the file's directory moved, a link there": {func(s *sharedLink, _, _ string) {
+			s.do(os.Rename(filepath.Dir(s.end), s.root+"/moved"))
+			linkTo(s.t, "moved", filepath.Dir(s.end))
+		}, not + "%s/elsewhere/tool.json lies elsewhere by now\n", false},
+		"the file gone": {func(s *sharedLink, _, _ string) { s.do(os.Remove(s.end)) }, not + "%s/elsewhere/tool.json is gone\n", false},
+		"the file gone, the home's path a file": {func(s *sharedLink, live, _ string) {
+			s.savedOver(live, "mine\n"+readAt(live))
+			s.do(os.Remove(s.end))
+		}, not + "%s/elsewhere/tool.json is gone\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				s := newSharedLink(t, argv, true)
+				live, third := s.root+"/one/.tool/settings.json", s.root+"/between/tool.json"
+				s.do(os.Remove(s.path))
+				linkTo(t, "../between/tool.json", s.path)
+				linkTo(t, sharedLeads, third)
+				s.starts(0)
+				c.does(s, live, third)
+				s.do(os.Remove(s.path))
+				said := s.must(s.back[0])
+				if want := s.path + strings.ReplaceAll(c.said, "%s", s.root); strings.Count(said, want) != 1 || strings.Contains(said, third+" is gone") {
+					t.Errorf("it said %q, want %q once", said, want)
+				}
+				if to, err := os.Readlink(s.path); c.made != (to == "../between/tool.json") || !c.made && err == nil {
+					t.Errorf("the link reads %q, want it made again: %t; said %q", to, c.made, said)
+				}
+			})
+		})
+	}
+}
+
 // SO IS ONE ON THE WAY TO A LINK THAT ANOTHER RUN HAD LEFT WORD OF, once the hold is of that link.
 //
 // Mutation, red: forget the links before it as the hold becomes one of the link.
