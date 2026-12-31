@@ -594,7 +594,11 @@ again, whatever goes down:
   say so. If the engines have run since the restore, end `crewlet restore -serve` on the
   server that it names, and start them.
 - **An engine says that a restore waits, and none was begun:** `crewlet restore -serve` was
-  left running on the server that it names. End it there.
+  left running on the server that it names. End it there. That server has the marker then,
+  and its engine says which file to remove to start without a restore.
+- **`crewlet restore -serve` runs once more on a server that is done:** it changes nothing
+  unless another restore begins. End it and start the engine, or start the others' engines:
+  it ends by itself once they run.
 
 Where the cluster doesn't have it down, the restore isn't over: run it again, with
 `-force`, and `crewlet restore -serve` on every other server.

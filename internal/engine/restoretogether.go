@@ -198,19 +198,20 @@ func noteRestored(b *config.Bootstrap, restore, from string) error {
 	return removeMarker(b)
 }
 
-// dropMarkerBesideNote removes the marker where the note is there too. BOTH ARE LEFT ONLY WHERE THE NOTE'S RESTORE IS WHOLE: by a power cut
-// between the two steps of [noteRestored], once all was synced, or of [writeMarker], before anything was emptied. UNDER THE STORE'S LOCKS,
-// since a restore that runs has both for a moment, and would go on without its mark.
+// dropMarkerBesideNote removes the marker where the note is there too, of the same restore: a power cut between the two steps of [noteRestored]
+// leaves both, once all was synced. THE MARK OF ANOTHER RESTORE STANDS, which one between the steps of [writeMarker] leaves: nothing is emptied here
+// by then, but that restore had begun, and the others may have been. UNDER THE STORE'S LOCKS, since a restore that ends has both for a moment.
 func dropMarkerBesideNote(b *config.Bootstrap, locks *storeLocks) error {
 	both := func() (bool, error) {
-		if _, found := noteOf(b); !found {
+		note, noted := noteOf(b)
+		if !noted {
 			return false, nil
 		}
-		_, err := os.Stat(RestoreMarker(b))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		mark, marked, err := saysOf(RestoreMarker(b))
+		if err != nil {
 			return false, fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
 		}
-		return err == nil, nil
+		return marked && mark.Restore == note.Restore, nil
 	}
 	if are, err := both(); err != nil || !are {
 		return err
@@ -662,9 +663,55 @@ const stoppedInside = "This server was stopped in the middle of a restore. If ev
 // onAnotherServer is where the backup is, in the mark of a server that serves a restore.
 const onAnotherServer = "another server of its cluster"
 
+// doneBefore is what a server says that serves again though its restore is done here.
+const doneBefore = "A restore is done on this server already, and nothing here changes unless another one begins. If none is to come, end this command and " +
+	"start this server's engine. It ends by itself once the engines of the others run"
+
+// servesAfter is the restore that b's server was in as it begins to serve, and whether that one is done here. ONE THAT IS DONE KEEPS ITS NOTE while
+// it waits, and has the next one's mark as that starts: with a mark that names none in the note's place, nobody could tell it that its own is over,
+// and its engine would stay out for good. Any other server that has none gets a mark here.
+func servesAfter(b *config.Bootstrap, locks *storeLocks) (was restoreSays, done bool, err error) {
+	if err = dropMarkerBesideNote(b, locks); err != nil {
+		return restoreSays{}, false, err
+	}
+	if err = ownStreams(b); err != nil {
+		return restoreSays{}, false, err
+	}
+	was, marked, err := saysOf(RestoreMarker(b))
+	if err != nil || marked {
+		return was, false, err
+	}
+	if note, found := noteOf(b); found && !note.Ran {
+		return note, true, nil
+	}
+	return restoreSays{}, false, writeMarker(b, onAnotherServer, "")
+}
+
+// servedNone is err, with which b's server ended before a restore was over, and what stands here now.
+func servedNone(b *config.Bootstrap, err error) error {
+	mark, marked, unread := saysOf(RestoreMarker(b))
+	switch {
+	case unread == nil && !marked:
+		return fmt.Errorf("engine: no other restore began here, and the one before is done: this server's engine can start: %w", err)
+	case unread == nil && mark.neverBegan():
+		return fmt.Errorf("%w: %s: %w", ErrRestoreIncomplete, howWithoutOne(b), err)
+	}
+	return fmt.Errorf("%w: this server stopped before the restore was over, and its mark (%s) stays: %w", ErrPartlyRestored, RestoreMarker(b), err)
+}
+
+// neverBegan is whether the mark is says is that of a server which waited for a restore, and on which none began: nothing was written under it. NOT ANY
+// THAT NAMES NONE: that of a restore onto a node which was no cluster's names its backup.
+func (is restoreSays) neverBegan() bool { return is.Restore == "" && is.From == onAnotherServer }
+
+// howWithoutOne is what to do about such a mark.
+func howWithoutOne(b *config.Bootstrap) string {
+	return fmt.Sprintf("none has begun here, `crewlet restore -serve` only waited for one. If one is still to come, run that again. If none is, remove %s "+
+		"and start the engine: nothing was written under it", RestoreMarker(b))
+}
+
 // ServeRestore runs b's broker for a restore that another server of its cluster has the backup of ([Restore]), and returns once
 // that one said that it is over. It holds this node's store locks, so no engine starts meanwhile, and its mark, so none starts
-// on what a restore left halfway either.
+// on what a restore left halfway either: from the first on, or on a server that was done with one, from the next one's start ([servesAfter]).
 func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Progress) error {
 	switch {
 	case !HoldsEstate(b) || !ontoCluster(b):
@@ -686,22 +733,19 @@ func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Prog
 		return fmt.Errorf("%w: it holds %s. This server takes the company from the others: give it a new, empty store.path and "+
 			"store.replicated_path", ErrNotEmpty, words.And(held))
 	}
-	if err = ownStreams(b); err != nil {
+	was, done, err := servesAfter(b, locks)
+	if err != nil {
 		return err
 	}
 	// WHAT AN EARLIER RESTORE LEFT GOES ONLY ONCE THIS ONE STARTS, under the mark that says what it is ([startEmpty]).
 	room := roomOnceStarted(ctx, b, 0)
-	mark, marked, err := saysOf(RestoreMarker(b))
-	if err == nil && !marked { // One that is there names the restore that was stopped here, which may be over.
-		err = writeMarker(b, onAnotherServer, "")
-	}
-	if err != nil {
-		return err
-	}
-	is := restoreServer{Node: node, Copies: copiesOnCluster(b), Limit: room.limit, Left: room.left, Set: room.source, Began: mark.Restore}
+	is := restoreServer{Node: node, Copies: copiesOnCluster(b), Limit: room.limit, Left: room.left, Set: room.source, Began: was.Restore}
 	progress.Say("%s waits for the restore. Run `crewlet restore -from <backup>` on the server that has the backup, and "+
 		"`crewlet restore -serve` on every other one", node)
-	if is.Began != "" {
+	switch {
+	case done:
+		progress.Say(doneBefore)
+	case is.Began != "":
 		progress.Say(stoppedInside)
 	}
 	broker, restore, err := serveRestore(ctx, is, servingBrokers{
@@ -721,15 +765,17 @@ func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Prog
 	}, progress)
 	defer func() { stopHere(broker, progress) }()
 	if waits, is := broker.(*jetstream.Coordination); is && errors.Is(err, errRestoreOver) {
-		if err = endHere(ctx, b, waits, mark, progress); err != nil {
-			return err
+		if !done { // One that is done has its streams synced, and keeps them.
+			if err = endHere(ctx, b, waits, was, progress); err != nil {
+				return err
+			}
 		}
 		progress.Say("done here. Start this server's engine")
 		return nil
 	}
 	if err != nil {
-		progress.Say("%s: %v", endsHalfway, err)
-		return fmt.Errorf("%w: this server stopped before the restore was over, and its mark (%s) stays: %w", ErrPartlyRestored, RestoreMarker(b), err)
+		progress.Say("this server's broker is being stopped: %v", err)
+		return servedNone(b, err)
 	}
 	progress.Say("every copy is whole: this server syncs its own")
 	if err = broker.Seal(restoreStops); err != nil {

@@ -156,9 +156,17 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 	}
 	if _, err := os.Stat(RestoreMarker(b)); err == nil {
 		if ontoCluster(b) {
-			return fmt.Errorf("%w: %s says so. Run the same `crewlet restore` here again, with -force where the backup is. If every other server "+
+			mark, _, err := saysOf(RestoreMarker(b))
+			if err == nil && mark.neverBegan() {
+				return fmt.Errorf("%w: %s", ErrRestoreIncomplete, howWithoutOne(b))
+			}
+			which := ""
+			if mark.Restore != "" {
+				which = fmt.Sprintf(" of restore %s, from %s", mark.Restore, mark.From)
+			}
+			return fmt.Errorf("%w: %s says so%s. Run the same `crewlet restore` here again, with -force where the backup is. If every other server "+
 				"has said that the restore is done there, start their engines first: it ends here then, and restores nothing. If not, run "+
-				"`crewlet restore -serve` on each of them", ErrRestoreIncomplete, RestoreMarker(b))
+				"`crewlet restore -serve` on each of them", ErrRestoreIncomplete, RestoreMarker(b), which)
 		}
 		return fmt.Errorf("%w: %s says so, and the node holds part of a backup. Run "+
 			"`crewlet restore -force` with the backup again, and start the node once it completes",
@@ -418,10 +426,12 @@ func restoreOverBefore(ctx context.Context, b *config.Bootstrap, opts RestoreOpt
 	if err = dropMarkerBesideNote(b, locks); err != nil {
 		return restoreSays{}, false, err
 	}
-	if note, found := noteOf(b); found && !note.Ran && note.From == opts.From && !opts.Force {
-		return restoreSays{}, true, nil
+	began, marked, err := saysOf(RestoreMarker(b))
+	if err == nil && !marked {
+		note, found := noteOf(b)
+		return restoreSays{}, found && !note.Ran && note.From == opts.From && !opts.Force, nil
 	}
-	if began, _, err = saysOf(RestoreMarker(b)); err != nil || began.Restore == "" {
+	if err != nil || began.Restore == "" {
 		return restoreSays{}, false, err
 	}
 	opts.Progress.Say("asking the cluster whether the restore that was stopped here is over")
@@ -470,7 +480,7 @@ func leftHalfway(ctx context.Context, cluster *restoreCluster, broker *jetstream
 	if cluster != nil {
 		err = andNow(cluster.over(ctx, broker.Conn(), err))
 	}
-	progress.Say("%s: %v", endsHalfway, err)
+	progress.Say("the restore ends before it is over, and this server's broker is being stopped: %v", err)
 	return fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 }
 
@@ -483,9 +493,6 @@ func andNow(err error) error {
 	}
 	return fmt.Errorf("%w. %s: every server starts empty for that, and the backup is untouched", err, next)
 }
-
-// endsHalfway is what a command of a restore says with its error once it has it.
-const endsHalfway = "the restore ends before it is over, and this server's broker is being stopped"
 
 // removeMarker takes [RestoreMarker] away for good, once a restore is over.
 func removeMarker(b *config.Bootstrap) error {

@@ -870,7 +870,7 @@ func TestWhatIsRemovedForGoodIsSynced(t *testing.T) {
 
 // noteRestoredOver has the note of the restore "this" of the backup "here" on b beside the mark.
 func noteRestoredOver(b *config.Bootstrap) error {
-	if err := writeMarker(b, "here", ""); err != nil {
+	if err := writeMarker(b, "here", "this"); err != nil {
 		return err
 	}
 	return os.WriteFile(RestoredNote(b), []byte(`{"restore":"this","from":"here"}`), 0o600)
@@ -1061,6 +1061,95 @@ func TestAnEngineStartsBesideAServerThatMissedTheEnd(t *testing.T) {
 			t.Errorf("it is told %v, want that it can't be read", err)
 		}
 	})
+}
+
+// A SERVER THAT SERVES AGAIN GOES BY WHAT STANDS THERE. One that is done keeps its note, or nothing could end its wait or start its engine: no
+// restore that a mark names would ever be over. One without either gets a mark, which says how to do without a restore, and only where that is
+// true: the mark of a restore that began, or of one onto a node that was no cluster's, stands over what is half written. THE MARK OF THE NEXT ONE
+// COUNTS where a power cut left it beside the note of the one before: others may be emptied by then.
+//
+// Mutations: write a mark on one that is done; go by a note after which an engine ran; offer to remove any mark; say of one that is done that it is
+// partly restored; go by the note beside the mark of another restore, as an engine starts or as the restore is run again.
+func TestAServerServesAgainByWhatStandsThere(t *testing.T) {
+	t.Parallel()
+	const none, how = "none has begun here", "and start the engine"
+	for name, tc := range map[string]struct {
+		mark, note *restoreSays
+		was        string
+		done       bool
+		noted      bool         // The note stands though it isn't what counts.
+		left       *restoreSays // the mark, nil for none
+		says       string       // in the refusal of its engine's start
+		starts     bool         // The engine may, with nothing changed by hand.
+		without    bool         // It is told how to do without a restore.
+	}{
+		"a new one":                    {left: &restoreSays{From: onAnotherServer}, without: true},
+		"one that waited for one":      {mark: &restoreSays{From: onAnotherServer}, left: &restoreSays{From: onAnotherServer}, without: true},
+		"one that is done":             {note: &restoreSays{Restore: "this"}, was: "this", done: true, starts: true},
+		"a power cut as it was":        {mark: &restoreSays{Restore: "this", From: onAnotherServer}, note: &restoreSays{Restore: "this"}, was: "this", done: true, starts: true},
+		"the next one's mark is there": {mark: &restoreSays{Restore: "next", From: onAnotherServer}, note: &restoreSays{Restore: "this"}, was: "next", noted: true, left: &restoreSays{Restore: "next", From: onAnotherServer}, says: "next"},
+		"an engine ran since":          {note: &restoreSays{Restore: "this", Ran: true}, left: &restoreSays{From: onAnotherServer}, without: true},
+		"it was stopped inside":        {mark: &restoreSays{Restore: "this", From: onAnotherServer}, was: "this", left: &restoreSays{Restore: "this", From: onAnotherServer}},
+		"before it was a cluster's":    {mark: &restoreSays{From: "/backup"}, left: &restoreSays{From: "/backup"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			b.Stream.StoreDir = t.TempDir()
+			b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
+			for path, says := range map[string]*restoreSays{RestoreMarker(&b): tc.mark, RestoredNote(&b): tc.note} {
+				if says == nil {
+					continue
+				}
+				if err := says.write(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			locks := &storeLocks{held: map[string]func(){}}
+			was, done, err := servesAfter(&b, locks)
+			locks.release()
+			if err != nil || was.Restore != tc.was || done != tc.done {
+				t.Errorf("it serves after %q, done %t (%v), want %q and %t", was.Restore, done, err, tc.was, tc.done)
+			}
+			mark, marked, err := saysOf(RestoreMarker(&b))
+			if mark.Says = ""; err != nil || marked != (tc.left != nil) || marked && mark != *tc.left {
+				t.Errorf("its mark is %+v, there %t (%v), want %+v", mark, marked, err, tc.left)
+			}
+			if _, noted := noteOf(&b); noted != (tc.done || tc.noted) {
+				t.Errorf("its note is there: %t, want %t", noted, tc.done || tc.noted)
+			}
+			ended := servedNone(&b, context.Canceled)
+			if !errors.Is(ended, context.Canceled) || errors.Is(ended, ErrPartlyRestored) != (!tc.starts && !tc.without) || strings.Contains(ended.Error(), none) != tc.without {
+				t.Errorf("ended there it says %v", ended)
+			}
+			look, end := context.WithCancel(t.Context())
+			end() // No other server runs, so nobody is asked.
+			if _, over, _ := restoreOverBefore(look, &b, RestoreOptions{Progress: func(string) {}}); over != tc.done {
+				t.Errorf("the same restore again is done already: %t, want %t", over, tc.done)
+			}
+			start := refuseUnfinishedRestore(&b)
+			if start != nil && !strings.Contains(start.Error(), tc.says) {
+				t.Errorf("its engine's start: %v, want it to name %q", start, tc.says)
+			}
+			if tc.starts != (start == nil) || start != nil && (!errors.Is(start, ErrRestoreIncomplete) || strings.Contains(start.Error(), none) != tc.without) {
+				t.Errorf("its engine's start: %v", start)
+			}
+			if !tc.without {
+				return
+			}
+			// WHAT IT SAYS TO DO is enough.
+			if !strings.Contains(start.Error(), "remove "+RestoreMarker(&b)+" "+how) {
+				t.Errorf("it doesn't say what to remove: %v", start)
+			}
+			if err := os.Remove(RestoreMarker(&b)); err != nil {
+				t.Fatal(err)
+			}
+			if err := refuseUnfinishedRestore(&b); err != nil {
+				t.Errorf("without the mark: %v", err)
+			}
+		})
+	}
 }
 
 // WHAT WAS STOPPED IN THE MIDDLE OF A RESTORE THAT IS OVER ENDS HERE WITH IT: its streams go, which may not have been written out, and its
