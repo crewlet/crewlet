@@ -280,6 +280,9 @@ func TestAnOpenedEstateIsPreparedBeforeAnybodyCanReadIt(t *testing.T) {
 	if _, err := node.ReplicatedDB(); !errors.Is(err, ErrNoEstate) || leaked != nil || estate.Opening() != 0 {
 		t.Fatalf("after it the estate is %v, claimed %v, opened %d times", err, leaked != nil, estate.Opening())
 	}
+	if _, err := node.OpenReplicated(t.Context(), 1, prepare(nil), prepare(refused)); err == nil || ran != 1 {
+		t.Fatalf("an open with a second step = %v after %d of them ran, want none run", err, ran-1)
+	}
 	for range 2 { // The second finds it open: nothing to prepare, and nothing counted.
 		if _, err := node.OpenReplicated(t.Context(), 1, prepare(nil)); err != nil {
 			t.Fatal(err)

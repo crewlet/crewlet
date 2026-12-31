@@ -124,9 +124,10 @@ func (d *DB) ReplicatedFile() string {
 // logs, which answers the handle it is open as; a different count is refused, because the
 // pool was sized for the other one.
 //
-// before runs on the file it opens, and only then, ahead of anybody else who asks the node
-// for it; an error of it closes the file again. UNDER THE SLOT'S LOCK: it has the handle it is
-// given, never the node's, and may take no lock somebody holds while opening or closing it.
+// before runs on the file it opens, and only then, ahead of anybody else who asks for it; its
+// error closes the file again. UNDER THE SLOT'S LOCK: it has the handle it is given, never the
+// node's, and takes no lock held while opening or closing it. ONE AT MOST: it may tell others
+// where the file stands, and after a later one's failure nobody could read it there.
 func (d *DB) OpenReplicated(ctx context.Context, logs int,
 	before ...func(context.Context, *DB) error) (*DB, error) {
 
@@ -136,6 +137,10 @@ func (d *DB) OpenReplicated(ctx context.Context, logs int,
 	if logs < 1 {
 		return nil, fmt.Errorf("store: open the replicated estate for %d logs: it "+
 			"carries at least one, and each pins a writer on the file", logs)
+	}
+	if len(before) > 1 {
+		return nil, fmt.Errorf("store: open the replicated estate with %d steps before it is read: it takes one, "+
+			"so that nothing fails after it", len(before))
 	}
 	path := d.ReplicatedFile()
 	// REFUSED BEFORE THE LOCK, for the reason [OpenNode] refused it before
