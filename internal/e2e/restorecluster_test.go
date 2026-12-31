@@ -507,7 +507,7 @@ func cutOffAsItEnds(t *testing.T) bool {
 // A RESTORE THAT HEARS NOTHING OF ITS READERS ENDS, AND WHAT IT SAYS THEN IS ENOUGH TO DO IT AGAIN. Here the questions for them get lost and
 // all else gets through, as nobody answers them on servers that are too busy.
 //
-// Mutations: end without saying what to do; take silence for a reader that is there; go on with what the first try left.
+// Mutations: end without saying what to do; take silence for a reader that is there; start an engine beside the mark; go on with what the first try left.
 func TestARestoreThatHearsNothingOfItsReadersIsDoneAgain(t *testing.T) {
 	noParallel(t)
 	r := newRestoreRig(t, jetstreamtest.StartRelays)
@@ -524,6 +524,12 @@ func TestARestoreThatHearsNothingOfItsReadersIsDoneAgain(t *testing.T) {
 	if !strings.Contains(err.Error(), "Run `crewlet restore -serve` again on the others where it ended, and the same command with -force here: "+
 		"every server starts empty for that, and the backup is untouched") {
 		t.Errorf("it doesn't say what to do: %v", err)
+	}
+	_, stops, errs := r.starts(t, 0)
+	stopAll(stops)
+	// By this server's own mark, not only for the others that wait.
+	if mark := engine.RestoreMarker(&r.boots[0]); !errors.Is(errs[0], engine.ErrRestoreIncomplete) || !strings.Contains(errs[0].Error(), mark) {
+		t.Errorf("an engine started on what the restore left: %v, want ErrRestoreIncomplete, which names %s", errs[0], mark)
 	}
 
 	// WHICH IS DONE. Both others wait still, so there is nothing to run again there.

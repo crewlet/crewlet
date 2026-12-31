@@ -131,6 +131,7 @@ func TestEachReaderIsOwedItsOwnMessages(t *testing.T) {
 		"its messages are gone, and it was reset":      {confirmed: 2, msgs: 0, first: 1001, reads: []counts{{leads: true}, {}, {}}},
 		"one of them is gone":                          {confirmed: 2, msgs: 9, first: 2, reads: []counts{{pending: 9, leads: true}, {}, {}}},
 		"they are gone, and what nobody is owed isn't": {confirmed: 12, msgs: 12, first: 500, reads: []counts{{leads: true}, {}, {}}},
+		"one is gone, and its leader still counts it":  {confirmed: 2, msgs: 9, first: 2, reads: unread},
 		"only a follower counts them":                  {confirmed: 12, msgs: 12, first: 500, reads: []counts{{leads: true}, {pending: owed}, {}}},
 		"nobody leads it":                              {confirmed: 2, msgs: 12, first: 1, reads: []counts{{pending: owed}, {pending: owed}, {pending: owed}}},
 		"it was given some":                            {confirmed: 2, msgs: 10, first: 1, reads: []counts{{pending: 7, out: 3, leads: true}, {}, {}}, whole: true},
@@ -215,12 +216,7 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 		if err := json.Unmarshal(m.Data, &question); err != nil || !question.Consumer || !question.Config || !question.RaftGroups {
 			t.Errorf("a server is asked %s (%v), want its copies, their settings, groups and readers", m.Data, err)
 		}
-		said := <-rounds
-		for _, before := range late {
-			if err := answers.Publish(before.inbox, before.body); err != nil {
-				t.Error(err)
-			}
-		}
+		said, before := <-rounds, late
 		late = nil
 		for _, a := range said {
 			c := held(a.member, a.msgs, 1, a.msgs)
@@ -238,6 +234,12 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 				t.Error(err)
 			}
 			late = append(late, word{m.Reply, body})
+		}
+		// AFTER THIS LOOK'S OWN: before them, all three would have answered, and the look would end on the old words, short by chance.
+		for _, one := range before {
+			if err := answers.Publish(one.inbox, one.body); err != nil {
+				t.Error(err)
+			}
 		}
 	}); err != nil {
 		t.Fatal(err)

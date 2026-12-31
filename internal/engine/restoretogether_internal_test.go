@@ -545,6 +545,15 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				}
 				return holds
 			}},
+		"one drops again and again what it took": {ends: restoreStands, says: "node-2 has 100 MiB).",
+			short: func(time.Duration) ([]string, error) { return []string{"A"}, nil },
+			stored: func(after time.Duration) map[string]uint64 {
+				holds := alike(200 << 20)
+				if holds["node-2"] = 50 << 20; every(after) {
+					holds["node-2"] = 100 << 20
+				}
+				return holds
+			}},
 		"one is silent at the end": {ends: restoreStands, says: `node-2 had 7 bytes, and doesn't answer now)`,
 			short: func(time.Duration) ([]string, error) { return []string{"A"}, nil },
 			stored: func(after time.Duration) map[string]uint64 {
@@ -882,8 +891,15 @@ func TestAServerThatMissedTheEndFindsIt(t *testing.T) {
 				t.Fatalf("it looked %d times for the restore's end", len(asked))
 			}
 			if tc.err == nil {
-				r := &restoreCluster{others: 1, id: "this", there: []string{"node-1"}}
-				if silent := r.tell(t.Context(), dial()); len(silent) > 0 {
+				r, conn := &restoreCluster{others: 1, id: "this", there: []string{"node-1"}}, dial()
+				// By its own look: asked whether it is there, and not told of the end.
+				waitUntil(t, restoreSilence, "the server to say that it knows the end", func() bool {
+					ctx, cancel := context.WithTimeout(t.Context(), restoreAskEvery/4)
+					defer cancel()
+					have, _ := r.ask(ctx, conn, wantHere, func(have map[string]restoreServer) bool { return len(have) > 0 })
+					return have["node-1"].Done
+				})
+				if silent := r.tell(t.Context(), conn); len(silent) > 0 {
 					t.Errorf("%q says nothing of the end that it found", silent)
 				}
 			}
