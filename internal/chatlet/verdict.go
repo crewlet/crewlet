@@ -254,8 +254,8 @@ func (d NodeDecisions) Decided(ctx context.Context, opID string, at statelog.Pos
 			"whether it has decided a record")
 	}
 	committed := d.Applied.Reached()
-	if committed.Stream == at.Stream && (committed.Generation < at.Generation ||
-		committed.Generation == at.Generation && at.Seq > committed.Seq+uint64(DecisionLagRecords)) {
+	if committed.Stream == at.Stream && committed.Generation == at.Generation &&
+		at.Seq > committed.Seq+uint64(DecisionLagRecords) {
 		return "", false, nil
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, DecisionWait)

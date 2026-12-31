@@ -402,21 +402,6 @@ func TestAVerdictIsReadFromTheRowsTheFeedWaitedFor(t *testing.T) {
 	}
 }
 
-// NOTHING IS WAITED FOR ON AN APPLIER A GENERATION BEHIND: it gets to the record by a snapshot or a
-// row that reads again, which no post waits for.
-//
-// Mutation: wait, and every wake is two seconds late.
-func TestAVerdictOfALaterGenerationIsNotWaitedFor(t *testing.T) {
-	t.Parallel()
-	r := newWriteRound(t, agents().withPeople("jane"))
-	applied := &replacing{chatWaiter: r.waiter, r: r}
-	at := applied.Reached()
-	at.Stream, at.Generation = chatlet.Domain{}.Stream().Name, at.Generation+1
-	if _, ok, err := (chatlet.NodeDecisions{Estate: r.db.Reader(), Applied: applied}).Decided(t.Context(), "op-1", at); ok || err != nil || applied.waits != 0 {
-		t.Errorf("= %v (%v) after %d waits, want no answer after none", ok, err, applied.waits)
-	}
-}
-
 // replacing is an applier under which the file is replaced as each of the first swaps waits ends.
 type replacing struct {
 	*chatWaiter
