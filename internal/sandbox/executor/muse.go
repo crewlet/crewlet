@@ -780,7 +780,7 @@ func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	// ONE FOR A PLUGIN THAT IS GONE counts no more: it was another run's, over by now. One
 	// for the id every box's run may have, or this box's own, always does.
 	counts := func(plugin string) bool {
-		return museOwnID.MatchString(plugin) && (plugin == museNotesPlugin || plugin == paths.MuseOwnPlugin() || installed[plugin])
+		return museOwnID().MatchString(plugin) && (plugin == museNotesPlugin || plugin == paths.MuseOwnPlugin() || installed[plugin])
 	}
 	rejected := func(id string) (whys []string) {
 		for _, s := range settings {
@@ -869,7 +869,7 @@ func museInstalledOff(ctx context.Context, box sandbox.Sandbox, paths Paths) (ma
 	installed, off := map[string]bool{}, []string(nil)
 	for id, p := range store.Plugins {
 		installed[id] = true
-		if museOwnID.MatchString(id) && p.Enabled != nil && !*p.Enabled {
+		if museOwnID().MatchString(id) && p.Enabled != nil && !*p.Enabled {
 			off = append(off, fmt.Sprintf("%s sets plugins.%s.enabled to false (`muse plugins disable`)", file, id))
 		}
 	}
