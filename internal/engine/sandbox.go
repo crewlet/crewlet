@@ -265,8 +265,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	case config.PlacementKubernetes:
 		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
-				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
-				"active key, as every node's must have")
+				"to make boxes under, since it has none of the fleet's keys to derive one from")
 		}
 		api, err := kubeAPI()
 		if err != nil {

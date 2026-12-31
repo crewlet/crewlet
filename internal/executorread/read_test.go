@@ -211,8 +211,8 @@ func TestEveryReaderOfASessionSaysItsStateInOneSetOfWords(t *testing.T) {
 		{"an object the store no longer holds", missing, executorread.TranscriptMissing,
 			"the object store no longer holds this session's object, which the turn's row still names"},
 		{"an object whose bytes were tampered with", tampered, executorread.TranscriptUnreadable,
-			"this session's object does not open: it is sealed under a key this fleet's keyring no longer " +
-				"holds, or its bytes are not the ones sealed for this turn"},
+			"this session's object does not open: it is sealed under one of the fleet's keys that this node can't " +
+				"open, or its bytes are not the ones sealed for this turn"},
 		{"a harness this build does not read", unsupported, executorread.TranscriptUnsupported, carriedWhy},
 		{"a turn that captured nothing", nothing, executorread.TranscriptNone, nothing.NotKept()},
 		{"a turn whose newest capture was not kept", unkept, executorread.TranscriptNone,

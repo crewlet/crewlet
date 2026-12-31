@@ -1543,8 +1543,7 @@ api:
       client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
                                        #   redirect URI external_url +
                                        #   /auth/oidc/callback, jwks_uri
-                                       #   external_url + /auth/oidc/jwks;
-                                       #   the keyring holds at most 4
+                                       #   external_url + /auth/oidc/jwks
       offline_access: false      # true for an issuer that gives a refresh
                                  #   token only for this scope. The hourly
                                  #   check then misses a sign-out there
@@ -1718,7 +1717,7 @@ lowercase hex characters, two entries that admit the same token in either
 form, a token that is the founder's invitation secret, and a digest equal to
 `operate.credential_sha256`.
 
-**`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
+**`secrets.keys` is required on every node**, port or not. It opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own), which sign every record on every state log, every session cookie and every per-run token, and seal the company document and its secrets. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 
 Binding a credential to a seat is in neither tier. A token acts under the
 login `token:<id>`, and acts **as a seat** when the identity directory holds a row under that login bound to one: `crewlet iam create -kind machine -login

@@ -102,9 +102,9 @@ func TestABootWaitsForTheSecretStoreRatherThanTheEnvironment(t *testing.T) {
 }
 
 // A BOOT FAILS ON A SECRET ITS KEYRING CANNOT OPEN, naming it, and at once.
-// Every node runs the same Tier A keyring, so a value it cannot open is a key
-// dropped from it: no wait changes the answer, and a boot that waited for one
-// would sit `preparing` with nothing to restart it.
+// A node that starts has every key of the fleet's, so a value it cannot open is
+// under one that the fleet lost: no wait changes the answer, and a boot that
+// waited for one would sit `preparing` with nothing to restart it.
 //
 // Mutation: treat ErrDecrypt as a store that did not answer, and the boot is
 // still waiting when the case's own deadline ends it.
@@ -118,7 +118,7 @@ func TestABootFailsOnASecretItsKeyringCannotOpen(t *testing.T) {
 	if !errors.Is(err, secrets.ErrDecrypt) {
 		t.Fatalf("bootSecrets = %v, want the keyring's refusal", err)
 	}
-	for _, want := range []string{"ACME_", "secrets.keys", "crewlet secrets set"} {
+	for _, want := range []string{"ACME_", "crewlet secrets set"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not name %q", err, want)
 		}

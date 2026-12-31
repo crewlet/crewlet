@@ -345,8 +345,7 @@ type stateLog struct {
 	// says nothing.
 	floor BrokerFloor
 
-	// ring is the Tier A keyring every record is signed under and verified
-	// against, read once: only a restart changes it.
+	// ring is the keys that every record is signed under and verified against.
 	ring recordseal.Source
 
 	// snapshot is what this node's snapshot loop last concluded, for the
@@ -753,13 +752,9 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	if err != nil {
 		return nil, err
 	}
-	// The keyring is required wherever a domain runs, checked here so the
-	// refusal names the configuration. Every record is signed under it: the
-	// broker's admission vouches for a connection, never a record.
-	ring, err := recordKeyring(boot)
-	if err != nil {
-		return nil, err
-	}
+	// Every record is signed: the broker's admission vouches for a connection,
+	// never a record. Checked here, before anything runs.
+	ring := e.keys.Signing()
 	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), ring); err != nil {
 		return nil, err
 	}

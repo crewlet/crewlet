@@ -213,13 +213,8 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 // the callback lands on whichever node the browser reaches (ADR-0203).
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
-		material, err := tokenMaterial(e.boot)
-		if err != nil {
-			e.oauth.signerErr = err
-			return
-		}
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: material, Clock: e.FleetTime()})
+			Domain: oauthDomain, Material: e.keys.Tokens(), Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }

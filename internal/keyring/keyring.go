@@ -17,6 +17,10 @@ package keyring
 
 import "sync/atomic"
 
+// Shut tells a person what to do about a key of the fleet's that a node hasn't. Each reaches every node by itself, so one that stays
+// away is one that nothing in the node's file opens, and the node says in its log which key would (internal/fleetkeys).
+const Shut = "the node's warning fleet_key_shut names the key that its secrets.keys needs"
+
 // Source is a ring as it stands.
 type Source[K any] interface {
 	// Ring is the ring, and its version: another one whenever the ring is.

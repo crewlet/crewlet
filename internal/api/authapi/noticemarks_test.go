@@ -1123,3 +1123,19 @@ func TestASurfaceNeedsTheMarks(t *testing.T) {
 		t.Errorf("built with no marks: %v, want a refusal naming Options.Marks", err)
 	}
 }
+
+// AN ISSUER WITH NO KEYS TO SEAL A SIGN-IN UNDER IS REFUSED AS THE NODE STARTS, by name,
+// and not by a panic; a node with no issuer has no use for them.
+func TestAnIssuerNeedsTheFleetsKeys(t *testing.T) {
+	t.Parallel()
+	without := func(issuer authapi.RelyingParty) func(*authapi.Options) {
+		return func(o *authapi.Options) { o.Issuer, o.Keys = issuer, nil }
+	}
+	_, err := tryBuild(t, bootstrapFor(t), without(&oidc.RelyingParty{}))
+	if err == nil || !strings.Contains(err.Error(), "Options.Keys") {
+		t.Errorf("built with an issuer and no keys: %v, want a refusal naming Options.Keys", err)
+	}
+	if _, err := tryBuild(t, bootstrapFor(t), without(nil)); err != nil {
+		t.Errorf("with neither: %v", err)
+	}
+}

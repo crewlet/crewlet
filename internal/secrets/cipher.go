@@ -92,6 +92,8 @@ type Cipher interface {
 	// which it was, and a value under a key this node has not been given yet
 	// opens on one that has: whoever would destroy it for not opening asks first.
 	Holds(id string) bool
+	// ActiveKeyID names the key that whatever is sealed now is under.
+	ActiveKeyID() string
 }
 
 // IsEnvelope reports whether a value is a well-formed sealed envelope.
@@ -252,6 +254,9 @@ func (c *keyringCipher) Holds(id string) bool {
 	_, ok := c.keys.Get().Keys[id]
 	return ok
 }
+
+// ActiveKeyID names the key that seals.
+func (c *keyringCipher) ActiveKeyID() string { return c.keys.Get().ActiveID }
 
 // Encrypt seals plaintext under the active key.
 func (c *keyringCipher) Encrypt(plaintext, aad string) (string, error) {

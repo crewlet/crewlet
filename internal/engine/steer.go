@@ -454,8 +454,7 @@ func (d *steerDesk) unverified(ctx context.Context, admitted signedask.Admission
 	// person steering is told only that the note was not taken.
 	log.WarnContext(ctx, "steer_request_refused", "disposition", string(admitted.Disposition),
 		"turn_id", turnID, "held_keys", d.wire.HeldKeys(),
-		"detail", admitted.Why+"; nothing was offered. Add the key the fleet "+
-			"signs with to this node's secrets.keys")
+		"detail", admitted.Why+". Nothing was offered")
 	return d.wire.SealReply(steer.Reply{
 		Version: steer.WireVersion, Request: admitted.ID, TurnID: turnID,
 		Unverified: &steer.Unverified{Node: d.node, HeldKeys: d.wire.HeldKeys()},

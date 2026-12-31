@@ -247,8 +247,7 @@ type Options struct {
 
 	// StateCipher seals a trip's state, and MUST be the fleet's own
 	// keyring, the same on every node: where the begin and the callback land on
-	// different nodes, any other refuses every completion. Required; config
-	// refuses to serve the API without `secrets.keys`. A per-process fallback
+	// different nodes, any other refuses every completion. Required. A per-process fallback
 	// would let a node begin a trip and then fail to seal what it brings back,
 	// which an app may give out once.
 	StateCipher secrets.Cipher

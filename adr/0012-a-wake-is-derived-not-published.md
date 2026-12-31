@@ -118,8 +118,8 @@ feed recorded of the record — where it was delivered from, why no node read
 it — the entry's one header, `Crewlet-Dead-Letter`, a line of compact JSON in
 ASCII (a rune past it escaped, one above U+FFFF as its surrogate pair) — and
 only then acknowledged; a keep that fails hands the record back again. An hour
-is a judgment call stated as one: an order of magnitude past a roll's minutes
-(ADR-0109) and the keyring runbook's restart of every node. The entry is kept
+is a judgment call stated as one: an order of magnitude past the minutes that a
+roll takes (ADR-0109), or a node to hear of another of the fleet's keys. The entry is kept
 for the dead-letter stream's age, `stream.event_retention_hours`, and then
 expires, its wake with it, counted once across the fleet as
 `crewlet.tracker.feed.dead_letter_expired`. The alarm `feed_dead_lettered` is
