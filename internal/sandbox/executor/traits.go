@@ -256,7 +256,9 @@ func (r *Runner) refuseHome(ctx context.Context, box sandbox.Sandbox) error {
 // boxPointHarness is a harness whose box says where it compacts, which only the
 // box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {
-	readBoxPoint(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk) (sandbox.BoxPoint, error)
+	// come is the settings of the seat's that the run's start brings the box ([Runner.pointSettings]).
+	readBoxPoint(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+		come []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error)
 }
 
 var _ sandbox.PointReader = (*Runner)(nil)
@@ -277,7 +279,16 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	if err := r.refuseHome(ctx, box); err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	point, err := h.readBoxPoint(ctx, box, ask)
+	come, undone, err := r.pointSettings(ctx, box, ask)
+	var point sandbox.BoxPoint
+	switch {
+	case err != nil:
+		return sandbox.BoxPoint{}, err
+	case undone != "":
+		point = pointMarked(sandbox.PointSettings, "the job before changed "+undone+", which this run's start undoes")
+	default:
+		point, err = h.readBoxPoint(ctx, box, ask, come)
+	}
 	point.Charge = SessionTraits(r.harness.Name()).Charge
 	return point, err
 }

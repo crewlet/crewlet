@@ -28,7 +28,7 @@ func (f *fact) compactedNote(t *testing.T, point sandbox.BoxPoint) {
 	}
 	c.model.sizeNext(point.Tokens, false)
 	box := c.box(t)
-	run := c.run(t, box, "note-compacted", sandbox.RunRequest{Brief: fullBrief}, beside{told: fullSteps})
+	run := c.run(t, box, "note-compacted", sandbox.RunRequest{Brief: fullBrief, Env: c.rig.atPoint()}, beside{told: fullSteps})
 	take, _ := run.bridge.inbox.handed()
 	if run.err != nil || !run.Success || take == nil {
 		f.broke("no session could be compacted after a note: success %t, the note handed %t, %v %.600s", run.Success,
@@ -37,11 +37,7 @@ func (f *fact) compactedNote(t *testing.T, point sandbox.BoxPoint) {
 	}
 	receipts := c.runner.ReadMainThread(t.Context(), box, sandbox.MainThreadAsk{Session: run.SessionID,
 		Release: run.HarnessVersion, Takes: []sandbox.AskedTake{*take}, Ended: true, Clock: checkClock}).Receipts
-	last := len(run.asked) - 1
-	for last > 0 && len(run.asked[last].Request.Tools) == 0 {
-		last--
-	}
-	next := run.asked[last].Request
+	next := run.lastOfAgents()
 	kept, read := next.Holds(noteWord), slices.Contains(slices.Concat(receipts.Held, receipts.Restarted), take.Take)
 	switch why := cmp.Or(receipts.Why, "it reads as never handed over"); {
 	case next.Brought(firstStep):

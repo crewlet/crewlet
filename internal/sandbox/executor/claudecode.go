@@ -2118,5 +2118,6 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
 	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeStartPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
-		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin(), p.ClaudeRefused(), p.claudeFaultsHome()}
+		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin(), p.ClaudeRefused(), p.claudeFaultsHome(),
+		p.ClaudePointStart()}
 }
