@@ -31,6 +31,10 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"Pay at |example.com|,please, or |example.net|;now", []string{"example.com", "example.net"}},
 		{"Wait...|example.com/|", []string{"example.com"}},
 		{"|a.example.com|,|b.example.com|", []string{"a.example.com", "b.example.com"}},
+		// Nor is a word that touches a bracket around it, while the brackets in it are its own.
+		{"(|https://example.com/a|)에서 [|https://example.com/a|]查看 (|example.com/|)x [|https://example.com|]查看", []string{"example.com/a", "example.com/a", "example.com", "example.com"}},
+		{"|https://example.com/a_(b)|]x |https://example.com/a[1]c|)x |http://localhost/a|)x", []string{"example.com/a_(b)", "example.com/a[1]c", "localhost/a"}},
+		{"|https://tom:1)2]3@example.com/a|]x", []string{"tom:1)2]3@example.com/a"}},
 		// One address in another is one as well, or it would hide in it.
 		{"|https://example.com/a|,|https://example.com/b|", []string{"example.com/a", "example.com/b"}},
 		{"|https://example.com/?to=||https://example.net/x|", []string{"example.com/?to=", "example.net/x"}},

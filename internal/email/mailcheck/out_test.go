@@ -346,6 +346,10 @@ func TestALinkTheAgentOnlyQuotesIsMarked(t *testing.T) {
 		// A line of a table goes on behind an address.
 		{"See https://example.com/p/1001|", "1001,https://example.com/p/1001,24.50", ""},
 		{"See https://example.com/p/1001|", "'https://example.com/p/1001','lamp'", ""},
+		// A bracket around one is the sentence's, with the word that touches it.
+		{"See https://example.com/p/1001|", "请点击【https://example.com/p/1001】查看", ""},
+		{"See https://example.com/p/1001|", "홈페이지(https://example.com/p/1001)에서", ""},
+		{"请看 [https://example.com/p/1001|]。", "[https://example.com/p/1001]查看", ""},
 	} {
 		text := strings.ReplaceAll(c.text, "|", "")
 		for name, l := range map[string]struct {

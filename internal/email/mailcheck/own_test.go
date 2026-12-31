@@ -42,6 +42,9 @@ var comesBack = map[string]func(text string) string{
 	"as a page in JSON":        func(s string) string { return inJSON(map[string]string{"html": "<p>" + html.EscapeString(s) + "</p>"}) },
 	"as a page in a page":      func(s string) string { return html.EscapeString("<p>" + html.EscapeString(s) + "</p>") },
 	"on lines of its own":      func(s string) string { return strings.ReplaceAll(s, " ", "\r\n> ") },
+	"in brackets that a word touches": func(s string) string {
+		return "gespeichert【" + strings.TrimSpace(s) + "】als [" + strings.TrimSpace(s) + "]Entwurf"
+	},
 	"with the emphasis of a page": func(s string) string {
 		return strings.ReplaceAll(html.EscapeString(s), "Euro", "<b>Euro</b>")
 	},
