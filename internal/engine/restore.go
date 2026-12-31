@@ -41,7 +41,7 @@ var ErrNoRestoreHere = errors.New("engine: a backup cannot be restored onto this
 // ErrRestoreTarget refuses a restore whose backup does not fit the node's
 // configuration: files that only the broker's bucket can take back, a stream
 // estate where the node has none to put it, streams in more copies than its
-// broker has servers, or more than its broker has room for.
+// broker has servers, more than its broker has room for, or an id that the backup's logs evicted.
 var ErrRestoreTarget = errors.New("engine: the backup does not fit this node's configuration")
 
 // ErrNotEmpty refuses a restore onto a node that already holds a company: a
@@ -773,13 +773,17 @@ func keysHeld(b *config.Bootstrap, m backup.Manifest) error {
 		"into secrets.keys", ErrKeyMissing, words.And(takes), words.And(slices.Sorted(maps.Keys(file.Keys))), words.Or(takes))
 }
 
-// sameNode refuses a backup taken on another node id than b's, unless renaming.
+// sameNode refuses a backup taken on another node id than b's, unless renaming, and any under an id that a state log of it has evicted:
+// NOBODY APPLIES WHAT SUCH A NODE WRITES, and it can't have itself back, so on a server alone it would stay so for good.
 func sameNode(b *config.Bootstrap, m backup.Manifest, rename bool) error {
 	id, err := config.ResolveNodeID(b, nil)
-	if err != nil {
+	switch {
+	case err != nil:
 		return fmt.Errorf("engine: %w", err)
-	}
-	if id == m.NodeID || rename {
+	case slices.Contains(m.Evicted, id):
+		return fmt.Errorf("%w: the company's logs have evicted %q, as they do with a server that is removed, and drop what a node writes "+
+			"under that id. Set node.id to another one and pass -rename-node (docs/guides/backup.md, \"Restoring\")", ErrRestoreTarget, id)
+	case id == m.NodeID || rename:
 		return nil
 	}
 	return fmt.Errorf("%w: it was taken on %q and this node is %q. Set node.id to %q, or pass "+

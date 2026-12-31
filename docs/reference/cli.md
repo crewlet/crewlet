@@ -1508,7 +1508,7 @@ for what it takes](../guides/backup.md#how-much-room-the-broker-needs); the
 node's file must have one of the keys that the backed-up node's had, compared by
 id and a non-secret fingerprint, since each of them opens [the fleet's own](../concepts/secret-store.md#the-files-keys-and-the-fleets-own);
 and the node id must be the backed-up node's,
-unless `-rename-node`. A refusal exits non-zero and says which file, field or
+unless `-rename-node`, and none that the backup's logs have evicted. A refusal exits non-zero and says which file, field or
 setting.
 
 **A node that already holds a company is refused**, naming its store files,

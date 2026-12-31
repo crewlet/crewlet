@@ -117,6 +117,8 @@ The manifest records the position **read from the copy itself**, not the live da
 
 It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup fails if the register doesn't answer. A row that can't be read fails nothing: the manifest names its node (`positions_unread`), the command says so, and a restore leaves the row to its node, which writes it again when it starts.
 
+It names every node id that a log had [evicted](retention.md#eviction) as the backup began or ended (`evicted`), under which nothing is restored.
+
 What else the coordination store says of a log needs nothing in the manifest. A wake feed's mark, a node's backup point and a person's read cursor each say "everything up to here", so a restore brings the ones that name a place past a restored log's end back to that end. Otherwise they would count the records written after the restore: the trim would delete them as backed up, and nobody would see them as unread.
 
 **Every backup somebody asks for is audited.** Once the copy begins, the node writes a `backup_requested` event to its own event store: who asked (the token's name and the person it is bound to), which node, which directory, and whether it finished, a failed run included since it can leave files behind. A directory refused before the copy began (relative, longer than 1,024 bytes, which the fleet's backup register names and holds to a small record, not empty, or one the host cannot create or write because of the path itself) wrote nothing, answers `400`, and is not recorded. Everything else is recorded as a failed backup: one a disk had no room for (`507`), before it began or part-way, a disk that fails while the directory is prepared (`500`), and a refusal once part of the copy is in the directory. Filter the event log on `source=operator` to see it beside every other change a person made through the engine; see [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator).
@@ -365,7 +367,9 @@ id (its positions and backup point in the register), so the trim counts it as a
 node that stopped: [remove it](fleet.md#removing-a-node) once the restored node
 runs. On a cluster each stream is placed anew, whatever the servers are called.
 The usage it published under the old id stays there and counts once: what the node does
-from then on counts under the new one.
+from then on counts under the new one. **An id that the backup's logs have
+[evicted](retention.md#eviction) is refused**, as that of a server which was
+[removed](fleet.md#removing-a-node): they would drop everything the node writes.
 
 **It refuses a node that already holds a company**, naming what it holds: a
 store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)

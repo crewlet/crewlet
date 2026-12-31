@@ -69,3 +69,29 @@ func TestABackupReadsWhereEveryNodeStandsBeforeItsFirstCopy(t *testing.T) {
 		})
 	}
 }
+
+// THE MANIFEST NAMES EVERY NODE ID THAT THE LOGS HAD EVICTED AS THE BACKUP BEGAN OR ENDED, since no restore may make a node under one: its copy of
+// a log may still evict who was readmitted meanwhile, or do so already. A log that can't say fails nothing, and what the others say is kept.
+//
+// Mutations: read them before the first copy alone; after the last alone; keep none; fail the backup.
+func TestABackupNamesTheNodeIDsThatTheLogsEvicted(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]error{"every log says": nil, "one can't say": errors.New("the log has no leader")} {
+		dir, fleet := filepath.Join(t.TempDir(), "b"), memory.NewFleet()
+		if _, err := build(t, backup.Options{
+			Store: openStore(t), Estate: backup.HoldsReplicated, NodeID: "node-0", Holds: fleet, Backups: fleet,
+			Now: func() time.Time { return clock },
+			Evicted: func(context.Context) ([]string, error) {
+				if copied, err := filepath.Glob(filepath.Join(dir, "*.db")); err != nil || len(copied) == 0 {
+					return []string{"node-1", "node-2"}, errors.Join(err, unread)
+				}
+				return []string{"node-1", "node-4"}, unread
+			},
+		}).Take(t.Context(), dir); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if m, err := backup.ReadManifest(dir); err != nil || !slices.Equal(m.Evicted, []string{"node-1", "node-2", "node-4"}) {
+			t.Errorf("%s: the manifest names %q (%v), want node-1, node-2 and node-4", name, m.Evicted, err)
+		}
+	}
+}
