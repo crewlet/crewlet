@@ -46,6 +46,16 @@ func (r reads) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 // three copies whole. is changes what a, b and c hold then.
 func wholeSince(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string]streamCopy, storeDir, msgs string) {
 	t.Helper()
+	m, own, storeDir, msgs = lookedAt(t, is)
+	if of, kept := m.w.wholes.sets.Of("S"); !kept || !of.At.Equal(noon) {
+		t.Fatalf("premise: three whole copies leave the set %+v, kept %v", of, kept)
+	}
+	return m, own, storeDir, msgs
+}
+
+// lookedAt is that member after those two looks, whatever they found.
+func lookedAt(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string]streamCopy, storeDir, msgs string) {
+	t.Helper()
 	storeDir, msgs = blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 	of := func(name string) streamCopy {
 		c := with(held(name, 200, 1, 200), func(c *streamCopy) { c.server, c.created = name+"1", noon.Add(-time.Hour) })
@@ -66,9 +76,6 @@ func wholeSince(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string
 	m.renews(t.Context(), own, first)
 	hears(m, noon, nil)
 	m.renews(t.Context(), own, noon)
-	if of, kept := m.w.wholes.sets.Of("S"); !kept || !of.At.Equal(noon) {
-		t.Fatalf("premise: three whole copies leave the set %+v, kept %v", of, kept)
-	}
 	return m, own, storeDir, msgs
 }
 
@@ -200,6 +207,28 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 		}
 		if got, want := m.w.Kept().Streams, map[bool]int{true: 0, false: 1}[c.want]; got != want {
 			t.Errorf("%s: %d streams have blocks that only this member keeps, want %d (%s)", name, got, want, storeDir)
+		}
+	}
+}
+
+// A MEMBER THAT TAKES UP A MAILBOX'S READER LATE KEEPS NO LETTER FROM BEFORE, for its broker stores none that nobody reads there
+// (SkipMsgNoInterest of nats-server 2.15.4). Its copy looks like one that let go of read letters first, for as long as nobody reads them, and
+// is no whole one all that while, whoever's it is.
+//
+// Mutation: take a mailbox's copy that begins later by what it lacks for a whole one.
+func TestAMailboxWithoutItsFirstLettersIsNotKept(t *testing.T) {
+	t.Parallel()
+	for late, kept := range map[string]bool{"": true, "a": false, "b": false, "c": false} {
+		m, own, _, _ := lookedAt(t, func(c *streamCopy) {
+			if c.dropsOnAcks = true; c.member == idOf(late) {
+				c.msgs, c.first = 195, 6
+			}
+		})
+		for i := range 10 {
+			looks(t, m, own, nil, noon.Add(time.Duration(i+1)*lookEvery))
+		}
+		if _, got := m.w.wholes.sets.Of("S"); got != kept {
+			t.Errorf("the first letters are missing at %q: a whole copy is kept %t, want %t", late, got, kept)
 		}
 	}
 }
