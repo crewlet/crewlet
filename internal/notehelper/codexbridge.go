@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -514,25 +515,29 @@ func listError(s codexServerStatus) string {
 	return " (" + codexServerWhy(*s.ToolsError) + ")"
 }
 
-// codexServerSilent, codexServerAnswered and codexServerUnreached open an error
-// of Codex's on a server it could not start: no answer within its limit, one with
-// an HTTP status, and none had at all, whose cause Codex does not give (measured on
-// 0.180.0, a listing's limit read in its rmcp_client.rs).
+// codexServerSilent and the others open an error of Codex's on a server it could
+// not start: no answer within its limit, one with an HTTP status, none had at all,
+// whose cause Codex does not give, one that wants a sign-in, and a program the
+// system would not start, whose words those are (measured on 0.180.0, a listing's
+// limit read in its rmcp_client.rs).
 var (
 	codexServerSilent = regexp.MustCompile(`^(?:MCP startup failed: )?(?:timed out handshaking with MCP server|` +
 		`tools/list (?:startup|pagination) timed out) after ([0-9.]+m?s)\b`)
-	codexServerAnswered  = regexp.MustCompile(codexHandshakeFailed + `unexpected server response: HTTP ([0-9]{3}): `)
-	codexServerUnreached = regexp.MustCompile(codexHandshakeFailed + `HTTP request failed: `)
+	codexServerAnswered  = regexp.MustCompile(codexHandshakeFailed + `Client error: unexpected server response: HTTP ([0-9]{3}): `)
+	codexServerUnreached = regexp.MustCompile(codexHandshakeFailed + `Client error: HTTP request failed: `)
+	codexServerUnsigned  = regexp.MustCompile(codexHandshakeFailed + `Auth required\b`)
+	codexServerNoProgram = regexp.MustCompile(`^(?:MCP startup failed: )?([A-Z][A-Za-z ]{1,60}) \(os error [0-9]+\)$`)
 )
 
 const codexHandshakeFailed = `^(?:MCP startup failed: )?handshaking with MCP server failed: ` +
-	`Send message error Transport \[[^\]]*\] error: Client error: `
+	`Send message error Transport \[[^\]]*\] error: `
 
 // codexServerWhy is failed, Codex's error on a server, in the run's own words: the
 // kind of failure, read off the error's opening alone.
 func codexServerWhy(failed string) string {
 	if m := codexServerSilent.FindStringSubmatch(failed); m != nil {
-		return "it gave no answer within " + m[1]
+		limit, _ := time.ParseDuration(m[1]) // Codex writes one as Go does, what it had left of it to the nanosecond
+		return silentFor(limit)
 	}
 	if m := codexServerAnswered.FindStringSubmatch(failed); m != nil {
 		return "it answered with HTTP " + m[1]
@@ -540,7 +545,18 @@ func codexServerWhy(failed string) string {
 	if codexServerUnreached.MatchString(failed) {
 		return "it could not be reached"
 	}
+	if codexServerUnsigned.MatchString(failed) {
+		return "it asks for a sign-in"
+	}
+	if m := codexServerNoProgram.FindStringSubmatch(failed); m != nil {
+		return "its program could not be started: " + m[1]
+	}
 	return "it did not start"
+}
+
+// silentFor says that a server gave no answer within limit.
+func silentFor(limit time.Duration) string {
+	return "it gave no answer within " + strconv.FormatFloat(limit.Round(10*time.Millisecond).Seconds(), 'f', -1, 64) + "s"
 }
 
 // codexRequired opens what Codex says of the servers a thread needs and could not
