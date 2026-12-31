@@ -709,7 +709,13 @@ func TestALogThatLostItsStartWithoutARowIsReadOn(t *testing.T) {
 		return err == nil && running.runner.Committed().Seq >= last
 	})
 	removesRow(t, back, usageName)
-	if err := running.log.Purge(t.Context(), d.checkpoint+1); err != nil {
+	// ALL OF IT, as in a company that wrote nothing for as long as the log keeps a record: the rows end right below its
+	// start. Where they end further on, no row is asked.
+	_, last, err := running.log.Bounds(t.Context())
+	if err == nil {
+		err = running.log.Purge(t.Context(), last+1)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	readsOn := func(when string) {
