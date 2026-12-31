@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/notify"
+	seatpkg "github.com/crewlet/crewlet/internal/seat"
 )
 
 // The working indicator ("Agent SWE is thinking…") is raised here because it
@@ -80,8 +82,10 @@ func endWorkingStatus(ctx context.Context, s *notify.StatusSession, keepAlive bo
 // an unreachable store: the write may have landed, and reading it as loss
 // would drop the indicator on a store blip mid-run, where reading it as work
 // leaves at worst one indicator up until the seat moves or the node stops.
+//
+// A SEAT THAT MOVED is known, not unknown: its next holder ends the run ([seatLeft]).
 func stillWorking(resumable bool, err error) bool {
-	return resumable || err != nil
+	return resumable || err != nil && !errors.Is(err, seatpkg.ErrSeatMoved)
 }
 
 // releaseWorkingStatus drops one turn's hold because the agent has STOPPED and

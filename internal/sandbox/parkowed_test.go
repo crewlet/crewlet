@@ -261,6 +261,10 @@ func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 			if end != c.want || !end.Valid() {
 				t.Fatalf("Park = %q, %v; want %q", end, cause, c.want)
 			}
+			// WHY IT IS LEFT, which says that the seat moved, and not that the turn launched again.
+			if end == ParkLeft && !errors.Is(cause, c.err) {
+				t.Errorf("Park = %q for %v, want it for %v", end, cause, c.err)
+			}
 			if armed := len(rig.retries.delays()); (armed == 1) != (c.want == ParkOwed) {
 				t.Errorf("%d tries armed for a park that is %s", armed, end)
 			}

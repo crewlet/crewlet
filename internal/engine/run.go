@@ -3988,9 +3988,10 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 			// at its next round does, the dispatcher's own record of who stopped it
 			// and that the trigger is worked ([Dispatcher.stopped]).
 			res.Suspended, err, endedAtPark = false, parkErr, true
-		case errors.Is(parkErr, errTurnTooLong):
-			// Its run was settled as lost, which records the turn's end; here it is a
-			// turn refused for good, so its messages are given up and not worked.
+		case errors.Is(parkErr, errTurnTooLong), errors.Is(parkErr, seat.ErrSeatMoved):
+			// Its run is ended as lost, by this node or the seat's next holder, which
+			// records the turn's end. Here its messages are not worked: a turn too long
+			// gives them up, and a seat that moved hands them on.
 			working = false
 			res.Suspended, err, endedAtPark = false, parkErr, true
 		default:
