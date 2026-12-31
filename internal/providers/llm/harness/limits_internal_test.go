@@ -203,7 +203,7 @@ func TestASignInKeepsABoundedNumberOfModelWindows(t *testing.T) {
 func TestAnExecutorRunsLimitReportReachesItsSignIn(t *testing.T) {
 	t.Parallel()
 	p := shipped(t, "claude-code", "sonnet")
-	p.RunEnded(t.Context(), RunEnd{Answer: "done", Limits: capturedLimitEvent, At: reportedAt})
+	p.RunEnded(t.Context(), RunEnd{Limits: capturedLimitEvent, At: reportedAt})
 	got := p.Plan().State(reportedAt).Limits
 	if len(got) != 2 || got[0].Window != llm.LimitSession || got[1].Window != llm.LimitWeekly ||
 		!got[0].Seen.Equal(reportedAt) {

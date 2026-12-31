@@ -145,8 +145,11 @@ func (c *codexRecorder) answered(_ int, _ fakeResponse, ids []string, results []
 }
 
 func (c *codexRecorder) end(script fakeScript, total fakeUsage, _ string) int {
-	if script.Exit != 0 {
+	if script.Result != "" {
+		// On a clean exit too: a request it sends again is an event of this type.
 		_ = c.out.Encode(map[string]any{"type": "error", "message": script.Result})
+	}
+	if script.Exit != 0 {
 		_ = c.out.Encode(map[string]any{"type": "turn.failed", "error": map[string]any{"message": script.Result}})
 		return script.Exit
 	}

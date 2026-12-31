@@ -124,7 +124,7 @@ func TestARefusedSignInIsReadFromTheHarnessFields(t *testing.T) {
 		t.Errorf("the refusal says %q, want the result's sentence", hit.Said)
 	}
 	answered := strings.Join([]string{tokenRetry, `{"type":"result","is_error":false,"result":"ready"}`}, "\n")
-	if hit, ok := classifyMarkers(p, harnessOutput{said: "ready", stdout: answered, at: reportedAt}); ok {
+	if hit, ok := classifyMarkers(p, harnessOutput{answered: true, stdout: answered, at: reportedAt}); ok {
 		t.Errorf("a run that retried a 401 and answered classified as %+v", hit)
 	}
 	// The sentence alone, as a run cut short before its events prints it.
@@ -306,8 +306,8 @@ func TestARunRefusedItsSignInSaysSoAndIsTheSignIns(t *testing.T) {
 			if state := p.Plan().State(reportedAt); state.LastFailure == nil || state.LastFailure.Kind != llm.KindAuth {
 				t.Errorf("the plan's last failure is %+v, want the refusal", state.LastFailure)
 			}
-			if _, ok := p.EndedKind(RunEnd{Answer: "done", At: reportedAt}); ok {
-				t.Error("an answer classified as a failure")
+			if _, ok := p.EndedKind(RunEnd{At: reportedAt}); ok {
+				t.Error("a run that succeeded classified as a failure")
 			}
 		})
 	}
@@ -419,7 +419,7 @@ func TestARunsLastWordDecidesAndAnAnswerIsNeverARefusal(t *testing.T) {
 	}
 	answer := "Failed to authenticate is what the deploy log says; the fix is to rotate the key."
 	stdout := `{"type":"result","subtype":"success","is_error":false,"result":"` + answer + `"}`
-	if hit, ok := classifyMarkers(p, harnessOutput{said: answer, stdout: stdout, at: reportedAt}); ok {
+	if hit, ok := classifyMarkers(p, harnessOutput{answered: true, stdout: stdout, at: reportedAt}); ok {
 		t.Errorf("a clean answer opening with an auth sentinel classified as %+v", hit)
 	}
 }

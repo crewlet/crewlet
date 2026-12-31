@@ -37,7 +37,7 @@ func retryNode(t *testing.T, fleet coord.Fleet) (*Engine, *Company) {
 // spend sits c's plan entry out on a report made at `at`.
 func spend(t *testing.T, c *Company, at time.Time) {
 	t.Helper()
-	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Answer: limitReport(at), At: at}) {
+	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Error: limitReport(at), Failed: true, At: at}) {
 		t.Fatal("the premise: the entry sits out")
 	}
 }
