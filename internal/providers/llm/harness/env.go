@@ -152,7 +152,7 @@ func childEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, au
 	return env
 }
 
-// childZone is the zone every child the engine starts is handed, by its TZ
+// childZone is the zone every harness the engine starts is handed, by its TZ
 // name and as a location: the engine's own TZ where it is set to a zone the
 // system knows, and UTC otherwise. Named rather than inherited so the engine
 // and the harness agree on it, which is what lets a reset the harness names with no
