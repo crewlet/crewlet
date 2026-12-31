@@ -43,8 +43,8 @@ import (
 // shrinking, and only THEN purges the broker ([retention.apply]). On a log with
 // arbitration anchors it last appends the records that have every node drop
 // anchors below what the log still holds (ADR-0080, [retention.sweepAnchors]).
-// A fleet singleton on the `worker:{duty}` lease: two trimmers would overwrite
-// each other's floor and reset `blocked_since`. ONLY A DATA NODE ARMS IT
+// A fleet singleton on the `worker:{duty}` lease: of two ticks that read the same
+// row, only one writes its own, and the other purges nothing. ONLY A DATA NODE ARMS IT
 // ([Engine.startRetention]): it reads the estate's eviction rows.
 
 // The trim ticks every [statelog.TrimInterval]. The number lives beside the
@@ -1482,6 +1482,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
+	read := previous.Version
 	removed, at, removedFrom := nextRemoved(previous, had, domain.ClaimsIdentity(), decision, ends, created, edge)
 	if ofAnotherStream(previous, created) {
 		// NOTHING OF IT IS THIS LOG'S: neither its floor nor how long its trim was blocked.
@@ -1501,6 +1502,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 		By:         r.nodeID,
 		Removed:    removed, RemovedAt: at.removed, LeftAt: at.left, RemovedFrom: removedFrom,
 		OpenedSeq: at.opened.Seq, OpenedAt: at.opened.StoredAt,
+		Version: read,
 	}
 	for _, t := range decision.Terms {
 		row.Terms = append(row.Terms, coord.TrimTerm{
@@ -1533,8 +1535,15 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 		row.BlockedSince = shared.at
 	}
 	row.UnpurgedSince = unpurgedSince(previous, had, row, ends)
-	if err := r.fleet.PutFloor(ctx, row); err != nil {
+	written, err := r.fleet.PutFloor(ctx, row)
+	if err != nil {
 		return fmt.Errorf("publish the trim floor: %w", err)
+	}
+	if !written {
+		// No fault, and no alarm: those go by a row that stays as it is ([trimWatch]).
+		return fmt.Errorf("its row %s changed since this tick read it, most likely by another node's trim, whose word stands: "+
+			"nothing is purged, and the next tick reads the row anew",
+			coord.FloorKey(name))
 	}
 	if was := shared.damaged[name]; was != nil {
 		r.logs().WarnContext(ctx, "retention_trim_row_replaced", "domain", name, "key", coord.FloorKey(name),

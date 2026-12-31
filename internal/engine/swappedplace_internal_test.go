@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -386,7 +387,7 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	}
 	// Nor is it passed by the floor it published itself, from the generation its rows were at.
 	own := coord.TrimFloor{Domain: pages.domain.Name(), Generation: 1, RemovedFrom: stats.CreatedAt, At: time.Now().UTC(), By: n.s.nodeID}
-	if err := back.Fleet.PutFloor(t.Context(), own); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, own); err != nil {
 		t.Fatal(err)
 	}
 	n.s.publishPositions(t.Context())
@@ -394,7 +395,7 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("after a beat over this node's own floor the log is %v, want what couldn't be read", err)
 	}
 	own.Generation = 0
-	if err := back.Fleet.PutFloor(t.Context(), own); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, own); err != nil {
 		t.Fatal(err)
 	}
 
@@ -451,7 +452,7 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: pages.domain.Name(), TrimTo: 3, Floor: 3,
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: pages.domain.Name(), TrimTo: 3, Floor: 3,
 		RemovedFrom: pages.runner.Stance().KeyedTo, At: time.Now().UTC(), By: n.s.nodeID}); err != nil {
 		t.Fatal(err)
 	}

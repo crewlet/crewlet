@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -164,7 +165,7 @@ func stageRebuiltUsage(t *testing.T, trimmed bool, left rebuiltRow) rebuiltUsage
 			t.Fatalf("the trim's tick over the log built again: %v", err)
 		}
 	default:
-		if err := back.Fleet.PutFloor(t.Context(), deleted); err != nil {
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, deleted); err != nil {
 			t.Fatalf("leave the deleted log's row: %v", err)
 		}
 	}
@@ -357,7 +358,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	}
 	row := coord.TrimFloor{Domain: days, Generation: max(was.Generation, 1), TrimTo: stats.FirstSeq, Floor: max(was.Floor, stats.FirstSeq),
 		Removed: stats.FirstSeq, RemovedFrom: stats.CreatedAt.Add(-time.Hour).UTC(), At: time.Now().UTC(), By: d.a.Node.ID}
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish the deleted log's floor: %v", err)
 	}
 	if beat() {
@@ -365,7 +366,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	}
 	// NOR DOES A REANCHOR take a trim that has not said for one that removed nothing.
 	row.Removed, row.RemovedFrom = 0, time.Time{}
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish a floor that names no stream: %v", err)
 	}
 	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread == nil || in.Lacks {
@@ -373,7 +374,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 			in.Lacks, in.LacksUnread, err)
 	}
 	row.Removed, row.RemovedFrom = stats.FirstSeq, stats.CreatedAt.UTC()
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish the floor: %v", err)
 	}
 	// NOR A NUMBER WITHOUT AN INSTANT for what a trim removed: records that were only replaced raise that one too.
@@ -454,7 +455,7 @@ func TestWithoutARowOnlyAWholeUsageLogIsTakenForComplete(t *testing.T) {
 	if why, err := asks(); err != nil || !strings.Contains(why, "lacks too") {
 		t.Errorf("without a row the snapshot is asked past with %q (%v), want that it lacks the records too", why, err)
 	}
-	if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: usageName, Floor: stats.FirstSeq,
+	if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: usageName, Floor: stats.FirstSeq,
 		RemovedFrom: stats.CreatedAt.UTC(), At: time.Now().UTC(), By: "node-t"}); err != nil {
 		t.Fatalf("publish a row that says nothing was removed: %v", err)
 	}
@@ -691,7 +692,7 @@ func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 	} {
 		var fleet coord.Fleet = coordmem.NewFleet()
 		if tc.row != nil {
-			if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+			if err := coordtest.SetFloor(t.Context(), fleet, *tc.row); err != nil {
 				t.Fatalf("%s: publish the row: %v", name, err)
 			}
 		}

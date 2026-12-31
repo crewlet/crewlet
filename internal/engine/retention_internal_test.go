@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -209,6 +210,21 @@ func fleetFloors(ctx context.Context, fleet coord.Fleet) ([]coord.TrimFloor, err
 		}
 	}
 	return out, read.unread()
+}
+
+// tickRows is every registered domain's row as a tick reads them before it decides: a node's
+// own trim runs once as it starts, so one may stand wherever a case ticks by hand.
+func tickRows(t *testing.T, fleet coord.Fleet) map[string]coord.TrimFloor {
+	t.Helper()
+	floors, err := fleetFloors(t.Context(), fleet)
+	if err != nil {
+		t.Fatalf("floors: %v", err)
+	}
+	rows := map[string]coord.TrimFloor{}
+	for _, f := range floors {
+		rows[f.Domain] = f
+	}
+	return rows
 }
 
 // TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes is why
@@ -935,6 +951,9 @@ type orderFleet struct {
 	stream *jetstream.DomainLog
 	refuse error
 
+	// lost is what the caller is told of a floor that was written, where set.
+	lost error
+
 	// then runs once a floor was written, where set.
 	then func()
 
@@ -943,22 +962,23 @@ type orderFleet struct {
 	puts    int
 }
 
-func (f *orderFleet) PutFloor(ctx context.Context, row coord.TrimFloor) error {
+func (f *orderFleet) PutFloor(ctx context.Context, row coord.TrimFloor) (bool, error) {
 	first, _, err := f.stream.Bounds(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	f.firstAt, f.puts = first, f.puts+1
 	if f.refuse != nil {
-		return f.refuse
+		return false, f.refuse
 	}
-	if err := f.fleetRegister.PutFloor(ctx, row); err != nil {
-		return err
-	}
-	if f.then != nil {
+	written, err := f.fleetRegister.PutFloor(ctx, row)
+	if written && f.then != nil {
 		f.then()
 	}
-	return nil
+	if written && f.lost != nil {
+		return false, f.lost
+	}
+	return written, err
 }
 
 // trimmedTracker is one node on a real embedded broker with its own trim
@@ -1051,7 +1071,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: tickRows(t, back.Fleet)})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -1097,7 +1117,7 @@ func TestATrimStoppedBeforeItsPurgeHasSaidWhatItRemoves(t *testing.T) {
 		To:    stats.LastSeq,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: stats.LastSeq, Known: true}},
 	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{},
-		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}}); err == nil {
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: tickRows(t, back.Fleet)}); err == nil {
 		t.Fatal("the premise: a tick stopped after its row was written purged all the same")
 	}
 	if first, _, err := running.log.Bounds(t.Context()); err != nil || first != stats.FirstSeq {
@@ -1127,7 +1147,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: tickRows(t, back.Fleet)})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}
@@ -1136,6 +1156,50 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 			"published, want the %d it held — the purge ran on a licence nobody "+
 			"can read", now, err, first)
 	}
+}
+
+// A ROW WHOSE WRITE WENT UNANSWERED STANDS, and the tick that wrote it can't know: it purges nothing, a second write over
+// what it had read is refused, and the next tick reads its own row and goes on.
+//
+// Mutations: purge past the error; take the refusal for written.
+func TestAFloorWhoseWriteWentUnansweredPurgesNothingUntilItIsRead(t *testing.T) {
+	t.Parallel()
+	_, back, running := trimmedTracker(t)
+	first, last, err := running.log.Bounds(t.Context())
+	if err != nil {
+		t.Fatalf("bounds: %v", err)
+	}
+	unanswered := errors.New("no answer")
+	fleet := &orderFleet{fleetRegister: back.Fleet, stream: running.log, lost: unanswered}
+	r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})
+	apply := func(previous map[string]coord.TrimFloor) error {
+		_, err := r.apply(t.Context(), running.log, running.domain, running.runner.Committed().Generation, statelog.TrimDecision{
+			To:    last,
+			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{},
+			fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: previous})
+		return err
+	}
+	startsAt := func(when string, want uint64) {
+		t.Helper()
+		if now, _, err := running.log.Bounds(t.Context()); err != nil || now != want {
+			t.Fatalf("%s the log starts at %d (%v), want %d", when, now, err, want)
+		}
+	}
+	read := tickRows(t, back.Fleet)
+	if err := apply(read); !errors.Is(err, unanswered) {
+		t.Fatalf("a tick whose write went unanswered says %v", err)
+	}
+	startsAt("after it", first)
+	fleet.lost = nil
+	if err := apply(read); err == nil || !strings.Contains(err.Error(), "changed since this tick read it") {
+		t.Fatalf("written again over the row read before, it says %v, want that the row changed", err)
+	}
+	startsAt("after that", first)
+	if err := apply(tickRows(t, back.Fleet)); err != nil {
+		t.Fatalf("the next tick: %v", err)
+	}
+	startsAt("after the next tick", last)
 }
 
 // TestEachLogsTrimWaitsOnItsOwnWakeFeed, on a real stream: the feed term reads
@@ -1816,7 +1880,7 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 				t.Fatalf("the log holds %d to %d (%v), want at least five records", stats.FirstSeq, stats.LastSeq, err)
 			}
 			stream, generation := running.spec.Name, running.runner.Committed().Generation
-			shared := fleetInputs{at: time.Now().UTC()}
+			shared := fleetInputs{at: time.Now().UTC(), previous: tickRows(t, e.backends.Fleet)}
 			stands := func(at uint64) {
 				if at == 0 {
 					return
@@ -2541,7 +2605,7 @@ func TestTheRetentionReportShowsOnlyAFloorAtTheDomainsGeneration(t *testing.T) {
 	// the row carries is one the report could show.
 	for _, name := range []string{trackerName, pagesName} {
 		gen := s.Domain(name).runner.Committed().Generation
-		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{
 			Domain: name, Generation: gen, Floor: 918_100_000,
 			RemovedFrom: s.Domain(name).runner.StreamCreatedAt(),
 			BlockedBy:   string(statelog.TermBackupFloor),
@@ -2580,7 +2644,7 @@ func TestTheRetentionReportShowsOnlyAFloorAtTheDomainsGeneration(t *testing.T) {
 	for name, floor := range map[string]coord.TrimFloor{
 		"left by the reanchor": left, "of the generation before": behind, "of the deleted stream": deleted,
 	} {
-		if err := e.backends.Fleet.PutFloor(t.Context(), floor); err != nil {
+		if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, floor); err != nil {
 			t.Fatalf("%s: publish the pages floor: %v", name, err)
 		}
 		report := r.Report(t.Context())

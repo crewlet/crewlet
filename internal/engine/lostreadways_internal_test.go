@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -110,7 +111,7 @@ func trimsTo(t *testing.T, fleet fleetRegister, running *runningLog, to uint64) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Floor: to, Removed: to,
+	if err = coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{Domain: running.domain.Name(), Floor: to, Removed: to,
 		Generation: running.runner.Committed().Generation, RemovedFrom: stats.CreatedAt, At: time.Now().UTC(),
 		RemovedAt: removed, LeftAt: left}); err != nil {
 		t.Fatal(err)
