@@ -497,11 +497,18 @@ func stopHere(broker interface{ CloseWithin(time.Duration) error }, progress bac
 	}
 }
 
+// asksOthers is a broker without streams, over which a server asks what the others of its cluster hold.
+type asksOthers interface {
+	JetStream() natsjs.JetStream
+	HeldElsewhere(ctx context.Context, self string, others int, stood shortcopy.Stood, say func(missing string)) error
+	Close()
+}
+
 // endHere ends the restore that mark is of on this server, which was stopped in the middle of it: it is over, as the cluster said over asks,
 // which this closes. WHAT ITS BROKER HOLDS GOES, since nobody knows whether that was written out, and its engine copies it from the others.
 // NOT BEFORE THEY HAVE ALL OF IT, however long that takes: another one may have been emptied the same way a moment ago. ITS DATABASES STAY:
 // they were synced before the restore could be over, and on the server with the backup they are the only ones.
-func endHere(ctx context.Context, b *config.Bootstrap, asks *jetstream.Coordination, mark restoreSays, progress backup.Progress) error {
+func endHere(ctx context.Context, b *config.Bootstrap, asks asksOthers, mark restoreSays, progress backup.Progress) error {
 	defer asks.Close()
 	progress.Say("that restore is over: this server lets go of what it had of the streams once every other one holds them whole")
 	cfg, err := brokerOf(b)
@@ -523,7 +530,7 @@ func endHere(ctx context.Context, b *config.Bootstrap, asks *jetstream.Coordinat
 }
 
 // stoodAfter is how the streams stood once the restore called id was over. It asks again until it is told, or ctx ends.
-func stoodAfter(ctx context.Context, b *config.Bootstrap, asks *jetstream.Coordination, id string) (shortcopy.Stood, error) {
+func stoodAfter(ctx context.Context, b *config.Bootstrap, asks asksOthers, id string) (shortcopy.Stood, error) {
 	for {
 		is, found, err := kv.FindRestoreOver(ctx, asks.JetStream(), coordinationStoresOf(b).fleet)
 		switch {
@@ -635,6 +642,17 @@ func (r *restoreCluster) counted(ctx context.Context, group func() (jetstream.Me
 				said, restoreCounted, beginAgain, cmp.Or(err, context.Cause(ctx)))
 		case <-time.After(restoreCountEvery):
 		}
+	}
+}
+
+// onto is what the streams are restored onto: these servers, of which each is asked whether a stream is gone there, and no stream with readers
+// before all have looked for unplaced ones.
+func (r *restoreCluster) onto(gone func(ctx context.Context, stream string, servers int, within time.Duration) error, progress backup.Progress) backup.Onto {
+	servers := r.others + 1
+	return backup.Onto{
+		Servers:       servers,
+		Gone:          func(ctx context.Context, stream string) error { return gone(ctx, stream, servers, restoreSilence) },
+		BeforeReaders: func(ctx context.Context) error { return r.looked(ctx, progress) },
 	}
 }
 

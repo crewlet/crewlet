@@ -363,10 +363,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		opts.Progress.Say("%s", strings.TrimPrefix(note, ". "))
 	}
 	if cluster != nil {
-		servers := cluster.others + 1
-		into.onto = backup.Onto{Servers: servers, Gone: func(ctx context.Context, stream string) error {
-			return broker.AwaitGone(ctx, stream, servers, restoreSilence)
-		}, BeforeReaders: func(ctx context.Context) error { return cluster.looked(ctx, opts.Progress) }}
+		into.onto = cluster.onto(broker.AwaitGone, opts.Progress)
 	}
 	in, err := restoreAll(ctx, b, v, &report, into, opts.Progress)
 	if err != nil {

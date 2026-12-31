@@ -449,6 +449,32 @@ func TestARestoreWaitsUntilItsServersHaveLooked(t *testing.T) {
 	})
 }
 
+// THE RESTORE KEEPS TO THAT, and to every server's own word that a stream is gone: what it gives the streams' restore waits until all have looked,
+// and asks each of the cluster's servers.
+//
+// Mutations: let the readers in at once; ask one server less; wait for that as long as it takes.
+func TestTheStreamsGoOntoServersThatHaveLooked(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		from, errStill := time.Now(), errors.New("one still has it")
+		onto := (&restoreCluster{others: 2, began: from}).onto(func(_ context.Context, stream string, servers int, within time.Duration) error {
+			if stream != "CREWLET_A" || servers != 3 || within != restoreSilence {
+				t.Errorf("it asks %d servers about %s for %s, want 3 for %s", servers, stream, within, restoreSilence)
+			}
+			return errStill
+		}, func(string) {})
+		if onto.Servers != 3 {
+			t.Errorf("the streams go onto %d servers, want 3", onto.Servers)
+		}
+		if err := onto.Gone(t.Context(), "CREWLET_A"); !errors.Is(err, errStill) {
+			t.Errorf("a stream that one still has: %v", err)
+		}
+		if err := onto.BeforeReaders(t.Context()); err != nil || time.Since(from) != restoreSettles {
+			t.Errorf("the first stream with readers goes in after %s (%v), want %s", time.Since(from), err, restoreSettles)
+		}
+	})
+}
+
 // THE SERVER THIS BUILD EMBEDS LOOKS WHEN restoreSettles SAYS. It tells nobody that it has, so its own source is what this holds to.
 //
 // Mutation: a restoreSettles below its half minute.
@@ -1204,6 +1230,95 @@ func TestARestoreThatIsOverEndsHere(t *testing.T) {
 	is("once it is over", map[string]bool{streams: false, snapshot: false, b.Store.Path: true, RestoreMarker(&b): false, RestoredNote(&b): true})
 	if note, _, err := saysOf(RestoredNote(&b)); err != nil || note.Restore != "this" || note.From != "here" {
 		t.Errorf("its note says %+v (%v), want this restore", note, err)
+	}
+}
+
+// heldBy is a cluster whose other servers hold everything once held is closed, or never, with err.
+type heldBy struct {
+	js    natsjs.JetStream
+	asked chan string
+	held  chan struct{}
+	err   error
+}
+
+func (h heldBy) JetStream() natsjs.JetStream { return h.js }
+func (h heldBy) Close()                      {}
+
+func (h heldBy) HeldElsewhere(_ context.Context, self string, others int, stood shortcopy.Stood, say func(string)) error {
+	say("CREWLET_A on node-2")
+	h.asked <- fmt.Sprintf("%s and %d others, %v", self, others, stood.Ends)
+	<-h.held
+	return h.err
+}
+
+// A SERVER LETS GO OF ITS STREAMS ONLY ONCE EVERY OTHER ONE HOLDS THEM: another may have been emptied a moment ago, and these are the only copies
+// then. It asks by how they stood as the restore ended, keeps all of it while it waits, says for what, and for good where they never do.
+//
+// Mutations: let go without asking; let go of what the others don't hold; ask about one server less.
+func TestAServerKeepsItsStreamsUntilTheOthersHoldThem(t *testing.T) {
+	t.Parallel()
+	for name, never := range map[string]error{"they get them": nil, "they never do": errors.New("node-2 is gone")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Node.ID = "node-0"
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			b.Stream.StoreDir = brokertest.TempDir(t)
+			b.Stream.Cluster = config.StreamCluster{Name: "acme", Host: "127.0.0.1", Port: 6222, Peers: []string{"nats://127.0.0.2:6222", "nats://127.0.0.3:6222"}}
+			stream := filepath.Join(b.Stream.StoreDir, "jetstream", "$G", "streams", "CREWLET_A")
+			if err := os.MkdirAll(stream, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			this, conn := uuid.New(), restoreTalk(t)()
+			js, err := jsapi.Account().Client(conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fleet, err := kv.OpenFleet(t.Context(), js, coordinationStoresOf(&b).fleet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = fleet.SetRestoreOver(t.Context(), coord.RestoreOver{Restore: this, At: time.Now(), Streams: map[string]uint64{"CREWLET_A": 7}}); err != nil {
+				t.Fatal(err)
+			}
+			mark := restoreSays{Restore: this.String(), From: onAnotherServer}
+			if err = writeMarker(&b, mark.From, mark.Restore); err != nil {
+				t.Fatal(err)
+			}
+			is := func(when string, holds, marked bool) {
+				t.Helper()
+				if _, err := os.Stat(stream); (err == nil) != holds {
+					t.Errorf("%s: it has its stream: %t, want %t", when, err == nil, holds)
+				}
+				if _, err := os.Stat(RestoreMarker(&b)); (err == nil) != marked {
+					t.Errorf("%s: it has its mark: %t, want %t", when, err == nil, marked)
+				}
+			}
+			others := heldBy{js: js, asked: make(chan string, 1), held: make(chan struct{}), err: never}
+			var said []string
+			ended := make(chan error, 1)
+			go func() {
+				ended <- endHere(t.Context(), &b, others, mark, func(line string) { said = append(said, line) })
+			}()
+			select {
+			case asked := <-others.asked:
+				if asked != "node-0 and 2 others, map[CREWLET_A:7]" {
+					t.Errorf("it asks as %q", asked)
+				}
+				is("while the others don't hold it", true, true)
+			case err := <-ended:
+				t.Fatalf("it ends without asking the others (%v)", err)
+			}
+			close(others.held)
+			err = <-ended
+			if !errors.Is(err, never) || (never != nil) != errors.Is(err, ErrRestoreIncomplete) {
+				t.Errorf("it ends with %v, want %v", err, never)
+			}
+			if !strings.Contains(strings.Join(said, "\n"), "CREWLET_A on node-2") {
+				t.Errorf("it doesn't say what it waits for: %q", said)
+			}
+			is("at the end", never != nil, never != nil)
+		})
 	}
 }
 
