@@ -404,7 +404,7 @@ func TestANextKeyThatANodeCantOpenHoldsTheRenewalUp(t *testing.T) {
 	brings(t, store, second, 2, 0, "k9")
 	a, b := opens(t, node("node-a", store, &disk{}, "k9")), opens(t, node("node-b", store, &disk{}, "k1"))
 	goesBy(t, b, first)
-	says := fleetkeys.Said{Node: "node-b", Newest: first, Shut: []string{second}}
+	says := fleetkeys.Said{Node: "node-b", Newest: first, Store: storeIn(t, store), Use: 1, Shut: []string{second}}
 	if is := b.Says(); !reflect.DeepEqual(is, says) {
 		t.Errorf("node-b says %+v, want %+v", is, says)
 	}
@@ -479,13 +479,14 @@ func TestANodeSaysThatItHasAKeyOnceItKeepsIt(t *testing.T) {
 	if says := k.Says(); says.Newest != second {
 		t.Errorf("once it keeps the next key it says that it has %s, want %s", says.Newest, second)
 	}
+	before := k.Says()
 	store.Fleet = coordmemory.NewFleet()
 	brings(t, store, "111111111111", 1, 1, "k9")
 	brings(t, store, third, 3, 0, "k1")
 	looks(t, k)
 	goesBy(t, k, first, second)
-	if says := k.Says(); says.Newest != second {
-		t.Errorf("it says that it has %s, want %s, the newest that it goes by", says.Newest, second)
+	if says := k.Says(); says.Newest != before.Newest || says.Store != before.Store || says.Use != before.Use {
+		t.Errorf("it says %+v, want that it goes by what it did in the store before: %+v", says, before)
 	}
 }
 
