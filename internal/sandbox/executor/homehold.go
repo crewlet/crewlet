@@ -656,13 +656,12 @@ func heldBack() string {
 		// who may be another user than the box's, and its access list. That leaves one
 		// command's gap behind the look at the lock ([heldLock]). THE COPY IS OPENED FIRST: where
 		// another take has given it back and dropped it, nothing of the file is touched. Whether FILE
-		// is a link is asked before each program that would follow one. What is put there, or saved
-		// in place, between the last question and the end of the `cat` is not seen: no program is started
-		// there but that one. FILE's number is asked for BEFORE that question: a file saved between has another, and is a person's.
+		// is a link is asked before each program that would follow one, and its number BEFORE that question: a
+		// file saved between has another, and is a person's. `hzwrite` holds the file it opens to both ([writeOpened]).
 		`[ -w "$1" ] && hmode "$2" && hbm=$hmo && hmode "$1" && { { [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && ` +
-		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && hino "$1" && hzshut "$1" "$2" && [ ! -L "$1" ] && chmod 600 "$1" && hbc=$hin hbq=600; } || :; } && { hours || { ! hshut "$1" || chmod "$hbm" "$1"; false; }; } && ` +
-		`{ hino "$1"; hbj=$hin hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && { hzstill "$1" || { ! hshut "$1" || chmod "$hmo" "$1"; hzn=1; false; }; } && [ ! -L "$1" ] && hzmark "$hbj" && cat > "$1" && hzmark; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
-		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || { [ "$hbt" = "$1" ] && [ "$hmo" != "$hbq" ]; } || [ -L "$hbt" ] || { ! hshut "$hbt" && ! hsame "$2" "$hbt"; } || [ -L "$hbt" ] || chmod "$hbm" "$hbt" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +
+		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && hino "$1" && hzshut "$1" "$2" && [ ! -L "$1" ] && hzgive 600 "$1" "$hin" && hbc=$hin hbq=600; } || :; } && { hours || { ! hshut "$1" || hzgive "$hbm" "$1" "$hin"; false; }; } && ` +
+		`{ hino "$1"; hbj=$hin hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && { { hzstill "$1" || { hzn=1; false; }; } && [ ! -L "$1" ] && hzmark "$hbj" && hzwrite "$1" "$hbj" || { [ -z "$hzn" ] || ! hshut "$1" || hzgive "$hmo" "$1" "$hin"; false; }; } && hzmark; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
+		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || { [ "$hbt" = "$1" ] && [ "$hmo" != "$hbq" ]; } || [ -L "$hbt" ] || { ! hshut "$hbt" && ! { hino "$hbt" && hsame "$2" "$hbt"; }; } || [ -L "$hbt" ] || hzgive "$hbm" "$hbt" "$hin" 2> /dev/null || [ "${hzc-}" = 16 ] || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +
 		`{ { [ ! "$hbt" -nt "$2" ] && [ ! "$2" -nt "$hbt" ]; } || [ -L "$hbt" ] || ! hsame "$2" "$hbt" || [ -L "$hbt" ] || touch -c -r "$2" "$hbt" 2> /dev/null || :; } && ` +
 		`{ [ "$hbt" = "$1" ] || { hours && hlink "$hbt" "$1" "${hbk-}" && rm -f "$hbt"; }; } && ` +
 		`hzmark && { { [ -n "$hbs" ] && case $(cat "${hbk:-/dev/null}" 2> /dev/null) in 1*) false;; esac; } || hedited "$4" "given back as it was before that run"; [ -z "${hbk-}" ] || [ ! -e "$hbk" ] || rm -f "$hbk"; } && return 0; [ "$hbt" = "$1" ] || rm -f "$hbt" 2> /dev/null; [ -z "$hzn" ] || return 1; ` +

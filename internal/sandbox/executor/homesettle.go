@@ -137,8 +137,23 @@ const (
 
 // unsettled is what a hold of anything but a settings file does at each step [homeSettings.settle]
 // has: `hgiven` is `hback` alone.
-const unsettled = `hzd= hzn=; hzrm() { :; }; hzgone() { :; }; hzruns() { :; }; hzsync() { :; }; hzstill() { :; }; hzmark() { :; }; hzshut() { hmode "$1"; }; ` +
+const unsettled = `hzd= hzn=; hzrm() { :; }; hzgone() { :; }; hzruns() { :; }; hzsync() { :; }; hzstill() { :; }; hzmark() { :; }; hzshut() { hmode "$1"; }; ` + writeByPath +
 	`hzleave() { :; }; hzled() { return 1; }; hzseen() { [ -z "${che-}" ] || hsame "$1" "$hwt"; }; hzmoved() { :; }; hztake() { :; }; hzspare() { return 1; }; hzstray() { :; }; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzsince() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hgiven() { hback "$@"; }; `
+
+// writeByPath is the shell functions that write a file, and give it a mode, where no note helper does ([writeOpened]): `hzwrite FILE
+// NUMBER` puts stdin there, and `hzgive MODE FILE NUMBER` is `chmod`. Each program opens FILE by itself.
+const writeByPath = `hzwrite() { cat > "$1"; }; hzgive() { chmod "$1" "$2"; }; `
+
+// writeOpened is those by the note helper HELPER, ON THE FILE THAT WAS LOOKED AT AND NO OTHER: it opens FILE once, holds that to
+// NUMBER and to the text the look read, and works on what it opened (its settings-put and settings-mode). One that has
+// another file or text by then is to be looked at again (hzn), and so is one the helper was stopped at: only where it
+// did nothing, or isn't there or knows no such word, and the file stands as the look read it, is it written by its path.
+// Where it met the other before it wrote, no mark says that somebody saved a half ("$hzbGAVE"). hzc is 16 after an `hzgive`
+// that met another file, whose mode is somebody's.
+const writeOpened = `hzopen() { hzc=127; [ ! -f HELPER ] || [ -L HELPER ] || { chmod 700 HELPER 2> /dev/null; hzc=0; HELPER "$@" || hzc=$?; }; }; ` +
+	`hzpath() { case $hzc in 2|15|126|127) hino "$1" && [ "$hin" = "$2" ] && hzstill "$1" && [ ! -L "$1" ] && return 0;; 1) return 1;; 16) [ -z "${hzwg-}" ] || rm -f "$hzbGAVE";; esac; hzn=1; return 1; }; ` +
+	`hzwrite() { hzx=; [ -z "$hzd" ] || hzx=$hzbNOW; hzopen -adapter settings-put -file "$1" -number "$2" -now "$hzx" -was "${hbq-}"; [ "$hzc" != 0 ] || return 0; hzpath "$1" "$2" && cat > "$1"; }; ` +
+	`hzgive() { hzopen -adapter settings-mode -mode "$1" -file "$2" -number "$3" < /dev/null; [ "$hzc" != 0 ] || return 0; case $hzc in 2|15|126|127) hino "$2" && [ "$hin" = "$3" ] && [ ! -L "$2" ] || { hzc=16; return 1; }; chmod "$1" "$2";; *) return 1;; esac; }; `
 
 // writesGone takes the launches' records away in one step, as they are removed: HALF OF ONE would read as
 // another launch's, and what a person had there as that run's own.
@@ -153,7 +168,7 @@ const writesGone = `for hzf in WRITES MINE; do [ ! -d "$hzb$hzf" ] || { rm -rf "
 func settling(own string) string {
 	return strings.NewReplacer("RANNEW", heldRan+".new", "RANOLD", heldRan+".old", "RAN", heldRan, "NOW", heldLook, "OUT", heldOut, "GAVE", heldGave,
 		"RUNS", heldRuns, "FROM", heldFrom, "OVER", heldOver, "SHUT", heldShut, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "WHEN", heldWhen, "SINCE", heldSince, "LENT", heldLent).Replace(
-		`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzsince() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW WHEN WHEN.new SINCE OUT GAVE HALVES TOLD TOLD.new RANNEW RANOLD RAN RUNS FROM OVER SHUT .new; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
+		writeByPath+`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzsince() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW WHEN WHEN.new SINCE OUT GAVE HALVES TOLD TOLD.new RANNEW RANOLD RAN RUNS FROM OVER SHUT .new; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
 			`hzgone() { hzb=$k; ! hours || { hzrm; for hzf in LENT LENT.new; do ! hhas "$k$hzf" || rm -rf "$k$hzf"; done; }; }; `+
 			`hzstill() { [ -n "$hzd" ] || return 0; if [ -e "$hzbNOW" ]; then hsame "$hzbNOW" "$1"; else ! hhas "$1"; fi; }; `+
 			`hgiven() { hzi=0 hzb=$2; while :; do hzn= hzw=; hsettle "$1" "$2" "$3" "$4" || return 1; hzq=0; hback "$1" "$2" "$3" "$4" || hzq=$?; hzb=$2; `+
@@ -175,7 +190,7 @@ const settleModes = `hzwide() { hza=$1; while [ "${#hza}" -lt 4 ]; do hza=0$hza;
 	`hzmode() { hmode "$1"; hzm0=$hmo; [ "$hmo" = 600 ] && [ -f "$hzbSHUT" ] && hino "$1" && { read -r hzx && read -r hzy; } < "$hzbSHUT" && [ "$hzx" = "$hin" ] && hmo=$hzy; return 0; }; ` +
 	// Whose closing it is can't be told of a file closed already: one closed by hand after a launch did so reads as the launch's.
 	`hzours() { hmode "$1"; [ "$hmo" = 600 ] || return 1; hzmode "$1"; [ "$hmo" != 600 ]; }; ` +
-	`hzclose() { hmode "$1"; [ "$hmo" != 600 ] || return 0; if [ -n "$hmo" ] && hino "$1"; then ( umask 077; printf '%s\n' "$hin" "$hmo" > "$hzbSHUT" ) || return 1; fi; [ ! -L "$1" ] && chmod 600 "$1"; }; ` +
+	`hzclose() { hmode "$1"; [ "$hmo" != 600 ] || return 0; if [ -n "$hmo" ] && hino "$1"; then ( umask 077; printf '%s\n' "$hin" "$hmo" > "$hzbSHUT" ) || return 1; fi; [ ! -L "$1" ] && hino "$1" && hzgive 600 "$1" "$hin"; }; ` +
 	`hzshut() { hzmode "$1"; [ ! -L "$1" ] || return 1; hzu=$hmo; hzbars "$hbm"; [ -z "$hmo" ] || [ "$hmo" = "$hbm" ] || { chmod "$hmo" "$2" && hbm=$hmo; } || return 1; hmo=$hzu; ( umask 077; printf '%s\n' "$hin" "$hmo" > "$hzbSHUT" ); }; ` +
 	`hzgrant() { if [ -e "$hzr/first" ]; then hmode "$hzr/first"; elif [ -f "$2" ] && [ ! -e "$3" ]; then hmode "$2"; elif [ -f "$1" ]; then hzmode "$1"; else hmo=777; fi; ` +
 	`if [ -f "$1" ]; then hzg=$hmo; hzmode "$1"; hzbars "$hzg"; fi; for hzf in "$hzr"/over.*/mode; do [ ! -f "$hzf" ] || { hzg=$hmo; read -r hmo < "$hzf" || hmo=; hzbars "$hzg"; }; done; }; ` +
@@ -364,8 +379,10 @@ const settleAside = `hzlist() { hzy1=${crh:-${k-}} hzl=${crh:+$crhWRITES}; [ -n 
 	`hzrid "$hzf" "$crhOUT" "$hwt" "$hzy" "$crhMINE" "$hzl" || case $hzc in 10|13) hzin "$hzf" "$crhOUT" || :;; esac; hzy=; rm -f "$crhOUT"; done; }; ` +
 	`hzclean() { hzhas "$1" || return 0; hzrid "$1" "$1.out" "" "$2" "" "" || [ "$hzc" != 10 ] || { ( umask 077; cat < "$1" > "$1TOLD" ) 2> /dev/null; hzin "$1" "$1.out"; } || :; rm -f "$1.out"; return 0; }; ` +
 	`hznet() { hzhas "$hwt" || return 0; hzy="crewlet: $hwt still holds what looks like a run's, and it stays there:"; [ -n "${hln-}" ] || { echo "$hzy whether that run is over cannot be told" >&2; return 0; }; [ -w "$hwt" ] || { echo "$hzy the file is read-only" >&2; return 0; }; ` +
-	`hzrid "$hwt" "$crhOUT" "" "$hwt" "" "" && return 0; [ "$hzc" = 10 ] || { rm -f "$crhOUT"; echo "$hzy it could not be taken out" >&2; return 0; }; ` +
-	`hmode "$hwt"; [ -z "$hmo" ] || chmod "$hmo" "$crhOUT" || return 1; hzx=$crh; [ ! -f "${k-}" ] || { hzx=$k; hcopy "$crhOUT" "$crp" && mv -f "$crp" "$crh" || return 1; }; hours && mv -f "$crhOUT" "$hzx" && rm -f "$crn" && hed= hzd= && hback "$hwt" "$hzx" "$crn" "$crl"; }; `
+	// What stands there is read once and compared again right before the write; saved since, it is looked at anew.
+	`hzb=${hzb:-$crh}; ( umask 077; cat < "$hwt" > "$hzbNOW" ) 2> /dev/null || return 1; hzc=0; hzrid "$hzbNOW" "$crhOUT" "" "$hwt" "" "" && { rm -f "$hzbNOW"; return 0; }; [ "$hzc" = 10 ] || { rm -f "$crhOUT" "$hzbNOW"; echo "$hzy it could not be taken out" >&2; return 0; }; ` +
+	`hmode "$hwt"; [ -z "$hmo" ] || chmod "$hmo" "$crhOUT" || return 1; hzx=$crh; [ ! -f "${k-}" ] || { hzx=$k; hcopy "$crhOUT" "$crp" && mv -f "$crp" "$crh" || return 1; }; hours && mv -f "$crhOUT" "$hzx" && rm -f "$crn" && hed= hzd=1 hzn= || return 1; hznq=0; hback "$hwt" "$hzx" "$crn" "$crl" || hznq=$?; rm -f "$hzbNOW"; hzd=; [ "$hznq" != 0 ] || return 0; [ -n "$hzn" ] || return 1; ` +
+	`hzny=$((${hzny:-0}+1)); [ "$hzny" -lt 5 ] || { echo "$hzy it kept changing" >&2; return 0; }; hznet; }; `
 
 // settle is the shell functions by which a settings file's put-back keeps what somebody
 // changed in it during a run. BEFORE THE FILE IS WRITTEN, THE COPY IS WHAT CHANGES (`hsettle`): it
@@ -385,7 +402,7 @@ func (s homeSettings) settle() string {
 		"NOW", heldLook, "WHEN", heldWhen, "SINCE", heldSince, "OUT", heldOut, "GAVE", heldGave, "RUNS", heldRuns, "NONE", heldNone, "OVER", heldOver, "SEEN", heldSeen, "ALONG", heldAlong, "TURNED", heldTurned, "LINKED", heldLinked, "LED", heldLed, "SHUT", heldShut, "PLACE", heldPlace, "LEFT", heldLeft, "SHARED", heldShared, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "LATER", sizeBelow("hzj", "hzx"),
 		"LENT", heldLent, "REAPED", heldReapKept(), "COPYGONE", sharedGone("$t was not written"),
 		"FORMURL", "/mcp/crewlet_rt", "FORMWORDS", "crewlet-seat-instructions", "FORMDIR", "/"+sandbox.WorkDirName+"/").Replace(
-		settleModes + settleHalf + settleOver + settleLent + settleAside + `hzfresh() { [ -z "$b" ] || [ -n "$hwd" ] || { hzb=$2; hsettle "$@"; hzx=$?; hzd= hzp=; return "$hzx"; }; }; hzruns() { ( umask 077; printf '%s\n' HOME >> "$kRUNS" ) 2> /dev/null || :; }; hzmark() { if [ "$#" != 0 ]; then printf '%s' "$1" >| "$hzbGAVE"; else hztold || :; [ ! -e "$hzbGAVE" ] || rm -f "$hzbGAVE"; fi; }; ` +
+		writeOpened + settleModes + settleHalf + settleOver + settleLent + settleAside + `hzfresh() { [ -z "$b" ] || [ -n "$hwd" ] || { hzb=$2; hsettle "$@"; hzx=$?; hzd= hzp=; return "$hzx"; }; }; hzruns() { ( umask 077; printf '%s\n' HOME >> "$kRUNS" ) 2> /dev/null || :; }; hzmark() { if [ "$#" != 0 ]; then hzwg=; [ -e "$hzbGAVE" ] || hzwg=1; printf '%s' "$1" >| "$hzbGAVE"; else hztold || :; [ ! -e "$hzbGAVE" ] || rm -f "$hzbGAVE"; fi; }; ` +
 			// GIVEN THE COPY WHOLE, with what was saved over a link in it, THE FILE IS WHERE LOOKS START FROM, the launch's record gone in
 			// one step: held to the launch, a file that was taken out of again would say nothing, and the record add it once
 			// more. A text with a run's own in it is known by heldWrites still.
@@ -481,7 +498,7 @@ func launchedStands(s homeSettings, paths Paths) string {
 		// The last look comes right before the write: a save between them is lost. Whole again, THE FILE IS NO PUT-BACK'S HALF any more.
 		// What is no file is not written: a pipe there would take the text for good.
 		`if ! hzas "$l"; then if { [ -e NOFILE ] && [ -L "$l" ]; } || ! { [ -e "$l" ] || { dirup "$l"; mkdir -p "$dru"; }; } || ! hstays; then false; ` +
-		`elif ! hzstill "$hzt" || ! hzsteady || { hzfar; ! hzways false; }; then continue; elif [ -e NOFILE ]; then rm -f "$l"; elif [ -e "$l" ] && [ ! -f "$l" ]; then false; else ( umask 077; cat < RECORD > "$l" ); fi; fi && { [ ! -e "$hzbGAVE" ] || { hstays && rm -f "$hzbGAVE"; }; } && : > "$hzr/whole" || ` +
+		`elif ! hzstill "$hzt" || ! hzsteady || { hzfar; ! hzways false; }; then continue; elif [ -e NOFILE ]; then rm -f "$l"; elif [ -e "$l" ] && [ ! -f "$l" ]; then false; elif [ -f "$hzt" ] && [ "$l" -ef "$hzt" ] && hino "$hzt"; then hzn=; hzwrite "$hzt" "$hin" < RECORD || { [ -z "$hzn" ] || continue; false; }; else ( umask 077; cat < RECORD > "$l" ); fi; fi && { [ ! -e "$hzbGAVE" ] || { hstays && rm -f "$hzbGAVE"; }; } && : > "$hzr/whole" || ` +
 		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; done; CLOSE ) || exit 1; }
 `)
 }

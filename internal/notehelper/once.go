@@ -84,6 +84,8 @@ var oneShots = map[string]oneShot{
 	"settings-back":     {run: runSettingsBack},
 	"settings-kept":     {run: runSettingsKept},
 	"settings-left":     {run: runSettingsLeft},
+	"settings-put":      {run: runSettingsPut},
+	"settings-mode":     {run: runSettingsMode},
 	"muse-approved":     {run: runMuseApproved},
 	boxrun.Adapter:      {run: runBoxRun},
 	mcprelay.Command:    {run: runMCPRelay},
@@ -124,6 +126,9 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.holdEnv, "hold-env", "", "")
 	set.StringVar(&f.holdFile, "hold-file", "", "")
 	set.StringVar(&f.tries, "tries", "", "")
+	set.StringVar(&f.number, "number", "", "")
+	set.StringVar(&f.was, "was", "", "")
+	set.StringVar(&f.mode, "mode", "", "")
 	set.StringVar(&f.say, "say", "", "")
 	set.IntVar(&f.said, "said", 0, "")
 	set.IntVar(&f.limit, "limit", 0, "")

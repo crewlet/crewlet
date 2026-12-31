@@ -1215,7 +1215,7 @@ const formed = "run lost, at /mcp/crewlet_rt1.lost\n"
 // run still holds: that one's own stands there. Where it can't be taken out, that is said.
 //
 // Mutations, each red: copy the file for the hold as it stands; give the file back and look no more; look though
-// another run holds it; say nothing where the box has no helper.
+// another run holds it; say nothing where the box has no helper; write over the file with no look at what stands there.
 func TestWhatARunLeftUnrecordedGoesAsAnotherStartsOrEnds(t *testing.T) {
 	t.Parallel()
 	const took, stays = " held what a run that is over had written there", " still holds what looks like a run's, and it stays there: it could not be taken out"
@@ -1253,6 +1253,33 @@ func TestWhatARunLeftUnrecordedGoesAsAnotherStartsOrEnds(t *testing.T) {
 			}
 		})
 	})
+	for name, always := range map[string]bool{"saved as it is taken out": false, "saved each time it is": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newLinkedRuns(t, argv, [3]string{"one", "two"})
+				h.starts(0)
+				putAt(t, h.end, readAt(h.end)+formed+"mine\n")
+				helper, armed := h.root+"/helper", h.root+"/armed"
+				h.do(os.Rename(helper, helper+".real"))
+				putAt(t, armed, "")
+				disarm := map[bool]string{false: "rm -f " + armed + "; "}[always]
+				writeHostProgram(t, helper, []byte("#!/bin/sh\n"+helper+".real \"$@\"; is=$?\ncase \"$*\" in *\"-say "+h.end+" \"*) if [ -e "+armed+
+					" ]; then "+disarm+"echo late >> "+h.end+"; fi;; esac\nexit $is\n"), 0o700)
+				want, says := "own\nmine\nlate\n", h.end+took
+				if always {
+					want, says = "own\n"+formed+"mine\n"+strings.Repeat("late\n", 5), h.end+" still holds what looks like a run's, and it stays there: it kept changing\n"
+				}
+				said := h.must(h.run(0).putBack())
+				if got := readAt(h.end); got != want || !strings.Contains(said, says) {
+					t.Errorf("the file reads %q, want %q and that said; said %q", got, want, said)
+				}
+				if _, records := h.beside(); len(records) != 0 {
+					t.Errorf("still there: %q", records)
+				}
+			})
+		})
+	}
 	t.Run("with no helper", func(t *testing.T) {
 		t.Parallel()
 		underEveryShell(t, func(t *testing.T, argv []string) {

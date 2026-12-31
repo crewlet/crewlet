@@ -37,6 +37,7 @@ const runsLine = "run\n"
 const linesHelper = `#!/bin/sh
 umask 077
 while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; -say) y=$2;; -mine) p=$2;; -file) f=$2;; esac; shift; done
+case $a in settings-put|settings-mode) exit 2;; esac # an older helper's answer: the script writes the file itself
 if [ "$a" = settings-kept ]; then [ -n "$q" ] || exit 1; if grep -q "^strange" "$n"; then grep -v "^run" "$n" > "$o"; exit 13; fi; grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
 if [ "$a" = settings-left ]; then
   while IFS= read -r line; do
