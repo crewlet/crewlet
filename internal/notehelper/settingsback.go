@@ -506,11 +506,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if heard, err = stoodThere(f, home, heard); err != nil {
 		return held(err)
 	}
-	unsure, unsureErr := unsureOf(keep, run, heard, back.Text)
-	if unsureErr != nil {
-		return exitSettingsHeld, unsure, unsureErr
+	old, oldErr := outdated(keep, run, heard, back.Text)
+	if oldErr != nil {
+		return exitSettingsHeld, old, oldErr
 	}
-	said = append(said, unsure...)
+	said = append(said, old...)
 	lost, lostErr := unheard(keep, run, heard, back.Text)
 	if lostErr != nil {
 		return exitSettingsHeld, lost, lostErr
@@ -656,23 +656,28 @@ func (n *noPlace) said() (at []words.Said) {
 // noRoom is whether err is a disk's, or a quota's, that is full.
 func noRoom(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 
-// unsureOf is what to say of each of saves that nothing tells whether it was made from the file or from what its path led to before
-// (unsure), where back, the file as it is to stand, has the file's own text and the save has not: SOMEBODY MAY HAVE SET IT BACK THERE, so the
-// save's text is kept beside the file, and named. What the save changed itself is [unheard]'s to say, or counts.
-func unsureOf(keep keeping, run homesettings.Run, saves []overText, back homesettings.Text) (said []string, err error) {
-	for _, save := range saves {
-		lost := run.Missing(save.unsure, back)
+// outdated is what to say of each of saves that the file was saved after: each entry it was changed in there (since) that the save has otherwise
+// than back, the file as it is to stand. WHAT SOMEBODY DID AT THE SAVE'S PATH MAY BE LOST BY IT, so its text is kept beside the file, and named. One a
+// later save at that path changed again is no loss.
+func outdated(keep keeping, run homesettings.Run, saves []overText, back homesettings.Text) (said []string, err error) {
+	for i, save := range saves {
+		var again []homesettings.Told
+		for _, later := range saves[i+1:] {
+			if later.path == save.path {
+				again = append(again, run.Tells(later.texts)...)
+			}
+		}
 		var entries []string
-		for _, one := range save.unsure {
-			if !slices.ContainsFunc(lost, one.Touches) {
+		for _, one := range run.Differ(save.since, save.texts.Now, back) {
+			if !slices.ContainsFunc(again, one.Touches) {
 				entries = append(entries, one.Path)
 			}
 		}
 		if len(entries) == 0 {
 			continue
 		}
-		kept, keptErr := keep.save(save, run, fmt.Sprintf("%s was saved over a link to %s, which was saved since, and lacks what was changed there, or has it as it was before: %s. "+
-			"Whether it was set back is not known, so what %s has counts", save.path, keep.file, entriesNamed(entries), keep.file))
+		kept, keptErr := keep.save(save, run, fmt.Sprintf("%s was saved over a link to %s, which was saved since, and lacks what was changed there, has it as it was before, or has it otherwise: %s. "+
+			"What %s has counts", save.path, keep.file, entriesNamed(entries), keep.file))
 		if keptErr != nil {
 			return kept, keptErr
 		}
@@ -770,10 +775,10 @@ type overText struct {
 	spared []string
 	whole  homesettings.Text // the file as it was when this was saved
 	told   bool              // that the file was cut short since is said, and this kept
-	// link is what the path led to until the file was one, where this was saved before the file was last, and unsure each
-	// place the file has otherwise than that, where nothing in this tells which of the two it was made from ([heldToLink]).
-	link   *homesettings.Texts
-	unsure []homesettings.Told
+	// link is what the path led to until the file was one, where this was saved before the file was last, and since each
+	// entry the file has otherwise than that and than this ([heldToLink]).
+	link  *homesettings.Texts
+	since []homesettings.Told
 }
 
 // before reports that o was saved before p for sure: earlier, or at the same path and taken up before it.
@@ -942,21 +947,18 @@ func (o *overText) readLink() error {
 	return nil
 }
 
-// heldToLink is overs, each saved before the file was last held to what its path led to till then (link), own being the file as it stood then.
-// THAT IT WAS MADE FROM THAT IS ONLY PROBABLE: somebody may have saved the file, then this one from it, and the file again. One with the
-// file's own text in a place where that differs from what the link led to was made from the file, and stays held to it. One that has it in none
-// looks the same either way, and says which places those are (unsure).
+// heldToLink is overs, each saved before the file was last held to what its path led to till then (link), own being the file as it stood
+// then. THE LATER SAVE COUNTS, so the file does in every entry it has otherwise than the link led to, and the save in all others. The entries
+// the save has otherwise than the file are named (since): whoever made it may have set them back, taken them out or changed them too.
 func heldToLink(run homesettings.Run, own homesettings.Text, overs []overText) []overText {
 	for i := range overs {
 		o := &overs[i]
 		if o.link == nil {
 			continue
 		}
-		differs := run.Tells(homesettings.Texts{Launched: o.link.Launched, From: o.link.From, Now: own})
-		if len(run.Missing(differs, o.texts.Now)) < len(differs) {
-			continue
-		}
-		o.texts.Launched, o.texts.From, o.unsure = o.link.Launched, o.link.From, differs
+		o.texts.Launched, o.texts.From = o.link.Launched, o.link.From
+		o.texts.Since = run.Tells(homesettings.Texts{Launched: o.link.Launched, From: o.link.From, Now: own})
+		o.since = run.Missing(o.texts.Since, o.texts.Now)
 	}
 	return overs
 }

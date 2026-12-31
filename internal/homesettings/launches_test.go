@@ -724,3 +724,43 @@ func TestAServerChangedOnFromALookIsNotSaid(t *testing.T) {
 		t.Errorf("it gives back\n%s\n%v, of the changes %v, want\n%s", shown(got.Text), err, told, want)
 	}
 }
+
+// WHAT THE FILE WAS CHANGED IN AFTER A SAVE OVER A LINK IS AS THE FILE HAS IT, whatever the save has there, and the rest is as the
+// save has it.
+//
+// Mutations, each red: take the save's; leave what it has in place of a table; have it tell those entries too.
+func TestWhatTheFileWasChangedInSinceIsAsTheFileHasIt(t *testing.T) {
+	const first = "[t]\nx = 1\ny = 1\n\n[mcp_servers.docs]\ncommand = \"docs\"\n"
+	in := func(old, own string) string { return strings.Replace(first, old, own, 1) }
+	for name, c := range map[string]struct {
+		file, save, want string
+		tells            string // what the save tells of itself
+	}{
+		"changed at both":            {in("x = 1", "x = 7"), in("x = 1\ny = 1", "x = 3\ny = 3"), in("x = 1\ny = 1", "x = 7\ny = 3"), "t.y"},
+		"set back there":             {in("x = 1", "x = 7"), in("y = 1", "y = 3"), in("x = 1\ny = 1", "x = 7\ny = 3"), "t.y"},
+		"taken out of the file":      {in("x = 1\n", ""), in("x = 1", "x = 3"), in("x = 1\n", ""), ""},
+		"added at both":              {in("y = 1", "y = 1\nz = 7"), in("y = 1", "y = 1\nz = 3"), in("y = 1", "y = 1\nz = 7"), ""},
+		"its table gone":             {in("x = 1", "x = 7"), in("[t]\nx = 1\ny = 1\n", ""), in("x = 1\ny = 1", "x = 7"), "t.y"},
+		"something in place of that": {in("x = 1", "x = 7"), "t = 5\n" + in("[t]\nx = 1\ny = 1\n", ""), in("x = 1", "x = 7"), ""},
+		"a server at both":           {first + "args = [\"-v\"]\n", first + "cwd = \"/work\"\n", first + "args = [\"-v\"]\n", ""},
+	} {
+		run := known("codex")
+		over := one(c.file, first, c.save)
+		over.From = text(first)
+		over.Since = run.Tells(Texts{From: text(first), Launched: text(first), Now: text(c.file)})
+		save, err := run.Changed(over)
+		got, backErr := run.Apply(text(c.file), save)
+		have, haveErr := run.Form.values(got.Bytes)
+		want, wantErr := run.Form.values([]byte(c.want))
+		if err := errors.Join(err, backErr, haveErr, wantErr); err != nil || !same(have, want) {
+			t.Errorf("%s: %q (%v), want %q", name, shown(got.Text), err, c.want)
+		}
+		var tells []string
+		for _, one := range run.Tells(over) {
+			tells = append(tells, one.Path)
+		}
+		if strings.Join(tells, ", ") != c.tells {
+			t.Errorf("%s: the save tells %q of itself, want %q", name, tells, c.tells)
+		}
+	}
+}

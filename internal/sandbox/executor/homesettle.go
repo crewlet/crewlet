@@ -69,8 +69,8 @@ const (
 	// heldWhen is that file's times, as a look first read there what somebody saved, or as the first launch found it: OUR OWN
 	// WRITES move them, and no save's time is taken from what one of them left.
 	heldWhen = ".when"
-	// heldSince is that file's times as the shared copy was made of it, which no look moves: THOSE OF ITS LAST SAVE, not of when the
-	// link there became a file. A file saved over a link that led there before that was only probably made from what that led to till then.
+	// heldSince is that file's times as the shared copy was made of it: THOSE OF ITS LAST SAVE, not of when the link there became a file. A look
+	// that takes a later save up leaves that one's in [heldWhen], which counts then.
 	heldSince = ".since"
 	// heldOut is what the copy is to be.
 	heldOut = ".out"
@@ -421,13 +421,13 @@ func launchedStands(s homeSettings, paths Paths) string {
 	return strings.NewReplacer("CLOSE", closing, "RECORD", q(paths.LaunchedSettings()), "NOFILE", q(paths.LaunchedSettings()+heldNone),
 		"HOLD", underHold(s.live, s.held, "$l was not looked at, so the run was not started"), "SETTLE", s.settle(),
 		"HELD", q(s.held), "PLACE", q(s.held+heldPlace), "FROM", heldFrom, "OVER", heldOver, "NOW", heldLook, "GAVE", heldGave, "RAN", heldRan, "NONE", heldNone, "SHUT", heldShut, "SHARED", heldShared,
-		"WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "SINCE", heldSince, "KEPT", strconv.Itoa(heldLaunches), "LATER", sizeBelow("hzj", "hzx"), "EARLIER", sizeBelow("hzx", "hzj"), "COUNTED", countHeld("hzj"),
+		"WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "WHEN", heldWhen, "SINCE", heldSince, "KEPT", strconv.Itoa(heldLaunches), "LATER", sizeBelow("hzj", "hzx"), "EARLIER", sizeBelow("hzx", "hzj"), "COUNTED", countHeld("hzj"),
 	).Replace(`ownhome() { ( HOLD; haw=; ` + sameFile + heldCopy + homePlaces + heldPiece + `SETTLE hours() { hstays; }; hzd= hzt= hwa= hwk= hwt= hzany=1 hzpla=PLACE; ! [ -f PLACE ] || { IFS= read -r hwa; IFS= read -r hwk; IFS= read -r hwt; } < PLACE || :; [ -n "$hwt" ] || hwt=$hwa; ` +
 		`if [ -n "$hvn" ]; then hwt=$hvn; [ "$hwa" != "$hwt" ] || hwk=; fi; if [ -n "$hln" ]; then hzt=${k%SHARED} hzk=$k hzs=HELD; else hzk=HELD hzs=HELDFROM hzt=$hwt; ` +
 		`[ -e "$hzs" ] || [ ! -f HELD ] || ( umask 077; cat < HELD > "$hzs" ) || exit 1; fi; [ -n "$hzt" ] || hzt=$l; hzb=$hzk hzr=$hzkRAN; ` +
-		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that file's
-		// last save was probably made from what the link led to: that goes along, a launch's there or the run's own copy, with those times (settings-back tells).
-		`hzbefore() { [ -n "$hvn" ] && [ -s "$kSINCE" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$kSINCE" > "$hzr/new.over/before/when" || return 1; ` +
+		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that file was
+		// last yields to it (settings-back): what the link led to till then goes along, a launch's there or the run's own copy, with that save's times.
+		`hzbefore() { hzsw=$kWHEN; [ -e "$hzsw" ] || hzsw=$kSINCE; [ -n "$hvn" ] && [ -s "$hzsw" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$hzsw" > "$hzr/new.over/before/when" || return 1; ` +
 		`for hzf in launched from; do if [ -d "$hzx" ]; then hzy=$hzx/$hzf; else hzy=HELD; fi; [ ! -f "$hzy" ] || cat < "$hzy" > "$hzr/new.over/before/$hzf" || return 1; done; }; ` +
 		`hzas() { if [ -e NOFILE ]; then [ ! -e "$1" ]; else hsame RECORD "$1"; fi; }; ` +
 		// FOR EVERY PATH THAT IS A LINK TO THE FILE STILL, a further one on the way ([homeVia]) among them: what is saved

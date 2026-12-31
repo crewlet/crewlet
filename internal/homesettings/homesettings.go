@@ -104,6 +104,9 @@ type Texts struct {
 	// Beside is the file as it stood when Now, saved over a link to it, was taken up and the link made again: WHAT BOTH
 	// SAID THEN IS THE FILE'S TO SAY SINCE, so an entry taken out of it later does not come back by Now.
 	Beside Text
+	// Since is what the file was changed in after Now was saved over a link to it: THE LATER SAVE COUNTS, so each such entry
+	// is as Home has it, whatever Now has there.
+	Since []Told
 }
 
 // Result is what [Back] answers: the file as it is to stand, whether the
@@ -215,6 +218,12 @@ func (r Run) Changed(t Texts) (Change, error) {
 		if b, berr := r.Form.values(t.Beside.Bytes); t.Beside.Exists && berr == nil {
 			file := r.merged(h, r.wrote(all, t.Beside, b, true), b, false)
 			m.want, _ = r.beyond(nil, entry{h, true}, entry{file.want, true}, entry{m.want, true}).value.(map[string]any)
+		}
+		if len(t.Since) > 0 {
+			m.want, _ = r.since(nil, entry{h, true}, entry{m.want, true}, t.Since).value.(map[string]any)
+			m.replaced = slices.DeleteFunc(m.replaced, func(name string) bool {
+				return slices.ContainsFunc(t.Since, func(s Told) bool { return s.Path == name })
+			})
 		}
 		if same(m.want, h) {
 			m.want = nil
