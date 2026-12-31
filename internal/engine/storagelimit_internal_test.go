@@ -297,7 +297,7 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 // there.
 //
 // Mutations: go by the revisions alone; by when each was asked for alone; by
-// which was told last.
+// which was told last; have one count from when it was asked for on.
 func TestTheLedgerThatCountsIsTheOneTheStoreHas(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -311,6 +311,7 @@ func TestTheLedgerThatCountsIsTheOneTheStoreHas(t *testing.T) {
 		want int64
 	}{
 		"a read answered after a write that it missed":      {[]ledger{{2, 3, 6, 700}, {1, 4, 5, 600}}, 700},
+		"the same, sent while the write was on its way":     {[]ledger{{1, 3, 6, 700}, {2, 4, 5, 600}}, 700},
 		"a write answered after a read that missed it":      {[]ledger{{2, 3, 5, 600}, {1, 4, 6, 700}}, 700},
 		"a write answered after a read that found more":     {[]ledger{{2, 3, 7, 900}, {1, 4, 6, 700}}, 900},
 		"a read that found more, answered after a write":    {[]ledger{{1, 3, 6, 700}, {2, 4, 7, 900}}, 900},
