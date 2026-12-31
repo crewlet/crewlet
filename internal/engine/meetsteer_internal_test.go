@@ -14,13 +14,16 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // adaSays is what ada, a person with a seat, sends a meet with a new request.
@@ -455,6 +458,51 @@ func TestAWaitForAPersonsAnswerLastsUntilItIsDue(t *testing.T) {
 			}
 			r.stoodDown(t)
 		})
+	}
+}
+
+// A PERSON WHO SPEAKS IN A MEET IS THE SAME TO A RUN IN ITS WAIT'S ANSWER AS IN ITS NOTE: whom it
+// works for, by their seat or, holding none, by their login, whether they woke it or a colleague
+// handed their work on to it; and anybody else as they stand to its seat.
+//
+// Mutation: answer the wait with the relation the message is stamped with, and she whose work was
+// handed on is a colleague there.
+func TestAPersonIsTheSameToARunInItsWaitAsInItsNote(t *testing.T) {
+	t.Parallel()
+	r := newChartRig(t)
+	withSeats(r)
+	apps := []iam.Grant{iam.GrantWorklet}
+	m := meet.Meet{ID: uuid.New(), Caller: meet.Caller{Seat: "ops"}, WorkingFor: forSeat("ceo")}
+	grace, lead := meet.Person{Kind: iam.ActorOperator, Name: "grace.hopper", Spoke: 1},
+		meet.Person{Kind: iam.ActorHuman, Name: "lead", Spoke: 1}
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		says meet.Person
+		want steer.Relation
+	}{
+		"she whose work was handed on": {sandbox.PendingRun{Requester: "ops", WorkingFor: &types.WorkingFor{
+			Kind: types.WorkingForCredential, Login: "grace.hopper", Apps: apps}}, grace, steer.RelationRequester},
+		"she who woke it": {sandbox.PendingRun{RequesterLogin: "grace.hopper", RequesterApps: apps}, grace,
+			steer.RelationRequester},
+		"she, of another's run": {sandbox.PendingRun{Requester: "lead"}, grace, steer.RelationColleague},
+		"he whose work was handed on": {sandbox.PendingRun{Requester: "ops", WorkingFor: &types.WorkingFor{
+			Kind: types.WorkingForSeat, Seat: "lead", Grants: &apps}}, lead, steer.RelationRequester},
+		"one who leads its seat": {sandbox.PendingRun{Requester: "lead"},
+			meet.Person{Kind: iam.ActorHuman, Name: "boss", Spoke: 1}, steer.RelationLead},
+	} {
+		tc.run.TurnID, tc.run.AgentHandle = "run-1", "swe"
+		msg := m.PersonMessage(tc.says, "Ship on Monday instead.")
+		stamp, ok := r.e.meetStamp(t.Context(), "swe", events.New(msg, events.TraceContext{}), &msg, m)
+		if !ok {
+			t.Fatalf("%s: no run can be handed the message", name)
+		}
+		wake, b := stamp(tc.run), provenance.NewBoundary()
+		if got := meetHeardOf(meetWaited{Heard: []meetHeardMsg{{msg: msg, wake: wake}}}).Messages[0]; got.Relation != tc.want {
+			t.Errorf("%s: the wait answers that %s is its %s, want its %s", name, got.From, got.Relation, tc.want)
+		}
+		if note, says := prompts.WakeMessage(wake, b, ""), tc.want.Said(prompts.WakeWriter(wake, b)); !strings.Contains(note, says) {
+			t.Errorf("%s: its note does not say %q:\n%s", name, says, note)
+		}
 	}
 }
 

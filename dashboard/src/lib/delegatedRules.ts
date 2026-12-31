@@ -79,11 +79,16 @@ export interface SampleRange {
 /** The spot-check rates a form offers by name; any other is typed. */
 export const SAMPLE_PRESETS: readonly number[] = [1, 5, 10, 50];
 
-/** What a spot-check rate means for the people a rule escalates to. */
-export function sampleWords(rate: number): string {
-  return rate <= 1
-    ? "These people review every decision afterwards."
-    : `These people review about 1 in ${rate} of the agent's decisions afterwards.`;
+/**
+ * What a spot-check rate means for the people a rule escalates to. Of a command
+ * for a server, admins alone are shown the words (`subject_unopened`).
+ */
+export function sampleWords(rate: number, commands: boolean): string {
+  const often =
+    rate <= 1
+      ? "These people review every decision afterwards."
+      : `These people review about 1 in ${rate} of the agent's decisions afterwards.`;
+  return commands ? `${often} Only admins see the command itself, so include an admin.` : often;
 }
 
 /** A form read as a rule, or what is wrong with its shape. */

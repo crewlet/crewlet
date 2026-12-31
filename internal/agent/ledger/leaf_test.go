@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The ledger imports only the standard library and three leaves, as its package
+// The ledger imports only the standard library and four leaves, as its package
 // doc states: the turn loop, the runner and the parked state all hold ledger
 // values, so they drag in whatever it imports. Each leaf's own suite holds it to
 // what admits it: internal/plainjson and internal/textcut to the standard library
@@ -24,6 +24,7 @@ func TestTheLedgerImportsNothingButALeaf(t *testing.T) {
 	t.Parallel()
 	leaves := map[string]bool{
 		"github.com/crewlet/crewlet/internal/incarnation": false,
+		"github.com/crewlet/crewlet/internal/kept":        false,
 		"github.com/crewlet/crewlet/internal/plainjson":   false,
 		"github.com/crewlet/crewlet/internal/textcut":     false,
 	}

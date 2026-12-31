@@ -15,7 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -207,9 +207,9 @@ func TestAnOperateCallsApproverReadsAllOfIt(t *testing.T) {
 // THE APPROVAL READ SHOWS A HELD CALL AS SENT ONLY TO WHO MAY ANSWER IT WHILE
 // IT WAITS: its approver reads the token in it, with the digest Allow once
 // names; the seat's lead, who may not answer an operate command, is refused
-// before anything is opened; and once it is answered its approver reads the
-// token as a marker and no digest, since nothing is answered from it and a
-// digest of the raw bytes would let a short secret be guessed from the rest.
+// before anything is opened; and once it is answered its approver reads that
+// the command is not kept there and no digest, since nothing is answered from it
+// and a digest of the raw bytes would let a short command be guessed.
 //
 // Mutation: drop the waiting arm of [sandbox.CallSeal.OpenArgumentsFor]'s
 // rule, and the answered call's token is read; serve the call without the
@@ -246,9 +246,8 @@ func TestTheApprovalReadShowsAHeldCallAsSentOnlyToWhoMayAnswerItWhileItWaits(t *
 	code, held = read(t, svc, seated("ops-lead", time.Minute), "/mcp-approvals/"+heldID)
 	args, _ := held["arguments"].(map[string]any)
 	command, _ := args["command"].(string)
-	if code != http.StatusOK || strings.Contains(command, token) || !strings.Contains(command, redact.Marker) ||
-		held["arguments_sha256"] != "" {
-		t.Errorf("the answered call reads %d %v, want the token as a marker and no digest", code, held)
+	if code != http.StatusOK || command != kept.Unrecorded || held["arguments_sha256"] != "" {
+		t.Errorf("the answered call reads %d %v, want no command and no digest", code, held)
 	}
 }
 

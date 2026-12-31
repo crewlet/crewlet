@@ -10,6 +10,7 @@
   - `internal/module/host.TestAWorkerBehindItsWalls`
   - `internal/module/host.TestTheRequestsOfOneRunGoSideBySide`
   - `internal/module/host/native.TestTheEngineDoesNotImportIt`
+  - `internal/module/host.TestAWorkerThatRootStarts`
 - **Measured:** a 12 MB Go program written as the engine's own vendor clients are, in a release build on two cores. Compiling it takes 4.9 s and 217 MiB, once on each node. Its first answer takes 0.48 s where no process of it runs. After that an event of 10 KB takes 24 ms (p95 41 ms), and twenty requests to a vendor that takes 100 ms take 0.21 s. Loaded, it holds 76 MiB, and 7 MiB more for each run that waits.
 - **Cost-when-tried:** the same program inside the calling process answered 2 ms sooner a run. Twenty requests of 100 ms took 2.1 s through an imported function and 0.17 s over the pipes. Fifteen bytes that say they hold 268 million functions had the runtime ask for a gigabyte, and Go ends a process that is refused memory. A process behind Landlock alone still opened a socket and listened on it. With the runtime's own way to end a run, a list of 4.9 MB took 6.2 s to read and not 1.8 s.
 - **Tag-status:** unreleased
@@ -30,10 +31,10 @@ each program. A runtime that turns a stranger's bytes into machine code will hav
 fault some day, and it is then one in a process that holds nothing.
 
 **The process puts up its own walls** before it runs any of the module's code. On Linux
-it gives up files, sockets and starting programs. On macOS it gives up nothing, so a
-program there has WebAssembly and the process alone. A node on macOS runs programs all
-the same and says so: it is what people develop on, and refusing would have them run the
-program with no wall at all.
+it gives up files, sockets, starting programs, and root's rights where the engine has any.
+On macOS it gives up nothing, so a program there has WebAssembly and the process alone. A
+node on macOS runs programs all the same and says so: it is what people develop on, and
+refusing would have them run the program with no wall at all.
 
 **A run that is over ends at its program's next call**, to read, write, wait or look at
 the clock, and the others in the process go on. A program that computes on without a call

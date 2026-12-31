@@ -35,7 +35,7 @@ Three deadlines bound a request on **every** route, each covering a phase the ot
 | Phase | Bound | What it stops |
 |---|---|---|
 | Request line and headers | 10 s | A connection opened and left silent. |
-| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a 25 MiB webhook delivery, at about 7 Mbit/s. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
+| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a module's archive of 32 MiB, at about 9 Mbit/s, and a 6 MiB webhook delivery at about 2. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
 | Between keep-alive requests | 60 s | A client that finished a request and went quiet while holding its connection slot. |
 
 A body that misses its deadline fails like any truncated delivery: `400` `unreadable_body` (logged as `webhook_body_unreadable` on a webhook path). There is **no** whole-request timeout: it would have to fit the largest body on the slowest link, bounding nothing on a small one. Long-lived responses, [`WS /ws/stream`](#ws-wsstream) above all, bound themselves.
@@ -322,7 +322,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{url, app}` per connection to a module whose pages can be linked, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (the first part of each organization, group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
-| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened` where they do not open on this node). **Takes `admin`, or a person a rule names in `escalate_to`** |
+| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened`, a sentence, in their place where they do not open on this node, and on a command for a server for a reader who may not read [the servers' audit](../integrations/ssh.md#the-audit)). **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `GET` | `/delegated-decisions/repositories` | What a [rule's required checks](../guides/delegated-decisions.md#checks-a-rule-requires) can name at the company's code hosts: `connected` (false for a company with none) and `repos`, every repository an agent's own account there covers under an owner the company names, each once, `{repo, default_branch, archived}` with `repo` as `owner/name`, any groups between the two. Read as the agents there when asked; `unread` says why a host's could not be listed. **Takes `admin`** |
 | `GET` | `/delegated-decisions/branches` | One of those repositories' branches, `repo=owner/name`: `{repo, branches, more, unread?}`, the first 300 in the host's order, `more` saying it holds more. A `repo` without an owner is `400 bad_params`; one under an owner no code host of the company's names, or that no agent there covers, answers no branches and `unread` saying so. **Takes `admin`** |
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from what was reported on the branch's newest commit, leaving out any an agent's own account or nobody known reported, since neither passes a declared check. An account that may not read checks answers none and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
@@ -765,7 +765,7 @@ person it is put to. The body is a call's `trigger`, `prompt`,
 `partial_round` and the `arguments` of each `running_calls` entry, an `llm_history` entry's
 `payload`, and an executor's `task_description`, `question`,
 `question_context`, `decision`, `held_call`, `held_arguments`, `reply`, `bridge_calls` and `bridge_elided_calls` (`held_call` also
-to the person the question is put to, `held_arguments` never). A status reader receives the rest with **`body_withheld:
+to the person the question is put to, `held_arguments` to whoever may answer the call). A status reader receives the rest with **`body_withheld:
 true`** and the body's version counters at zero, so a client never marks the
 call stale and asks for a body it will not be sent. A work item a call or a
 turn names (`work_item`, an `llm_history` entry's `work_item` and `task_id`
@@ -9055,8 +9055,9 @@ for an asset. Its `acts` are what the agent said, or each change its program
 planned, and its `findings` what the program has to say beside them. `moved` is
 that the call is no longer the one that was asked about, so allowing it sends
 nothing.
-Once the call is answered or its run has moved on, `arguments` are redacted
-and `arguments_sha256` is empty: nothing is answered from them.
+Once the call is answered or its run has moved on, `arguments` are redacted, the
+command and standard input of an SSH operate command left out of them, and
+`arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH
 operate command, or `growth.spend.approve`, `growth.public.approve` and
 `growth.admin.approve` for a module's act), so a person
@@ -10263,7 +10264,7 @@ Every domain whose records wake somebody (Worklet's, Doclet's, chat's and Gitlet
 - the `reason` no node read it (`newer_record`, `newer_envelope`, `unknown_key` or `untranslatable`) and the `detail` that node met;
 - the record's `stored_at`, how many times it was `delivered`, when it was `dead_lettered_at`, and when the broker `kept_at` the entry and `expires_at` lets it go.
 
-All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from one copy of the dead-letter stream, which can be a moment behind the leader, so an entry kept a moment ago can be missing from one answer and present in the next. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
+All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from the dead-letter stream's leader, so none that was kept before the request is missing, except [for about two seconds after a leader was replaced](../concepts/coordination.md#what-a-leader-read-does-not-promise). One dropped a moment ago can still be shown while a member of the broker is away. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
 
 ```json
 {
@@ -10515,9 +10516,13 @@ approvers, act, delegation, lapses_at}` (`lapses_at` set for a growth act
 alone, a day after `held_at`), sent with
 the question to the people it is put to, and `held_arguments`, what the call
 would send, opened from its seal under this node's fleet keyring (`null` where
-it does not open here), sent only to whom the run's body goes (an
-administrator and the seat's lead): as sent to a reader who may answer the
-call while it waits, redacted to every other. Both are
+it does not open here), sent to whoever may answer the call and to whom the
+run's body goes (an administrator and the seat's lead): as it stands to a reader
+who may answer the call while it waits; redacted to every other, with
+`(not kept on this record)` for the command and the standard input of an SSH
+operate command. The words a delegate wrote of such a command (`reason` and
+`findings` of each answer in `delegation.given`) go to whoever may answer it;
+for any other reader they are empty and `words_withheld` is true. Both are
 absent on any other run. Its `decision` offers `once`, `always` and `deny`,
 and it is answered only with [`POST /mcp-approvals/{id}`](#post-mcp-approvalsid):
 `answer_executor` refuses it.
@@ -10593,7 +10598,11 @@ by a string marker such as `(1.0 MiB not kept on the run's record, digest
 was not kept. `args_bytes` and `output_bytes` are set only on such a call, to
 the size in bytes of the whole arguments and the whole output, and absent where
 the log keeps the call whole: decide "partly kept" by them, never by
-reading a marker. `args` and `output` are served redacted, the log itself kept
+reading a marker. A [command for a server](../integrations/ssh.md#the-agents-tools)
+is kept on no log at any size: its value is `(not kept on this record)`, with no
+`args_bytes`, and so is the value of an argument that isn't what the tool takes
+there; one the tool doesn't take is named `other argument`. `args` and `output`
+are served redacted, the log itself kept
 as the run's harness was handed it: `args` value by value, still one JSON
 object, `args_bytes` still the logged arguments' whole size, and an output the
 log cut as the redaction of its opening's complete lines, its `output_bytes`
@@ -11688,7 +11697,7 @@ A refusal on every `/webhooks/*` route is the engine's one [refusal envelope](#e
 | `503` | `no_webhook_secret` | The route has no secret configured to verify against | `300` — a person editing the configuration |
 | `503` | `unusable_webhook_secret` | The configured secret cannot do its check: a shared token shorter than 26 characters on a route whose provider signs nothing, or a module's signing key in a form its vendor never signs with | `300` |
 | `503` | `unavailable` | The delivery verified and the broker would not take it; its claim is released so the retry is not refused as a duplicate | `4` — the broker's minimum election timeout, the hint every surface gives for an unreachable broker (a refused publish waits on a reconnection or election) |
-| `413` | `body_too_large` | Over 25 MiB, or a verified delivery too large to publish; refused for good, so the provider stops retrying | none |
+| `413` | `body_too_large` | Over 6 MiB, which is what the event stream can take, or a verified delivery whose headers leave it no room there; refused for good, so the provider stops retrying | none |
 | `400` | `unreadable_body`, `invalid_body` | The body did not arrive whole, or is not one JSON object | none |
 
 ### `GET /webhooks/mcp-oauth`
@@ -11709,16 +11718,18 @@ Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/372
 | `400 invalid_body` | The body is no JSON object or list, or has one key twice in the same object |
 | `401 invalid_signature` | The delivery is not proven, is older than the module allows, or names an agent with no secret here. All three read the same, so the answer does not say who is connected |
 | `404 not_found` | No connection of this company takes deliveries at this address, or a `GET` that does not try the address |
-| `413 body_too_large` | The body is over 25 MiB |
+| `413 body_too_large` | The body is over 6 MiB |
 | `503` | No secret is set, the one that is set can't check a delivery, or it could not be read. The sender retries |
 
 A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
+
+A delivery that is taken may still be too large for its row in the event log, which holds it as JSON, with six bytes for each `<`, `>` and `&`. Its agents wake all the same, and the row is kept without the payload and says so, with its size (`webhook_payload_unrecorded` in the log).
 
 ### Aborted deliveries (client disconnects)
 
 Senders enforce delivery deadlines and abort slow requests. When a sender hangs up before the body is fully read, there is nothing to verify and nobody to tell: the receiver logs `webhook_body_unreadable` (`component=api.webhooks`, keyed by `path` and `error`) and still writes a `400` (a handler that writes nothing answers `200`, telling the sender its abandoned delivery was accepted). The delivery is dropped; redelivery is up to the sender's retry policy, so recurring `webhook_body_unreadable` warnings on a webhook path mean events are lost because the API answers too slowly.
 
-The body is read **whole even when the request will be refused**, bounded at 25 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
+The body is read **whole even when the request will be refused**, bounded at 6 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
 
 ---
 

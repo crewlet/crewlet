@@ -69,7 +69,6 @@
 package alarmwake
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -134,8 +133,7 @@ func (r Reason) Valid() bool { return r == ReasonHealthGrant }
 var ErrNotATransition = errors.New("alarmwake: the delivery is not an alarm transition")
 
 // Encode is the inbound delivery one transition is published as: the
-// transition's JSON as the body, its exact bytes beside it — the shape every
-// delivery on the inbound topic has, read back by [Decode].
+// transition's JSON, read back by [Decode].
 func Encode(t statelog.AlarmTransition) (types.RawWebhook, error) {
 	if err := check(t); err != nil {
 		return types.RawWebhook{}, err
@@ -144,36 +142,23 @@ func Encode(t statelog.AlarmTransition) (types.RawWebhook, error) {
 	if err != nil {
 		return types.RawWebhook{}, fmt.Errorf("alarmwake: encode transition %s: %w", t.ID, err)
 	}
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return types.RawWebhook{}, fmt.Errorf("alarmwake: encode transition %s: %w", t.ID, err)
-	}
 	// FIRST-PARTY, so a node of a build that has no parser for this source
 	// hands it to a peer that has rather than acknowledge it away
 	// (types.RawWebhook.FirstParty).
-	return types.RawWebhook{Body: body, BodyRaw: raw, FirstParty: true}, nil
+	return types.RawWebhook{BodyRaw: raw, FirstParty: true}, nil
 }
 
 // Decode is the transition a delivery carries.
 //
-// THE EXACT BYTES FIRST, as every reader of the inbound edge prefers them, and
-// the parsed body where a delivery carries none. A transition that names no
-// id, no node, no alarm or no change is [ErrNotATransition]: one that cannot
-// be told apart from its own republish, or says nothing a seat could look up,
-// wakes nobody rather than somebody about nothing. A change this build does
-// not know is read all the same — a newer node's word for what its alarm did,
-// which the prompt repeats rather than drops (the older peer's half of an
-// additive change).
+// A transition that names no id, no node, no alarm or no change is
+// [ErrNotATransition]: one that cannot be told apart from its own republish, or
+// says nothing a seat could look up, wakes nobody rather than somebody about
+// nothing. A change this build does not know is read all the same — a newer
+// node's word for what its alarm did, which the prompt repeats rather than drops
+// (the older peer's half of an additive change).
 func Decode(w types.RawWebhook) (statelog.AlarmTransition, error) {
-	raw := w.BodyRaw
-	if len(bytes.TrimSpace(raw)) == 0 {
-		var err error
-		if raw, err = json.Marshal(w.Body); err != nil {
-			return statelog.AlarmTransition{}, fmt.Errorf("%w: %w", ErrNotATransition, err)
-		}
-	}
 	var t statelog.AlarmTransition
-	if err := json.Unmarshal(raw, &t); err != nil {
+	if err := json.Unmarshal(w.BodyRaw, &t); err != nil {
 		return statelog.AlarmTransition{}, fmt.Errorf("%w: %w", ErrNotATransition, err)
 	}
 	if err := check(t); err != nil {

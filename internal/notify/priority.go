@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -52,9 +51,9 @@ func RidesLane(prompt Prompt, reg Parties, n Inbound) bool {
 // ([BodyAuthorKindField]). Writer comes first because every first-party
 // producer states it, Gitlet's wakes there alone; read past it, an agent's
 // review comment is a sender the registry cannot place, which counts as a
-// person, and jumps the lane. Then the colleague the sender resolves to in the
-// source's namespace ([Parties.ByExternalID]). A sender nobody in the company
-// holds is outside it, which is a person; no sender at all is nobody.
+// person, and jumps the lane. Then the colleague that whoever caused it
+// ([CausedBy]) resolves to in the source's namespace ([Parties.ByExternalID]).
+// Anybody the company doesn't know is a person; nobody named at all is nobody.
 func WrittenByPerson(reg Parties, n Inbound) bool {
 	kind := iam.ActorKind(n.Metadata[BodyAuthorKindField])
 	if n.Writer != nil {
@@ -66,12 +65,12 @@ func WrittenByPerson(reg Parties, n Inbound) bool {
 	case iam.ActorAgent, iam.ActorSystem:
 		return false
 	}
-	sender := strings.TrimSpace(n.Sender)
-	if sender == "" {
+	by := CausedBy(n.Sender, n.Metadata)
+	if by == "" {
 		return false
 	}
 	if reg != nil {
-		if party, ok := reg.ByExternalID(n.Source, sender); ok {
+		if party, ok := reg.ByExternalID(n.Source, by); ok {
 			return party.Human
 		}
 	}

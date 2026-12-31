@@ -193,7 +193,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACodexRun(t *testing.T) {
 		}
 	}
 	if !strings.Contains(server, "hooks.PostToolUse=") || !strings.Contains(server, "-adapter codex-nested") ||
-		strings.Count(server, "trusted_hash") != 1 || !strings.Contains(server, "/<session-flags>/config.toml:post_tool_use:0:0") {
+		strings.Count(server, "trusted_hash") != strings.Count(server, `"/<session-flags>/config.toml:`) ||
+		!strings.Contains(server, `"/<session-flags>/config.toml:post_tool_use:0:0"={trusted_hash=`) {
 		t.Errorf("hooks: the app-server declares and trusts other than the run's own hook:\n%s", server)
 	}
 	if info, err := os.Stat(p.CodexNoteHelper()); err != nil || info.Mode().Perm()&0o100 == 0 {

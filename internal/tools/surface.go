@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
@@ -98,8 +99,9 @@ type Guard interface {
 type Holder interface {
 	// Hold records call as the question its run's job parks on, and
 	// returns what the caller is told: held true where it is recorded (the
-	// run now waits on a person and its harness is to end its turn), false
-	// with the reason where it was not, and nothing was asked.
+	// run now waits on a person and its harness is to end its turn). Held
+	// false asked nobody: a failed result is why, and one that did not fail is
+	// the call's own, MADE NOW through an approval it already had.
 	Hold(ctx context.Context, turn *turnctx.Turn, call HeldCall) (result Result, held bool)
 }
 
@@ -511,8 +513,15 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		}
 	}
 
+	// made is a call the holder made through an approval it already had: from
+	// here on a call as any other.
+	var made *Result
 	if asks, changed := e.asksFirst(); asks && !approved {
-		return s.hold(ctx, span, name, e, args, turn, changed), nil
+		told, ran := s.hold(ctx, span, name, e, args, turn, changed)
+		if ran == nil {
+			return told, nil
+		}
+		made = ran
 	}
 
 	if server, ok := e.FromMCP(); ok {
@@ -533,10 +542,19 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	// one for a seat at all. An outer answer wins — see
 	// [turnctx.WithPrincipal] — so a surface reached through somebody's
 	// own credential still acts as them.
-	res, refusedByContract, err := Invoke(turnctx.WithPrincipal(ctx, turn), Invocation{
-		Name: name, Tool: e.Tool, Args: args, AsSeat: true, Turn: turn,
-		ThirdParty: e.thirdParty(), Where: s.Phase(), Counter: s.counter,
-	})
+	var (
+		res               Result
+		refusedByContract bool
+		err               error
+	)
+	if made != nil {
+		res = *made
+	} else {
+		res, refusedByContract, err = Invoke(turnctx.WithPrincipal(ctx, turn), Invocation{
+			Name: name, Tool: e.Tool, Args: args, AsSeat: true, Turn: turn,
+			ThirdParty: e.thirdParty(), Where: s.Phase(), Counter: s.counter,
+		})
+	}
 	if err != nil {
 		tracing.Fail(span, err)
 		// The caller's own context ended: the turn is being torn down.
@@ -600,19 +618,19 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 }
 
 // hold decides a call to a tool at Needs approval, which never runs here: an
-// executor's surface records it as the question its run parks on ([Holder]),
-// and every other phase is refused it.
+// executor's surface records it as the question its run parks on ([Holder]), or
+// had it made now, made then its result; every other phase is refused it.
 //
 // A reviewer or side pass has no run whose row a question could ride, and parking
 // the turn would hold the seat as long as a person takes: so it is refused
 // FORBIDDEN, and the model is told the seat's own executor can ask, where the
 // turn may ask anybody ([turnctx.Turn.AsksNobody], which the holder asks too).
 //
-// The call is recorded FAILED either way: counted as made, it would satisfy the
+// One not made is recorded FAILED: counted as made, it would satisfy the
 // delivery gate for a message nobody sent. A held one carries
 // [toolloop.ToolResult.Held], its arguments sealed on the run's row.
 func (s *Surface) hold(ctx context.Context, span trace.Span, name string, e Entry,
-	args toolargs.Args, turn *turnctx.Turn, changed bool) toolloop.ToolResult {
+	args toolargs.Args, turn *turnctx.Turn, changed bool) (told toolloop.ToolResult, made *Result) {
 
 	if s.holder == nil {
 		seat := "this agent"
@@ -636,9 +654,12 @@ func (s *Surface) hold(ctx context.Context, span trace.Span, name string, e Entr
 		span.SetAttributes(
 			attribute.Bool("crewlet.tool_failed", true),
 			attribute.String("crewlet.tool_outcome", "refused_needs_approval"))
-		return toolloop.ToolResult{Output: msg, Failed: true, Cause: RefusalForbidden, Source: e.Origin}
+		return toolloop.ToolResult{Output: msg, Failed: true, Cause: RefusalForbidden, Source: e.Origin}, nil
 	}
 	res, held := s.holder.Hold(ctx, turn, HeldCall{Name: name, Entry: e, Args: args.Map(), Changed: changed})
+	if !held && !res.Failed {
+		return toolloop.ToolResult{}, &res
+	}
 	cause := res.Cause
 	if held || cause == nil {
 		// HELD IS NOT A FAILURE OF ANYBODY'S, but the call did not happen,
@@ -663,7 +684,7 @@ func (s *Surface) hold(ctx context.Context, span trace.Span, name string, e Entr
 		attribute.Bool("crewlet.tool_failed", true),
 		attribute.String("crewlet.tool_outcome", outcome))
 	return toolloop.ToolResult{Output: res.Output, Failed: true, Cause: cause, Held: held,
-		Source: e.Origin}
+		Source: e.Origin}, nil
 }
 
 // outcomeFor names the two readings of a call that never reached a tool: one
@@ -683,9 +704,16 @@ func invokedOutcome(failed bool) string {
 	return "ok"
 }
 
+// record lists c, its arguments as a record keeps them ([kept.Arguments]).
 func (s *Surface) record(c Call) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recordLocked(c)
+}
+
+// recordLocked is [Surface.record], under mu.
+func (s *Surface) recordLocked(c Call) {
+	c.Args = kept.Arguments(c.Name, c.Args)
 	s.called = append(s.called, c)
 }
 

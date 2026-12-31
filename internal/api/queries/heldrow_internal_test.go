@@ -17,14 +17,15 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// A HELD CALL'S ARGUMENTS ARE THE SEAT'S TRAIL on the executors board
-// (ADR-0077): the call it holds (tool and server) is read with the question by
-// whom it is put to, and what the call would send only by a reader of the
-// seat's trail, its lead or an administrator, who are who may approve it. Both
-// keys are absent on a run that holds no call.
+// A HELD CALL'S ARGUMENTS ARE READ BY ITS APPROVERS AND THE SEAT'S TRAIL on the
+// executors board (ADR-0077): the call it holds (tool and server) is read with
+// the question by whom it is put to, and what the call would send only by who
+// may answer it and by a reader of the seat's trail, its lead or an
+// administrator. Both keys are absent on a run that holds no call.
 //
 // Mutation: classify held_arguments as the question, and the audience reads
-// what the call would send.
+// what the call would send; classify it as the body, and an approver who leads
+// nobody consents to a call they are not shown.
 func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 	t.Parallel()
 	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
@@ -54,10 +55,51 @@ func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 	if _, ok := asked["held_arguments"]; ok {
 		t.Error("the question's audience reads what the call would send without reading the seat's trail")
 	}
+	approver := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Record: "cto"}, src.opened(run, true),
+		runanswer.Waiting{MayAnswer: true})
+	if args, ok := approver["held_arguments"].(map[string]any); !ok || args["pull"] != float64(7) {
+		t.Errorf("who may answer the call reads held_arguments %v, want them opened", approver["held_arguments"])
+	}
 	plain := sandbox.PendingRun{TurnID: "t-plain", Status: sandbox.StatusRunning}
 	bare := serialiseRun(plain, sandbox.BridgeLog{}, livestate.Reach{Body: true}, src.opened(plain, false), runanswer.Waiting{})
 	if slices.ContainsFunc([]string{"held_call", "held_arguments"}, func(k string) bool { _, ok := bare[k]; return ok }) {
 		t.Errorf("a run holding no call carries %v", bare)
+	}
+}
+
+// WHAT A DELEGATE WROTE OF A COMMAND FOR A SERVER IS READ BY WHO MAY ANSWER THE
+// CALL, since it can repeat the command: any other reader of the row is told who
+// answered, what, how sure and when, and that the words are not shown. A
+// delegate's words on a merge are the row's for each of them.
+//
+// Mutation: send the reason to every reader of the row, and the seat's lead
+// reads what was written of the command.
+func TestWhatADelegateWroteOfACommandForAServerIsReadByWhoMayAnswerIt(t *testing.T) {
+	t.Parallel()
+	for _, act := range []delegated.Kind{delegated.KindSSHOperate, delegated.KindPRMerge} {
+		held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000f2", LaunchID: "launch-6", Act: string(act),
+			Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security-a"},
+				Given: []sandbox.HeldVerdict{{By: "security-a", Verdict: string(delegated.Escalate),
+					Confidence: string(delegated.Low), Reason: "restarts a service in use",
+					Findings: []string{"restarts nginx"}, At: time.Now().UTC()}}}}
+		run := sandbox.PendingRun{TurnID: "t-words", LaunchID: "launch-6", AgentHandle: "sre",
+			Status: sandbox.StatusAwaiting, HeldCall: &held}
+		for _, mayAnswer := range []bool{true, false} {
+			row := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true},
+				runOpened{mayAnswer: mayAnswer}, runanswer.Waiting{MayAnswer: mayAnswer})
+			given := row["held_call"].(map[string]any)["delegation"].(map[string]any)["given"].([]map[string]any)[0]
+			shown := mayAnswer || act != delegated.KindSSHOperate
+			if (given["reason"] != "") != shown || (len(given["findings"].([]string)) > 0) != shown ||
+				given["words_withheld"] == shown {
+				t.Errorf("a reader who may answer a held %s: %v reads the answer %v, want its words shown: %v", act,
+					mayAnswer, given, shown)
+			}
+			if given["by"] != "security-a" || given["verdict"] != string(delegated.Escalate) ||
+				given["confidence"] != string(delegated.Low) || given["at"] == "" {
+				t.Errorf("a reader who may answer a held %s: %v reads the answer %v, want who, what, how sure and when",
+					act, mayAnswer, given)
+			}
+		}
 	}
 }
 

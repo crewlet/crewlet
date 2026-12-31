@@ -251,12 +251,11 @@ func TestATurnSomebodyOutsideTheCompanyWokeReachesNoServer(t *testing.T) {
 // AN OPERATE CALL IS HELD IN EVERY CASE, FOR AN ADMINISTRATOR OR A NAMED
 // APPROVER: the registry asks before every call to ssh_operate, whoever woke
 // the turn; the hold offers Allow once and Deny alone, names the SSH approver
-// policy, and shows the server, the command verbatim, the stdin's size,
-// digest and start, and the reason, each in a block no text inside closes;
-// and the arguments are sealed, never in the question.
+// policy, and shows the server and the reason; and the arguments are sealed,
+// never in the question.
 //
-// Mutation: register ssh_operate without the fixed approval, or word the
-// command outside a code block, and a case is red.
+// Mutation: register ssh_operate without the fixed approval, or put its
+// arguments on the call unsealed, and a case is red.
 func TestAnOperateCallIsHeldInEveryCase(t *testing.T) {
 	t.Parallel()
 	cfg, o, chart := sshFixture(t)
@@ -308,14 +307,10 @@ func TestAnOperateCallIsHeldInEveryCase(t *testing.T) {
 		t.Fatalf("the call offers %v, want Allow once and Deny alone", got)
 	}
 	for _, want := range []string{"api-1", "api-1.example.com", "crewlet-ops", "Production API",
-		"```text\nsudo sh -s\n```", "````text\n#!/bin/sh\necho ```done```", fmt.Sprintf("%d bytes", len(stdin)), "SHA-256", "the first 2048 bytes",
 		"apply the server setup"} {
 		if !strings.Contains(ask.Context, want) {
 			t.Errorf("the question's context does not show %q:\n%s", want, ask.Context)
 		}
-	}
-	if strings.Contains(ask.Context, strings.Repeat("x", 2<<10)) {
-		t.Error("the question shows the whole stdin, want its first 2 KiB")
 	}
 	if strings.Contains(h.Arguments, "apply the server setup") {
 		t.Error("the held call carries its arguments in the clear")

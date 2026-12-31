@@ -31,8 +31,8 @@ func (c *testClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// spentProvider is a fake harness that reports a spent plan — with a reset
-// instant `reset` from now when reset is non-zero, and none otherwise — on a
+// spentProvider is a fake harness whose every run fails on a spent plan — with a
+// reset instant `reset` from now when reset is non-zero, and none otherwise — on a
 // clock the case moves.
 func spentProvider(t *testing.T, reset time.Duration) (*Provider, *testClock) {
 	t.Helper()
@@ -43,7 +43,7 @@ func spentProvider(t *testing.T, reset time.Duration) (*Provider, *testClock) {
 		stdout += fmt.Sprintf("|%d", clock.read().Add(reset).Unix())
 		marker["reset_separator"], marker["reset_unit"] = "|", "epoch"
 	}
-	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": stdout},
+	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": stdout, "FAKE_EXIT": "1"},
 		map[string]any{"limit_markers": []any{marker}})
 	p.now = clock.read
 	return p, clock

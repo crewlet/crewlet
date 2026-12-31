@@ -410,7 +410,7 @@ func TestAListingIsNeverAnsweredByALeaderThatWasReplaced(t *testing.T) {
 }
 
 // A LISTING WHOSE PASSES READ AN OLDER COPY IS STILL WHAT THE GROUP HOLDS, with every member there and
-// with one away: such a pass is thrown away, and after [passesMost] of them each key is read by itself,
+// with one away: such a pass is thrown away, and after [jsapi.PassesMost] of them each key is read by itself,
 // from a copy that shows how far it reaches.
 //
 // Mutation: in [answerUnder] ask no pass to reach the index's end; or take what a lost one delivered.
@@ -450,7 +450,7 @@ func TestAListingWhosePassesReadAnOlderCopyIsWhatTheGroupHolds(t *testing.T) {
 	}
 	fromOlder := func(when string) {
 		t.Helper()
-		for answers, passes := range map[int]int{passesMost - 1: passesMost, 1 << 30: passesMost} {
+		for answers, passes := range map[int]int{jsapi.PassesMost - 1: jsapi.PassesMost, 1 << 30: jsapi.PassesMost} {
 			kv := &olderPasses{settledBucket: f.budgets.(settledBucket), older: older.budgets.(settledBucket), answers: answers}
 			got, err := listScopes(ctx, f, kv)
 			if err != nil {

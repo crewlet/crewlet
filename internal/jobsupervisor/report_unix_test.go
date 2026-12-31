@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // reported starts argv under a supervisor with env beside its own environment,
@@ -60,6 +61,26 @@ func TestASupervisorSaysItsJobRuns(t *testing.T) {
 	}
 	if gap, err := jobsupervisor.Probe(os.Args[0], within); err != nil || gap != "" {
 		t.Errorf("the probe answered %q, %v", gap, err)
+	}
+}
+
+// A PROBE IS HANDED NOTHING OF THE ENGINE'S ENVIRONMENT, which holds its secrets,
+// and answers all the same.
+//
+// Mutation: start it with its environment unset, and it is handed the key.
+func TestAProbeIsHandedNoSecret(t *testing.T) {
+	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
+	dir := t.TempDir()
+	exe, handed := filepath.Join(dir, "crewlet"), filepath.Join(dir, "handed")
+	if err := programtest.WriteFile(exe, []byte("#!/bin/sh\necho \"${CREWLET_TEST_KEY-nothing}\" > '"+handed+
+		"'\nexec '"+os.Args[0]+"' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if gap, err := jobsupervisor.Probe(exe, within); err != nil || gap != "" {
+		t.Errorf("the probe answered %q, %v", gap, err)
+	}
+	if got, err := os.ReadFile(handed); err != nil || string(got) != "nothing\n" {
+		t.Errorf("the supervisor was handed %q (%v), want nothing", got, err)
 	}
 }
 

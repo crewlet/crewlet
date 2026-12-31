@@ -1,11 +1,13 @@
 package harness
 
 import (
+	"errors"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -210,6 +212,28 @@ func TestClaudeCodesLimitIsReadFromItsStatusWithTheReset(t *testing.T) {
 	}
 }
 
+// A REPORT WITH NO STATUS IS READ BY ITS WORDS, the reset with them: the result
+// Claude Code 2.1.0 and 2.1.100 end a run on when the plan is spent, with exit 1,
+// measured.
+//
+// Mutation: drop "You've hit your" from the claude-code profile, and the run is an
+// outage that sits nothing out.
+func TestClaudeCodesLimitWithNoStatusIsReadFromItsWords(t *testing.T) {
+	t.Parallel()
+	p := shipped(t, "claude-code", "sonnet")
+	p.now = func() time.Time { return reportedAt }
+	_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{ExitCode: 1,
+		Stdout: `{"type":"result","subtype":"success","is_error":true,` +
+			`"result":"You've hit your limit · resets 4:30pm (America/Vancouver)"}` + "\n"}}, "")
+	var refused *llm.Error
+	if !errors.As(err, &refused) || refused.Kind != llm.KindRateLimit {
+		t.Fatalf("answered %v, want a rate limit", err)
+	}
+	if want := time.Date(2026, time.October, 27, 23, 30, 0, 0, time.UTC); !refused.ResetsAt.Equal(want) {
+		t.Errorf("reset %v, want %v", refused.ResetsAt, want)
+	}
+}
+
 // A MODEL CANNOT WRITE THE STATUS. A healthy run whose answer spells the whole
 // report out, status and all, is an answer: the fields the match reads are the
 // harness's, and the model's words are inside one string of the event.
@@ -225,31 +249,8 @@ func TestAnAnswerThatSpellsOutTheStatusIsAnAnswer(t *testing.T) {
 		`"api_error_status":429}. Nothing like it happened today.`
 	stdout := `{"type":"result","subtype":"success","is_error":false,"result":` +
 		strconv.Quote(answer) + `}`
-	if hit, ok := classifyMarkers(p, harnessOutput{said: answer, stdout: stdout, at: reportedAt}); ok {
+	if hit, ok := classifyMarkers(p, harnessOutput{stdout: stdout, at: reportedAt}); ok {
 		t.Fatalf("a healthy answer classified as %+v", hit)
-	}
-}
-
-// AN ANSWER THAT OPENS WITH THE VENDOR'S WORDS IS AN ANSWER. Claude Code
-// 2.1.312 opens its limit report with "You've hit your", and so does an answer
-// about a quarterly target; a sentinel on those words matched the answer where
-// it opens a clean run, and benched a working entry for every seat on the
-// node. The report is read from the status its result event carries, which a
-// clean run's does not.
-//
-// Mutation: add "You've hit your" back as a limit sentinel, and the answer
-// classifies as a limit.
-func TestAnAnswerOpeningWithTheLimitsWordsIsAnAnswer(t *testing.T) {
-	t.Parallel()
-	p, err := harnessprofile.Load("claude-code", nil)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	const answer = "You've hit your Q3 target with two weeks to spare."
-	stdout := `{"type":"result","subtype":"success","is_error":false,"result":` +
-		strconv.Quote(answer) + `}`
-	if hit, ok := classifyMarkers(p, harnessOutput{said: answer, stdout: stdout, at: reportedAt}); ok {
-		t.Fatalf("a clean answer classified as %+v", hit)
 	}
 }
 

@@ -53,6 +53,7 @@ var oneShots = map[string]oneShot{
 	"claude-hook":       {run: runClaudeHook, config: true},
 	"qwen-nested":       {run: runQwenNested, config: true},
 	"codex-bridge":      {run: runCodexBridge, config: true},
+	"codex-hooks":       {run: runCodexHooks, config: true, args: true},
 	"grok-nested":       {run: runGrokNested, config: true},
 	"pi-nested":         {run: runPiNested, config: true},
 	"muse-nested":       {run: runMuseNested, config: true},
@@ -93,12 +94,13 @@ var oneShots = map[string]oneShot{
 	"mcp-http":          {run: runMCPHTTP, config: true},
 }
 
-// oneShot is one adapter run once: its run, and whether it reads -config,
-// which it then requires; one that reads none refuses it.
+// oneShot is one adapter run once: its run, and whether it reads -config, and
+// whether a command line follows its flags, each of which it then requires; one
+// that reads none refuses it.
 type oneShot struct {
 	run func(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 		getenv func(string) string) int
-	config bool
+	config, args bool
 }
 
 // runOnce runs args as a one-shot adapter's firing, and is its exit status
@@ -182,8 +184,12 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	if !ok {
 		return 0, false
 	}
+	f.args = set.Args()
 	switch {
-	case set.NArg() > 0 || (once.config && f.config == ""):
+	case once.args && len(f.args) == 0:
+		fmt.Fprintf(stderr, "notehelper: %s takes a command line after its flags\n", f.adapter)
+		return exitUsage, true
+	case !once.args && len(f.args) > 0 || once.config && f.config == "":
 		fmt.Fprintf(stderr, "notehelper: %s takes -config, the take config's file, and no other arguments\n",
 			f.adapter)
 		return exitUsage, true

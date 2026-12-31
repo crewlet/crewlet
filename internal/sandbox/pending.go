@@ -1673,8 +1673,8 @@ type PendingRun struct {
 	// CeilingKind is the kind of ceiling the launching turn acts under, set
 	// by the engine at launch from identity: what tells a stranger's run
 	// from the seat's own work, which both name nobody above. A wake's header
-	// says whose permissions the run holds by it. The turn's, kept by every
-	// relaunch with the fields above.
+	// says whose permissions the run holds by it, and [CarrierOf] whom it works
+	// for. The turn's, kept by every relaunch with the fields above.
 	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
 
 	// WorkingFor is who the turn works for when a meet's call, or a

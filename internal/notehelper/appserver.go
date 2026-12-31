@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -113,7 +114,9 @@ func dialSocket(ctx context.Context, path string, p pacing) (net.Conn, error) {
 
 // appServer is one joined thread of a Codex app-server.
 type appServer struct {
-	ws     *websocket.Conn
+	// conn carries the messages, each one Write: the socket's WebSocket, or a server's own
+	// stdin and stdout ([spokenServer]).
+	conn   io.ReadWriteCloser
 	thread string
 	bound  time.Duration
 	ids    atomic.Int64
@@ -131,6 +134,9 @@ type appServer struct {
 	// called is whether the turn started a tool's item since its last response
 	// was counted: the reader's alone.
 	called bool
+	// hooks is what hooks keep from the model in the turn in flight: the reader's
+	// alone.
+	hooks hookWatch
 
 	mu      sync.Mutex
 	pending map[int64]waiter
@@ -210,16 +216,21 @@ func openAppSession(ctx context.Context, conn net.Conn, thread string, p pacing,
 		return nil, fmt.Errorf("opening a WebSocket on the app-server's socket: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	a := &appServer{
-		ws: ws, thread: thread, bound: p.callBound, done: make(chan struct{}), ev: ev, skills: skills,
-		pending: map[int64]waiter{}, finished: map[string]bool{}, changed: make(chan struct{}),
-	}
+	return initialized(ctx, &appServer{conn: ws, thread: thread, bound: p.callBound, ev: ev, skills: skills}, capabilities)
+}
+
+// initialized starts reading a, which names its connection and bound, and initializes its
+// session with the app-server; one that fails is closed.
+func initialized(ctx context.Context, a *appServer, capabilities map[string]any) (*appServer, error) {
+	a.done, a.changed = make(chan struct{}), make(chan struct{})
+	a.pending, a.finished = map[int64]waiter{}, map[string]bool{}
 	go a.read()
 	hello := map[string]any{"clientInfo": map[string]string{"name": "crewlet-notehelper", "version": "1"}}
 	if capabilities != nil {
 		hello["capabilities"] = capabilities
 	}
-	if _, err = a.call(ctx, "initialize", hello); err != nil {
+	_, err := a.call(ctx, "initialize", hello)
+	if err != nil {
 		a.close()
 		return nil, fmt.Errorf("initializing with the app-server: %w", err)
 	}
@@ -261,7 +272,7 @@ func (a *appServer) rejoin(ctx context.Context, p pacing) error {
 // connection. A request of the server's is left unanswered: the client
 // running the turn answers it, and an answer from here could decide for it.
 func (a *appServer) read() {
-	dec := json.NewDecoder(a.ws)
+	dec := json.NewDecoder(a.conn)
 	for {
 		var m wire
 		if err := dec.Decode(&m); err != nil {
@@ -329,7 +340,8 @@ func (a *appServer) notice(method string, params json.RawMessage) {
 	var p struct {
 		ThreadID string `json:"threadId"`
 		Turn     struct {
-			ID string `json:"id"`
+			ID     string `json:"id"`
+			Status string `json:"status"`
 		} `json:"turn"`
 	}
 	if a.thread == "" || json.Unmarshal(params, &p) != nil || p.ThreadID != a.thread {
@@ -342,12 +354,19 @@ func (a *appServer) notice(method string, params json.RawMessage) {
 		// A COMPACTION ENDS WITH ITS TURN, whether or not its item completed:
 		// one left open would keep every later response from the count.
 		a.compacting, a.called = false, false
+		kept := a.hooks.over(p.Turn.Status == "completed")
+		if a.ev.over != nil {
+			a.ev.over(kept)
+		}
 		a.stop(p.Turn.ID)
 	case "error":
 		a.failed(params)
+	case "hook/started", "hook/completed":
+		a.hooks.ran(params, method == "hook/completed")
 	case "thread/tokenUsage/updated":
 		a.counted(params)
 	case "item/started":
+		a.hooks.went()
 		a.compaction(params, true)
 		a.started(params)
 	case "item/completed":
@@ -445,6 +464,7 @@ func (a *appServer) counted(params json.RawMessage) {
 	}
 	called := a.called
 	a.called = false
+	a.hooks.answered(called)
 	if a.inFlight(p.TurnID) && a.ev.step != nil {
 		a.ev.step(p.TurnID, called)
 	}
@@ -722,7 +742,7 @@ func (a *appServer) interruptTurn(ctx context.Context, turn string) error {
 func (a *appServer) gone() <-chan struct{} { return a.done }
 
 func (a *appServer) close() {
-	_ = a.ws.Close()
+	_ = a.conn.Close()
 	<-a.done
 }
 
@@ -771,13 +791,13 @@ func (a *appServer) callApplied(ctx context.Context, method string, params any,
 	}
 }
 
-// send writes one message as a WebSocket text message.
+// send writes one message, a WebSocket text message on the socket.
 func (a *appServer) send(msg any) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	if err = websocket.Message.Send(a.ws, string(data)); err != nil {
+	if _, err = a.conn.Write(data); err != nil {
 		return fmt.Errorf("writing to the app-server: %w", err)
 	}
 	return nil

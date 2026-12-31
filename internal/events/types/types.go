@@ -126,8 +126,7 @@ func FailureEventNames() []string {
 
 // IntegrationTrigger is implemented by payloads that came in from an external
 // integration. DescribeTrigger reads it so a turn's source can be labelled with
-// the integration that caused it — a branded Slack/Jira badge naming the human
-// — rather than a generic "external notification".
+// the integration it came from rather than a generic "external notification".
 //
 // Three separate answers, each "" when absent, because they are three separate
 // facts: an event may name its integration and carry neither a sender nor a
@@ -135,7 +134,8 @@ func FailureEventNames() []string {
 type IntegrationTrigger interface {
 	// Integration is the originating system: slack / jira / github / …
 	Integration() string
-	// IntegrationSender is the human who sent it, when one was identified.
+	// IntegrationSender is the id of whoever caused it, in the integration's own
+	// namespace.
 	IntegrationSender() string
 	// IntegrationEventType is the integration's own name for what happened.
 	IntegrationEventType() string

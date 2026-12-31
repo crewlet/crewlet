@@ -89,6 +89,11 @@ export function EscalationNote({ delegation, name }: { delegation: HeldDelegatio
                     )}
                   </Inline>
                 )}
+                {g.words_withheld && (
+                  <Text as="p" variant="caption">
+                    What it wrote is shown to whoever may approve the command.
+                  </Text>
+                )}
                 {g.reason && (
                   <Text as="p" variant="inherit">
                     {g.reason}

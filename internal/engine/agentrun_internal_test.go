@@ -83,7 +83,7 @@ const customProfile = "{binary: my-cli, complete_args: [run], output: text, " +
 // asks is what the provider's own answer makes the launch do, and a fake would
 // answer whatever the case wanted. Its binary does not exist, so no case can
 // start a harness on the machine running the suite — except an entry that has to
-// sit out, whose stand-in prints the harness's own usage-limit line once.
+// sit out, whose stand-in fails once on the harness's own usage-limit line.
 func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 	t.Helper()
 	overrides := map[string]any{}
@@ -99,7 +99,7 @@ func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 	}
 	if m.spent {
 		dir := t.TempDir()
-		writeTool(t, dir, "spent-cli", "cat >/dev/null\necho '"+limitReport(time.Now())+"'")
+		writeTool(t, dir, "spent-cli", "cat >/dev/null\necho '"+limitReport(time.Now())+"'\nexit 1")
 		overrides = map[string]any{
 			"binary": filepath.Join(dir, "spent-cli"), "complete_args": []any{"run"},
 			"output": "text", "prompt_mode": "stdin",

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -409,12 +410,17 @@ func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string,
 }
 
 // requesterSaid is whom run works for as a seat weighing its work is told it, "" for its
-// own work. AN OUTSIDER BEFORE WHOEVER HANDED THEIR WORK ON, who is not whom it is for.
+// own work: as its end records them ([sandbox.WorkedOn]), so NEVER WHOEVER HANDED THE WORK
+// ON, who is not whom it is for. One it can't name is somebody the company does not know.
 func requesterSaid(run sandbox.PendingRun) string {
-	if run.WorkingFor.IsOutsiders() {
+	_, worked := sandbox.WorkedOn(run)
+	switch {
+	case worked == nil || worked.Kind == executorkeep.WorkedForStranger:
+		return "somebody the company does not know"
+	case worked.Kind == executorkeep.WorkedForOutsider:
 		return types.OutsiderSaid
 	}
-	return cmp.Or(run.Requester, run.RequesterLogin)
+	return worked.Name
 }
 
 // workIntake is what the decision on evs is made from.

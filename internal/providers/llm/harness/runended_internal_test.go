@@ -27,10 +27,14 @@ func shipped(t *testing.T, agent, model string) *Provider {
 }
 
 // spentLine is the result line Claude Code 2.1.312 ends a run on when the plan
-// is spent, measured: a status where the words would be a sentinel's, and the
-// words deliberately none ("You've hit your" opens answers too).
+// is spent, measured.
 const spentLine = `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,` +
 	`"result":"You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)"}`
+
+// keyRejected is what Claude Code 2.1.358 says of a 429 on an API key, measured:
+// words no sentinel of its profile matches, beside the status its result line has.
+const keyRejected = "API Error: Request rejected (429) · This request would exceed your account's rate limit. " +
+	"Please try again later."
 
 // openCodeUnknownEvent is an OpenCode failure of no class its profile names.
 const openCodeUnknownEvent = `{"type":"error","error":{"type":"provider.unknown","message":"boom"}}`
@@ -39,39 +43,31 @@ const openCodeUnknownEvent = `{"type":"error","error":{"type":"provider.unknown"
 // AND NOTHING ELSE. The run is the harness's own, so no call on this host saw
 // its limit, and the next launch on the entry walked into the same spent plan.
 // It is read through the classification every call takes, by each harness's
-// profile: Claude Code's result line by its status first, then its report where
-// its answer should be or in a failed run's error; OpenCode's typed failure
-// event, whatever the run's error says. An answer or an error that merely
-// MENTIONS a limit, and a failure that is no limit, bench nothing.
+// profile: Claude Code's result line by its status first, then a failed run's
+// error; OpenCode's typed failure event, whatever the run's error says. A run
+// that succeeded and a failure that is no limit bench nothing.
 //
-// Mutation: hand RunEnded's classification no terminal event, and Claude Code
-// 2.1.312's spent plan and OpenCode's bench nothing.
+// Mutation: hand RunEnded's classification no terminal event, and Claude Code's
+// rejected key and OpenCode's quota bench nothing.
 func TestAnExecutorRunThatSpentThePlanSitsItsEntryOut(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, agent, model  string
-		answer, err, event  string
+		err, event          string
 		failed, wantBenched bool
 	}{
-		{name: "claude code 2.1.312's result line, by its status",
+		{name: "claude code's result line, by its status",
 			agent: "claude-code", model: "sonnet",
-			answer: "You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)",
-			err:    "You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)",
-			event:  spentLine, failed: true, wantBenched: true},
-		{name: "claude code 2.1.312's words with no result line",
+			err: keyRejected,
+			event: `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"` +
+				keyRejected + `"}`, failed: true, wantBenched: true},
+		{name: "claude code's words with no result line",
 			agent: "claude-code", model: "sonnet",
-			answer: "You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)",
-			err:    "You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)",
-			failed: true},
-		{name: "claude code's report standing where the answer should be",
-			agent: "claude-code", model: "sonnet",
-			answer: "Usage limit reached · resets 5pm", wantBenched: true},
-		{name: "claude code's report in a run it said failed",
-			agent: "claude-code", model: "sonnet",
-			err: "the run stopped: Usage limit reached · resets 5pm", failed: true, wantBenched: true},
-		{name: "an answer that mentions a limit",
-			agent: "claude-code", model: "sonnet",
-			answer: "Added backoff for when GitHub says Usage limit reached."},
+			err:    "the run stopped: You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)",
+			failed: true, wantBenched: true},
+		{name: "a run that succeeded", agent: "claude-code", model: "sonnet"},
+		{name: "a run that succeeded, a limit named on the way", agent: "claude-code", model: "sonnet",
+			err: "You've hit your 5-hour limit · resets 4:30pm (America/Vancouver)"},
 		{name: "opencode's quota event",
 			agent: "opencode", model: "anthropic/claude-sonnet-5",
 			err:   `the harness exited with status 1: {"type":"provider.quota"}`,
@@ -83,9 +79,6 @@ func TestAnExecutorRunThatSpentThePlanSitsItsEntryOut(t *testing.T) {
 		{name: "opencode's limit class in an error with no event",
 			agent: "opencode", model: "anthropic/claude-sonnet-5",
 			err: `{"type":"provider.quota","message":"You have exhausted your quota"}`, failed: true},
-		{name: "opencode's limit class spoken in prose",
-			agent: "opencode", model: "anthropic/claude-sonnet-5",
-			answer: `the provider said "provider.quota" earlier`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -96,7 +89,7 @@ func TestAnExecutorRunThatSpentThePlanSitsItsEntryOut(t *testing.T) {
 			// less than clockResetGrace ago for five minutes of each day,
 			// and so no sit-out.
 			p.now = func() time.Time { return reportedAt }
-			end := RunEnd{Answer: tc.answer, Error: tc.err, Event: tc.event, Failed: tc.failed}
+			end := RunEnd{Error: tc.err, Event: tc.event, Failed: tc.failed}
 			if got := p.RunEnded(t.Context(), end); got != tc.wantBenched {
 				t.Fatalf("RunEnded = %v, want %v", got, tc.wantBenched)
 			}
@@ -233,7 +226,7 @@ func TestASuccessFromBeforeTheWindowsEndLeavesItsReportStanding(t *testing.T) {
 	setUnnamed(p, 2)
 
 	for _, at := range []time.Time{collected.Add(-time.Hour), collected.Add(5 * time.Minute)} {
-		p.RunEnded(t.Context(), RunEnd{Answer: "fixed the flaky test", At: at})
+		p.RunEnded(t.Context(), RunEnd{At: at})
 	}
 	var refused *llm.Error
 	if err := p.SittingOut(); !errors.As(err, &refused) || !refused.ResetsAt.Equal(resets) {
@@ -245,7 +238,7 @@ func TestASuccessFromBeforeTheWindowsEndLeavesItsReportStanding(t *testing.T) {
 	}
 
 	clock.advance(resets.Sub(clock.read()))
-	p.RunEnded(t.Context(), RunEnd{Answer: "fixed the flaky test", At: resets})
+	p.RunEnded(t.Context(), RunEnd{At: resets})
 	if step := unnamedStep(p); step != 0 {
 		t.Errorf("a success dated after the window left the backoff at step %d, want it started again", step)
 	}

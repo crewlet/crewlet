@@ -120,7 +120,7 @@ func (s *Surface) settle(c Call, ann Annotations, target string, unkept bool) (C
 	if unkept {
 		stored.Output = UnkeptOutput(c.Output)
 	}
-	s.called = append(s.called, stored)
+	s.recordLocked(stored)
 	return c, run
 }
 

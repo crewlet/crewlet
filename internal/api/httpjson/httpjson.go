@@ -2200,11 +2200,11 @@ func plainWord(s string) bool {
 // cap does not stop 25 bytes a minute, which would hold a handler and connection
 // slot against a surface an unauthenticated caller reaches. NOT the server's
 // ReadTimeout (unset): that covers the exchange from the first header byte, so
-// one big enough for a 25 MiB webhook on a slow link bounds nothing on a small
+// one big enough for a module's archive on a slow link bounds nothing on a small
 // one. A deadline taken HERE starts when the handler asks for the body.
 //
-// THIRTY SECONDS: webhooks.MaxBodyBytes is 25 MiB, about 7 Mbit/s sustained, far
-// below any CI runner or forge and far above the trickle cut off.
+// THIRTY SECONDS: that archive has at most 32 MiB (pack.MaxArchive), about 9 Mbit/s
+// sustained, and a webhook 6, far above the trickle cut off.
 // ReadHeaderTimeout (10 s) and IdleTimeout (60 s) bound the other phases.
 const BodyReadTimeout = 30 * time.Second
 

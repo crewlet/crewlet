@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -593,11 +594,12 @@ func (r *Runner) holdingsAsk(keying sandbox.CallKeying, round roundCalls, from *
 
 // argsKey is call's arguments' key from its logged text
 // ([BridgedCall.ArgsText]), Whole only where that text states them: kept whole,
-// not withheld, read by the bridge, decoding as toolargs.Key does, and not ""
-// unless the call carries a digest ("" is the empty object only for an admitted
-// call).
+// none left out ([kept.LeavesOut]), not withheld, read by the bridge, decoding as
+// toolargs.Key does, and not "" unless the call carries a digest ("" is the empty
+// object only for an admitted call).
 func argsKey(call BridgedCall) sandbox.ArgsKey {
-	if call.ArgsBytes != 0 || call.Withheld || call.ArgsUnread || call.ArgsText == "" && call.Digest == "" {
+	if call.ArgsBytes != 0 || kept.LeavesOut(call.Name) || call.Withheld || call.ArgsUnread ||
+		call.ArgsText == "" && call.Digest == "" {
 		return sandbox.ArgsKey{}
 	}
 	sum, err := toolargs.Key([]byte(call.ArgsText))
