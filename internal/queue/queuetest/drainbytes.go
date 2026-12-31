@@ -94,15 +94,17 @@ func (s *suite) runDrainBytes(t *testing.T) {
 		t.Parallel()
 		// Mutation: hold a drain's first event to the bytes left as well, and one at
 		// the ceiling never runs where a backend counts more than its encoding.
+		// ON THE MAILBOX WHOSE LETTERS FILL A DRAIN: any other's largest has room in one.
+		const topic = topics.CustodyRecords
 		// MADE IN THE ORDER THEY RUN IN, which is their instants' ([queue.Dispatch.Gather]).
 		before, largest := newConvEvent("before", "c1"), newConvEvent("largest", "c1")
 		largest.Payload["text"] = ""
-		room := queue.LargestEvent("topic.t") - encodedSize(t, s.stamped(ctx, t, largest))
+		room := queue.LargestEvent(topic) - encodedSize(t, s.stamped(ctx, t, largest))
 		largest.Payload["text"] = strings.Repeat("x", room)
 		q := s.start(ctx, t)
-		queueBacklog(ctx, t, q, "topic.t", "g", before, largest, newConvEvent("after", "c1"))
+		queueBacklog(ctx, t, q, topic, "g", before, largest, newConvEvent("after", "c1"))
 		turns := newBatchJournal()
-		subscribeBatch(ctx, t, q, "topic.t", "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
+		subscribeBatch(ctx, t, q, topic, "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
 		inOrderOf(t, turns, "before", "largest", "after")
 	})
 
