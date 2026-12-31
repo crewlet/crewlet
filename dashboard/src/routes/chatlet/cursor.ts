@@ -169,7 +169,7 @@ export class ReadCursors {
    * reader moving between a room and its thread makes one flush.
    */
   private threads = nothingRead();
-  /** The seat's record as [follow] was last told it. */
+  /** The seat's record as [follow] last took it. */
   private record: ChatReadState | null = null;
   /** Who draws from [threadSeen]: told when a thread's place moves here. */
   private readonly watchers = new Set<() => void>();
@@ -254,13 +254,14 @@ export class ReadCursors {
   }
 
   /**
-   * What an answer of the reader's rooms says: the seat's `record`, and the
-   * place in the chat log it was read at, packed.
+   * The seat's `record` as the tab holds it now, and the place in the chat log
+   * it was read at, packed: null where nothing says, as of a push.
    *
    * A RECORD OLDER THAN THE LAST, by its revision, comes from an older copy of
    * the broker's store, and what was read here beyond its marks is offered
-   * again, by the usual flush. Only up to `end`: a log that was put back as
-   * well gives its later places out a second time, to messages nobody has read.
+   * again, by the usual flush. Only up to `end`, and not before it is known: a
+   * log that was put back as well gives its later places out a second time, to
+   * messages nobody has read.
    *
    * A MARK MOVED BACK IN ONE THAT IS NOT OLDER is "Mark unread" in another tab
    * ([rewind]), or a copy that has passed the last revision. Taken for the
@@ -268,9 +269,10 @@ export class ReadCursors {
    */
   follow(record: ChatReadState, end: number | null): void {
     const last = this.record;
+    const older = (record.revision ?? 0) < (last?.revision ?? 0);
+    if (older && end === null) return;
     this.record = record;
     if (this.stopped || !last) return;
-    const older = (record.revision ?? 0) < (last.revision ?? 0);
     for (const [places, marks, before] of [
       [this.rooms, record.cursors, last.cursors],
       [this.threads, record.thread_cursors, last.thread_cursors],
@@ -283,7 +285,7 @@ export class ReadCursors {
           places.rewound.delete(id);
         } else if (!older) {
           if (mark < (before?.[id] ?? 0)) holdBack(places, id, ELSEWHERE);
-        } else if (packed <= (end ?? 0)) {
+        } else if (end !== null && packed <= end) {
           places.pending[id] = packed;
         } else {
           delete places.pending[id];

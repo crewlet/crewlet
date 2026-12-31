@@ -446,6 +446,31 @@ describe("a record read again", () => {
     expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
   });
 
+  // A STATE THAT CAME ALONE, a push's or a flush's own answer, is the record all
+  // the same. Mutation: follow only what says how far the log goes.
+  test("older than the last flush's own answer has lost what that flush wrote", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-1", read(13));
+    cursors.flushNow();
+    flush.mockClear();
+    cursors.follow(record(41, 13), null);
+    cursors.follow(record(40, 12), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(13) }, {}]]);
+  });
+
+  // Mutation: take it as the last record there and then, and what comes with the
+  // log's end is no older.
+  test("older than it was offers nothing before the log's end is known, and offers it then", () => {
+    const { flush, cursors } = reading();
+    cursors.follow(record(7, 3), null);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    cursors.follow(record(7, 3), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
+  });
+
   // THE STORE GOES ON FROM WHERE IT WENT BACK TO: a mark that moves back from
   // there is "Mark unread" again. Mutation: measure against the first record.
   test("is measured against the last one, so a room marked unread since the store went back stays so", () => {

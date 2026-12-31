@@ -1009,8 +1009,8 @@ describe("a room's place", () => {
 
   /**
    * The open room, with the menu of the newest message in it to press in.
-   * `record` is the read state the rooms' answer carries, and `answer` what the
-   * engine answers a press with.
+   * `record` is the read state the rooms' answer carries and `log` how far it
+   * says the chat log goes; `answer` is what the engine answers a press with.
    */
   async function openRoom(
     record: ChatReadState = { handle: "ada", revision: 40 },
@@ -1027,12 +1027,13 @@ describe("a room's place", () => {
       ],
       record,
     );
+    const log = { ...served.position };
     const { store } = mountScreen({
       hash: `#/chatlet/${GENERAL}`,
       answer: async (what, params) =>
         what === "chat_messages"
           ? { ...served, channel_id: GENERAL, messages: [said(12), said(11)] }
-          : answers(what, params),
+          : { ...(await answers(what, params)), position: { ...log } },
     });
     const row = (await screen.findByText("line 12")).closest<HTMLElement>("[data-message-id]")!;
     const markUnread = async () => {
@@ -1043,7 +1044,7 @@ describe("a room's place", () => {
       flush(async () => {
         await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
       });
-    return { presses, row, markUnread, interval, record, store };
+    return { presses, row, markUnread, interval, record, log, store };
   }
 
   // Mutation: leave the cursor writer out of the press, and the reading that
@@ -1132,13 +1133,14 @@ describe("a room's place", () => {
 
   // A BROKER PUT BACK FROM AN OLDER COPY of its store: the state it sends takes
   // the place of the tab's, which asks for the rooms again, and their answer
-  // holds the record the copy knew. Mutation: tell the writer of no answer.
+  // holds what the copy knew: here no record of this seat, so no revision
+  // either. Mutation: tell the writer of no state.
   test("is written again where the record comes back older and without it", async () => {
     const { presses, interval, record, store } = await openRoom();
     await interval();
     expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
-    record.revision = 7;
-    flush(() => store.applyChatRead({ handle: "ada", revision: 7, replaces: true }));
+    record.revision = undefined;
+    flush(() => store.applyChatRead({ handle: "ada", replaces: true }));
     await interval();
     await interval();
     expect(marks(presses)).toEqual([
@@ -1147,9 +1149,51 @@ describe("a room's place", () => {
     ]);
   });
 
-  // THE FRAME'S ANSWER IS THE LAST SEAT'S for a moment where the tab's seat
-  // has moved: how far they had read says nothing about this one. Mutation:
-  // follow whatever record the answer carries.
+  // THE CHAT LOG CAN HAVE BEEN PUT BACK WITH IT, which the answer that carries
+  // the older record says and the one drawn until then does not. Mutation: take
+  // the log's end from whichever answer the rooms gave last.
+  test("is not written again past where the chat log was put back to", async () => {
+    const { presses, interval, record, log, store } = await openRoom();
+    await interval();
+    record.revision = 7;
+    log.seq = 5;
+    flush(() => store.applyChatRead({ handle: "ada", revision: 7, replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+  });
+
+  // WHAT THE LAST FLUSH WROTE IS THE RECORD'S from the flush's own answer on:
+  // the rooms may not have been answered since, and a store that went back to
+  // what they last said has lost it all the same. Mutation: tell the writer of
+  // the rooms' answers alone.
+  test("is written again where the store lost it before the rooms were answered since", async () => {
+    const five = packPosition(said(5).position)!;
+    const before = { handle: "ada", revision: 40, cursors: { [GENERAL]: five } };
+    const after = { handle: "ada", revision: 41, cursors: { [GENERAL]: twelve } };
+    const { presses, interval, store } = await openRoom({ ...before }, (tool) =>
+      applied(tool, { read: after }),
+    );
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+    // AN ANSWER THE FLUSH OVERTOOK is no store gone back: the rooms are asked
+    // again as the record moves, and answer with it as it was before. Mutation:
+    // tell the writer of each of the rooms' answers as well as of the flush's.
+    await interval();
+    await interval();
+    expect(marks(presses)).toHaveLength(1);
+    flush(() => store.applyChatRead({ ...before, replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { cursors: { [GENERAL]: twelve } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  // WHAT THE TAB HOLDS IS THE LAST SEAT'S for a moment where its seat has moved:
+  // how far they had read says nothing about this one. Mutation: follow the
+  // state the tab holds, whoever it names.
   test("is not taken for put back by what another seat had read there", async () => {
     const record: ChatReadState = {
       handle: "bo",
