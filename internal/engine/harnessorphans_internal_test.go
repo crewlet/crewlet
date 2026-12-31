@@ -12,7 +12,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -1004,15 +1003,14 @@ func TestTheLiveNodesSayWhatTheyOpen(t *testing.T) {
 // that it holds none. Mutation: say the active key alone.
 func TestANodeSaysEveryKeyOfItsRing(t *testing.T) {
 	t.Parallel()
-	e := &Engine{boot: &config.Bootstrap{Secrets: config.Secrets{ActiveKeyID: "k2",
-		Keys: []config.SecretKey{{ID: "k1", Material: "m1"}, {ID: "k2", Material: "m2"}}}}}
+	e := &Engine{keys: fileKeys{sealing: secrets.Keyring{ActiveID: "k2", Keys: map[string][]byte{"k2": nil, "k1": nil}}}}
 	if got := e.harnessReads(); got.Version != coord.HarnessPendingVersion || !slices.Equal(got.Keys, []string{"k1", "k2"}) {
 		t.Errorf("it says %+v, want both ids at this build's version", got)
 	}
-	if got := (&Engine{boot: &config.Bootstrap{}}).harnessReads(); got == nil || len(got.Keys) != 0 {
-		t.Errorf("without a keyring it says %+v, want that it holds none", got)
+	if got := (&Engine{keys: fileKeys{}}).harnessReads(); got == nil || len(got.Keys) != 0 {
+		t.Errorf("without a key it says %+v, want that it holds none", got)
 	}
 	if got := (&Engine{}).harnessReads(); got != nil {
-		t.Errorf("without a bootstrap it says %+v, want nothing", got)
+		t.Errorf("without any to tell from it says %+v, want nothing", got)
 	}
 }

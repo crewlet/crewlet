@@ -157,11 +157,11 @@ func reachFleet(ctx context.Context, b *config.Bootstrap) (*fleetReached, error)
 	if err != nil {
 		return nil, err
 	}
-	ring, err := recordKeyring(b)
+	keys, err := keysIn(b)
 	if err != nil {
-		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
+		return nil, err
 	}
-	wire, err := newNodeOrderWire(ring)
+	wire, err := newNodeOrderWire(keys.Signing())
 	if err != nil {
 		return nil, err
 	}

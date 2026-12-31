@@ -273,14 +273,10 @@ func (m SeatHarnessMemory) OpenHarnessFile(ctx context.Context, f executordomain
 // (`executor_values`) is what an operator waits out before dropping one.
 func (e *Engine) ExecutorSessions() (*executordomain.SessionStore, error) {
 	objects := e.Objects()
-	if objects == nil || e.boot == nil {
+	if objects == nil || e.keys == nil {
 		return nil, nil
 	}
-	ring, err := e.boot.Secrets.Keyring()
-	if err != nil {
-		return nil, fmt.Errorf("engine: executor sessions: %w", err)
-	}
-	sealer, err := secrets.NewStreamSealer(ring)
+	sealer, err := secrets.NewStreamSealer(e.keys.Sealing())
 	if err != nil {
 		return nil, fmt.Errorf("engine: executor sessions: %w", err)
 	}

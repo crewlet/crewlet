@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -1168,9 +1167,8 @@ func TestTheRestoreOpensTheObjectItsRowNamesAsItStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{objects: &objectStore{store: objects}, boot: &config.Bootstrap{Secrets: config.Secrets{
-		ActiveKeyID: "k1", Keys: []config.SecretKey{{ID: "k1",
-			Material: base64.StdEncoding.EncodeToString([]byte("crewlet-test-sealing-key-32bytes"))}}}}}
+	e := &Engine{objects: &objectStore{store: objects}, keys: fileKeys{sealing: secrets.Keyring{ActiveID: "k1",
+		Keys: map[string][]byte{"k1": []byte("crewlet-test-sealing-key-32bytes")}}}}
 	sessions, err := e.ExecutorSessions()
 	if err != nil || sessions == nil {
 		t.Fatalf("ExecutorSessions: %v (a store: %t), want the store over the node's objects and keyring", err,

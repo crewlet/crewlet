@@ -216,7 +216,7 @@ mcp_servers:
 	boot := &config.Bootstrap{Secrets: config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{
 		{ID: "k1", Material: base64.StdEncoding.EncodeToString([]byte("crewlet-test-signing-key-32bytes"))}}}}
 	node := func(id string) *Engine {
-		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot,
+		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot, keys: fileKeysOf(t, boot),
 			testNode: id, webhookBase: "https://crewlet.example.com", externalBase: "https://crewlet.example.com"}
 		e.epoch.current.Store(company)
 		return e

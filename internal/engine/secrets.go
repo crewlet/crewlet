@@ -28,17 +28,14 @@ import (
 // string" differently.
 func (e *Engine) LookupSecret(name string) (string, bool) { return e.resolver().LookupOK(name) }
 
-// deriveKey is a key for one purpose from this node's secrets keyring, alike on
-// every node holding it ([secrets.Keyring.Derive]), or nil where the node holds
-// none. A seat-access session fingerprints a credential with it.
+// deriveKey is a key for one purpose from the fleet's keys, alike on every node
+// ([secrets.Keyring.Derive]), or nil where the node holds none. A seat-access
+// session fingerprints a credential with it.
 func (e *Engine) deriveKey(info string) []byte {
-	if e.boot == nil {
+	if e.keys == nil {
 		return nil
 	}
-	ring, err := e.boot.Secrets.Keyring()
-	if err != nil {
-		return nil
-	}
+	ring, _ := e.keys.Sealing().Ring()
 	return ring.Derive(info)
 }
 

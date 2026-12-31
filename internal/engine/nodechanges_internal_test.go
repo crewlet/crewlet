@@ -68,7 +68,7 @@ func starts(t *testing.T, e *Engine, q *saidQueue, b config.Bootstrap, amend fun
 	if amend != nil {
 		amend(&b)
 	}
-	e.boot = &b
+	e.boot, e.keys = &b, fileKeysOf(t, &b)
 	e.sayWhatChanged(t.Context())
 	return q.taken()
 }

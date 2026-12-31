@@ -275,12 +275,6 @@ func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at state
 // backupOptions is the backup service as the engine alone can wire it. Logs is
 // the register's, so a domain registered later is in every manifest.
 func (e *Engine) backupOptions() (backup.Options, error) {
-	// The keyring the appliers open every record with, since the records a
-	// restore replays past the copy are read for the files they name.
-	records, err := e.RecordKeyring()
-	if err != nil {
-		return backup.Options{}, err
-	}
 	var streamDir string
 	if e.boot != nil {
 		streamDir = e.boot.Stream.StoreDir
@@ -307,7 +301,9 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// trim hold and its announced backup point.
 		NodeID:  e.Node().ID(),
 		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide, Bucket: natsobj.Stream},
-		Keyring: records,
+		// What the appliers open every record with, since the records that a
+		// restore replays past the copy are read for the files they name.
+		Keyring: e.keys.Signing(),
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
 		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {

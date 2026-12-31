@@ -24,3 +24,13 @@ func testBootstrap(t testing.TB) config.Bootstrap {
 	b.Secrets.Keys = []config.SecretKey{{ID: "test", Material: secrets.EncodeKey(key)}}
 	return b
 }
+
+// fileKeysOf is the keys in b's file, for an engine that a test builds by hand.
+func fileKeysOf(t testing.TB, b *config.Bootstrap) fleetKeys {
+	t.Helper()
+	keys, err := keysIn(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}

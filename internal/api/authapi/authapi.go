@@ -765,6 +765,11 @@ type Options struct {
 	// would mint cookies the next node rejects.
 	Bootstrap *config.Bootstrap
 
+	// Keys is what a sign-in with the issuer is sealed under while the person
+	// is there, and its request keys are derived from: the fleet's, since the
+	// person comes back to any node. REQUIRED beside Issuer.
+	Keys runtoken.Source
+
 	// SignIn is the company's sign-in policy as this node holds it, read on
 	// every sign-in: the second factor, the password floor, the lifetime and
 	// the step-up window (ADR-0152). REQUIRED.
@@ -977,6 +982,7 @@ func New(opts Options) (*Service, error) {
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
+		{"Keys", opts.Issuer != nil && opts.Keys == nil},
 		{"Checks", opts.Issuer != nil && opts.Checks == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 		{"Marks", opts.Marks == nil},
@@ -1010,15 +1016,11 @@ func New(opts Options) (*Service, error) {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
 	if s.issuer != nil {
-		material, err := opts.Bootstrap.Secrets.TokenMaterial()
+		sealer, err := newFlights(opts.Keys)
 		if err != nil {
 			return nil, err
 		}
-		sealer, err := newFlights(material)
-		if err != nil {
-			return nil, err
-		}
-		requests, err := keyring.Derive(material, deriveRequestKeys)
+		requests, err := keyring.Derive(opts.Keys, deriveRequestKeys)
 		if err != nil {
 			return nil, err
 		}

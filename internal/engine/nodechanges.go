@@ -89,7 +89,12 @@ const nodeChangesUnsaid = "what changed on this node since its last start is not
 // fleet's keyring. WITHOUT ONE A CREDENTIAL THAT MOVED GOES UNSAID: a digest under no key
 // is one to guess the credential from.
 func (e *Engine) runsOnNow(settings []config.NodeSetting) []ranOn {
-	key, keyID := e.deriveKey("crewlet node settings"), e.boot.Secrets.ActiveKeyID
+	var key []byte
+	var keyID string
+	if e.keys != nil {
+		ring, _ := e.keys.Sealing().Ring()
+		key, keyID = ring.Derive("crewlet node settings"), cmp.Or(ring.DerivesFrom, ring.ActiveID)
+	}
 	out := []ranOn{{what: types.NodeRelease, shown: version.String(), given: true}}
 	for _, s := range settings {
 		on := ranOn{what: types.NodeSetting, name: s.Path, shown: s.Shown, given: s.Given}

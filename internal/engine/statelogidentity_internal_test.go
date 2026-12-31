@@ -576,13 +576,9 @@ func aProvisionedTrackerLog(t *testing.T) (*stateLog, *jetstream.Queue, *jetstre
 	}
 	// A runner verifies every record against the keyring and refuses to
 	// start without one.
-	ring, err := recordKeyring(&boot)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &stateLog{
 		nodeID: "node-a", db: db,
-		ceilings: ceilings, run: t.Context(), ring: ring,
+		ceilings: ceilings, run: t.Context(), ring: fileKeysOf(t, &boot).Signing(),
 	}
 	// The replicated estate first, as the runtime's start opens it before
 	// reading any checkpoint.

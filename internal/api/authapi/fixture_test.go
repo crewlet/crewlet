@@ -108,6 +108,13 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 	if replace != nil {
 		replace(&opts)
 	}
+	if opts.Issuer != nil && opts.Keys == nil {
+		keys, err := opts.Bootstrap.Secrets.TokenMaterial()
+		if err != nil {
+			return nil, err
+		}
+		opts.Keys = keys
+	}
 	if opts.SignIn == nil {
 		// READ PER SIGN-IN, so a case changing the Tier A it was handed
 		// changes what the surface enforces.
