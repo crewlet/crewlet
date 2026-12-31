@@ -335,6 +335,15 @@ type Index struct {
 	By string
 }
 
+// indexOf is what the leader said of itself in info.
+func indexOf(info *server.JSApiStreamInfoResponse) Index {
+	index := Index{Last: info.State.LastSeq, Made: madeAt(info)}
+	if info.Cluster != nil {
+		index.By = info.Cluster.Leader
+	}
+	return index
+}
+
 // Index is [Leader.SubjectsSince] with what the leader said of itself.
 func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string]uint64) error) (Index, error) {
 	var (
@@ -365,10 +374,7 @@ func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			index, first = Index{Last: info.State.LastSeq, Made: madeAt(info)}, false
-			if info.Cluster != nil {
-				index.By = info.Cluster.Leader
-			}
+			index, first = indexOf(info), false
 		}
 		return info.State.Subjects, info.Total, nil
 	}, visit)

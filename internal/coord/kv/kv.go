@@ -186,7 +186,7 @@
 // copy. One whose volume failed goes on delivering what held then, as live: a seat
 // reads as held by a node long gone. So a pass has a consumer that only the stream's
 // LEADER makes, over its own copy ([jsapi.Leader.Newest]). One that did not come to its
-// end is thrown away for another, and after [passesMost] every key the index names is
+// end is thrown away for another, and after [jsapi.PassesMost] every key the index names is
 // read by itself ([answerUnder]).
 //
 // A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was

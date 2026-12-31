@@ -46,7 +46,7 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 // asked for, to spare a tenth of a second. A beat shows the end instead.
 func (b settledBucket) passOf(keys []string, headers bool, index jsapi.Index) jsapi.Pass {
 	mark := index.Newest
-	if !headers && b.quiet(strings.TrimPrefix(mark, bucketSubjects(b))) > passIdle {
+	if !headers && b.quiet(strings.TrimPrefix(mark, bucketSubjects(b))) > jsapi.PassIdle {
 		mark = ""
 	}
 	filters := make([]string, len(keys))
@@ -54,5 +54,5 @@ func (b settledBucket) passOf(keys []string, headers bool, index jsapi.Index) js
 		filters[i] = bucketSubjects(b) + key
 	}
 	return jsapi.Pass{Filters: filters, HeadersOnly: headers, Term: b.timing.OwnTerm, UpTo: index.Last,
-		Mark: mark, Quiet: b.quietUnder(keys)}
+		Mark: mark, Quiet: b.passQuiet(keys)}
 }

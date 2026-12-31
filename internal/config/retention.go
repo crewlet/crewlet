@@ -120,9 +120,9 @@ const (
 	// `trim_blocked` fires long before. At 64 MiB it would fill in under three
 	// months.
 	//
-	// NO BARRIER TERM, by declaration: no identity read is `linearizable`, so the
-	// domain declares a read rate of zero (statelog.ReadModel). A lagging node's
-	// checks for the log's end (statelog.EndChecksPerDay) are 400 KiB a day.
+	// NO BARRIER TERM, by declaration: no identity read is `linearizable`, so the domain
+	// declares a read rate of zero (statelog.ReadModel). A lagging node's checks for the
+	// log's end (statelog.EndChecksPerDay) are 400 KiB a day, a change to people is one.
 	DefaultIamLogMaxBytes int64 = 512 << 20
 
 	// IamLogMaxBytesFloor is 64 MiB, not the gibibyte [engine.MinDomainCeiling]

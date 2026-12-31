@@ -75,7 +75,7 @@ func TestAPauseWatchWhosePassesAreLostStillAnswersWhole(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	wire := countWireReads(t, nc, f.positions)
-	f.positions = failing(f.positions, passesMost, jsapi.ErrPassLost)
+	f.positions = failing(f.positions, jsapi.PassesMost, jsapi.ErrPassLost)
 	updates, err := f.WatchSeatPauses(ctx)
 	if err != nil {
 		t.Fatalf("WatchSeatPauses: %v", err)
@@ -104,7 +104,7 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 	t.Parallel()
 	nc := embeddedNATS(t)
 	f := openFleet(t, nc)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*passIdle)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*jsapi.PassIdle)
 	defer cancel()
 
 	pauseSeat(t, f, "ops")

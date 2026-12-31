@@ -243,6 +243,10 @@ var modelCalls = map[string]modelCall{
 		none: "it builds a request of the launch's model and environment alone, only to " +
 			"take the pins the launch starts Copilot with for the question of where it " +
 			"compacts, a session opened and sent no message, which runs no model"},
+	"internal/sandbox/executor/pointsettings.go:pointSettings": {
+		none: "it builds a request of the launch's model and environment alone, only to " +
+			"tell which of the settings a seat keeps that launch leaves out, before the " +
+			"question of where its harness compacts, which runs no model and hands it no words"},
 	"internal/sandbox/kept_unread.go:launch": {
 		none: "it builds a request of a launch's fence and drain alone, for the wait for a " +
 			"kept home to ask whether that launch is over; no box is started with it, and it " +

@@ -225,7 +225,7 @@ func (f *fact) confirmed(box sandbox.Sandbox, r ran, take sandbox.AskedTake, res
 // another, where a failure it cannot place has each run after it asked again.
 func (f *fact) limited(r ran) {
 	f.t.Helper()
-	kind, placed := f.check.provider.EndedKind(harness.RunEnd{Answer: r.Text, Error: r.Error, Failed: !r.Success,
+	kind, placed := f.check.provider.EndedKind(harness.RunEnd{Error: r.Error, Failed: !r.Success,
 		Event: r.Event, Limits: r.Limits, NoLimit: r.NoLimitExit})
 	switch {
 	case r.err != nil:

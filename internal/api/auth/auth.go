@@ -843,6 +843,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 		actor := iam.ActorFor(principal)
 		log.DebugContext(ctx, "api_auth_ok", "actor", actor.Name, "operator_id",
 			actor.OperatorID, "route", path)
+		r = g.decideLate(r)
 		//nolint:contextcheck // the resolved request's; see where Resolve is called
 		entry, tierA := TierA(r.Context())
 		if !tierA {

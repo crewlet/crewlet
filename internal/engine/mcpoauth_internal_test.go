@@ -59,6 +59,8 @@ type oauthVendor struct {
 	// none named, the request granted as asked).
 	registered, granted string
 	scopes              []string
+	// exchanging is what happens while a code is exchanged, or nil.
+	exchanging func()
 }
 
 func newOAuthVendor(t *testing.T) *oauthVendor {
@@ -140,6 +142,12 @@ func (v *oauthVendor) authorize(t *testing.T, address string) (code, state strin
 
 func (v *oauthVendor) token(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	v.mu.Lock()
+	exchanging := v.exchanging
+	v.mu.Unlock()
+	if exchanging != nil && r.PostForm.Get("grant_type") == "authorization_code" {
+		exchanging()
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	refuse := func(code string) {
@@ -224,7 +232,9 @@ mcp_servers:
 	return node("node-a"), node("node-b")
 }
 
-var signingJane = iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: "session:jane"}
+// signingJane acts through a token of a node's file: the engines here have no rows to say
+// whether a session stands.
+var signingJane = iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: iam.TokenLoginPrefix + "jane"}
 
 // signIn signs the company in to the vendor through a, finishing through b.
 func signIn(t *testing.T, v *oauthVendor, a, b *Engine) {

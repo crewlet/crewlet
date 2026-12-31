@@ -29,6 +29,8 @@ func TestARunRefusedAfterARotationIsRelaunchedOnce(t *testing.T) {
 	refused := sandbox.RunEnding{Text: "Failed to authenticate. API Error: 401 {\"type\":\"error\"}",
 		Error: "Failed to authenticate. API Error: 401", At: time.Now()}
 	answered := sandbox.RunEnding{Success: true, Text: "fixed the flake", At: time.Now()}
+	outage := sandbox.RunEnding{Text: "Failed to authenticate, says the deploy log; the key is", At: time.Now(),
+		Error: "API Error: 529 Overloaded"}
 	run := func(signIn string, followUp sandbox.FollowUpReason) sandbox.PendingRun {
 		return sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe", SessionID: "sess-1", SandboxID: "box-1",
 			Launch: sandbox.LaunchRecord{ProviderKey: "plan", SignInID: signIn, FollowUp: followUp}}
@@ -41,8 +43,10 @@ func TestARunRefusedAfterARotationIsRelaunchedOnce(t *testing.T) {
 		"refused on the sign-in in use": {resumeInput{Run: run(current, ""), Ended: refused}, false},
 		"refused again after the relaunch": {resumeInput{Run: run("an-older-sign-in", sandbox.FollowUpSignInReplaced),
 			Ended: refused}, false},
-		"no sign-in recorded at launch":     {resumeInput{Run: run("", ""), Ended: refused}, false},
-		"answered on a replaced sign-in":    {resumeInput{Run: run("an-older-sign-in", ""), Ended: answered}, false},
+		"no sign-in recorded at launch":  {resumeInput{Run: run("", ""), Ended: refused}, false},
+		"answered on a replaced sign-in": {resumeInput{Run: run("an-older-sign-in", ""), Ended: answered}, false},
+		"failed on an outage, after a model's words of a refusal": {
+			resumeInput{Run: run("an-older-sign-in", ""), Ended: outage}, false},
 		"a person's answer carries it on":   {resumeInput{Run: run("an-older-sign-in", ""), Ended: refused, Asked: &sandbox.AskedRun{}}, false},
 		"a lost host carries it on already": {resumeInput{Run: run("an-older-sign-in", ""), Ended: refused, Lost: &sandbox.LostRun{}}, false},
 	} {

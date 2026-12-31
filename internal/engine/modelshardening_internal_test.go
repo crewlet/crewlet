@@ -65,7 +65,9 @@ func TestAStartWhoseCodeCannotBeRecordedSaysSo(t *testing.T) {
 // finish is closed, whatever its context says: a harness slow to exit.
 type stubbornLogin struct{ finish chan struct{} }
 
-func (f *stubbornLogin) login(_ context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
+func (f *stubbornLogin) login(_ context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode),
+	_ func(context.Context) error) error {
+
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 		Lifetime: 15 * time.Minute})
 	<-f.finish
@@ -159,7 +161,9 @@ func TestAnApprovalIsStoredReactivatedAndSaid(t *testing.T) {
 	writer := &slowWriter{delay: 300 * time.Millisecond}
 	e.UseConfigWriter(writer)
 	e.signIns.finalBudget = 50 * time.Millisecond
-	e.signIns.login = func(ctx context.Context, p *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
+	e.signIns.login = func(ctx context.Context, p *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode),
+		_ func(context.Context) error) error {
+
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 			Lifetime: 15 * time.Minute})
 		<-approve
@@ -277,7 +281,9 @@ func TestACancelHonoursItsCaller(t *testing.T) {
 	login := &fakeDeviceLogin{finish: make(chan error)}
 	e := signInNode(t, fleet, leases, "node-1", login)
 	release := make(chan struct{})
-	e.signIns.login = func(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
+	e.signIns.login = func(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode),
+		_ func(context.Context) error) error {
+
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 			Lifetime: 15 * time.Minute})
 		<-release

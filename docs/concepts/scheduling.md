@@ -422,13 +422,14 @@ sessions that much longer, within each seat's byte budget
 **What it costs.** A continued fire sends the schedule's whole session context
 before its brief, and every request of its run carries it again (mostly from the
 prompt cache, all counted against the seat's windows). Harness compaction bounds
-it: Claude Code compacts at its model's window less its own headroom, OpenCode
-near its model's window. So *n* Claude Code requests on a 1 000 000-token model
-are charged up to about *n* × 967 000 input tokens before output, where a fresh
-fire begins at its harness's prompt and brief: an hourly check at that point
-making ten requests is charged about 9.7 million input tokens a fire, some 232
-million a day. The first launch is held to that context, as any continued launch
-is, and waits for a window with room for it
+it: Claude Code compacts a little short of
+[the window it goes by](code-sandbox.md#what-a-continued-launch-costs), OpenCode
+near its model's. So *n* Claude Code requests on a 1 000 000-token model are
+charged up to about *n* × 967 000 input tokens before output, or *n* × 367 000 on
+its smaller window, where a fresh fire begins at its harness's prompt and brief:
+an hourly check making ten requests at 367 000 is charged about 3.7 million input
+tokens a fire, some 88 million a day. The first launch is held to that context, as
+any continued launch is, and waits for a window with room for it
 ([Budgets and Spend](../guides/budgets-and-spend.md#budget-windows)). There is
 **no per-schedule switch**: the seat's and company's ceilings and that floor
 bound the spend, and `turn_engine.conversation_session.enabled: false` starts

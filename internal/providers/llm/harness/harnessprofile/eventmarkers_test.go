@@ -65,11 +65,11 @@ func TestTheEventsMarkerScopeIsRefusedUnlessWhole(t *testing.T) {
 }
 
 // The scope's fields say where IT looks. Beside any other scope they would be
-// read by nothing, and the markers matched as substrings of the answer and
-// stderr while the profile appeared to say otherwise.
+// read by nothing, and the markers matched as substrings of what the harness
+// said while the profile appeared to say otherwise.
 func TestMarkerEventsAreRefusedOutsideTheEventsScope(t *testing.T) {
 	t.Parallel()
-	for _, scope := range []string{"", "answer-and-stderr", "stderr"} {
+	for _, scope := range []string{"", "stdout-and-stderr", "stderr"} {
 		for _, extra := range []map[string]any{
 			{"marker_scope": scope},
 			{"marker_scope": scope, "marker_events": []any{}},

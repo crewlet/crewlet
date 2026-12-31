@@ -1,38 +1,20 @@
 package webhooks_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
-
-// encodedRawWebhookSize is what one body costs on the wire: the published
-// event carries the parsed map AND the exact signed bytes, exactly as
-// Receiver.accept builds it.
-func encodedRawWebhookSize(t *testing.T, filler string) int {
-	t.Helper()
-	raw := []byte(`{"payload":"` + filler + `"}`)
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("fixture is not a JSON object: %v", err)
-	}
-	ev := events.New(types.RawWebhook{Body: body, BodyRaw: raw}, events.NewTrace())
-	ev.Source = "tracker"
-	encoded, err := json.Marshal(ev)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return len(encoded)
-}
 
 // TestAnOversizedDeliveryIsRefusedPermanently pins the difference between the
 // two ways a publish can fail.
@@ -75,33 +57,48 @@ func TestATransientPublishFailureStillAsksForARetry(t *testing.T) {
 	}
 }
 
-// TestTheEncodedSizeIsWhatDecides is the finding that withdrew the derived
-// body cap: a webhook body's cost on the wire is a property of its BYTES, not
-// its length, so no divisor at the edge can decide this.
+// WHATEVER IS READ CAN BE QUEUED, up to what its headers take, and whatever is in it:
+// a vendor's long issue is as welcome with a page of markup in it as with plain words.
+// Its row in the event log is there too, without the payload where that is too large
+// for a row, and says so with the payload's size.
 //
-// encoding/json escapes '<', '>' and '&' to six bytes each, and the published
-// event carries the parsed body re-marshaled ALONGSIDE the exact signed bytes
-// as base64. So two bodies of identical length reach the transport at very
-// different sizes, and a cap derived from length alone is either wrong for one
-// or wasteful for the other. Measured here rather than asserted, because the
-// ratio is the thing that was got wrong.
-func TestTheEncodedSizeIsWhatDecides(t *testing.T) {
+// Mutations: carry the parsed body beside the bytes, and neither is queued; leave the
+// record at its first refusal, and the delivery of markup has no row; leave the row's
+// text as it was, and it doesn't say why it is empty.
+func TestWhateverIsReadCanBeQueued(t *testing.T) {
 	t.Parallel()
-	const n = 100_000
-
-	plain := encodedRawWebhookSize(t, strings.Repeat("a", n))
-	escaped := encodedRawWebhookSize(t, strings.Repeat("&", n))
-
-	if escaped <= plain {
-		t.Fatalf("escape-heavy body encoded to %d bytes and plain to %d: if these "+
-			"were equal a length-derived cap would be sound", escaped, plain)
-	}
-	// The plain case is the ~2.3x the withdrawn cap assumed; the escaped
-	// case is ~7.3x. Pinned loosely — the point is the GAP, not the digits.
-	if ratio := float64(escaped) / float64(plain); ratio < 2.0 {
-		t.Errorf("escaped/plain ratio is %.2f; the withdrawn derivation assumed "+
-			"one factor covered both, and this is the measurement that says it "+
-			"cannot", ratio)
+	for name, c := range map[string]struct {
+		filler string
+		whole  bool
+	}{"plain words": {filler: "word ", whole: true}, "markup": {filler: "<&>"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEdge(t)
+			const headers = 8 << 10
+			long := strings.Repeat(c.filler, (webhooks.MaxBodyBytes-headers)/len(c.filler))
+			body := []byte(`{"action":"opened","text":"` + long + `"}`)
+			if res := e.post(t, "/webhooks/tracker", body, signed(body)); res.Code != http.StatusOK {
+				t.Fatalf("a delivery of %d bytes is answered %d, want 200: %s", len(body), res.Code, res.Body)
+			}
+			if e.published.count() != 1 {
+				t.Fatalf("%d wakes were queued, want one", e.published.count())
+			}
+			rows := e.rows(t)
+			if len(rows) != 1 || rows[0].Type != "webhook:tracker" {
+				t.Fatalf("the event log has %d rows, want the delivery's", len(rows))
+			}
+			row, err := e.events.ByID(t.Context(), rows[0].ID, time.Now())
+			if err != nil {
+				t.Fatalf("read the row: %v", err)
+			}
+			if whole := bytes.Equal(row.Payload, body); whole != c.whole || len(row.Payload) == 0 {
+				t.Errorf("the row's payload is the delivery's %d bytes: %v (it has %d), want %v", len(body), whole, len(row.Payload), c.whole)
+			}
+			left := "its payload of " + textcut.Size(len(body)) + " is left out"
+			if says := strings.Contains(rows[0].Summary, left); says == c.whole {
+				t.Errorf("the row reads %q; says %q: %v, want %v", rows[0].Summary, left, says, !c.whole)
+			}
+		})
 	}
 }
 

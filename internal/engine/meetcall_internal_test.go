@@ -2,16 +2,20 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -197,6 +201,55 @@ func TestACallCutOnceItsMeetIsWrittenStillStartsItsSeats(t *testing.T) {
 	eventually(t, "swe to be recorded joined", func() bool {
 		return r.participant(t, got.Meet.ID, "swe").State == meet.StateJoined
 	})
+}
+
+// A MEET IS FOR WHOMEVER ITS CALLER'S RUN WORKS FOR (ADR-0109), on its record as on the start that wakes the
+// colleague it calls: for a stranger where somebody the company doesn't know woke that run, and for the
+// caller's own seat where nobody did. A person whose own message woke it comes with no permissions named, so
+// as the company holds them once the colleague's turn starts, and one it was handed on for with theirs.
+//
+// Mutation: open a meet for the caller's seat, whoever woke its run, and the first is the seat's. Name who
+// handed the run on, or leave out the permissions that came with it, and the last goes red.
+func TestAMeetIsForWhomeverItsCallersRunWorksFor(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	var mu sync.Mutex
+	started := map[uuid.UUID]*types.WorkingFor{}
+	r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			started[start.MeetID] = start.Message.WorkingFor
+		}
+	})
+	handedOn := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo", Grants: &[]iam.Grant{iam.GrantWorklet}}
+	for turn, tc := range map[string]struct {
+		run   sandbox.PendingRun
+		calls string // a seat has room for two of the calls
+		want  *types.WorkingFor
+	}{
+		"for-a-stranger": {sandbox.PendingRun{CeilingKind: authz.CeilingStranger}, "swe",
+			&types.WorkingFor{Kind: types.WorkingForStranger}},
+		"for-its-seat": {sandbox.PendingRun{CeilingKind: authz.CeilingNone}, "swe", asSeat("lead")},
+		"for-a-person": {sandbox.PendingRun{Requester: "ceo", CeilingKind: authz.CeilingRequester}, "qa", forSeat("ceo")},
+		"handed-on": {sandbox.PendingRun{Requester: "swe", WorkingFor: handedOn, CeilingKind: authz.CeilingRequester},
+			"qa", handedOn},
+	} {
+		tc.run.TurnID, tc.run.AgentHandle, tc.run.ConversationKey = turn, "lead", "chatlet:"+turn
+		r.atWork(t, tc.run)
+		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: turn, Summary: "the release plan",
+			Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: tc.calls, Needed: true}}})
+		if err != nil || got.Meet == nil {
+			t.Fatalf("%s: the call opened nothing: %+v, %v", turn, got.Seats, err)
+		}
+		mu.Lock()
+		start := started[got.Meet.ID]
+		mu.Unlock()
+		if !reflect.DeepEqual(got.Meet.WorkingFor, tc.want) || !reflect.DeepEqual(start, tc.want) {
+			t.Errorf("%s: the meet is for %+v and starts %s for %+v, want %+v", turn, got.Meet.WorkingFor, tc.calls, start,
+				tc.want)
+		}
+	}
 }
 
 // A START THAT COULD NOT BE PUBLISHED GIVES ITS CLAIM BACK: its seat is declined,

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -354,14 +355,15 @@ func (b *syncBuffer) String() string {
 // A FORGED COOKIE IS A BEARER FAILURE; AN EXPIRED ONE IS NEITHER A FAILURE NOR
 // A ROW.
 //
-// A tab left open over a weekend presents a cookie that verifies and whose
+// A tab left open over a weekend, or since before everybody was signed out,
+// presents a cookie that verifies and whose
 // session is over: counting that as a failure would page somebody for every
 // such tab. Nor is its expiry announced — nobody authored it, and every ending
 // somebody did author was announced by whoever wrote the record — so it is
 // refused, its cookie cleared, and nothing is published.
 //
 // Mutation: count every refused cookie as a failure and the expired case
-// counts three; announce an expiry and the trail holds a row.
+// counts three; take an ended key for an unknown one, and the last counts one; announce an expiry and the trail holds a row.
 func TestAForgedCookieIsCountedAndAnExpiredOneIsNeither(t *testing.T) {
 	t.Parallel()
 	rig := newSignedIn(t)
@@ -387,6 +389,20 @@ func TestAForgedCookieIsCountedAndAnExpiredOneIsNeither(t *testing.T) {
 	}
 	if got := tr.failed(types.FailBearer); got != 1 {
 		t.Errorf("an expired cookie was counted as a failure (%d in all)", got)
+	}
+	// And one that a key signed which ended as everybody was signed out.
+	rig3 := newSignedIn(t)
+	signer, err := session.New(session.Options{Material: runtoken.OneKey("k2", "the-key-that-came-after"), Known: sessionKeyring(),
+		Clock: fleettime.New(func() time.Time { return rig3.at }, nil)})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	rig3.signer = signer
+	if got := rig3.call(rig3.withAudit(tr), http.MethodGet, "/agents", rig3.withCookie); got.status != http.StatusUnauthorized {
+		t.Fatalf("a cookie from before everybody was signed out answered %d", got.status)
+	}
+	if got := tr.failed(types.FailBearer); got != 1 {
+		t.Errorf("a cookie from before everybody was signed out was counted as a failure (%d in all)", got)
 	}
 	tr.mu.Lock()
 	published := len(tr.events)

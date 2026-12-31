@@ -338,12 +338,12 @@ func TestAStatusRecordCarriesHowFarItsNodeIsWithTheFiles(t *testing.T) {
 // WHICH OF THE FLEET'S KEYS A NODE HAS TRAVELS ON ITS RECORD, with what a later build says of them: read back
 // as written, and a part that is none read as no part.
 //
-// Mutation: leave the newest one out, or those that its file doesn't open; drop what a later build says.
+// Mutation: leave the newest one out, the use that it goes by, or those that its file doesn't open; write any name; drop what a later build says.
 func TestAStatusRecordCarriesWhichOfTheFleetsKeysItsNodeHas(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
 	for name, k := range map[string]*coord.KeysStatus{
-		"it has each":              {Newest: "0a1b2c3d4e5f"},
+		"it has each":              {Newest: "0a1b2c3d4e5f", Store: "0a1b2c3d4e5e", Use: 3},
 		"its file lacks one":       {Newest: "0a1b2c3d4e5f", Shut: []string{"5f4e3d2c1b0a"}},
 		"a later build says more":  {Newest: "0a1b2c3d4e5f", Extra: map[string]json.RawMessage{"since": json.RawMessage(`7`)}},
 		"a node that says nothing": nil,
@@ -355,6 +355,10 @@ func TestAStatusRecordCarriesWhichOfTheFleetsKeysItsNodeHas(t *testing.T) {
 		if _, sent := wireOf(t, want)["keys"]; sent != (k != nil) {
 			t.Errorf("%s: which it has was written: %t", name, sent)
 		}
+	}
+	odd := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Keys: &coord.KeysStatus{Newest: "a key", Store: "a store", Use: 3}}
+	if got := recorded(t, odd).Keys; !reflect.DeepEqual(got, &coord.KeysStatus{Use: 3}) {
+		t.Errorf("names that no key and no store has are read back as %+v, want none", got)
 	}
 	if got := decoded(t, map[string]any{"epoch": 2, "keys": 7}); got.Keys != nil {
 		t.Errorf("a part that is no part reads as %+v, want none", got.Keys)

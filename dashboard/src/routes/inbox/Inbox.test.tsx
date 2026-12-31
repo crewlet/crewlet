@@ -2955,8 +2955,60 @@ describe("the pane", () => {
       const lead = document.querySelector(".crewlet-reading-pane__lead")!;
       expect(lead.querySelector("img")).toBeNull();
       expect(lead.querySelector("h1, h2, h3, h4, h5, h6")).toBeNull();
-      expect(lead.querySelectorAll("pre")).toHaveLength(1);
-      expect(lead.querySelector("pre")!.textContent).toBe("logrotate --force /etc/logrotate.conf");
+      expect(lead.querySelector("pre")).toBeNull();
+    });
+
+    // WHOEVER MAY APPROVE A COMMAND READS IT BESIDE ITS QUESTION, with the start
+    // of what it is given; any other reader of the run is sent no command and is
+    // drawn none. Mutation: drop the command from the pane, or draw it without
+    // asking whether the reader may answer, and this is red.
+    test("a held command is drawn for whoever may approve it, and for nobody else", async () => {
+      approvals(false);
+      location.hash = "#/inbox/run/turn-9";
+      const command = "sudo sh -s";
+      const asked = (may: boolean, args: Record<string, unknown>) => ({
+        ...heldRun({
+          server: "crewlet",
+          tool: "ssh_operate",
+          raw: "ssh_operate",
+          fixed: true,
+          approvers: "ssh",
+          act: "ssh_operate",
+        }),
+        put_to_you: true,
+        may_answer: may,
+        needs_you: true,
+        held_arguments: { host: "api-1", reason: "apply the setup", ...args },
+      });
+      const code = () =>
+        [...document.querySelectorAll(".crewlet-reading-pane pre")].map((pre) => pre.textContent);
+      const draw = async (run: ReturnType<typeof asked>) => {
+        mount({
+          answers: {
+            decisions: decisionsOf({
+              kind: "run",
+              at: run.updated_at,
+              run,
+              put_to_you: true,
+              may_answer: run.may_answer,
+              needs_you: true,
+            }),
+            executors: { runs: [run] },
+          },
+        });
+        await settle();
+        expect(screen.getAllByText("Run a command on api-1?").length).toBeGreaterThan(0);
+      };
+      await draw(asked(true, { command, stdin: "echo setup\n".repeat(300) }));
+      const [shown, given] = code();
+      expect(shown).toBe(command);
+      expect(given!.startsWith("echo setup\necho setup")).toBe(true);
+      expect(given!.length).toBeLessThanOrEqual(2048);
+      expect(screen.getByText("This is its start. The review shows all of it.")).toBeTruthy();
+      cleanup();
+      const left = "(not kept on this record)";
+      await draw(asked(false, { command: left, stdin: left }));
+      expect(code()).toEqual([]);
     });
 
     // AN ESCALATION READS ITS DELEGATES BEFORE THE CALL (ADR-0125): who put it

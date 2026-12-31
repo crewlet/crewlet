@@ -18,10 +18,8 @@ import (
 func (ClaudeCode) meter(ctx context.Context, r io.Reader, session, release string,
 	large *passBudget) (meterReading, error) {
 
-	var read meterReading
-	var err error
 	var left leftReading
-	read.tokens, read.count, read.next, err = meterArchive(ctx, r, session, release, large, &left)
+	read, err := meterArchive(ctx, r, session, release, large, &left)
 	// WHAT THE COUNT COULD NOT READ WHOLE says nothing of what the session lacks.
 	if err == nil && read.count.Mark != sandbox.CountUnread {
 		read.left = left.left()
@@ -31,9 +29,9 @@ func (ClaudeCode) meter(ctx context.Context, r io.Reader, session, release strin
 
 // meterArchive is the input of the last request a Claude Code archive's main
 // thread of session records, zero where it records none, what Claude Code
-// counts the session at, and what it estimates the next request at, read off
-// ONE walk of that thread ([walkThread]) by the three readings, and beside's,
-// under large.
+// counts the session at and on which model, and what it estimates the next request
+// at, read off ONE walk of that thread ([walkThread]) by the three readings, and
+// beside's, under large.
 // The count is marked where the archive's members say so (measure.go's file comment)
 // and unread where the archive does not read to its end, and the estimate is
 // none where the count is unread or of a release its rules were not read in;
@@ -42,7 +40,7 @@ func (ClaudeCode) meter(ctx context.Context, r io.Reader, session, release strin
 // harness may swap it in, but what it swaps in is smaller than the session it
 // replaces, so the estimate of the session whole is the floor's safe side.
 func meterArchive(ctx context.Context, r io.Reader, session, release string,
-	large *passBudget, beside ...threadReading) (int64, *sandbox.ResumedCount, sandbox.NextRequest, error) {
+	large *passBudget, beside ...threadReading) (meterReading, error) {
 
 	var (
 		callers countMarks
@@ -54,8 +52,8 @@ func meterArchive(ctx context.Context, r io.Reader, session, release string,
 	if release == "" || !releaseAtLeast(release, claudeCountFloor) {
 		callers = callers.with(sandbox.CountRelease)
 	}
-	unread := func(err error) (int64, *sandbox.ResumedCount, sandbox.NextRequest, error) {
-		return 0, count.count(callers.with(sandbox.CountUnread)), sandbox.NextRequest{}, err
+	unread := func(err error) (meterReading, error) {
+		return meterReading{count: count.count(callers.with(sandbox.CountUnread))}, err
 	}
 	zr, err := gzip.NewReader(r)
 	if err != nil {
@@ -108,7 +106,7 @@ func meterArchive(ctx context.Context, r io.Reader, session, release string,
 	if blind := countMarks(0).with(sandbox.CountUnread).with(sandbox.CountRelease); callers&blind != 0 {
 		estimate = sandbox.NextRequest{}
 	}
-	return figure.context(), count.count(callers), estimate, nil
+	return meterReading{tokens: figure.context(), count: count.count(callers), anchor: count.model, next: estimate}, nil
 }
 
 // contextReading is the floor's figure as a reading of the walk

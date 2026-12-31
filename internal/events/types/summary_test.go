@@ -133,7 +133,7 @@ func TestSummaries(t *testing.T) {
 		want:    "LLM unavailable for Engineer (1 provider tried)",
 	}, {
 		// The dashboard builds a branded badge from notification_source, so the
-		// summary leads with the human and never repeats the integration name.
+		// summary leads with the sender and never repeats the integration name.
 		name:    "an inbound message leads with sender and subject",
 		payload: ExternalNotification{NotificationSource: "slack", Sender: "alice", Subject: "Need a hand"},
 		want:    "Message from alice: Need a hand",
@@ -523,7 +523,7 @@ func TestActorChain(t *testing.T) {
 		want    string
 	}{{
 		name: "an explicit override beats everything below it",
-		// An inbound message's actor is the human who sent it. Without the
+		// An inbound message's actor is whoever sent it. Without the
 		// override the envelope reports a Slack message's actor as
 		// "notification_service.slack" — a machine name in a column of human
 		// ones, beside a badge already built from the same string.

@@ -2457,7 +2457,7 @@ func (ClaudeCode) readMainThread(ctx context.Context, box sandbox.Sandbox, paths
 	}
 	walkThread(ctx, body, threadPlainMax, &large, readings...)
 	if counts {
-		reading.Count = count.count(0)
+		reading.Count, reading.Anchor = count.count(0), count.model
 	}
 	if nexts {
 		reading.Next = next.next()

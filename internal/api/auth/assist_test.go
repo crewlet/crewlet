@@ -57,6 +57,7 @@ type served struct {
 	how       iam.Resolution
 	claims    auth.AssistClaims
 	assisted  bool
+	through   string
 	header    http.Header
 	body      string
 	remote    string
@@ -125,7 +126,7 @@ func (rig *assistRig) serve(w http.ResponseWriter, r *http.Request) {
 	claims, assisted := auth.AssistOf(r.Context())
 	rig.mu.Lock()
 	rig.last = served{ran: true, principal: p, how: how, claims: claims, assisted: assisted,
-		header: r.Header.Clone(), body: string(body), remote: r.RemoteAddr,
+		through: auth.BegunThrough(r.Context(), iam.ActorFor(p)), header: r.Header.Clone(), body: string(body), remote: r.RemoteAddr,
 		method: r.Method, uri: r.RequestURI}
 	answer := rig.answerOf
 	rig.mu.Unlock()
@@ -252,6 +253,9 @@ func TestAnAssistGrantIsTheSessionsPrincipalRecomposed(t *testing.T) {
 	}
 	if actor := iam.ActorFor(got.principal); actor.OperatorID != iam.AssistName(g.ID()) {
 		t.Errorf("a write through the grant names %q as its credential", actor.OperatorID)
+	}
+	if session := iam.SessionName(rig.lineage.String()); got.through != session {
+		t.Errorf("what the grant's request begins ends with %q, want the session it was approved in, %q", got.through, session)
 	}
 
 	// THE ROWS DECIDE NOW: the person loses admin after the grant was

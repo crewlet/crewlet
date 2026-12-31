@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -21,22 +22,23 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
-// A device sign-in signs a harness in from the Models page with no terminal
-// on the node: the node taking the request runs the harness's device-code
-// login ([harness.DeviceLogin]), relays its address and code through a
-// coordination record ([coord.DeviceSignIn]), and the person approves in their
-// browser; nothing is pasted back. One session runs per entry fleet-wide
-// ([ErrSignInInProgress]). On approval the login is sealed as the entry's
-// bundle ([secrets.SourceModels]) and the revision re-activated so every node
-// restores it, the newest login winning; a failed re-activation is said on the
-// record and the next apply carries it. A cancel reaches the running node
-// through the record; a stopping node fails its sessions, and every node's
-// sweep fails a session whose node is gone and removes a lapsed record. An
-// apply that removes the model ends its sessions and deletes their records.
+// A device sign-in signs a harness in from the Models page with no terminal on the
+// node: the node taking the request runs the harness's device-code login
+// ([harness.DeviceLogin]), relays its address and code through a coordination record
+// ([coord.DeviceSignIn]), and the person approves in their browser; nothing is pasted
+// back. One session runs per entry fleet-wide ([ErrSignInInProgress]). On approval the
+// login is sealed as the entry's bundle ([secrets.SourceModels]) and the revision
+// re-activated so every node restores it, the newest login winning; a failed
+// re-activation is said on the record and the next apply carries it. One whose asker's
+// session had ended by then is not kept ([Engine.CredentialStands]). A cancel reaches the
+// running node through the record; a stopping node fails its sessions, and every node's
+// sweep fails a session whose node is gone and removes a lapsed record. An apply that
+// removes the model ends its sessions and deletes their records.
 
 // deviceCodeWait is how long a start waits for the harness's address and code
 // before answering the sign-in unavailable: past a harness's cold start and its
@@ -64,6 +66,15 @@ const deviceFinalWriteBudget = 10 * time.Second
 // ([Engine.rebuildForSealedSecrets]), since the apply rebuilding every entry
 // dwarfs the export and the seal.
 const deviceApproveBudget = setup.RecordDeadline
+
+// deviceAskBudget bounds one question of whether an approved login may be kept
+// ([Engine.awaitStarter]): this node's wait for its rows ([requestReadBudget]),
+// and as long for the broker to say how far they must be.
+const deviceAskBudget = 2 * requestReadBudget
+
+// deviceAskPause is between two of them where this node can't tell: a replay or
+// a broker's election takes seconds, and a node without rows answers at once.
+const deviceAskPause = time.Second
 
 var (
 	// ErrSignInInProgress is a start for an entry whose session is running.
@@ -110,13 +121,19 @@ type deviceSignIns struct {
 	// wait that has begun.
 	stopping bool
 
-	// login is harness.DeviceLogin outside a test.
-	login func(ctx context.Context, p *harness.Provider, stamp harness.Stamper, out func(harness.DeviceCode)) error
+	// login is harness.DeviceLogin outside a test, and asks
+	// [Engine.starterStands].
+	login deviceLogin
+	asks  func(ctx context.Context, name string) error
 
 	// approveBudget and finalBudget are [deviceApproveBudget] and
 	// [deviceFinalWriteBudget] outside a test.
 	approveBudget, finalBudget time.Duration
 }
+
+// deviceLogin is [harness.DeviceLogin].
+type deviceLogin func(ctx context.Context, p *harness.Provider, stamp harness.Stamper, out func(harness.DeviceCode),
+	keep func(context.Context) error) error
 
 // deviceSession is one session this node runs: reserved under the entry's key
 // before its record is claimed, so neither a second start on this node nor
@@ -234,6 +251,7 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 	codes := make(chan coded, 1)
 	ended := make(chan coord.DeviceSignIn, 1)
 	sessionCtx, cancel := session.ctx, session.cancel
+	through := auth.BegunThrough(ctx, by)
 	go func() {
 		defer cancel(nil)
 		// STAMPED ON THE FLEET'S TIME, under the session's own context: a
@@ -265,7 +283,7 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 			case codes <- coded{record: pending, err: werr}:
 			default:
 			}
-		})
+		}, func(ctx context.Context) error { return e.awaitStarter(ctx, through) })
 		final := e.endDeviceSignIn(sessionCtx, key, stored.ID, agent, by, loginErr)
 		e.unreserveDeviceSession(session.deviceSession, true)
 		ended <- final
@@ -323,8 +341,7 @@ type reservedSession struct {
 // [SignInInProgressError] where this node already runs one for the entry. The
 // session counts in the node's wait from here, so a stop that begins after
 // this waits for it.
-func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSession,
-	func(context.Context, *harness.Provider, harness.Stamper, func(harness.DeviceCode)) error, error) {
+func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSession, deviceLogin, error) {
 
 	d := &e.signIns
 	d.mu.Lock()
@@ -352,6 +369,36 @@ func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSessio
 		login = harness.DeviceLogin
 	}
 	return reservedSession{deviceSession: session, ctx: ctx}, login, nil
+}
+
+// awaitStarter is [Engine.starterStands] for a login that somebody approved at its
+// vendor, and would have to approve again: asked until this node can tell, for as
+// long as a node may be behind before that is anybody's concern ([statelog.StallGrace]),
+// and ONCE where run is over, since a person's cancel or the node's stop waits for it.
+func (e *Engine) awaitStarter(run context.Context, name string) error {
+	asks := e.signIns.asks
+	if asks == nil {
+		asks = e.starterStands
+	}
+	long := time.NewTimer(statelog.StallGrace)
+	defer long.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(run), deviceAskBudget)
+		err := asks(ctx, name)
+		cancel()
+		if errors.Is(err, errStarterUnknown) {
+			select {
+			case <-time.After(deviceAskPause):
+				continue
+			case <-long.C:
+			case <-run.Done():
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("%w; start it again", err)
+		}
+		return nil
+	}
 }
 
 // budget is a test's budget where it set one, else the constant.

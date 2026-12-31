@@ -76,9 +76,8 @@ func (q *Queue) KeepDeadLetter(_ context.Context, subject, id string, header, bo
 // first, each with the instant its retention lets it go and the header it was
 // kept under — never its body.
 //
-// ALWAYS CURRENT, which the contract does not promise and a caller must not
-// lean on: the broker this twin stands for may answer from a copy behind it,
-// and the reader that has to know holds the listing to DeadLetterMarks.
+// ALWAYS CURRENT, where the contract lets one just dropped be shown: the reader
+// that has to know holds the listing to DeadLetterMarks.
 func (q *Queue) DeadLettersOn(_ context.Context, subject string) ([]queue.Kept, error) {
 	if err := deadLetterSubject(subject); err != nil {
 		return nil, err

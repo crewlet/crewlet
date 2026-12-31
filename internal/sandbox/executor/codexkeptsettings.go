@@ -28,7 +28,8 @@ const codexConfigStored = codexFolder + "/config.toml"
 
 // codexKeptConfig is that file. ONE SETTING CODEX CAN'T READ ENDS EVERY START, where one that Claude Code
 // can't costs its file alone, so a launch asks about them too.
-var codexKeptConfig = layeredFile{Refuses: codexSettingRefused, Faults: codexConfigFaults, AtLaunch: true}
+var codexKeptConfig = layeredFile{Refuses: codexSettingRefused, Faults: codexConfigFaults, AtLaunch: true,
+	MovesPoint: codexMovesPoint}
 
 // codexSettingRefused is why no run has e, a setting of the seat's ([layeredFile.Refuses]). A value of a
 // shape Codex doesn't read is Codex's to say ([codexConfigFaults]).

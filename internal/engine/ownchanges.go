@@ -127,6 +127,14 @@ func (c peopleChanges) LinkIssuer(ctx context.Context, by estate.ChangeAuthor, i
 	return iamdomain.Ended{Result: result}, err
 }
 
+// OwnAccount makes what p changes of their own account on this node, while the
+// credential they ask through stands ([Engine.whileSignedIn]): one that may only enrol
+// too, whose door let it do nothing else.
+func (e *Engine) OwnAccount(own *iamdomain.Writer, p iam.Principal,
+	settings func(context.Context) auth.LineageSettings) *iamdomain.Writer {
+	return e.whileSignedIn(own.For(p), p, settings, true)
+}
+
 // OwnAccountElsewhere makes what one person changes of their own account through
 // another data node, for a node whose identity copy is out of service.
 type OwnAccountElsewhere struct{ pages PeopleWriter }

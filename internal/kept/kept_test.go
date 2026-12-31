@@ -468,14 +468,14 @@ func TestASizePastItsBoundReadsPastIt(t *testing.T) {
 	}
 }
 
-// THIS PACKAGE IMPORTS THE STANDARD LIBRARY AND THE ENGINE'S TEXT ENCODER ONLY.
-// It is a leaf because the writer of a run's row and the condensation of a
-// parked turn both read its rule from heights neither can import the other
-// from; the first engine package admitted here is the import that stops one of
-// them using it.
+// THIS PACKAGE IMPORTS THE STANDARD LIBRARY, THE ENGINE'S TEXT ENCODER AND ITS
+// TOOLS' NAMES ONLY. It is a leaf because the writer of a run's row and the
+// condensation of a parked turn both read its rule from heights neither can
+// import the other from, and those two packages import nothing of the engine's;
+// any other admitted here is the import that stops one of them using it.
 //
 // Mutation: import internal/textcut here, and this fails naming it.
-func TestThePackageImportsOnlyTheStandardLibraryAndPlainjson(t *testing.T) {
+func TestThePackageImportsOnlyLeaves(t *testing.T) {
 	t.Parallel()
 	pkg, err := build.ImportDir(".", 0)
 	if err != nil {
@@ -496,10 +496,12 @@ func TestThePackageImportsOnlyTheStandardLibraryAndPlainjson(t *testing.T) {
 					t.Fatal(err)
 				}
 				switch {
-				case path == "github.com/crewlet/crewlet/internal/plainjson":
+				case path == "github.com/crewlet/crewlet/internal/plainjson",
+					path == "github.com/crewlet/crewlet/internal/toolname":
 				case path == "github.com/crewlet/crewlet/internal/kept" && strings.HasSuffix(name, "_test.go"):
 				case strings.Contains(strings.Split(path, "/")[0], "."):
-					t.Errorf("%s imports %q, which is neither the standard library nor plainjson", name, path)
+					t.Errorf("%s imports %q, which is neither the standard library nor plainjson or toolname",
+						name, path)
 				}
 			}
 		}

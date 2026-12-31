@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -525,6 +526,10 @@ type LaunchRequest struct {
 	// given is what Given read, the job's servers and credential joined to it:
 	// set by [Coordinator.Launch] alone.
 	given Given
+
+	// memorySetup is where the listing of what the box's setup left comes from
+	// ([RunRequest.MemorySetup]): set by [Coordinator.Launch] alone.
+	memorySetup MemorySetup
 }
 
 // Given is what a job's box is given, as [LaunchRequest.Given] read it.
@@ -1618,6 +1623,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// none: see restore.go. The run carries the brief its session needs, and
 	// the one a session of its own does, for its script to hand over the one
 	// its restore's outcome chose.
+	//
+	// THE SEAT'S MEMORY IS READ ONCE, where the session's judge first asks for it
+	// ([PointAsk.Memory]) or below, so the run starts with the settings it was judged by.
+	if read := req.Memory; read != nil {
+		memory := sync.OnceValue(func() *HarnessMemory { return read(ctx) })
+		req.Memory = func(context.Context) *HarnessMemory { return memory() }
+	}
+	req.memorySetup = memorySetupOf(took, reused, opened.Prior)
 	continued := c.continueSession(ctx, req, opened, box, runner, reused, begun)
 	defer continued.release()
 	if req.Decided != nil {
@@ -1627,7 +1640,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
-	// THE SEAT'S MEMORY AND TRUSTS AS THEY ARE NOW ([LaunchRequest.Memory]).
+	// THE SEAT'S MEMORY, AND ITS TRUSTS AS THEY ARE NOW ([LaunchRequest.Memory]).
 	var memory *HarnessMemory
 	if req.Memory != nil {
 		memory = req.Memory(ctx)
@@ -1770,7 +1783,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		MemoryRoom: memoryRoom.spool,
 		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
 		// made for this job, or the record of the job it was made for.
-		MemorySetup: memorySetupOf(took, reused, opened.Prior),
+		MemorySetup: req.memorySetup,
 		MemoryNext:  req.handed.memoryNext,
 		MCPServers:  req.given.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own

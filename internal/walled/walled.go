@@ -2,6 +2,7 @@ package walled
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"syscall"
 )
@@ -33,6 +34,10 @@ type Keep struct {
 	Good bool
 }
 
+// Here is the name of [Keep].Dir in a process whose engine has a right of root's ([StartAgain]): a
+// link to the folder it is in, whatever is closed above that.
+const Here = "/proc/self/cwd"
+
 // Footprint is what a process holds of memory ([FootprintOf]).
 type Footprint struct {
 	// Resident is what it has of its own in RAM, the files it maps aside.
@@ -56,6 +61,21 @@ func OutOfMemory(said string) bool {
 // noThread is among the words of a Go process that ends because it was refused a thread, for
 // whatever reason that was.
 const noThread = "pthread_create failed"
+
+// Filtered is why a process ended before it was ready where a system call filter ended it, with
+// what there is to do. A systemd unit's does that to whoever makes a call it does not allow, unless
+// it names an error to answer with. It is nil for any other end, and for one that nobody knows: a
+// wait that fails leaves no state.
+func Filtered(ended *os.ProcessState) error {
+	if ended == nil {
+		return nil
+	}
+	if status, _ := ended.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGSYS {
+		return nil
+	}
+	return errors.New("a system call filter ended its process: one around the engine has to allow the call that the kernel's " +
+		"audit log names (capset, where the engine has a right of root's)")
+}
 
 // yield has the thread that calls it, and each that it starts, weigh less than the engine's
 // and whatever else serves on this machine, where there are too few processors for all.

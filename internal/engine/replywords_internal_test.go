@@ -20,8 +20,8 @@ import (
 
 // A REPLY'S WORDS ARE ITS WRITERS', EACH UNDER THEIR OWN NAME WHERE THERE ARE
 // SEVERAL. One writer's message is recorded as typed, never the seat's prompt
-// around it; two writers' messages each go under the writer's posted name, since
-// the answer is recorded as the newest writer's; and a coalesced burst, whose
+// around it; two writers' messages each go under the writer's id, since the
+// answer is recorded as the newest writer's; and a coalesced burst, whose
 // salient text already names each sender, is not named twice.
 //
 // Mutation: drop the writer's name and the two-writer case is red; name every
