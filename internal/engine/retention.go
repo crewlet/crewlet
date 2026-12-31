@@ -815,6 +815,9 @@ func (r *retention) floorSubjects() []floorSubject {
 			continue
 		}
 		stance := l.runner.Stance()
+		if stance.Unread != nil {
+			continue // at no generation to look for a floor at
+		}
 		out = append(out, floorSubject{domain: l.domain, generation: stance.At.Generation, created: stance.KeyedTo})
 	}
 	return out
@@ -969,6 +972,10 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		return statelog.Position{}, fmt.Errorf("read the log's clock: %w", err)
 	}
 	stance := running.runner.Stance()
+	if stance.Unread != nil {
+		return statelog.Position{}, fmt.Errorf("nobody knows where this node's rows stand, so it neither publishes "+
+			"a floor nor purges: %w", stance.Unread)
+	}
 	generation := stance.At.Generation
 	if keyed := stance.KeyedTo; running.domain.ClaimsIdentity() &&
 		statelog.IdentityOf(keyed, stats.CreatedAt, true) == statelog.StreamRecreated {

@@ -87,6 +87,10 @@ const (
 	// open again, so every log's copy is out of service ([Runner.EstateLost]).
 	StopNotOpen StopCause = "not_open"
 
+	// StopUnplaced is a log of which the replicated database can't say how far the rows
+	// have it, while it can of others ([TakePlaces]).
+	StopUnplaced StopCause = "unplaced"
+
 	// StopRetrying is no stop of the loop: it has failed for longer than
 	// [ApplyRetryBudget], when its copy leaves service ([Runner.Retrying]).
 	StopRetrying StopCause = "retrying"
@@ -96,7 +100,7 @@ const (
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopReadBefore, StopPassed, StopNoDonor, StopNoDonorRebuilt,
 	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt,
-	StopNotOpen, StopRetrying}
+	StopNotOpen, StopUnplaced, StopRetrying}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -228,6 +232,12 @@ var stopWords = map[StopCause][2]string{
 	StopNotOpen: {"its replicated database is not open, so it answers nothing from any log's copy ({why})",
 		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
 			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
+	StopUnplaced: {"its replicated database can't say how far this node's rows have the log ({why})",
+		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. Don't just " +
+			"restart the node: it doesn't start on such a database. With another data node, or where the logs still " +
+			"begin at their first record: stop this node, put the database (`store.replicated_path`, with its `-wal`) " +
+			"aside and start it, and it takes a peer's snapshot or reads the logs again. A node alone with trimmed " +
+			"logs is restored from its backup instead. Keep the database that was put aside until the node serves again"},
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
 		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
 		"and database"},
@@ -276,7 +286,7 @@ type Halt struct {
 	// what is said of the logs that could not be asked ([UnreadSaid]).
 	Kept, Besides string
 
-	// Why is the error [StopNotOpen] and [StopRetrying] stand on, and what [StopReadBefore] is over.
+	// Why is the error [StopNotOpen], [StopUnplaced] and [StopRetrying] stand on, and what [StopReadBefore] is over.
 	Why string
 
 	// Way is what ends [StopReadBefore] where that isn't the cause's own remedy ([LostRead.way]), "" where it is.
@@ -299,7 +309,7 @@ func (h Halt) said() string {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
 	where := fmt.Sprintf("this node applies nothing past %s", h.At)
-	if h.Cause == StopReadBefore {
+	if h.Cause == StopReadBefore || h.Cause == StopUnplaced {
 		where = "this node answers nothing from " + h.At.Stream
 	}
 	return fmt.Sprintf("%s: %s. %s", where,
@@ -329,6 +339,11 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		closed := halt(StopNotOpen)
 		closed.Why = r.lost.Error()
 		return closed, true
+	}
+	if r.unplaced != nil {
+		silent := halt(StopUnplaced)
+		silent.Why = r.unplaced.Error()
+		return silent, true
 	}
 	switch findingOf(r.foreign, r.passed, r.diverged, r.lostRead, r.ahead) {
 	case foundRecreated:
@@ -380,12 +395,12 @@ func (r *Runner) EstateLost(why error) {
 	r.lost = why
 }
 
-// Lost is why this node has no replicated database open ([Runner.EstateLost]),
-// and nil while it has.
+// Lost is why this node has no rows of this log to speak for: no replicated database
+// open ([Runner.EstateLost]), or one that can't say where they stand ([TakePlaces]).
 func (r *Runner) Lost() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.lost
+	return cmp.Or(r.lost, r.unplaced)
 }
 
 // NamedBy is the alarm that judges what this log refuses a read with code over,

@@ -363,6 +363,10 @@ type Runner struct {
 	stoppedStarting bool
 	runs            uint64
 
+	// unplaced is why the replicated database can't say where these rows stand
+	// ([TakePlaces]), nil once a load read it.
+	unplaced error
+
 	// lost is why the node has no replicated database open ([Runner.EstateLost]).
 	lost error
 
@@ -703,10 +707,16 @@ func (r *Runner) reachedThrough(run []Record) bool {
 //
 // Opener is the checkpoint's [Checkpoint.Opener], zero once the rows consumed it.
 type Stance struct {
-	At        Position
-	StoredAt  time.Time
-	KeyedTo   time.Time
-	Opener    Opener
+	At       Position
+	StoredAt time.Time
+	KeyedTo  time.Time
+	Opener   Opener
+
+	// Unread is why nobody knows where it stands ([TakePlaces]). At is then the log's beginning,
+	// which holds the trim there in the register's row and says NOTHING of the rows: whoever
+	// judges by a stance asks this first.
+	Unread error
+
 	rows      uint64
 	shortEnds uint64
 	reached   Position
@@ -716,7 +726,8 @@ type Stance struct {
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, shortEnds: r.shortEnds, reached: r.reached}
+	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), Unread: r.unplaced,
+		rows: r.rows, shortEnds: r.shortEnds, reached: r.reached}
 	if r.opener.Seq > r.cursor.Seq {
 		s.Opener = r.opener
 	}
@@ -887,6 +898,9 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at := s.At
+	if s.Unread != nil || r.unplaced != nil {
+		return false, false // the beginning it names is no place, to find past an end or to clear one by
+	}
 	if at.Generation < r.cursor.Generation {
 		// A reading from before a reanchor says nothing about the adopted
 		// stream, and a verdict on it would refuse writes until the log reached
@@ -937,6 +951,7 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 //     reanchor or adoption.
 //   - [ErrAheadOfLog]: the log's end was last read below the checkpoint; while
 //     it stays below.
+//   - what [TakePlaces] couldn't read of these rows' place; until a load does.
 func (r *Runner) StreamIdentity() error { return r.Identity().Err }
 
 // IdentityReading is one reading of an applier's identity verdicts, taken
@@ -960,9 +975,10 @@ type IdentityReading struct {
 func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
 	foreign, passed, diverged, lost, ahead := r.foreign, r.passed, r.diverged, r.lostRead, r.ahead
+	unplaced := r.unplaced
 	r.mu.Unlock()
 	return IdentityReading{
-		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead),
+		Err:      cmp.Or(identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead), unplaced),
 		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
 	}
 }
@@ -2446,6 +2462,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 // standLocked has the runner stand where p says the rows do, and re-derives each verdict
 // that was about where they stood. Called under mu.
 func (r *Runner) standLocked(p filePlace) {
+	r.unplaced = nil
 	at, created := p.row.at, p.row.created
 	// The abandoned generations travel with the checkpoint: this loop may be
 	// resuming part-way through them, after a restart or over a peer's snapshot.

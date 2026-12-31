@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -214,10 +216,184 @@ func TestNoLogClaimsMoreThanTheNodesOwnSnapshot(t *testing.T) {
 	}
 }
 
-// A FILE THAT CAN'T SAY WHERE ONE LOG STANDS STAYS CLOSED to everybody, and is opened by a
-// later try, as one that couldn't be opened at all is.
+// damaged is a node whose replicated file, put in place anew, can't say where some logs stand.
+func damaged(t *testing.T, n *swapRig, logs ...*runningLog) {
+	t.Helper()
+	if _, err := storetest.ReplicatedDB(t, n.back.Store.Replicated()).Backup(t.Context(), n.older); err != nil {
+		t.Fatal(err)
+	}
+	setGenerations(t, n.older, unreadablePlace, logs)
+	n.putsBack(t)
+}
+
+// setGenerations has the replicated file at path, which nobody has open, say to of where logs stand.
+func setGenerations(t *testing.T, path, to string, logs []*runningLog) {
+	t.Helper()
+	db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(db.Tx(t.Context(), func(tx *sql.Tx) error {
+		for _, on := range logs {
+			if _, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = `+to+` WHERE stream = ?`, on.spec.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	unreadablePlace = `'g' || generation`
+	readablePlace   = `CAST(substr(generation, 2) AS INTEGER)`
+)
+
+// ONE DAMAGED ROW TAKES ONE LOG, not the database: on a node alone the others are read and written
+// as before, while that log answers nothing and says why. NOR DOES ITS PLACE SPEAK FOR IT ANYWHERE:
+// the register's row holds the trim at its beginning, the trim publishes nothing and purges nothing
+// there, no snapshot is taken, and no other log is re-anchored and no node readmitted by it.
 //
-// Mutation: open it all the same, and reads are answered over a place nobody knows.
+// Mutation: open nothing over the damaged row, and the identity log takes no write; leave out any
+// one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows.
+func TestADamagedRowTakesOneLogAlone(t *testing.T) {
+	e, back, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
+	quietHeartbeat(n.s)
+	jane := doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman}
+	for _, title := range []string{"First", "Second", "Kept"} {
+		n.page = createEventually(t, e.PagesStore(), jane, doclet.NewPage{Container: "HOME", Title: title, Body: "a"})
+	}
+	writesIdentity(t, e, "before")
+	pages, identity := n.s.Domain(doclet.Domain{}.Name()), n.s.Domain(iamdomain.Domain{}.Name())
+	n.own = pages.runner.Reached()
+	damaged(t, n, pages)
+	if err := n.s.restoreEstate(n.s.run); err != nil || !n.s.estateOpen() {
+		t.Fatalf("over one damaged row = %v, open: %v; want it open", err, n.s.estateOpen())
+	}
+	writesIdentity(t, e, "after")
+	if got := identityWrites(t, e); got["before"] != 1 || got["after"] != 1 {
+		t.Errorf("the identity log holds %v, want both writes", got)
+	}
+	var refused *statelog.Refused
+	if err := n.read(t); !errors.As(err, &refused) || refused.Code != statelog.RefuseStoreUnreadable {
+		t.Errorf("a read of the damaged log = %v, want %s", err, statelog.RefuseStoreUnreadable)
+	}
+	if halt, stands := pages.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopUnplaced ||
+		!strings.Contains(halt.Why, pages.spec.Name) {
+		t.Errorf("the alarm goes by %+v (%v), want %s and why", halt, stands, statelog.StopUnplaced)
+	}
+
+	// A peer past the beginning's generation, which says nothing of rows nobody can place.
+	stats, err := pages.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := coord.NodePositions{NodeID: "node-later", Domains: map[string]coord.DomainPosition{pages.domain.Name(): {
+		StreamCreatedAt: stats.CreatedAt, Generation: 1, Seq: stats.LastSeq, CheckpointStoredAt: time.Now().UTC()}}}
+	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	n.s.publishPositions(t.Context())
+	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := row.Domains[pages.domain.Name()]; at.Seq != 0 || at.Generation != 0 || row.Domains[identity.domain.Name()].Seq == 0 {
+		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone at its beginning",
+			at, row.Domains[identity.domain.Name()])
+	}
+	if err := pages.runner.StreamIdentity(); err == nil || errors.Is(err, statelog.ErrGenerationPassed) ||
+		errors.Is(err, statelog.ErrAheadOfLog) || errors.Is(err, statelog.ErrStreamRecreated) {
+		t.Errorf("after a beat the log is %v, want what couldn't be read and no verdict", err)
+	}
+	later.Domains = nil
+	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+
+	copies := n.s.judgeCopy(t.Context()).domains
+	if at := copies[pages.domain.Name()]; !at.wrong || at.why != statelog.RefuseStoreUnreadable || copies[identity.domain.Name()].wrong {
+		t.Errorf("the copies are judged %+v, want the damaged log's alone out of service, as unreadable", copies)
+	}
+	trim := e.retention.Load()
+	// The verdict held may still be that of the closed file, which has every copy out.
+	waitUntil(t, 20*time.Second, "the damaged log's copy alone to be out of service for the trim's duty", func() bool {
+		_, out := trim.copies(t.Context(), pages.domain.Name())
+		_, other := trim.copies(t.Context(), identity.domain.Name())
+		return out && !other
+	})
+	published, _, err := back.Fleet.Floor(t.Context(), pages.domain.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := trim.read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, err := trim.domain(t.Context(), pages, shared); err == nil {
+		t.Errorf("the trim of the damaged log = %s, want none", at)
+	}
+	if after, _, err := back.Fleet.Floor(t.Context(), pages.domain.Name()); !after.At.Equal(published.At) || err != nil {
+		t.Errorf("a floor was published for it: %+v after %+v (%v)", after, published, err)
+	}
+	if h := n.s.registered()[pages.domain.Name()].Health(); h.Drained || h.Healthy(time.Now(), statelog.DeferredSince{}) {
+		t.Errorf("a snapshot goes by %+v, want nothing it can vouch for", h)
+	}
+	if _, err := e.reanchoredElsewhere(t.Context(), identity); err == nil || !strings.Contains(err.Error(), pages.spec.Name) {
+		t.Errorf("what a reanchor of the identity log is judged by = %v, want the damaged log unread", err)
+	}
+	var unjudged *ReadmissionUnjudged
+	if err := n.s.Readmissible(t.Context(), "node-away"); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() {
+		t.Errorf("a readmission = %v, want it unjudged over the damaged log", err)
+	}
+
+	if slices.ContainsFunc(trim.floorSubjects(), func(of floorSubject) bool { return of.domain == pages.domain }) {
+		t.Error("its floor is looked for at a generation nobody knows")
+	}
+	n.s.lostEmail.looking.Lock()
+	unlooked := n.s.lookAt(t.Context(), pages, nil, stats)
+	n.s.lostEmail.looking.Unlock()
+	if unlooked == nil || !strings.Contains(unlooked.Error(), pages.spec.Name) {
+		t.Errorf("whether such a log lost what the node had read = %v, want it unread", unlooked)
+	}
+	// Two names a trim of the beginning's generation was licensed to remove, if the rows were of it.
+	if err := storetest.ReplicatedDB(t, back.Store.Replicated()).Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT OR IGNORE INTO statelog_consumed (stream, position, stored_at)
+			VALUES (?, 1, 1), (?, 2, 1)`, pages.spec.Name, pages.spec.Name)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: pages.domain.Name(), TrimTo: 3, Floor: 3,
+		RemovedFrom: pages.runner.Stance().KeyedTo, At: time.Now().UTC(), By: n.s.nodeID}); err != nil {
+		t.Fatal(err)
+	}
+	if swept, err := n.s.consumedNames()[pages.domain.Name()](t.Context()); swept != 0 || err != nil {
+		t.Errorf("%d names of its records were removed (%v), want none", swept, err)
+	}
+
+	// READ AGAIN BY ITS LOOP, in place, once the row can be.
+	n.s.haltAppliers()
+	if err := back.Store.CloseReplicated(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); err == nil {
+		t.Error("a copy with the damaged row was read as whole, and a snapshot is one")
+	}
+	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, []*runningLog{pages})
+	if err := n.s.restoreEstate(n.s.run); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 20*time.Second, "the page to be read again", func() bool { return n.read(t) == nil })
+}
+
+// A FILE THAT CAN SPEAK FOR NO LOG STAYS CLOSED to everybody, and is opened by a later try, as
+// one that couldn't be opened at all is.
+//
+// Mutation: open it all the same, and every log is said to stand at its beginning.
 func TestAFileWithoutAReadablePlaceStaysClosed(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -225,34 +401,18 @@ func TestAFileWithoutAReadablePlaceStaysClosed(t *testing.T) {
 	quietHeartbeat(n.s)
 	jane := doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman}
 	n.page = createEventually(t, e.PagesStore(), jane, doclet.NewPage{Container: "HOME", Title: "Kept", Body: "a"})
-	pages := n.s.Domain(doclet.Domain{}.Name())
-	n.own = pages.runner.Reached()
-	if _, err := storetest.ReplicatedDB(t, back.Store.Replicated()).Backup(t.Context(), n.older); err != nil {
-		t.Fatal(err)
+	n.own = n.s.Domain(doclet.Domain{}.Name()).runner.Reached()
+	// Each has a row to damage, which a log that nothing was written to has not.
+	for _, on := range n.s.running() {
+		seedCheckpoint(t, back, on)
 	}
-	set := func(path, to string) {
-		t.Helper()
-		db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := errors.Join(db.Tx(t.Context(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = `+to+` WHERE stream = ?`, pages.spec.Name)
-			return err
-		}), db.Close()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	set(n.older, `'g' || generation`)
-	n.putsBack(t)
+	damaged(t, n, n.s.running()...)
 	stood := map[string]statelog.Position{}
 	for _, running := range n.s.running() {
 		stood[running.spec.Name] = running.runner.Reached()
 	}
-	if err := n.s.restoreEstate(n.s.run); !errors.Is(err, statelog.ErrEstateNotRestored) ||
-		!strings.Contains(err.Error(), pages.spec.Name) || n.s.estateOpen() {
-		t.Fatalf("= %v with the file open: %v, want %v naming %s and it closed", err, n.s.estateOpen(),
-			statelog.ErrEstateNotRestored, pages.spec.Name)
+	if err := n.s.restoreEstate(n.s.run); !errors.Is(err, statelog.ErrEstateNotRestored) || n.s.estateOpen() {
+		t.Fatalf("= %v with the file open: %v, want %v and it closed", err, n.s.estateOpen(), statelog.ErrEstateNotRestored)
 	}
 	if err := n.read(t); err == nil {
 		t.Fatal("a read was answered with no file open")
@@ -262,9 +422,62 @@ func TestAFileWithoutAReadablePlaceStaysClosed(t *testing.T) {
 			t.Errorf("%s went from %s to %s in a file that isn't open", running.spec.Name, stood[running.spec.Name], at)
 		}
 	}
-	set(back.Store.ReplicatedFile(), `CAST(substr(generation, 2) AS INTEGER)`)
+	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, n.s.running())
 	if err := n.s.restoreEstate(n.s.run); err != nil {
 		t.Fatalf("the next try = %v", err)
 	}
 	waitUntil(t, 20*time.Second, "the page to be read again", func() bool { return n.read(t) == nil })
+}
+
+// seedCheckpoint has on's rows say where they stand if they say nothing yet: at the beginning.
+func seedCheckpoint(t *testing.T, back *Backends, on *runningLog) {
+	t.Helper()
+	if err := storetest.ReplicatedDB(t, back.Store.Replicated()).Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at)
+			VALUES (?, 0, 0, ?, 0) ON CONFLICT (stream) DO NOTHING`, on.spec.Name, on.runner.StreamCreatedAt().UnixMicro())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// NO NODE STARTS OVER SUCH A ROW, which is why `log_stopped` says not to restart one: what it says
+// to do instead does start.
+//
+// Mutation: put the database back rather than aside, and the start fails.
+func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	jane := doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman}
+	page := createEventually(t, e.PagesStore(), jane, doclet.NewPage{Container: "HOME", Title: "Kept", Body: "a"})
+	pages := e.core.Load().log.Domain(doclet.Domain{}.Name())
+	file := n.back.Store.ReplicatedFile()
+	e.StopInstead()
+	e.Stop(context.Background())
+	if err := n.back.Store.CloseReplicated(); err != nil && !errors.Is(err, store.ErrNoEstate) {
+		t.Fatal(err)
+	}
+	setGenerations(t, file, unreadablePlace, []*runningLog{pages})
+	again, err := New(t.Context(), Options{Bootstrap: &n.boot, Company: n.company, Backends: n.back})
+	if err == nil {
+		again.Stop(context.Background())
+		t.Fatal("the node started over the damaged row")
+	}
+	if !strings.Contains(err.Error(), pages.spec.Name) {
+		t.Errorf("the start = %v, want it to name the log", err)
+	}
+	if err := n.back.Store.CloseReplicated(); err != nil && !errors.Is(err, store.ErrNoEstate) {
+		t.Fatal(err)
+	}
+	for _, side := range []string{"", "-wal"} {
+		if err := os.Rename(file+side, file+side+".aside"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	e = n.start(t)
+	waitUntil(t, 30*time.Second, "the page to be read from the log again", func() bool {
+		_, err := e.Pages().Get(t.Context(), page, statelog.FloorAt(statelog.ReadSession, statelog.Position{}))
+		return err == nil
+	})
 }

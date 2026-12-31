@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -16,6 +17,9 @@ type filePlace struct {
 
 	deferred Deferral
 	hasDefer bool
+
+	// unread is why the file couldn't say, which leaves the rest zero.
+	unread error
 }
 
 // placeIn reads what the file tx is on says of this runner's log.
@@ -34,15 +38,27 @@ func (r *Runner) placeIn(ctx context.Context, tx *sql.Tx) (p filePlace, err erro
 // read yet: once they can, a wait for a position is answered by the rows it is about. CALLED
 // WITH THE LOOPS STOPPED, and it needs no broker; what does follows ([Runner.Rejoined]).
 //
-// ALL ARE READ BEFORE ONE MOVES, so a file that can't say leaves every runner as it was.
+// ONE LOG THE FILE CAN'T SPEAK FOR HOLDS UP NO OTHER: it alone answers nothing ([Runner.Lost]) and
+// claims no place. ALL ARE READ BEFORE ONE MOVES, so a file that speaks for none, or a context that
+// ended, is an error and leaves every runner as it was.
 func TakePlaces(ctx context.Context, db ReadEstate, runners []*Runner) error {
 	places := make([]filePlace, len(runners))
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
+		var unread error
+		silent := 0
 		for i, r := range runners {
-			var err error
-			if places[i], err = r.placeIn(ctx, tx); err != nil {
-				return fmt.Errorf("statelog: read where the replicated file stands on %s: %w", r.spec.Name, err)
+			p, err := r.placeIn(ctx, tx)
+			if err != nil {
+				err = fmt.Errorf("statelog: read where the replicated file stands on %s: %w", r.spec.Name, err)
+				if ctx.Err() != nil {
+					return err
+				}
+				p, unread, silent = filePlace{unread: err}, cmp.Or(unread, err), silent+1
 			}
+			places[i] = p
+		}
+		if silent == len(runners) {
+			return unread // nil where there are none
 		}
 		return nil
 	}); err != nil {
@@ -50,6 +66,13 @@ func TakePlaces(ctx context.Context, db ReadEstate, runners []*Runner) error {
 	}
 	for i, r := range runners {
 		r.takePlace(places[i])
+		if why := places[i].unread; why != nil {
+			r.logger.ErrorContext(ctx, "statelog_place_unread",
+				"domain", r.domain.Name(), "stream", r.spec.Name, "error", why.Error(),
+				"detail", "this node's replicated database can't say how far its rows have this log, so it takes its "+
+					"copy of this domain out of service and its operations go to the other data nodes; the "+
+					"other logs go on, and the applier goes on trying to read it")
+		}
 	}
 	return nil
 }
@@ -59,6 +82,17 @@ func TakePlaces(ctx context.Context, db ReadEstate, runners []*Runner) error {
 func (r *Runner) takePlace(p filePlace) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if p.unread != nil {
+		// NO VERDICT IS TOUCHED, as none is reached on such a place ([Stance.Unread]): the load
+		// that reads the row judges each again.
+		r.unplaced = p.unread
+		r.stopped, r.short, r.givenUp = nil, nil, 0
+		r.cursor, r.checkpointAt, r.newestAt, r.opener = Position{Stream: r.spec.Name}, time.Time{}, time.Time{}, Opener{}
+		r.deferred, r.hasDefer = Deferral{}, false
+		r.rows++
+		r.doubtLocked()
+		return
+	}
 	if p.row.at.Generation != r.cursor.Generation {
 		r.truncated = nil // [Runner.Rejoined]'s rule
 	}

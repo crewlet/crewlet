@@ -157,6 +157,23 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.EstateLost(errors.New("permission denied"))
 			return h
 		}, "not open, so it answers nothing from any log's copy (permission denied). This node tries to open the file again"},
+		// NO PLACE IN THE DATABASE, whatever the rows before it were found to be.
+		{statelog.StopUnplaced, func(t *testing.T) *applyHarness {
+			h, file := appliedThrough(t, 1), appliedThrough(t, 1)
+			passByPeer(t, h)
+			if err := file.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 'unreadable'`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			other := newApplyHarness(t, otherLog{})
+			if err := statelog.TakePlaces(t.Context(), file.estate.Reader(),
+				[]*statelog.Runner{h.runner, other.runner}); err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}, "can't say how far this node's rows have the log"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -169,8 +186,12 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if len(fired) != 1 || fired[0].Kind != statelog.KindLogStopped {
 				t.Fatalf("a halt raised %+v, want log_stopped alone", fired)
 			}
-			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
-				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
+			where := halt.At.String()
+			if tc.cause == statelog.StopUnplaced {
+				where = halt.At.Stream
+			}
+			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, where) {
+				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, where, tc.says)
 			}
 			// A BROKER THAT LOST ONE LOG LOST THEM ALL, and a snapshot is adopted whole:
 			// the advice to re-anchor says to do every log on one node.
@@ -194,7 +215,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// refuses with: another code on the same log is another fault.
 			explained := statelog.RefuseStalled
 			switch tc.cause {
-			case statelog.StopNotOpen:
+			case statelog.StopNotOpen, statelog.StopUnplaced:
 				explained = statelog.RefuseStoreUnreadable
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
 				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked, statelog.StopNotOffered,
@@ -203,7 +224,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
 				statelog.RefuseBelowFloor, statelog.RefuseStoreUnreadable} {
-				if tc.cause == statelog.StopNotOpen && code == statelog.RefuseWrongStream {
+				if explained == statelog.RefuseStoreUnreadable && code == statelog.RefuseWrongStream {
 					continue // the peer's reanchor beneath it, which this alarm judges too
 				}
 				kind, named := h.runner.NamedBy(statelog.Health{}, code)
@@ -589,8 +610,8 @@ func TestEveryStopCauseHasWords(t *testing.T) {
 		halt := statelog.Halt{Cause: cause, At: statelog.Position{Stream: probeStream, Generation: 1, Seq: 7}}
 		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
 		where := halt.At.String()
-		if cause == statelog.StopReadBefore {
-			where = halt.At.Stream // its rows read on, so a position would be another by the next beat
+		if cause == statelog.StopReadBefore || cause == statelog.StopUnplaced {
+			where = halt.At.Stream // its rows read on, so a position would be another by the next beat; or nobody knows one
 		}
 		if len(fired) != 1 || !strings.Contains(fired[0].Detail, where) || strings.Contains(fired[0].Detail, "%") {
 			t.Errorf("a halt over %q says %+v", cause, fired)
