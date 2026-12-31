@@ -107,15 +107,14 @@ const (
 
 	// KindChatCursorMoved is one person's own read state moving — where
 	// they have read to, what they have muted, whether they are in
-	// do-not-disturb — whole, as a [coord.PersonChatRead].
+	// do-not-disturb — whole, as a [ChatRead], which says the state a
+	// client keeps where a push and a rail read race each other.
 	//
 	// IT REACHES THAT PERSON'S OWN SOCKETS AND NOBODY ELSE'S, on every
 	// node serving sockets, derived from the coordination record. A cursor
 	// is a fact about one reader's attention: it is not on the log, nobody
 	// replays it, and a second tab — attached to whichever node its load
-	// balancer picked — is the only thing in the world that wants it. A
-	// client keeps the state with the highest `revision`, so a push and a
-	// rail read racing each other settle on the newer.
+	// balancer picked — is the only thing in the world that wants it.
 	KindChatCursorMoved Kind = "chat_cursor_moved"
 
 	// KindChatPresence is who is looking at, typing in, or working on a
@@ -247,6 +246,18 @@ type ChatPresence struct {
 	Leave     []string          `json:"leave"`
 	Counts    *presence.Counts  `json:"counts,omitempty"`
 	Truncated bool              `json:"truncated"`
+}
+
+// ChatRead is a `chat_cursor_moved` push: one seat's read state, whole.
+//
+// Replaces set is a state out of a watch's first answer, which is what the
+// coordination store holds now ([ChatHub.watchReads]): it takes the place of
+// the one held, whatever the two revisions, since a store put back from an
+// older copy goes on below them. Otherwise the revision orders the two
+// ([coord.ChatReadState.Revision]), and a lower one is late.
+type ChatRead struct {
+	coord.PersonChatRead
+	Replaces bool `json:"replaces"`
 }
 
 // ChatChange is one committed chat record as a socket renders it.
@@ -403,10 +414,6 @@ type ChatHub struct {
 	mu       sync.Mutex
 	watchers map[*Client]*chatWatcher
 
-	// pushed is the read-state revision last pushed per seat, so a watch
-	// begun again re-delivering every record pushes only what moved.
-	pushed map[string]uint64
-
 	started bool
 	stop    chan struct{}
 	done    chan struct{}
@@ -442,7 +449,6 @@ func NewChatHub(opts ChatHubOptions) *ChatHub {
 		rereadWake: make(chan struct{}, 1),
 		sockets:    make(chan struct{}),
 		watchers:   map[*Client]*chatWatcher{},
-		pushed:     map[string]uint64{},
 	}
 	if h.now == nil {
 		h.now = func() time.Time { return time.Now().UTC() }
@@ -918,10 +924,9 @@ func chatChangeOf(applied chatlet.Applied) ChatChange {
 // for nothing.
 //
 // A WATCH THAT ENDS IS BEGUN AGAIN, spaced by [backoff.Doubling] from
-// [chatReadRewatchBase] up to [chatReadRewatchCeiling]: the store's watch
-// re-delivers every record that exists before its marker, so a flush made
-// while this node was not hearing is in that answer, and the revision this hub
-// last pushed per seat is what stops it being pushed twice.
+// [chatReadRewatchBase] up to [chatReadRewatchCeiling], and sends every seat's
+// state once more: a flush made while this node was not hearing is in its first
+// answer ([ChatHub.watchReads]).
 func (h *ChatHub) readsLoop(ctx context.Context, stop <-chan struct{}) {
 	if h.opts.Reads == nil {
 		return
@@ -965,6 +970,12 @@ func (h *ChatHub) readsLoop(ctx context.Context, stop <-chan struct{}) {
 
 // watchReads runs one watch to its end, reporting whether it ever reached the
 // marker — which is what resets the re-watch's backoff.
+//
+// ITS FIRST ANSWER REPLACES WHAT EACH TAB HOLDS ([ChatRead]). A seat it did not
+// name has no record, and its tabs are sent an empty state: a store put back
+// from an older copy may lack a record they were sent. The answer was read at
+// the leader after the watch was asked for, and the same watch delivers every
+// change since, so a tab that held something newer is sent that right behind.
 func (h *ChatHub) watchReads(ctx context.Context) bool {
 	updates, err := h.opts.Reads.WatchChatReads(ctx)
 	if err != nil {
@@ -975,14 +986,8 @@ func (h *ChatHub) watchReads(ctx context.Context) bool {
 		}
 		return false
 	}
-	// EACH WATCH BEGINS ANEW: its first answer is a whole listing, and a store
-	// that went back (coord/kv ends every watch of it then) restarts its
-	// revisions below what the last watch pushed, which pushRead would take for
-	// states already sent. So the revision last pushed per seat is forgotten
-	// here, and the fresh listing is pushed as it now stands.
-	h.mu.Lock()
-	clear(h.pushed)
-	h.mu.Unlock()
+	// named is every seat the first answer held a record of.
+	named := map[string]bool{}
 	current := false
 	// ENDED BY ctx AS WELL AS BY THE CHANNEL, so the hub's stop never waits
 	// on the store to keep its half of the contract: a goroutine this hub
@@ -997,8 +1002,12 @@ func (h *ChatHub) watchReads(ctx context.Context) bool {
 				done = true
 			case u.Current:
 				current = true
+				h.pushNoReads(named)
 			default:
-				h.pushRead(u)
+				if !current {
+					named[u.Handle] = true
+				}
+				h.pushRead(u, !current)
 			}
 		}
 	}
@@ -1019,21 +1028,11 @@ func (h *ChatHub) watchReads(ctx context.Context) bool {
 // the sweep's machinery, and handed to a tab it is a date nobody chose sitting
 // in their state. A stamp still moves the record's revision, so it is pushed
 // as the state it leaves, which a tab keeps by that revision.
-func (h *ChatHub) pushRead(u coord.ChatReadUpdate) {
-	if u.Handle == "" {
+func (h *ChatHub) pushRead(u coord.ChatReadUpdate, replaces bool) {
+	if u.Handle == "" || u.State == nil {
 		return
 	}
 	h.mu.Lock()
-	if u.State == nil {
-		delete(h.pushed, u.Handle)
-		h.mu.Unlock()
-		return
-	}
-	if last, seen := h.pushed[u.Handle]; seen && u.State.Revision <= last {
-		h.mu.Unlock()
-		return
-	}
-	h.pushed[u.Handle] = u.State.Revision
 	var targets []*Client
 	for _, w := range h.watchers {
 		if w.viewer == u.Handle {
@@ -1046,8 +1045,22 @@ func (h *ChatHub) pushRead(u coord.ChatReadUpdate) {
 	}
 	state := *u.State
 	state.Absence = coord.Absence[coord.InChatReads]{}
-	fanOut(targets, Push(KindChatCursorMoved,
-		coord.PersonChatRead{Handle: u.Handle, ChatReadState: state}, h.now()))
+	fanOut(targets, Push(KindChatCursorMoved, ChatRead{
+		PersonChatRead: coord.PersonChatRead{Handle: u.Handle, ChatReadState: state},
+		Replaces:       replaces,
+	}, h.now()))
+}
+
+// pushNoReads sends every seat with a socket here that named lacks the state of
+// a seat with no record, in the place of what its tabs hold.
+func (h *ChatHub) pushNoReads(named map[string]bool) {
+	for _, w := range h.current() {
+		if named[w.viewer] {
+			continue
+		}
+		named[w.viewer] = true // one push is every socket of the seat's
+		h.pushRead(coord.ChatReadUpdate{Handle: w.viewer, State: &coord.ChatReadState{}}, true)
+	}
 }
 
 // ---- the socket registry ----------------------------------------------- //

@@ -154,7 +154,7 @@ func TestAPersonsReadStateMovedThroughOneNodeReachesTheirSocketOnAnother(t *test
 
 	awaitFrame(t, conn, stream.KindChatCursorMoved, "alice's mute of #"+made.Name,
 		func(data json.RawMessage) bool {
-			var state coord.PersonChatRead
+			var state stream.ChatRead
 			return json.Unmarshal(data, &state) == nil && state.Handle == alice.seat &&
 				slices.Contains(state.Muted, made.Channel)
 		})
