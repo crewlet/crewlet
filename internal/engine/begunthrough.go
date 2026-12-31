@@ -51,25 +51,27 @@ func (e *Engine) CredentialStands(ctx context.Context, name string) (bool, error
 // THAT FILE: a snapshot put in place after the wait can end before it.
 func (e *Engine) standsInFile(ctx context.Context, file statelog.Opened, name string) (stands bool, err error) {
 	err = statelog.WholeOnOneFile(file, func() (err error) {
-		if err = e.awaitIdentityLog(ctx); err == nil {
-			stands, err = e.standsOnRows(ctx, name)
+		rows, end, err := e.provenRows(ctx)
+		if err == nil {
+			stands, err = e.standsOnRows(ctx, rows, end, name)
 		}
 		return err
 	})
 	return err == nil && stands, err
 }
 
-// standsOnRows is whether the session or the machine token called name stands on the rows as they are.
-func (e *Engine) standsOnRows(ctx context.Context, name string) (bool, error) {
+// standsOnRows is whether the session or the machine token called name stands on rows, which
+// hold all that the log did up to end.
+func (e *Engine) standsOnRows(ctx context.Context, rows callerRows, end uint64, name string) (bool, error) {
 	clock := e.FleetTime().WithinAtMost(fleettime.WindowClockErr)
 	if lineage, isSession := strings.CutPrefix(name, iam.SessionPrefix); isSession {
-		held, err := e.SessionStanding(ctx, lineage)
+		held, err := rows.standing(ctx, lineage, end)
 		if err == nil {
 			err = vouched(name, held.Vouch.Lag, held.Vouch.Deferred)
 		}
 		return err == nil && held.Live(clock), err
 	}
-	row, err := e.MachineToken(ctx, credential.Token{ID: strings.TrimPrefix(name, iam.MachineTokenPrefix)})
+	row, err := rows.machineToken(ctx, credential.Token{ID: strings.TrimPrefix(name, iam.MachineTokenPrefix)})
 	if err == nil {
 		err = vouched(name, row.Lag, row.Deferred)
 	}
@@ -86,34 +88,37 @@ func vouched(name string, lag time.Duration, deferred bool) error {
 	return nil
 }
 
-// awaitIdentityLog waits, for [requestReadBudget] at most, until the rows that this node
-// checks people on hold all that the identity log did as this was asked.
+// provenRows is the rows that this node checks people on once they hold all that the
+// identity log did as this was asked, and where that ended: waited for, for
+// [requestReadBudget] at most.
 //
 // A BARRIER PROVES WHERE THAT ENDS, where [Engine.IdentityLogEnd] is the broker's word: a
-// former leader's is from before what the others have written since.
-func (e *Engine) awaitIdentityLog(ctx context.Context) error {
+// former leader's is from before what the others have written since. A COPY OUT OF SERVICE
+// PROVES NOTHING, even of what it holds: another data node says it, or nobody can tell.
+func (e *Engine) provenRows(ctx context.Context) (rows callerRows, end uint64, err error) {
 	rows, ok := e.callerRows(ctx)
 	if !ok || rows.own == nil {
-		return errNoCoreRuntime
+		return rows, 0, errNoCoreRuntime
 	}
 	s, err := e.stateLogOf()
 	if err != nil {
-		return err
+		return rows, 0, err
 	}
 	running := s.Domain(iamdomain.Domain{}.Name())
 	if running == nil || running.reader == nil {
-		return errors.New("engine: the identity log is not running on this node")
+		return rows, 0, errors.New("engine: the identity log is not running on this node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestReadBudget)
 	defer cancel()
-	end, err := running.reader.End(ctx)
+	at, err := running.reader.End(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: learn where the identity log ends: %w", statelog.ErrUnavailable, err)
+		return rows, 0, fmt.Errorf("%w: learn where the identity log ends: %w", statelog.ErrUnavailable, err)
 	}
-	if err = rows.awaitApplied(ctx, uint64(end.Packed())); err != nil {
-		return fmt.Errorf("engine: wait for the rows to hold all that the identity log does: %w", err)
+	end, rows.proof = uint64(at.Packed()), true
+	if err = rows.awaitApplied(ctx, end); err != nil {
+		return rows, 0, fmt.Errorf("engine: wait for the rows to hold all that the identity log does: %w", err)
 	}
-	return nil
+	return rows, end, nil
 }
 
 // starterStands is nil while what was begun through the credential called name may be

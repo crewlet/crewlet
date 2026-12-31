@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -345,6 +346,35 @@ type reopened struct{ asked, swaps uint64 }
 func (r *reopened) Opening() uint64 {
 	r.asked++
 	return min(r.asked/2, r.swaps)
+}
+
+// A COPY OUT OF SERVICE SAYS OF NOTHING THAT IT STANDS, though it holds the session and the
+// token: it is out because it may lack the very end that is asked about. Another data node's
+// rows say it, and where none answers nobody can tell.
+//
+// Mutation: take the copy's own word where no data node answers.
+func TestACopyOutOfServiceProvesNothing(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	served := &directoryCopy{}
+	served.set(d.node.IAM())
+	for _, name := range []string{iam.SessionName(d.lineage), iam.MachineTokenName(d.token)} {
+		ask := func(through func(estate.Asker) estate.Asker) (bool, error) {
+			e := statelessWithDirectoryOver(t, served, through)
+			e.core.Store(d.node.core.Load())
+			e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return wrongOn(iamdomain.Domain{}.Name()) })
+			e.identityOut(t.Context())
+			landed(e.local)
+			return e.CredentialStands(t.Context(), name)
+		}
+		if stands, err := ask(servedByNobody); stands || err == nil {
+			t.Errorf("with no data node to ask, %s stands = %v (%v), want nothing said of it", name, stands, err)
+		}
+		waitUntil(t, 20*time.Second, name+" stands, as another data node says", func() bool {
+			stands, err := ask(func(q estate.Asker) estate.Asker { return q })
+			return stands && err == nil
+		})
+	}
 }
 
 // NOTHING IS SAID TO STAND THAT NO ROWS OR FILE CAN END: Ask Crewlet's own grant, somebody's
