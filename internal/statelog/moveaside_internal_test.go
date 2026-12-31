@@ -61,9 +61,11 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 	}
 }
 
-// WHERE A DATABASE IS PUT BACK, ONE FUNCTION SAYS IT, and that the present one is kept: it may be the only one that holds a record. AND NO
-// ANSWER SAYS THAT ANYTHING LOSES NOTHING: a node's rows of every log are one database, and an answer speaks of one log. One that sends
-// to an older database beside other steps, with no room for the whole of it, says "put it back" and to keep the present one.
+// WHERE A DATABASE IS PUT BACK, ONE FUNCTION SAYS HOW, and that the present one is kept: it may be the only one that holds a record.
+// The three others say "put it back" and to keep the present one, with no room for the whole of it: putBackKept ends a sentence
+// about what is left once nobody can readmit a node, takenBack is the second way beside going on, and withReadElsewhere is about
+// ANOTHER node, which says how once it is asked. AND NO ANSWER SAYS THAT ANYTHING LOSES NOTHING: a node's rows of every log are one
+// database, and an answer speaks of one log.
 //
 // Mutations: say it in an answer's own words; say that it loses nothing, or that another's snapshot does; say "put it back" alone.
 func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
@@ -72,7 +74,7 @@ func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list the package directory: %v", err)
 	}
-	putsBack := regexp.MustCompile(`back and start it again|(one|database) back\b`)
+	putsBack := regexp.MustCompile(`back and start it again|(one|database) back\b|put it back\b`) // no \b before: literals are joined as they stand
 	var says []string
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
@@ -83,28 +85,40 @@ func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 			t.Fatalf("parse %s: %v", entry.Name(), err)
 		}
 		for _, decl := range file.Decls {
-			literals := literalsOf(t, decl)
+			literals := strings.ReplaceAll(literalsOf(t, decl), "put it back in `secrets.keys`", "") // a key, not a database
 			if strings.Contains(literals, "loses nothing") {
 				t.Errorf("%s says that something loses nothing, which no answer about one log can know", entry.Name())
 			}
-			shortly := strings.ReplaceAll(literals, "put it back in `secrets.keys`", "") // a key, not a database
-			if strings.Contains(shortly, "put it back") && !strings.Contains(shortly, "keep the present one") {
+			if strings.Contains(literals, "put it back") && !strings.Contains(literals, "keep the present one") {
 				t.Errorf("%s says to put a database back, and not to keep the present one", entry.Name())
 			}
 			if putsBack.MatchString(literals) {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok {
-					t.Errorf("%s says in a constant or a variable to put a database back, not by keptAside", entry.Name())
-					continue
-				}
-				says = append(says, fn.Name.Name)
+				says = append(says, declared(decl))
 			}
 		}
 	}
 	slices.Sort(says)
-	if want := []string{"keptAside"}; !slices.Equal(says, want) {
-		t.Errorf("%q say to put a database back and start the node, want %q alone", says, want)
+	if want := []string{"keptAside", "putBackKept", "takenBack", "withReadElsewhere"}; !slices.Equal(says, want) {
+		t.Errorf("%q say to put a database back, want %q alone", says, want)
 	}
+}
+
+// declared is the name of the function that decl is, or of its first constant, variable or type.
+func declared(decl ast.Decl) string {
+	switch decl := decl.(type) {
+	case *ast.FuncDecl:
+		return decl.Name.Name
+	case *ast.GenDecl:
+		for _, spec := range decl.Specs {
+			switch spec := spec.(type) {
+			case *ast.ValueSpec:
+				return spec.Names[0].Name
+			case *ast.TypeSpec:
+				return spec.Name.Name
+			}
+		}
+	}
+	return "a declaration with no name"
 }
 
 // literalsOf is every string literal in decl, one after the other, as a sentence split over lines reads.
