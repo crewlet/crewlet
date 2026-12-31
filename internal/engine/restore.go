@@ -793,7 +793,7 @@ func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.
 
 // noNodesUsing refuses a restore onto an external broker while any node uses the streams it
 // replaces: one holds a presence lease there, or is only away, which runs without a lease or
-// comes back (away.go). Read-only ([kv.LivePresences], [kv.FindNodesAway]), so a dry run
+// comes back (away.go). Read-only ([kv.LivePresences], [kv.FindPositions]), so a dry run
 // changes nothing on the broker.
 func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config.Bootstrap) error {
 	fleet := coordinationStoresOf(b).fleet
@@ -845,7 +845,7 @@ func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config
 // standingAway is every node that stands on broker's record of the nodes away, by the clock of
 // the store that keeps it. A broker that keeps none has had no node.
 func standingAway(ctx context.Context, broker *jetstream.Coordination, fleet kv.FleetConfig) ([]coord.NodeAway, error) {
-	records, err := kv.FindNodesAway(ctx, broker.JetStream(), fleet)
+	records, err := kv.FindPositions(ctx, broker.JetStream(), fleet)
 	if errors.Is(err, natsjs.ErrBucketNotFound) {
 		return nil, nil
 	}

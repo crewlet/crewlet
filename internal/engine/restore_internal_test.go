@@ -515,7 +515,7 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	}
 	// THE BACKUP HOLDS WHAT ITS NODE SAID OF ITSELF as it was taken, that it was starting, which
 	// stands for less than a minute.
-	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	record, err := kv.FindPositions(ctx, js, coordinationStoresOf(target).fleet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -782,7 +782,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	}
 
 	// AND WHILE ONE IS ONLY AWAY: it runs without a lease, or comes back.
-	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	record, err := kv.FindPositions(ctx, js, coordinationStoresOf(target).fleet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -170,7 +170,7 @@ func reachFleet(ctx context.Context, b *config.Bootstrap) (*fleetReached, error)
 		return nil, fmt.Errorf("engine: reach the fleet: %w", err)
 	}
 	fleet := coordinationStoresOf(b).fleet
-	records, err := kv.FindNodesAway(ctx, guest.JetStream(), fleet)
+	records, err := kv.FindPositions(ctx, guest.JetStream(), fleet)
 	if err != nil {
 		guest.Close()
 		return nil, fmt.Errorf("engine: find the nodes away on %s: %w", guest.Where(), err)
