@@ -3,6 +3,7 @@ package door
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +201,27 @@ func TestAKnownAddressCountsByItself(t *testing.T) {
 	})
 }
 
+// TestTheTextOfAKnownAddressCountsByItself: an email's text lies on the disk before its check, and how much of it may
+// goes by address and by block too. One from an address that is known counts for that alone, or its neighbours could
+// take what it may have.
+//
+// Mutation, red: count each for the whole network.
+func TestTheTextOfAKnownAddressCountsByItself(t *testing.T) {
+	t.Parallel()
+	for _, from := range []string{"94.3.9.1", "2606:4700:0:9::1"} {
+		w := newWorld(t)
+		d, letter := w.door(), letterTo("maya")
+		letter.client = netip.MustParseAddr(from)
+		w.hears(brings(d, letter), Accepted)
+		d.know(ip(from))
+		letter.text = strings.NewReader(question)
+		w.hears(brings(d, letter), Again)
+		if want := []email.Network{ip(from), ip(from).Alone()}; !slices.Equal(w.texts, want) {
+			t.Errorf("two texts from %s, which is known from the second on, count as %v, want %v", from, w.texts, want)
+		}
+	}
+}
+
 // TestTheNeighbourOfAKnownOneHasHalfOfWhatIsKept once strangers have all of theirs, whichever addresses near a known
 // one they come from.
 func TestTheNeighbourOfAKnownOneHasHalfOfWhatIsKept(t *testing.T) {
@@ -226,6 +248,31 @@ func TestTheNeighbourOfAKnownOneHasHalfOfWhatIsKept(t *testing.T) {
 		}
 		if !c.room(ip("94.3.1.1")) {
 			t.Error("and a known one finds no room any more")
+		}
+	}
+}
+
+// TestOnlyTheNetworkOfAKnownOneIsNear: over IPv6 that is its /64. The next one in the same /48 can be another
+// customer's, and has nothing of what is kept for the addresses beside a known one.
+//
+// Mutation, red: take whoever is in its /48 for a neighbour too.
+func TestOnlyTheNetworkOfAKnownOneIsNear(t *testing.T) {
+	t.Parallel()
+	d := newWorld(t).door()
+	for what, c := range map[string]*crowd{"connections": d.connections, "places at the check": d.places} {
+		c.know(ip("2606:4700:0:1::1"))
+		for i := range 500 { // strangers have all that they can
+			_, _ = c.enter(ip(fmt.Sprintf("95.1.%d.%d", i%50, i/50)))
+		}
+		for from, want := range map[string]bool{
+			"2606:4700:0:1::2": true,  // in its /64
+			"2606:4700:0:2::1": false, // in its /48
+			"2606:4700:1::1":   false, // in its /32
+			"94.1.1.1":         false,
+		} {
+			if c.room(ip(from)) != want {
+				t.Errorf("once strangers have their whole part of the %s, %s finds room beside the known one: %v", what, from, !want)
+			}
 		}
 	}
 }

@@ -91,6 +91,7 @@ type world struct {
 
 	envelope mailproof.Envelope // what was proven last
 	files    []*os.File         // what was kept
+	texts    []email.Network    // as whose each text was to count
 }
 
 // newWorld is one with an email to maya in it that nothing is wrong with. EACH FILE THAT IS KEPT
@@ -213,7 +214,10 @@ func (w *world) Own(ctx context.Context) ([]string, error) {
 	return []string{"example.com"}, w.ask(ctx, "own")
 }
 
-func (w *world) Keep(ctx context.Context, _ email.Network, message io.Reader) (*os.File, error) {
+func (w *world) Keep(ctx context.Context, from email.Network, message io.Reader) (*os.File, error) {
+	w.mu.Lock()
+	w.texts = append(w.texts, from)
+	w.mu.Unlock()
 	file, err := os.CreateTemp(w.t.TempDir(), "")
 	if err != nil {
 		w.t.Fatal(err)
