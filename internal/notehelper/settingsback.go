@@ -656,7 +656,7 @@ func (n *noPlace) said() (at []words.Said) {
 // noRoom is whether err is a disk's, or a quota's, that is full.
 func noRoom(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 
-// outdated is what to say of each of saves that the file was saved after: each entry it was changed in there (since) that the save has otherwise
+// outdated is what to say of each of saves that the file was saved after: each entry it was changed in there that the save has otherwise
 // than back, the file as it is to stand. WHAT SOMEBODY DID AT THE SAVE'S PATH MAY BE LOST BY IT, so its text is kept beside the file, and named. One a
 // later save at that path changed again is no loss.
 func outdated(keep keeping, run homesettings.Run, saves []overText, back homesettings.Text) (said []string, err error) {
@@ -668,7 +668,7 @@ func outdated(keep keeping, run homesettings.Run, saves []overText, back homeset
 			}
 		}
 		var entries []string
-		for _, one := range run.Differ(save.since, save.texts.Now, back) {
+		for _, one := range run.Differ(save.otherwise, save.texts.Now, back) {
 			if !slices.ContainsFunc(again, one.Touches) {
 				entries = append(entries, one.Path)
 			}
@@ -775,10 +775,10 @@ type overText struct {
 	spared []string
 	whole  homesettings.Text // the file as it was when this was saved
 	told   bool              // that the file was cut short since is said, and this kept
-	// link is what the path led to until the file was one, where this was saved before the file was last, and since each
+	// link is what the path led to until the file was one, where this was saved before the file was last, and otherwise each
 	// entry the file has otherwise than that and than this ([heldToLink]).
-	link  *homesettings.Texts
-	since []homesettings.Told
+	link      *homesettings.Texts
+	otherwise []homesettings.Told
 }
 
 // before reports that o was saved before p for sure: earlier, or at the same path and taken up before it.
@@ -949,7 +949,7 @@ func (o *overText) readLink() error {
 
 // heldToLink is overs, each saved before the file was last held to what its path led to till then (link), own being the file as it stood
 // then. THE LATER SAVE COUNTS, so the file does in every entry it has otherwise than the link led to, and the save in all others. The entries
-// the save has otherwise than the file are named (since): whoever made it may have set them back, taken them out or changed them too.
+// the save has otherwise than the file are named (otherwise): whoever made it may have set them back, taken them out or changed them too.
 func heldToLink(run homesettings.Run, own homesettings.Text, overs []overText) []overText {
 	for i := range overs {
 		o := &overs[i]
@@ -958,7 +958,7 @@ func heldToLink(run homesettings.Run, own homesettings.Text, overs []overText) [
 		}
 		o.texts.Launched, o.texts.From = o.link.Launched, o.link.From
 		o.texts.Since = run.Tells(homesettings.Texts{Launched: o.link.Launched, From: o.link.From, Now: own})
-		o.since = run.Missing(o.texts.Since, o.texts.Now)
+		o.otherwise = run.Missing(o.texts.Since, o.texts.Now)
 	}
 	return overs
 }
