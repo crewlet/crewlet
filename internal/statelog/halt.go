@@ -322,10 +322,8 @@ func (h Halt) said() string {
 // nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
 // that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
 // recreation no live reading has confirmed may be this runner's own stale
-// instant ([Runner.RecreationStale]).
-//
-// A place that couldn't be read is one once the loop's own load failed at it too: a read that
-// fails once is over before anybody could act on it.
+// instant ([Runner.RecreationStale]). Nor is one read of a place that failed: it is
+// a stop once the loop's own load failed at it too.
 //
 // A database that is not open first, since there are no rows to judge. Then the
 // verdicts, in the refusals' own order ([findingOf]), since each refuses the rows

@@ -291,12 +291,16 @@ func failsToLoad(t *testing.T, h *applyHarness) {
 	ended := make(chan error, 1)
 	go func() { ended <- h.runner.Run(ctx) }()
 	defer func() { cancel(); <-ended }()
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+	deadline := time.Now().Add(15 * time.Second)
+	for {
 		if _, stands := h.runner.Halted(time.Now()); stands {
 			return
 		}
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline: its firing only ends the wait
+			t.Fatal("waited 15s for the loop's load to fail")
+		}
+		time.Sleep(2 * time.Millisecond) //fixedwait:liveness
 	}
-	t.Fatal("waited 15s for the loop's load to fail")
 }
 
 // ONE FAILED READ IS NO DAMAGE: nothing is answered meanwhile, no alarm stands over it, and the
