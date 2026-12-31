@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -111,6 +112,16 @@ var (
 	// ErrFleetSettingsMoved is a change of settings that aren't what they were when they were read.
 	ErrFleetSettingsMoved = errors.New("engine: somebody else has changed the fleet's settings since")
 )
+
+// stillAsks is nil while whoever sent the request of ctx would be let in now, else an [*auth.Ended]. EVERY NODE IS WAITED FOR
+// FIRST, for up to [filesCheckWait] as it tries another bucket, and whoever is signed out meanwhile would still move the
+// company's files.
+func stillAsks(ctx context.Context) error {
+	if ended := auth.StillLetIn(ctx); ended != nil {
+		return ended
+	}
+	return nil
+}
 
 // CopiesRestedOn is a change to fewer copies of each stream than a node that runs goes by.
 type CopiesRestedOn struct {
@@ -228,6 +239,9 @@ func (s *FleetSettings) Change(ctx context.Context, c FleetSettingsChange) (Flee
 	}
 	text, err := change.Is.Text()
 	if err != nil {
+		return out, err
+	}
+	if err = stillAsks(ctx); err != nil {
 		return out, err
 	}
 	kept, ok, err := s.e.backends.Fleet.SetFleetSettings(ctx, coord.FleetSettings{Settings: text, By: c.By.Name,

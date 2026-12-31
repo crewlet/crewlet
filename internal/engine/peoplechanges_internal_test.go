@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -538,25 +539,64 @@ func TestNobodyChangesAnybodyOnRowsThatLackTheirEnd(t *testing.T) {
 }
 
 // WHAT NO ROWS SAY ANYTHING OF IS NOT ASKED OF THEM: a development principal has no
-// session to end, and a request of the Dashboard Assistant's comes from this process
-// with all it carries. Mutation: ask whether it stands, and nobody does.
+// session to end. Mutation: ask whether it stands, and nobody does.
 func TestAChangeThroughNoCredentialOfTheRowsIsMade(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)
-	for name, amend := range map[string]func(*iam.Principal){
-		"the assistant": func(p *iam.Principal) { p.Via, p.AssistScope = iam.AssistName(uuid.New()), iam.AssistScopeExec },
-		"a developer": func(p *iam.Principal) {
-			p.Via, p.Kind, p.Login = "", iam.KindMachine, auth.DevPrincipalLoginPrefix+"laptop"
-		},
-	} {
-		p := d.administrator()
-		amend(&p)
-		w := d.node.PeopleWriter(d.node.IAMWriter(), p, serving)
-		if _, err := w.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case",
-			Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}}); err != nil {
-			t.Errorf("a change through %s = %v, want it made", name, err)
+	p := d.administrator()
+	p.Via, p.Kind, p.Login = "", iam.KindMachine, auth.DevPrincipalLoginPrefix+"laptop"
+	w := d.node.PeopleWriter(d.node.IAMWriter(), p, serving)
+	if _, err := w.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case",
+		Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}}); err != nil {
+		t.Errorf("a change through a developer = %v, want it made", err)
+	}
+}
+
+// ASK CREWLET CHANGES PEOPLE ONLY WHILE WHOEVER IT ASKS FOR IS SIGNED IN, on rows that hold
+// their end: they are let in on rows that may be a minute old, and a token or a permission
+// outlasts them. A request that doesn't say whom it asks for changes nobody. The CONTROL is
+// a change made in the same session before it ends.
+//
+// Mutations: judge nothing of Ask Crewlet's; judge it by the grant's own name.
+func TestAskCrewletChangesPeopleOnlyWhileWhoeverItAsksForIsSignedIn(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	_, err := d.node.IAMWriter().EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(),
+		Reason: "a case", Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantAdmin}}})
+	d.must("make them an administrator", err)
+	browser := d.browserAt(false)
+	browser.startOver(false, false)
+	browser.signIn(false, false)
+	// The context of Ask Crewlet's request, which is over by the time that its change is judged.
+	var asks context.Context
+	browser.begin(true, func(ctx context.Context, _ iam.Actor) { asks = context.WithoutCancel(ctx) })
+	p, _ := iam.From(asks)
+	claims, _ := auth.AssistOf(asks)
+	w := d.node.PeopleWriter(d.node.IAMWriter(), p, serving)
+	change := func(ctx context.Context) error {
+		_, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: d.admin, OpID: caseOp(), Reason: "a case",
+			Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}})
+		return err
+	}
+	if err := change(asks); err != nil {
+		t.Errorf("while they are signed in, their change = %v, want it made", err)
+	}
+	changesNobody := func(when string, change func() error) {
+		t.Helper()
+		written := d.written()
+		var refused *authz.Refused
+		if err := change(); !errors.As(err, &refused) || !refused.Over {
+			t.Errorf("%s, the change = %v, want it nobody's", when, err)
+		}
+		if n := written(); n != 0 {
+			t.Errorf("%s, the change wrote %d records", when, n)
 		}
 	}
+	changesNobody("for nobody who is named", func() error { return change(iam.WithPrincipal(t.Context(), p)) })
+	_, ended := d.node.IAMWriter().CloseSession(t.Context(), strings.TrimPrefix(claims.Credential, iam.SessionPrefix), d.colleague,
+		"signed out", caseOp())
+	d.must("sign them out", ended)
+	changesNobody("signed out meanwhile", func() error { return change(asks) })
 }
 
 // WHAT ANOTHER NODE TOOK AWAY IS GONE HERE AT ONCE, whatever this node's own rows
