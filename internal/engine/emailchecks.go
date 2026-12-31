@@ -108,7 +108,7 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	}
 	var looks []email.Look
 	word, err := c.check(ctx, "in", of, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
-		if m.Earlier, err = c.earlier(ctx, m.Joins.Emails); err != nil {
+		if m.Earlier, err = c.earlier(ctx, m.Joins); err != nil {
 			return "", err
 		}
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
@@ -120,17 +120,17 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	return word, looks, err
 }
 
-// earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
-// ASKED: it would find the second half of an order harmless. One that is lost holds that up for an hour and no
-// longer ([Engine.theirWords]).
-func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
-	if len(those) == 0 {
+// earlier is what the emails say that one joins, as much of it as the check reads, and that there were more
+// where that is not all. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS ASKED: it would find the second half of an
+// order harmless. One that is lost holds that up for an hour and no longer ([Engine.theirWords]).
+func (c emailChecker) earlier(ctx context.Context, joins email.Joined) (string, error) {
+	if len(joins.Emails) == 0 {
 		return "", nil
 	}
-	var words earlierWords
+	words := earlierWords{more: joins.More}
 	emails, err := c.e.allEmails()
 	if err == nil {
-		err = c.e.theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+		err = c.e.theirWords(ctx, emails, &words, joins.Emails, mailcheck.MaxEarlier)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
