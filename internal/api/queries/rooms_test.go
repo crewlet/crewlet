@@ -580,9 +580,6 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
-	"email_status":      "`crewlet email status`: GET /email/status (docs/concepts/email.md)",
-	"email_messages":    "`crewlet email list`: POST /email/messages/search (docs/concepts/email.md)",
-	"email_message":     "`crewlet email show`: GET /email/messages/{id} (docs/concepts/email.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

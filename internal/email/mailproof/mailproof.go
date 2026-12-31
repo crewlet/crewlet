@@ -3,6 +3,7 @@ package mailproof
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -17,6 +18,11 @@ type Envelope struct {
 	// From is the return address, none for `<>`.
 	From mailtext.Address `json:"from,omitzero"`
 }
+
+// MaxWait is how long all questions of one proof may take together, beyond which nobody has said.
+// RFC 7208 section 4.6.4 would have SPF alone take 20 seconds. But whoever brought the email waits
+// meanwhile, and there is more to do with it than this. Whoever has an email proven holds it to that.
+const MaxWait = 10 * time.Second
 
 // Check finds out who wrote message, which is as it came over SMTP, and what proves it. It
 // asks dns at most [MaxQuestions] questions, one after another, and none once ctx has

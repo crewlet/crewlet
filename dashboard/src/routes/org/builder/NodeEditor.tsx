@@ -68,6 +68,7 @@ import { useViewer } from "~/lib/viewer.ts";
 import { useHumanSeats } from "~/lib/directory.ts";
 import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
 import { INTEGRATION_TOOLS, INTEGRATION_TOOL_NAMES } from "~/contract/integrations.ts";
+import { MODELS_PAGE } from "~/contract/models.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
@@ -110,7 +111,6 @@ import {
   settingPlace,
   NodeProblems,
   ReadOnlyFact,
-  Refusal,
   ScreenLink,
   IDENTITY_FIXED,
   IDENTITY_HELP,
@@ -176,6 +176,7 @@ import {
   type TabsMarker,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { TagsInputOption } from "@crewlethq/ui";
 import { withProblems } from "~/ui/Problems.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
@@ -527,6 +528,7 @@ function EditorShell({
           </>
         }
         footerStart={disabled ? reason : undefined}
+        outcome={<Refused>{refusal}</Refused>}
       >
         <HelperOnFocus.Provider value>
           <div className="node-editor">
@@ -556,7 +558,6 @@ function EditorShell({
                 : {})}
             >
               {readOnly && <Callout variant="neutral">Read-only right now.</Callout>}
-              <Refusal message={refusal} />
               <NodeProblems problems={problems} />
               {active ? active.content : children}
             </div>
@@ -1764,7 +1765,7 @@ function HandleFact({
           title={`Replace ${handleLabel(handle)}`}
           hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and integration setting naming ${handleLabel(handle)} moves to it.`}
         >
-          <Refusal message={refusal} />
+          <Refused>{refusal}</Refused>
           {uncarried.length > 0 && (
             <Callout variant="warning">
               These credentials do not carry over: {uncarried.join(", ")}. {handleLabel(handle)}{" "}
@@ -2042,7 +2043,7 @@ function ModelSection({
                   ? `Empty runs on the default fleet, ${home.name}.`
                   : unpinned
                     ? `Empty runs on ${unpinned}, the default.`
-                    : "No model provider yet. Add one under Settings, Models."
+                    : `No model provider yet. Add one under ${MODELS_PAGE}.`
             }
             error={withProblems(chainError ?? fleetChainProblem(chain, fleets))}
           >

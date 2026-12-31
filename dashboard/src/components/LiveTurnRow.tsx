@@ -44,6 +44,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StatusDot, Stepper, Tag, VisuallyHidden, cx } from "@crewlethq/ui";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href } from "~/app/router.tsx";
 import { pathOf } from "~/app/frame/objects.ts";
 import { fmtElapsed, fmtUptime, possessive } from "~/lib/format.ts";
@@ -128,6 +129,8 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
   const waiting = waitingCount(row.waiting);
   const doing = liveDoing(row, now, seat);
   const woke = liveTrigger(row);
+  // WHAT WOKE IT, WHAT IT CALLS AND THE LINK'S NAME can repeat an email it holds.
+  const words = emailWords(call?.emails);
   const { admin } = useViewer();
   const linked = turnId !== "" && admin;
   const body = (
@@ -139,7 +142,7 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
             {name}
           </span>
           <span className="live-state">
-            <span className="live-doing" title={doing}>
+            <span className="live-doing" title={doing} {...words}>
               {woke ? (
                 <>
                   {stateLine(row, { now, seat })}
@@ -174,7 +177,7 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
           current={current}
           pulse={!quiet}
         />
-        <span className="live-call mono" title={last || undefined}>
+        <span className="live-call mono" title={last || undefined} {...words}>
           {last}
         </span>
       </span>
@@ -190,6 +193,7 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
             className="live-row__open"
             href={href(pathOf({ kind: "turn", id: turnId }))}
             aria-label={`${name}: ${doing}`}
+            {...words}
           />
         )}
         {body}

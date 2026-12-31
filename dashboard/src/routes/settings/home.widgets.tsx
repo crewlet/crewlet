@@ -43,6 +43,7 @@ import { ADMIN } from "~/lib/access.ts";
 import { useRetentionReport } from "~/routes/settings/retentionReport.ts";
 import { MODELS_POLL_MS } from "~/routes/settings/models/poll.ts";
 import { HEALTH, product } from "~/routes/settings/models/words.ts";
+import { MODELS_PAGE } from "~/contract/models.ts";
 import type { DirectoryCheck, DirectoryRow } from "~/routes/settings/Access.tsx";
 import { findingWords } from "~/routes/settings/findingWords.ts";
 import {
@@ -323,7 +324,7 @@ function Models() {
         gaps={[]}
         empty={
           !models.loading && !models.error && entries.length === 0
-            ? { title: "No models yet", hint: "Add one under Settings, Models." }
+            ? { title: "No models yet", hint: `Add one under ${MODELS_PAGE}.` }
             : undefined
         }
       >

@@ -489,6 +489,13 @@ func (a Actor) recordedFor(notify *Notify) (*types.WorkingFor, error) {
 	return carrier, nil
 }
 
+// withWords reports whether what this actor writes came with an outsider's words
+// ([types.WorkingFor.OutsidersWords]), as only an agent's can.
+func (a Actor) withWords() bool {
+	_, came := a.WrittenFor.Carrier().OutsidersWords()
+	return a.Kind == AuthorAgent && came
+}
+
 // UnmarshalJSONFrom decodes an actor that crossed to a data node in a page
 // write's arguments (internal/estate): whom its writes are for is what the
 // node that built it stated ([types.WrittenFor.Received]), WHATEVER ARRIVED

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -52,7 +53,7 @@ func (s *Service) fillConsents(ctx context.Context, kind integration.Kind, reqs 
 		}
 		held, err := s.consents.ConsentHeld(ctx, kind)
 		if err != nil {
-			log.WarnContext(ctx, "setup_consent_unread", "kind", kind, "error", err.Error())
+			log.Log(ctx, logging.UnreadLevel(ctx), "setup_consent_unread", "kind", kind, "error", err.Error())
 			continue
 		}
 		reqs[i].Present, reqs[i].Resolved = held, &held

@@ -1044,8 +1044,9 @@ const (
 	// segment, too long). 400.
 	CodeBadPath Code = "bad_path"
 	// CodeBadIfMatch is an If-Match header that is not a version as its ETag carries
-	// it (a project file's, or an artifact's head `"<n>"`). 400; 428 where the write
-	// requires one and none was sent (an artifact's publish, the company's charter).
+	// it (a project file's, or an artifact's head `"<n>"`), or as a work item or a page
+	// says it. 400; 428 where the write requires one and none was sent (an artifact's
+	// publish, the company's charter).
 	CodeBadIfMatch Code = "bad_if_match"
 	// CodeVersionMoved is a write whose If-Match names a version the thing has moved
 	// past: a project file, a work item or page whose tool version the header

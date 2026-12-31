@@ -65,7 +65,7 @@ func TestASeatReadsNoOtherSeatsSession(t *testing.T) {
 	for i, s := range page.Sessions {
 		listed[i] = s.Turn
 	}
-	found, err := reader.Search(t.Context(), "ana", executordomain.SessionSearch{Query: "zebra deploy"}, stale)
+	found, err := reader.Search(t.Context(), "ana", executordomain.SessionSearch{Sight: allEmails, Query: "zebra deploy"}, stale)
 	if err != nil {
 		t.Fatalf("ana's search: %v", err)
 	}

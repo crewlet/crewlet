@@ -589,7 +589,8 @@ func worstLeads(t *testing.T, held HeldCall) []KeptLead {
 	turn := strings.Repeat("a", 64)
 	answer, err := seal.Seal(turn, Lead{Kind: LeadKindAnswer, Job: uuid.NewString(), Seq: math.MaxInt64,
 		Round: math.MaxInt, Answer: &LeadAnswer{Question: markup(decision.MaxQuestion),
-			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, By: markup(iam.MaxLogin),
+			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, Chosen: markup(2 * decision.MaxOptionLabel), By: markup(iam.MaxLogin),
+			ByKind: iam.ActorKind(markup(32)),
 			Label: &provenance.Label{Source: provenance.Source(markup(32)), Trust: provenance.Trust(markup(32)),
 				Authors: []provenance.Author{{Kind: iam.ActorKind(markup(32)), Seat: markup(iam.MaxLogin)}}},
 			Withdrawn: true, Refused: &LeadRefused{Messages: math.MaxInt, Bytes: math.MaxInt, MaxBytes: math.MaxInt},
@@ -1125,7 +1126,7 @@ func worstRow(t *testing.T) PendingRun {
 	// its share: internal/engine's TestAFrozenReadFitsItsBound holds the
 	// largest read the executor log admits, frozen as a turn's first launch
 	// freezes it, under the bound.
-	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64,
+	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64, Elsewhere: true,
 		Absorbs: []string{plain(64)},
 		Siblings: []BaseSibling{{Turn: plain(64), Object: plain(256), ObjectHash: plain(64),
 			ObjectSize: math.MaxInt64}},
@@ -1201,7 +1202,8 @@ func worstRow(t *testing.T) PendingRun {
 	// constituents too), each at the sixty-four bytes this model gives an id.
 	workingFor := func() *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForKind(plain(32)), Seat: plain(iam.MaxLogin),
-			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants))}
+			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants)),
+			WordsOf: types.EmailConversation(uuid.Max)}
 	}
 	// THE CALLS THE JOB PARKED ON, as many as it may ([MaxParkedCalls]), each
 	// tool name at its bound in its most-escaping bytes, each marked the ask and
@@ -1303,6 +1305,7 @@ func worstRow(t *testing.T) PendingRun {
 			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},
 			{Period: period.Month, Label: "2026-09"}}},
 		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
+		Emails:    executorkeep.EmailHeld(plain(executorkeep.EmailHeldMaxBytes)),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1555,6 +1558,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutFrameStop.FrameStop = nil
 	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
 		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
+	}
+	withoutEmails := run
+	withoutEmails.Emails = ""
+	if emails := whole - encoded(t, withoutEmails); emails == 0 || emails > emailsRowBytes {
+		t.Errorf("what the turn holds of emails weighs %d, past its figure %d or none", emails, emailsRowBytes)
 	}
 	withoutKeeper := run
 	withoutKeeper.BoxKeeper, withoutKeeper.BoxKeptOn = nil, ""

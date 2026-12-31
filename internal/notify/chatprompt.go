@@ -72,14 +72,6 @@ func (p ChatPrompt) Source() string { return p.Backend }
 // only thing the exception is for.
 func (ChatPrompt) WakesActor(Inbound) bool { return false }
 
-// DigestBody implements [Prompt]: every constituent is kept.
-//
-// A chat backend has no supersede rule, because every event it emits IS a
-// message. The rule exists for a third-party app that re-emits its whole current
-// state on every field change; a person typing four times has said four
-// things.
-func (ChatPrompt) DigestBody(_, body string) string { return body }
-
 // DigestNote implements [Prompt]: nothing, its lead says all there is.
 func (ChatPrompt) DigestNote(map[string]string) string { return "" }
 

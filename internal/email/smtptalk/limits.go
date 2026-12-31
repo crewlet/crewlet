@@ -14,9 +14,6 @@ const MaxMessage = 25 << 20
 // nothing that a [Server] asks. Each is a constant, since no company has a reason to want
 // another, and so are those below.
 const (
-	// MaxHelo is the longest name a client may give itself: no domain is longer (RFC 5321
-	// section 4.5.3.1.2).
-	MaxHelo = 255
 	// MaxMails is how many messages one connection may begin. That there is a limit makes the
 	// caller's own, on connections, one on messages too. Ten is a judgement: one server seldom
 	// has more for one company at a time, and one that has opens another connection.

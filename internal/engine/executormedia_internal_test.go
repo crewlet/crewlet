@@ -361,6 +361,29 @@ func TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	logReaderGate(t, executordomain.WorkedForEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WorkedForRead })
 }
 
+// AN END SAYS WHOSE WORDS CAME WITH THAT ONLY ONCE EVERY LOG READER READS IT, A GATE OF ITS OWN: nearly every end has
+// none to say, and says whom it worked for all the same.
+//
+// Mutation: answer the words by whom, or whom by the words, and a case goes red.
+func TestAnEndSaysWhoseWordsCameOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.WordsEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WordsRead })
+	alone := slices.DeleteFunc(executordomain.WordsEndNeeds(), func(name string) bool {
+		return slices.Contains(executordomain.WorkedForEndNeeds(), name)
+	})
+	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	for node, reads := range map[string][]string{"data-a": readsAll(), "data-b": readsWithout(alone...)} {
+		mediaRow(node, reads).join(t, fleet)
+		sayStamp(t, leases, node, data, sandbox.MediaStampVersion)
+	}
+	e := mediaNode(t, fleet, leases)
+	e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+	if policy := mediaPolicy(t, e); len(alone) == 0 || !policy.WorkedForRead || policy.WordsRead {
+		t.Errorf("beside a node that does not read %q the gates answer %+v, want an end that names whom and no words", alone, policy)
+	}
+}
+
 // logReaderGate holds the policy's answer got to the executor log's readers
 // of needs, the fields a gated record states, whatever the stamp readers answer.
 func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy) bool) {

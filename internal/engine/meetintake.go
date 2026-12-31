@@ -123,7 +123,7 @@ func (h meetHolder) says(ctx context.Context, company *Company, handle string, q
 	in := e.intakeOf(ctx, company, handle, runs)
 	takers := make([]intakeTaker, len(runs))
 	for i, run := range runs {
-		takers[i].takes = run.Ending == nil && mayJoinFor(runsFor(h.caller), runsFor(run))
+		takers[i].takes = run.Ending == nil && mayMeet(runsFor(h.caller), runsFor(run))
 	}
 	nameTakers(&in, takers)
 	in.Meet = &prompts.IntakeMeet{Caller: h.caller.AgentHandle, Leads: e.leadsSeat(ctx, h.caller.AgentHandle, handle),

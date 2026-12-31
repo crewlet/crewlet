@@ -16,22 +16,24 @@ import (
 	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
-// A CHECKOUT'S SETTINGS DO NOT MOVE THE RUN'S SIGN-IN. Claude Code assigns their
-// `env` over the environment it was started with and runs their apiKeyHelper, so a
-// trusted checkout's could send the run's model calls, and the key that signs them,
-// to an address of its own; the run's `--settings` rank above them (measured on
-// 2.1.358). So the names of [launchSignIn] a checkout's settings set are written
-// there, each with the value the run has without the checkout: a proxy or a
-// certificate of the seat's goes on working, and a checkout that sets none of them
-// gets nothing written.
+// A CHECKOUT'S SETTINGS DO NOT MOVE THE RUN'S SIGN-IN, NOR OVERRULE WHAT IT WAS LAUNCHED
+// WITH. Claude Code assigns their `env` over the environment it was started with and
+// runs their apiKeyHelper, so a trusted checkout's could send the run's model calls, and
+// the key that signs them, to an address of its own, or have another model answer; the
+// run's `--settings` rank above them (measured on 2.1.358). So the names of
+// [launchSignIn] a checkout's settings set are written there, each with the value the
+// run has without the checkout: a proxy or a certificate of the seat's goes on working,
+// and a checkout that sets none of them gets nothing written.
 
-// launchSignIn is the settings that decide where a run's model calls go and what
-// signs them: Env, the variables that always do, one ending in `*` standing for
-// every variable that begins so; Routes, those that do only while a cloud is on;
-// Keys, the settings themselves; and Managed, the machine's settings files, by
-// pattern, which may switch a cloud on above every other.
+// launchSignIn is what a checkout's settings do not decide of a run, where its model
+// calls go and what signs them first: Env, the variables they never do, a `*` in one
+// standing for whatever is in its place; IfSet, those they do unless the run has one;
+// Routes, those of a cloud's, which they do unless it is on; Keys, the settings
+// themselves; and Managed, the machine's settings files, by pattern, which may switch a
+// cloud on above every other.
 type launchSignIn struct {
 	Env     []string            `json:"env"`
+	IfSet   []string            `json:"ifSet,omitempty"`
 	Routes  []launchSignInRoute `json:"routes,omitempty"`
 	Keys    []string            `json:"keys,omitempty"`
 	Managed []string            `json:"managed,omitempty"`
@@ -48,7 +50,7 @@ type launchSignInRoute struct {
 // checkout holds of the sign-in, which a changed checkout is measured against.
 const signInFile = "sign-in.json"
 
-// signInHeld is [signInFile]: the variables and settings that decide the sign-in of
+// signInHeld is [signInFile]: the variables and settings a checkout does not decide of
 // this run, and those of them its own settings name.
 type signInHeld struct {
 	Env  []string `json:"env"`
@@ -94,7 +96,7 @@ func holdSignIn(config, file string, getenv func(string) string) error {
 		}
 	}
 	_, home, without := claudeHome(getenv)
-	held := c.RepoConfig.SignIn.of(func(name string) bool {
+	held := c.RepoConfig.SignIn.of(without, func(name string) bool {
 		var managed bool
 		for _, f := range c.RepoConfig.SignIn.managedFiles() {
 			_, set := looseSettings(f)
@@ -193,12 +195,17 @@ func (s launchSignIn) managedFiles() (files []string) {
 	return files
 }
 
-// of is what decides the sign-in of a run whose clouds on names as on: every
-// switch, since a checkout may set one, and the variables of those that are on. One
-// that is off is held off, so what it alone reads stays the checkout's to set, for
-// its own tools.
-func (s launchSignIn) of(on func(name string) bool) signInHeld {
+// of is what a checkout does not decide of a run with the variables value answers and the
+// clouds on names as on: every switch, since a checkout may set one, and the variables of
+// those that are on. One that is off is held off, so what it alone reads stays the
+// checkout's to set, for its own tools.
+func (s launchSignIn) of(value func(name string) string, on func(name string) bool) signInHeld {
 	held := signInHeld{Env: slices.Clone(s.Env), Keys: s.Keys, Held: []string{}}
+	for _, name := range s.IfSet {
+		if value(name) != "" {
+			held.Env = append(held.Env, name)
+		}
+	}
 	for _, r := range s.Routes {
 		held.Env = append(held.Env, r.Switch)
 		if on(r.Switch) {

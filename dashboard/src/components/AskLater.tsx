@@ -25,7 +25,7 @@ import {
 } from "@crewlethq/ui";
 import { CalendarGlyph, ChevronLeftGlyph, ChevronRightGlyph } from "@crewlethq/icons/glyphs";
 import { Modal } from "./Modal.tsx";
-import { RefusalNote, WriteButton } from "./WriteButton.tsx";
+import { WriteButton } from "./WriteButton.tsx";
 import { dayLabelIn } from "~/lib/companyDay.ts";
 import { civilAt, civilKey, fmtCivilDay } from "~/lib/format.ts";
 import { dateTimeFormat, type DateShape } from "~/lib/formatters.ts";
@@ -229,7 +229,6 @@ function LaterDialog({
             size="small"
             variant="primary"
             blocked={blocked}
-            showRefusal={false}
             onPress={send}
           >
             Put off
@@ -311,7 +310,6 @@ function LaterDialog({
             }}
           />
         </FormField>
-        <RefusalNote write={write} />
       </Stack>
     </Modal>
   );

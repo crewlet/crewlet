@@ -83,7 +83,7 @@ type Bootstrap struct {
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
 
 	// PlatformMail is the mail hook the engine's own mail goes to
-	// (platformmail.go). Unset, the engine sends no mail.
+	// (platformmail.go). Unset, the engine mails nobody a link.
 	PlatformMail PlatformMail `yaml:"platform_mail,omitempty" json:"platform_mail,omitzero"`
 }
 

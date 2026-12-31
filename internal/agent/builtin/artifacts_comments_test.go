@@ -322,3 +322,44 @@ func TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned(t *testing.T) {
 		t.Fatalf("a resolve answered %q and wrote %+v, want it written for %+v", got.Output, r.f.resolved, want)
 	}
 }
+
+// THE TITLE A TURN GIVES AN ARTIFACT KEEPS WHETHER AN OUTSIDER'S WORDS CAME WITH ITS WORK (ADR-0109): what
+// writes it is told so, at the create and at another title, and told nothing of clean work; and the wake of a
+// remark says of the title what the artifact holds, whoever makes the remark.
+//
+// Mutation: tell the writer nothing, or everything, or leave the title's word out of the wake.
+func TestATitleGivenAtWorkWithAnOutsidersWordsSaysSo(t *testing.T) {
+	t.Parallel()
+	founders := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}
+	for name, tc := range map[string]struct {
+		whom *types.WorkingFor
+		want bool
+	}{
+		"her work with an outsider's words": {types.WithWords(founders, "agent-cto", outsider.Login), true},
+		"her work, nobody can tell whose":   {types.WithWords(founders, "agent-cto", types.WordsUntold), true},
+		"her work":                          {founders, false},
+		"its own":                           {nil, false},
+	} {
+		r := newArtifactRig(t, artifactChart{}, requesters{"founder": founderPrincipal(iam.GrantArtifacts)}, nil)
+		turn := turnFor(t, "agent-cto")
+		turn.WorkingFor = tc.whom
+		h := r.f.seed("agent-cto", iam.ActorAgent, cto, []artifacts.Share{shareWith("founder", artifacts.RoleEditor)},
+			[2]string{"index.html", "<p>x</p>"})
+		for tool, args := range map[string]map[string]any{
+			builtin.CreateArtifactTool: {"kind": "html", "title": "Drawings for Tom", "content": "<p>x</p>"},
+			builtin.UpdateArtifactTool: {"artifact": h.ID.String(), "title": "Drawings for Tom"},
+		} {
+			if got := r.call(t, turn, tool, args); got.Failed {
+				t.Fatalf("%s, %s answered %q", name, tool, got.Output)
+			}
+		}
+		if len(r.f.calls) != 2 || r.f.calls[0].FromOutside != tc.want || r.f.calls[1].FromOutside != tc.want {
+			t.Errorf("%s: the writer is told %+v, want both to say %v of an outsider's words", name, r.f.calls, tc.want)
+		}
+		n, err := builtin.ArtifactCommentRouter{}.Route(t.Context(), builtin.CommentWrite{Op: artifactsdomain.OpCommentOpen, Author: founder,
+			Head: artifactsdomain.Head{Title: "Drawings for Tom", Owner: "agent-cto", OwnerKind: iam.ActorAgent, TitleFromOutside: tc.want}})
+		if err != nil || n.About == nil || n.About.TitleFromOutside != tc.want {
+			t.Errorf("%s: a remark's wake says %+v (%v) of where it was made, want it to say %v of the title", name, n.About, err, tc.want)
+		}
+	}
+}

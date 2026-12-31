@@ -622,7 +622,7 @@ func TestWordsBesideTheAccessLeaveAPendingReviewAsMeasured(t *testing.T) {
 		t.Fatal("a lowered level owes no review")
 	}
 	renamed := capability.Take(capability.Input{Company: after, Handle: "sre", Observed: sreObserved,
-		Words: map[seataccess.Lane]capability.Words{seataccess.LaneSSH: {Levels: []seataccess.Level{
+		Words: map[seataccess.Lane]capability.Words{seataccess.LaneSSH: {Named: []seataccess.Level{
 			{ID: "read", Name: "Read", Note: "Renamed at the vendor."}}}}})
 	second, owed := measured(renamed, told)
 	if !owed || second.digest != first.digest {

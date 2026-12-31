@@ -92,6 +92,11 @@ export interface Crumb {
   switch?: "project";
   /** The project is archived: the switcher's button carries a tag saying so. */
   archived?: boolean;
+  /**
+   * What Ask Crewlet is told in the label's place, where the label is words of
+   * a turn that held an email ([emailsKey]): the address's own segment.
+   */
+  told?: string;
 }
 
 /**
@@ -148,6 +153,13 @@ export const pageUpKey = (id: string, depth: number) => `\u0000page-up:${id}:${d
  */
 export const folderUpKey = (id: string, depth: number) => `\u0000folder-up:${id}:${depth}`;
 
+/**
+ * The label key by which a page says that the label it gives `id` is words of a
+ * turn that held an email, which a person reads in the trail and Ask Crewlet
+ * is not told. NUL-prefixed for the reason the seat keys are.
+ */
+export const emailsKey = (id: string) => `\u0000emails:${id}`;
+
 export const turnSeatKey = (turnId: string) => `\u0000turn-seat:${turnId}`;
 export const turnHandleKey = (turnId: string) => `\u0000turn-handle:${turnId}`;
 
@@ -167,7 +179,8 @@ export function titleOf(crumbs: Crumb[], at?: ScopeAt | null): string {
 /** The label a screen supplied, or the raw segment drawn as an identifier. */
 function named(labels: Labels, key: string): Crumb {
   const label = labels[key];
-  return label ? { label } : { label: key, mono: true };
+  if (!label) return { label: key, mono: true };
+  return labels[emailsKey(key)] ? { label, told: key } : { label };
 }
 
 /**

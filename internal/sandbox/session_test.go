@@ -1773,20 +1773,39 @@ func (k *sessionKeep) seals() []int64 {
 // AN END SAYS WHAT ITS TURN WORKED ON, AND FOR WHOM, ONLY WHERE EVERY LOG READER
 // READS IT ([SessionPolicy.WorkedForRead]): the item the turn is charged to and its
 // requester, which a run of the seat carried on later is told of it by. Where a
-// node does not, the end lands without them.
+// node does not, the end lands without them. ONE THAT AN OUTSIDER'S WORDS CAME WITH
+// names nobody where a node would not read that they did ([SessionPolicy.WordsRead]),
+// its item all the same, and one without any goes by no such reader.
 //
-// Mutation: record them whatever the readers, or never, and a case goes red.
+// Mutation: record them whatever the readers, or never; name whom without the words;
+// drop the item with them; or ask for the words of an end that has none, and a case
+// goes red.
 func TestAnEndSaysWhatItsTurnWorkedOnWhereEveryReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	for _, read := range []bool{true, false} {
-		t.Run(fmt.Sprintf("read %v", read), func(t *testing.T) {
+	for _, tc := range []struct {
+		read, words, came bool
+		item, whom        bool
+	}{
+		{read: true, words: true, item: true, whom: true},
+		{read: true, item: true, whom: true},
+		{},
+		{read: true, words: true, came: true, item: true, whom: true},
+		{read: true, came: true, item: true},
+		{came: true},
+	} {
+		t.Run(fmt.Sprintf("%+v", tc), func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, writes, keep := keepingRig(t)
 				keep.mu.Lock()
-				keep.policy.WorkedForRead = read
+				keep.policy.WorkedForRead, keep.policy.WordsRead = tc.read, tc.words
 				keep.mu.Unlock()
 				rig.launchKept(t, "t1")
+				if tc.came {
+					if err := rig.pending.HoldWords(t.Context(), "t1", "email:0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7"); err != nil {
+						t.Fatalf("HoldWords: %v", err)
+					}
+				}
 				if owed, err := rig.coordinator.OweEnd(t.Context(), "t1", executorkeep.Ending{
 					Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 					t.Fatalf("OweEnd = %v, %v", owed, err)
@@ -1799,13 +1818,15 @@ func TestAnEndSaysWhatItsTurnWorkedOnWhereEveryReaderReadsIt(t *testing.T) {
 				if len(ends) == 0 {
 					t.Fatal("no end was recorded")
 				}
-				var item string
-				var worked *executorkeep.WorkedFor
-				if read {
-					item, worked = WorkedOn(run)
-					if item == "" || worked == nil {
-						t.Fatalf("the premise: the run is charged to %q for %+v, want an item and a requester", item, worked)
-					}
+				item, worked := WorkedOn(run)
+				if item == "" || worked == nil || (worked.WordsOf != "") != tc.came {
+					t.Fatalf("the premise: the run is charged to %q for %+v, want an item and a requester", item, worked)
+				}
+				if !tc.item {
+					item = ""
+				}
+				if !tc.whom {
+					worked = nil
 				}
 				if got := ends[len(ends)-1]; got.WorkItem != item || !reflect.DeepEqual(got.WorkedFor, worked) {
 					t.Errorf("the end says it worked on %q for %+v, want %q for %+v", got.WorkItem, got.WorkedFor, item, worked)

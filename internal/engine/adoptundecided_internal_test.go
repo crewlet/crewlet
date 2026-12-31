@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -60,24 +61,33 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 }
 
 // keepsWhatOnlyThisNodeHolds is the case above, with B's alarm kept as alarmKept says.
+//
+// WHERE IT IS, SO IS A READ'S BARRIER ALONE, on the email log: nothing on B tells one from a
+// record that wrote rows. It wrote none, so no donor is asked for it once that log is decided.
+//
+// Mutations: ask a donor for a barrier; keep no log that B's rows name no record of.
 func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	t.Helper()
 	d := stageRestoredBroker(t)
 	pages, tracker := doclet.Domain{}.Name(), worklet.Domain{}.Name()
 	pagesLog, advisorLog := doclet.Domain{}.Stream().Name, advisordomain.Domain{}.Stream().Name
+	emailLog := emaildomain.Domain{}.Stream().Name
 	const onlyOnB = "written before the restore, on B alone"
 	held := func(e *Engine) int {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
 	}
 
 	// THE ADVISOR'S LOG: A raises more alarms on the broker it left than B will, which the
-	// copy lacks, or the restored broker has that log as A left it.
+	// copy lacks, or the restored broker has that log as A left it, and the email log too, on
+	// which this company has nothing but barriers.
 	if alarmKept {
-		restored := streamDir(t, d.a.Stream.StoreDir, advisorLog)
-		if err := os.RemoveAll(restored); err != nil {
-			t.Fatalf("remove the restored advisor's log: %v", err)
+		for _, stream := range []string{advisorLog, emailLog} {
+			restored := streamDir(t, d.a.Stream.StoreDir, stream)
+			if err := os.RemoveAll(restored); err != nil {
+				t.Fatalf("remove the restored %s: %v", stream, err)
+			}
+			copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, stream))
 		}
-		copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, advisorLog))
 	} else {
 		loseAlarmsOfA(t, d)
 	}
@@ -97,6 +107,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
+	readsEndOf(t, eb, emaildomain.Domain{}.Name())
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -150,8 +161,8 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	waitUntil(t, saidWithin, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
 		func() bool {
 			halt, stands = on.Halted(time.Now())
-			return stands && halt.Cause == statelog.StopUndecided &&
-				strings.Contains(halt.Kept, pagesLog) && strings.Contains(halt.Kept, advisorLog) == alarmKept
+			return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, pagesLog) &&
+				strings.Contains(halt.Kept, advisorLog) == alarmKept && (!alarmKept || strings.Contains(halt.Kept, emailLog))
 		})
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of its %d pages once its heartbeat asked", n, written)
@@ -173,12 +184,21 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		return func(l statelog.LostRows) bool { return l.Stream == stream }
 	}
 	tail := slices.IndexFunc(need.kept, names(pagesLog))
-	if err != nil || tail < 0 || need.kept[tail].From == 0 || slices.ContainsFunc(need.kept, names(advisorLog)) != alarmKept {
-		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base, and its alarm %v", need.kept, err, alarmKept)
+	if err != nil || tail < 0 || need.kept[tail].From == 0 || slices.ContainsFunc(need.kept, names(advisorLog)) != alarmKept ||
+		alarmKept && !slices.ContainsFunc(need.kept, names(emailLog)) {
+		t.Fatalf("replayable keeps %+v, %v, want B's tail of the knowledge base, and its alarm and its barrier: %v",
+			need.kept, err, alarmKept)
 	}
 	for len(need.kept) > 0 {
 		was, stream := len(need.kept), need.kept[0].Stream
-		domain := b.running()[slices.IndexFunc(b.running(), func(r *runningLog) bool { return r.spec.Name == stream })].domain.Name()
+		running := b.running()[slices.IndexFunc(b.running(), func(r *runningLog) bool { return r.spec.Name == stream })]
+		domain := running.domain.Name()
+		var wrote bool
+		if _, wrote, err = statelog.NewestConsumed(t.Context(), b.estate().Reader(), running.domain); err != nil ||
+			wrote && stream == emailLog {
+			t.Fatalf("B's rows name a record of %s: %v (%v), want barriers alone on the email log: the premise fails",
+				stream, wrote, err)
+		}
 		pos := rows[i].Domains[domain]
 		pos.Generation++
 		rows[i].Domains[domain] = pos
@@ -187,9 +207,9 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		}
 		if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != was-1 ||
 			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) ||
-			need.want.Holding[domain].Seq == 0 {
-			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept and its newest "+
-				"record asked for", need, err, stream)
+			(need.want.Holding[domain].Seq != 0) != wrote {
+			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept, and its newest "+
+				"record asked for where B's rows name one: %v", need, err, stream, wrote)
 		}
 	}
 }
@@ -202,14 +222,39 @@ func (d divergedBroker) left() config.Bootstrap {
 }
 
 // loseAlarmsOfA has A write alarms on the broker it left, so that it lost more of the
-// advisor's log than a node that raises one or two by itself.
-func loseAlarmsOfA(t *testing.T, d divergedBroker) {
+// advisor's log than a node that raises one or two by itself, and a read's barrier on the
+// log of each domain in read.
+func loseAlarmsOfA(t *testing.T, d divergedBroker, read ...string) {
 	t.Helper()
 	left := d.left()
 	e, back := bootNode(t, &left, d.cfg)
 	raiseAlarmsOn(t, e, d.a.Node.ID, 8)
+	for _, domain := range read {
+		readsEndOf(t, e, domain)
+	}
 	e.Stop(context.Background())
 	back.Close(context.Background())
+}
+
+// readUnasked is each domain whose log's end a node reads with nobody asking, as the object
+// store's collector does. A case in which B has to adopt has A lose a barrier on each, since
+// one that B alone lost keeps it out, whenever B's collector ran. The tracker isn't among
+// them: every case has A lose edits of it.
+func readUnasked() []string {
+	domains := maps.Clone(pinnedDomains())
+	delete(domains, worklet.Domain{}.Name())
+	return slices.Sorted(maps.Keys(domains))
+}
+
+// readsEndOf leaves a read's barrier on e's log of domain, as a node that reads its end
+// does, and waits until the node's rows are as far.
+func readsEndOf(t *testing.T, e *Engine, domain string) {
+	t.Helper()
+	running := e.core.Load().log.Domain(domain)
+	seq := barrierOn(t, running)
+	waitUntil(t, 10*time.Second, running.spec.Name+"'s barrier to be consumed", func() bool {
+		return running.runner.Committed().Seq >= seq
+	})
 }
 
 // raiseAlarmsOn has e write n alarms of node's to the advisor's log.
@@ -256,7 +301,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
 	tracker, trackerLog := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
-	loseAlarmsOfA(t, d)
+	loseAlarmsOfA(t, d, readUnasked()...)
 
 	// B'S TAIL, on a broker of its own that starts from the same copy.
 	alone := d.b
@@ -271,8 +316,9 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
 		})
 	}
-	// And an alarm, as a node alone for long enough raises by itself.
+	// And an alarm, as a node alone for long enough raises by itself, and a read's barrier.
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
+	readsEndOf(t, eb, emaildomain.Domain{}.Name())
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 

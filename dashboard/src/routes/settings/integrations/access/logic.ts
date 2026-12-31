@@ -340,7 +340,11 @@ export function scopeApplies(lane: Lane): boolean {
 
 /** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
-  if (!want.enabled || want.level || lane.levels.length === 0) return null;
+  // HELD WHILE THE LEVELS AREN'T READ TOO, or a sync takes what nobody can.
+  if (!want.enabled || want.level || !hasLevels(lane)) return null;
+  // NOBODY CAN CHOOSE FROM A LIST THAT ISN'T THERE, so the reason says where it is.
+  const unread = levelsUnread(lane);
+  if (unread) return lane.reading ? `${unread}…` : `${unread}.`;
   return `Choose the access at ${lane.name} for every agent that is on.`;
 }
 
@@ -610,7 +614,9 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
     : s.outcome === "failed"
       ? s.error?.actor === "crewlet"
         ? `not finished ${ago(s.at, now)}`
-        : `refused ${ago(s.at, now)}`
+        : s.error?.unasked
+          ? `waiting on a person since ${ago(s.at, now, { since: true })}`
+          : `refused ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;

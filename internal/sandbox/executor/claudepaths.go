@@ -142,6 +142,12 @@ func (p Paths) ClaudeTrustAdded() string { return p.WorkDir() + "/claude-trust-a
 // bridge's guard ([claudeGuardHooks]). Beside them, for their reason.
 func (p Paths) ClaudeSettingsGuarded() string { return p.WorkDir() + "/claude-settings-guarded.json" }
 
+// ClaudeSettingsGuardedLine is that copy for a release before [claudeExecFloor],
+// its guard a command line ([claudeGuardLine]).
+func (p Paths) ClaudeSettingsGuardedLine() string {
+	return p.WorkDir() + "/claude-settings-guarded-line.json"
+}
+
 // ClaudeNotesSettingsGuarded is [Paths.ClaudeNotesSettingsPinned]'s guarded
 // copy: the notes' hooks beside the guard's ([Paths.ClaudeSettingsGuarded]).
 func (p Paths) ClaudeNotesSettingsGuarded() string {

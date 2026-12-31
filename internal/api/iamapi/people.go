@@ -322,7 +322,7 @@ func (s *Service) PostPeople(w http.ResponseWriter, r *http.Request) {
 		answer["url"] = s.resetURL(link.Credential, link.Secret)
 		answer["expires_at"] = link.ExpiresAt
 		answer["detail"] = "This link is shown only once. Send it to them " +
-			"yourself (Crewlet doesn't send email). It expires at the time above."
+			"yourself (Crewlet doesn't email this link). It expires at the time above."
 	case created.LinkClosed:
 		answer["detail"] = "The password link no longer works. Send a password " +
 			"reset link instead (POST /iam/people/" + person + "/password-reset)."

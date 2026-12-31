@@ -132,14 +132,14 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 		return seataccess.GrantKey(g) == seataccess.GrantKey(asked)
 	}):
 		return failed(fmt.Sprintf("%s: you already hold %s there; read Your access.", RequestAccessTool,
-			entry.Name)), nil
+			entry.Said())), nil
 	case entry.OneChange() && target == "":
 		return failed(fmt.Sprintf("%s: %s is granted for one change; name what that change changes in "+
 			"`target` (a bucket's name, say) and the change itself in `why`.", RequestAccessTool,
-			entry.Name)), nil
+			entry.Said())), nil
 	case entry.OneChange() && hours > entry.MaxHours:
 		return failed(fmt.Sprintf("%s: %s is granted for one change, for at most %d hours; ask for %d "+
-			"to %d.", RequestAccessTool, entry.Name, entry.MaxHours, seataccess.MinGrantHours,
+			"to %d.", RequestAccessTool, entry.Said(), entry.MaxHours, seataccess.MinGrantHours,
 			entry.MaxHours)), nil
 	}
 	switch {
@@ -250,7 +250,7 @@ func nearest(opts seataccess.Options, asked string) string {
 	for _, e := range opts.Grants {
 		have := strings.ToLower(e.ID)
 		if slices.ContainsFunc(want, func(w string) bool { return len(w) > 3 && strings.Contains(have, w) }) {
-			found = append(found, words.Said("`"+e.ID+"`"))
+			found = append(found, words.Said(seataccess.SaidName(e.ID)))
 		}
 		if len(found) == 5 {
 			break

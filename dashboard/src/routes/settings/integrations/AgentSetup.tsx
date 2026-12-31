@@ -4,7 +4,7 @@
  * is on. An agent's row on the Agents tab and its own page both open it.
  */
 
-import { ButtonLink } from "@crewlethq/ui";
+import { Button, ButtonLink } from "@crewlethq/ui";
 import type { SetupSection } from "../SetupForm.tsx";
 import type { AgentSetup } from "./access/AgentsAccess.tsx";
 import { agentFormAddress } from "./address.ts";
@@ -30,29 +30,38 @@ export function agentSection(
   return { name: seat.name || handle, tool: state, seat: handle };
 }
 
-/** What each agent's row draws of its setup, or null for a tool that asks nothing of one. */
+/**
+ * What each agent's row draws of its setup, or null for a tool that asks nothing of one.
+ * The way to its form is held while `unsaved` says why: the form would open without
+ * what was chosen on the row.
+ */
 export function agentSetupFor(
   tool: Tool,
   held: string | undefined,
   readOnly: string | undefined,
-): (handle: string) => AgentSetup | null {
-  return (handle) => {
+): (handle: string, unsaved?: string) => AgentSetup | null {
+  return (handle, unsaved) => {
     const seat = tool.sections
       .flatMap((s) => (s.tool.configured ? (s.tool.seats ?? []) : []))
       .find((s) => s.handle === handle);
     if (!seat?.module) return null;
     const label = seat.enrolled && seat.satisfied ? "Edit setup" : "Set up";
+    const named = `${label}: ${seat.name || handle}`;
     return {
-      open: agentSection(tool, handle, held, readOnly) ? (
+      open: !agentSection(tool, handle, held, readOnly) ? null : unsaved ? (
+        <Button size="small" variant="secondary" disabledReason={unsaved} aria-label={named}>
+          {label}
+        </Button>
+      ) : (
         <ButtonLink
           size="small"
           variant="secondary"
           href={agentFormAddress(tool.entry.key, handle)}
-          aria-label={`${label}: ${seat.name || handle}`}
+          aria-label={named}
         >
           {label}
         </ButtonLink>
-      ) : null,
+      ),
       about: (
         <AtApp
           announce={seat.module.announce}

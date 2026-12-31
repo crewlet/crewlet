@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -641,15 +642,12 @@ printf '%s\n' "$CLAUDE_CONFIG_DIR" > "$HOME/asked"; cat >> "$HOME/asked"
 while [ $# -gt 0 ]; do [ "$1" != -ended ] || echo '1 0a' > "$2"; shift; done
 `)
 			bin := t.TempDir()
-			program(bin+"/claude", `[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
+			program(bin+"/claude", sandboxtest.ClaudeFires(t)+`[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
 trap 'exit 143' TERM
 cat > /dev/null
 printf '%s\n' '`+claudeAsked+`' '`+claudeAgents+`' '`+claudeDone+`'
 while [ $# -gt 0 ]; do
-  if [ "$1" = --plugin-dir ] && [ -e "$2/hooks/hooks.json" ]; then
-    asks=$(sed -n 's/^ *"command": "\(.*claude-hook.*\)",*$/\1/p' "$2/hooks/hooks.json")
-    [ -z "$asks" ] || echo at-its-stop | sh -c "$asks"
-  fi
+  if [ "$1" = --plugin-dir ] && grep -q claude-hook "$2/hooks/hooks.json"; then echo at-its-stop | fires "$2" Stop; fi
   shift
 done
 i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done

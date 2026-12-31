@@ -17,7 +17,8 @@ const (
 	// nobody was asked to put right: the next one tries again.
 	StatusTryingAgain LaneStatus = "trying_again"
 	// StatusChangedAtVendor is a lane changed at the vendor by somebody
-	// else, which the next sync restores.
+	// else: one the next sync restores, or an account turned off there,
+	// which stays off until a person decides ([offByHand]).
 	StatusChangedAtVendor LaneStatus = "changed_at_vendor"
 	// StatusNeedsYou is a lane waiting on a person: a step only a person
 	// takes, or a sync that ended waiting on one.
@@ -107,8 +108,14 @@ func StatusOf(a Answer, la LaneAnswer, departed bool) LaneStatus {
 		if la.Sync.Error != nil && la.Sync.Error.Actor == ByCrewlet {
 			return StatusTryingAgain
 		}
+		if la.Sync.Error != nil && la.Sync.Error.Unasked {
+			return StatusNeedsYou
+		}
 		return StatusRefused
 	case !la.Observed.ChangedByHandAt.IsZero() && pending:
+		return StatusChangedAtVendor
+	case offByHand(la.Desired, la.Observed):
+		// WITH NOTHING PLANNED, and before what a sync ended waiting on, which is this.
 		return StatusChangedAtVendor
 	case la.Sync != nil && la.Sync.Outcome == OutcomeWaiting,
 		slices.ContainsFunc(la.Plan, func(s Step) bool { return s.By == ByYou }):

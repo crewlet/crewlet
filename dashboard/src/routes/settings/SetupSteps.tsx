@@ -11,6 +11,7 @@ import type { SetupStep } from "~/protocol/index.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
 import { entryOfSurface } from "./integrations/entries.ts";
+import "~/styles/integrations.css";
 
 /** The steps, and what fills the places in their words and links with the answers given. */
 export interface StepsProps {

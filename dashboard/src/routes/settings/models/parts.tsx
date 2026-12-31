@@ -15,6 +15,7 @@ import { CATEGORY_ORDER, type JobCategory } from "~/lib/modelUses.ts";
 import type { ModelView } from "./data.ts";
 import { HEALTH, ROUTE, WINDOW } from "./words.ts";
 import { AgoTime } from "~/components/AgoTime.tsx";
+import "~/styles/models.css";
 
 /** The flows the page opens, by the `flow` parameter. `edit` is the model wizard, opened at a step. */
 export type Flow = "add" | "remove" | "test" | "retry" | "device" | "edit";

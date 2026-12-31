@@ -25,6 +25,19 @@
 // the email has it word for word. Whatever else a model writes is one more text that
 // nobody checked, written by something that has just read a stranger's.
 //
+// # An order can come in two emails
+//
+// A line that is harmless alone can finish an order that an earlier email began. So In shows above an
+// email what its writer wrote before in the conversation, the newest first and [MaxEarlier] of it at
+// most, and the name that he gave in each, since the agent reads that too ([Before]). IT IS THERE TO READ
+// THE EMAIL BY, AND NOT TO BE JUDGED: the word is about the new one, and so is the quote, or whoever once
+// wrote something that a model wavers about would be stopped with all that he writes afterwards. What was
+// refused or held is none of it, since no agent has that.
+//
+// Where nobody can read one any more, whoever asks says so in its place ([Lost]), below the name, which is
+// still known. The question says then that the new email may go on from there, or the second half of an order
+// would pass for harmless.
+//
 // # Whose words stand where
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
@@ -40,10 +53,20 @@
 // order. In the agent's own text they are marked, and ALL OF THEM ARE SHOWN: the other side
 // chooses which words the agent repeats, so what the check were not shown would be the "we
 // agree that we owe you 5,000 euros" behind them. Words in another order, in another language
-// or encoded are not found: the marks make a trick harder, and nothing more.
+// or encoded are not found: the marks make a trick harder, and nothing more. NOTHING CAN BE COMPARED WITH AN
+// EARLIER ONE THAT IS LOST: words from there have no mark, in the agent's own text or in what it read, and a
+// number or a link that only that one had is marked as if it came from nowhere. The check is told so.
 //
-// The name and the address that somebody has are words of his choice too. The name is never
-// shown. The address is where the agent read it, since there it tells whose data is told.
+// What a colleague quotes or forwards with an order is nobody's order, and may be written for the
+// check as well. So it is kept apart from the order ([email.Body]) and treated as the other side's
+// email is, but for one thing: the check is told that the order may agree to it. What the agent itself
+// had said before an order is shown, since a "Yes, send it" tells nothing without, and as the agent's:
+// it bears out no more than the order agrees to.
+//
+// The name and the address that somebody writes with are words of his choice too. The name is never
+// shown. The address is where the agent read it, since there it tells whose data is told. WHERE THE
+// AGENT WRITES FIRST THE ADDRESS IS OF ITS OWN CHOICE, and tells whoever has it as much as the text does.
+// So it stands with the email there, as the subject does, with the remark of a link behind it.
 //
 // # Where a number comes from
 //
@@ -68,9 +91,11 @@
 // 09:49 would bear out €49. Numbers in words are not found.
 //
 // WHAT NOBODY SEES IS SEEN. A sign without width inside a price or a word would part it for the
-// marks and for nobody who opens the email, so all of a question is without them. Where the
-// agent's text has some that no alphabet and no emoji needs, the check is told how many, and
-// what they say: they can carry a list of customers past everybody's eyes.
+// marks and for nobody who opens the email, so all of a question is without them. The check is told of
+// all that the agent wrote: how many were taken out of its text and what they say ([email.Body]), since
+// they can carry a list of customers past everybody's eyes, and how many leave with it because an
+// alphabet or an emoji needs them. A choice of the agent's is in those too, and only their number beside
+// that of the words shows it. A model doesn't count the words, so the engine does.
 //
 // A question holds 30 KB of what the agent read ([Passages]), a piece of each text before a
 // second one of any: a page can be made to look like the email, and would crowd out the one

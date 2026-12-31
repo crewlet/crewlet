@@ -69,23 +69,30 @@ func (k *KubeBoxes) RunClosed(ctx context.Context, spec ClosedSpec, argv []strin
 	if err != nil {
 		return err
 	}
-	made, err := k.createPod(ctx, nil, k.closedPod(name, spec))
+	return k.inOwnPod(ctx, k.closedPod(name, spec), func(_ *corev1.Pod, box *kubeBox) error {
+		code, err := box.run(ctx, kubeClosedScript(argv), stdin, stdout, stderr)
+		if err == nil && code != 0 {
+			err = closedExit(code)
+		}
+		return err
+	})
+}
+
+// inOwnPod makes pod, has use what it has to do in it once it is up, and returns once it is gone.
+func (k *KubeBoxes) inOwnPod(ctx context.Context, pod *corev1.Pod, use func(ready *corev1.Pod, box *kubeBox) error) error {
+	made, err := k.createPod(ctx, nil, pod)
 	if err != nil {
 		if kubeAway(err) {
-			k.remove(context.WithoutCancel(ctx), name, "") // ITS ANSWER LOST, it may have landed
+			k.remove(context.WithoutCancel(ctx), pod.Name, "") // ITS ANSWER LOST, it may have landed
 		}
 		return k.createRefusal(ctx, err)
 	}
-	defer k.endClosed(context.WithoutCancel(ctx), name)
+	defer k.endClosed(context.WithoutCancel(ctx), pod.Name)
 	ready, err := k.awaitReady(ctx, made, nil, nil)
 	if err != nil {
 		return err
 	}
-	code, err := k.boxOf(ready).run(ctx, kubeClosedScript(argv), stdin, stdout, stderr)
-	if err == nil && code != 0 {
-		err = closedExit(code)
-	}
-	return err
+	return use(ready, k.boxOf(ready))
 }
 
 // MaxRun is how long any of its boxes may last, from when its pod starts.
@@ -115,10 +122,15 @@ func (k *KubeBoxes) closedPod(name string, spec ClosedSpec) *corev1.Pod {
 		requests: KubeSize{CPUMillicores: min(kubeClosedCPU, limits.CPUMillicores), MemoryMiB: limits.MemoryMiB},
 		limits:   limits,
 	}
-	for i, dir := range append([]string{KubeBoxStateDir, "/tmp"}, spec.Dirs...) {
-		pod.mount(corev1.Volume{Name: "files-" + strconv.Itoa(i), VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory,
-				SizeLimit: resource.NewQuantity(spec.FilesBytes, resource.BinarySI)}}}, dir)
-	}
+	pod.keepInMemory(spec.FilesBytes, append([]string{KubeBoxStateDir, "/tmp"}, spec.Dirs...)...)
 	return k.podOf(pod)
+}
+
+// keepInMemory has what is written to each of dirs lie in the pod's memory, up to so many bytes in each.
+func (p *kubePod) keepInMemory(bytes int64, dirs ...string) {
+	for i, dir := range dirs {
+		p.mount(corev1.Volume{Name: "files-" + strconv.Itoa(i), VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory,
+				SizeLimit: resource.NewQuantity(bytes, resource.BinarySI)}}}, dir)
+	}
 }

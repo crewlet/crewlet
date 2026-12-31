@@ -238,29 +238,38 @@ var alarmMeaning = map[Kind]string{
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
 	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
-		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
-		"the object collector's duty, while the company's agents have email.",
+		"have, or those of outsiders, or of writers no agent has answered yet, four fifths of the " +
+		"part of it that they have. Raised by the node that holds the object collector's duty, " +
+		"while the company's agents have email.",
 	KindEmailSystemStopped: "A rule or the check stopped an email of a system or a site that the " +
 		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
 		"that holds the object collector's duty, while the settings list a system or a site.",
 	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
-		" none of its servers could take one, or everybody who connected to this mail server came " +
-		"from an address inside a network, as it is behind a load balancer that hides who comes. " +
-		"The detail says which tests say no. Raised by the mail servers that are meant to take email, " +
-		"by every one where none is, and by every data node where no live node has the role `mail`. A " +
-		"server whose lock is open raises `email_lock_open` instead.",
+		" none of its servers could take or check one, or had room for a stranger's, or the mail server's name " +
+		"has led to none of them, or this mail server has " +
+		"turned others away because it can't tell who they are, as behind a load balancer that hides who comes. " +
+		"The detail says which tests say no, which networks have the room, or what hides who comes. " +
+		"Raised by the mail servers that the name leads to, whatever another one's door does, " +
+		"by every one where it leads to none, and by every data node where no live node has the role `mail`. While " +
+		"the servers hear different things of where it leads, as DNS servers say it for a while after a change, " +
+		"each of them raises it after " + spoken(EmailMovingAlarm) + ". A server whose lock is open raises " +
+		"`email_lock_open` instead.",
 	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
 		"tried before it was given one: it could read a file, start a program or reach the network. " +
-		"The detail says which, and the Linux it runs on. The server takes no email while it stands. " +
+		"The detail says which, the Linux it runs on, and in a cluster whose node that is. The server " +
+		"takes no email while it stands. " +
 		"Raised by the mail server that it is about.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
-		"test of its address, its DNS entries or its way out says no, or an email has waited " +
-		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +
-		"agent, to be checked, or to be sent. One whose step failed here waits until it goes well. " +
+		"test of its DNS servers, its address, its DNS entries or its way out says no, or an email has waited " +
+		spoken(EmailLateAlarm) + " for a step that the server could take, or could if its tests let it: " +
+		"to be handed to its agent, to be checked, or to be sent. " +
+		"One whose step failed here waits until it goes well. " +
 		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
 		"behind another email to the same domain or for a receiver whose mail server is slow does " +
 		"not count, and neither does the time in which email was off. Raised by the mail server " +
-		"that it is about.",
+		"that it is about, and where none works on emails by each that is meant to. A server for which " +
+		"no DNS server says that the mail server's name leads to it says what its tests lack only while " +
+		"that leads to no other one that runs, and no server has taken email for " + spoken(EmailNotTakenAlarm) + ".",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
@@ -276,8 +285,8 @@ var alarmMeaning = map[Kind]string{
 	KindLLMCredentialExpiring: "A model's credential expires in thirty days or less, " +
 		"and more than seven. The expiry is computed from when the credential this node " +
 		"resolves was stored and the lifetime its harness declares (a Claude Code " +
-		"setup-token lasts a year), because the token itself does not say; Settings › " +
-		"Models dates the same value.",
+		"setup-token lasts a year), because the token itself does not say; " +
+		words.ModelsPage + " dates the same value.",
 	KindLLMCredentialExpiresSoon: "A model's credential expires in seven days or less. " +
 		"It replaces `llm_credential_expiring` for that model.",
 	KindLLMSignInRefused: "A model cannot sign in: its latest refusal on any node is " +

@@ -1470,7 +1470,8 @@ func TestAnIamInviteAndCreateTakeTheSeatTheOperatorNamed(t *testing.T) {
 	for _, want := range []string{"p-1", "login lead, on seat platform-lead",
 		"applied at p (op " + personOp + ")", "password link for p-1",
 		"https://crewlet.example.com/dashboard#/reset/c-1.f1rst",
-		"shown once", "-op-id " + personOp} {
+		"shown once", "Send it to them yourself (Crewlet doesn't email this link).",
+		"-op-id " + personOp} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("the person's create printed no %q:\n%s", want, printed)
 		}

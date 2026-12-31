@@ -93,36 +93,39 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if !slices.Equal(w.Addresses, []Address{AddressCompany}) || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
-	for i, want := range []time.Duration{MostFollows, MostFollows, MostFollows, MostFollows, 168 * time.Hour} {
+	for i, want := range []time.Duration{MostFollows, MostFollows, MostFollows, MostFollows, MostFollows, 168 * time.Hour} {
 		if got := w.Events[i].Follows; got != want {
 			t.Errorf("whoever acted in %q follows for %v, want %v", w.Events[i].Did, got, want)
 		}
 	}
-	if e := mustParse(t, tracker(t, "follows: 168h", "follows: false")).Webhook.Events[4]; e.Follows != 0 {
+	if e := mustParse(t, tracker(t, "follows: 168h", "follows: false")).Webhook.Events[5]; e.Follows != 0 {
 		t.Errorf("a file whose page events nobody follows by has them follow for %v", e.Follows)
 	}
-	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
+	if len(w.Events) != 6 || !w.Events[1].Whole || !w.Events[2].Whole || !w.Events[3].TellAuthor || !w.Events[4].By.IsZero() {
 		t.Errorf("the events are %+v", w.Events)
 	}
-	if failed, page := w.Events[2].Commit, w.Events[4].Commit; failed.String() != "build.commit" || !page.IsZero() {
+	if opened, changed := w.Events[1].Writer, w.Events[2].Writer; opened.String() != "issue.author.id" || !changed.IsZero() {
+		t.Errorf("an opened issue's text is by %q, and a changed one's by %q", opened, changed)
+	}
+	if failed, page := w.Events[3].Commit, w.Events[5].Commit; failed.String() != "build.commit" || !page.IsZero() {
 		t.Errorf("a failed build is of the commit %q, and a changed page of %q", failed, page)
 	}
-	if c := w.Events[0].Comment; c == nil || c.Part.String() != "{comment.file}:{comment.line}" || len(c.Unnamed) != 1 || w.Events[1].Comment != nil {
-		t.Errorf("a comment is on %+v, and a changed issue is one: %+v", c, w.Events[1].Comment)
+	if c := w.Events[0].Comment; c == nil || c.Part.String() != "{comment.file}:{comment.line}" || len(c.Unnamed) != 1 || w.Events[2].Comment != nil {
+		t.Errorf("a comment is on %+v, and a changed issue is one: %+v", c, w.Events[2].Comment)
 	}
 	const wrote = "      writer: comment.user.id\n      comment: {part: \"{comment.file}:{comment.line}\", unnamed: {comment.on_a_line: true}}\n"
 	if e := mustParse(t, tracker(t, wrote, "      comment: true\n")).Webhook.Events[0]; e.Comment == nil || !e.Comment.Part.IsZero() ||
 		len(e.Comment.Unnamed) > 0 || e.Writer.String() != e.By.String() {
 		t.Errorf("a comment that says no more is on %+v, by %q and written by %q", e.Comment, e.By, e.Writer)
 	}
-	if a := w.Events[1].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
+	if a := w.Events[2].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
 		t.Errorf("a changed issue wakes %+v", a)
 	}
-	if a := w.Events[4].For; len(a) != 1 || a[0].Space.String() != "page.space.key" {
+	if a := w.Events[5].For; len(a) != 1 || a[0].Space.String() != "page.space.key" {
 		t.Errorf("a changed page wakes %+v", a)
 	}
-	if work := w.Events[1].Work; work.ID.String() != "issue.id" || work.Key.String() != "{project.key}-{issue.number}" ||
-		work.Project.String() != "project.key" || !w.Events[3].Work.ID.IsZero() {
+	if work := w.Events[2].Work; work.ID.String() != "issue.id" || work.Key.String() != "{project.key}-{issue.number}" ||
+		work.Project.String() != "project.key" || !w.Events[4].Work.ID.IsZero() {
 		t.Errorf("a changed issue is about the item %+v", work)
 	}
 

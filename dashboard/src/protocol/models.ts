@@ -116,7 +116,7 @@ export interface ModelUse {
   assistant?: "chat";
   /** The Advisor explains its findings with the model (`advisor.model`). */
   advisor?: "findings";
-  /** The check of email that names the model, whether or not email is on. */
+  /** The check of email that names the model, while email is on. */
   email?: EmailCheckName;
   position: number;
   written?: boolean;

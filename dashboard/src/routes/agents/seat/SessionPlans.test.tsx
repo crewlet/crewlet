@@ -137,6 +137,28 @@ test("a session whose harness keeps none says why, with no reset", () => {
   expect(document.body.textContent).toContain(plans.why);
 });
 
+// WITHHELD IS NOT NONE: the plans of a turn that held an email are not read by
+// who may not read it, and the panel says so, never that the session kept none.
+// Mutation: draw the empty list, or drop the sentence.
+test("plans out of an email say why they are missing, never that there are none", () => {
+  const why = "You may not read those emails.";
+  render(
+    <SessionPlansView
+      answer={answer({
+        session: row({ emails: "email", ask_excerpt: "" }),
+        plans: { kind: "files", resettable: true, files: [] },
+        emails_withheld: why,
+      })}
+      handle="swe"
+      turn={TURN}
+      reset={act()}
+    />,
+  );
+  expect(screen.getByText(why)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("kept no plan");
+  expect(screen.getByRole("button", { name: /Reset/ })).toBeTruthy();
+});
+
 test("the shed note and a recorded reset are said", () => {
   const shed = "The pack left out tasks/s/9.json (3.0 MiB) to keep the session within its bound.";
   render(

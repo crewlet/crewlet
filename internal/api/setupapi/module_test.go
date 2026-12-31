@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -617,6 +618,7 @@ var (
 	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
 	unaskingDigest     = strings.ReplaceAll(moduletest.Digest, "11", "17")
 	openKeyDigest      = strings.ReplaceAll(moduletest.Digest, "11", "18")
+	hookedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "20")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
@@ -1294,6 +1296,53 @@ func TestAnAgentHasTheLevelScopeAndGrantsAModulesProgramLists(t *testing.T) {
 	}
 }
 
+// A SETTING THE DOCUMENT CAN'T HOLD IS SAID AT ITS CONTROL, as one the vendor does not offer
+// is: the refused save, and its check, name the agent, the lane and the field beside the
+// document's own problems. Two agents' settings are no one control's, and one the draft left as
+// it was is none of its.
+//
+// Mutation: name the first problem's control whatever the others are about, or one the draft
+// does not change, and a row goes red.
+func TestADocumentRefusedForOneControlNamesIt(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/robots/access"
+	long := strings.Repeat("a", 300)
+	on := func(handle, scope string) string {
+		return `"` + handle + `": {"robots": {"enabled": true, "level": "build", "scope": ["` + scope + `"]}}`
+	}
+	for name, c := range map[string]struct {
+		stored, draft string
+		problems      int
+		at            map[string]any
+	}{
+		"one agent's scope": {robotsCompany, on("sre-lead", long), 1,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two entries of it": {robotsCompany, on("sre-lead", long+`", "b`+long), 2,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two agents' scopes": {robotsCompany, on("sre-lead", long) + ", " + on("cto", long), 2, map[string]any{}},
+		"one the draft leaves": {strings.Replace(robotsCompany, `"level": "build"`, `"level": "build", "scope": ["`+long+`"]`, 1),
+			on("cto", "shop"), 1, map[string]any{}},
+	} {
+		s := newSurface(t)
+		s.access.options = []seataccess.Options{{Lane: robots, Live: true, Levelled: true, Scoped: true,
+			Levels: []seataccess.Level{{ID: "build", Name: "Build"}}}}
+		s.seedDocument(t, c.stored)
+		for _, query := range []string{"", "?dry_run=true"} {
+			res := s.do(t, http.MethodPut, route+query, `{"seats": {`+c.draft+`}}`, nil)
+			body := decode(t, res)
+			problems, _ := body["problems"].([]any)
+			if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeValidationError) || len(problems) != c.problems {
+				t.Fatalf("%s%s answered %d: %.400s", name, query, res.Code, res.Body)
+			}
+			for _, part := range []string{"seat", "lane", "field"} {
+				if body[part] != c.at[part] {
+					t.Errorf("%s%s names the %s %v, want %v", name, query, part, body[part], c.at[part])
+				}
+			}
+		}
+	}
+}
+
 // refusedAt is a save of the Agents tab at route that is refused for its field, saying
 // says, and moves nothing.
 func refusedAt(t *testing.T, s *surface, route, draft, field, says string) {
@@ -1351,6 +1400,49 @@ func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T
 		res := s.do(t, http.MethodDelete, "/setup/integrations/desk", body, nil)
 		if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); string(got) != want {
 			t.Errorf("DELETE %s answered %d and names %s, want %s", body, res.Code, got, want)
+		}
+	}
+}
+
+// A SECRET THAT STAYS IS NAMED ONCE, also a key that a text to run carries, which is a row
+// of the form and kept for the connection too. Mutation: join the two lists as they are.
+func TestAForcedDisconnectNamesASecretOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},
+	"integrations": {"cloud": {"settings": {"slug": "acme", "region": "eu-1", "anchor": "acme:12:anchor/a1"}}},`, 1))
+	s.vault.values = map[string]string{"MODULE_CLOUD__AUTHORITY": "made-1", "MODULE_CLOUD__KEY": "made-2"}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/cloud", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_CLOUD__AUTHORITY","MODULE_CLOUD__KEY"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+}
+
+// AN AGENT'S ACCOUNT STAYS WHOLE through a forced disconnect, so that it can be turned on
+// again: the ID beside its secret is there as before. Every secret that still works is
+// named, one that no form shows too.
+//
+// Mutations: delete the agent's ID with what a check found; name only what a form shows.
+func TestAForcedDisconnectLeavesAnAgentsAccountWhole(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, hookedDigest, 1))
+	held := map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1",
+		"MODULE_ROBOTS__HOOK__SRE_LEAD": "made", "MODULE_ROBOTS__NUMBER__SRE_LEAD": "7"}
+	s.vault.values = maps.Clone(held)
+	if said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead")); strings.Contains(string(said), "HOOK") {
+		t.Fatalf("the form shows the webhook's secret, so this shows nothing: %s", said)
+	}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/robots", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_ROBOTS__KEY","MODULE_ROBOTS__HOOK__SRE_LEAD","MODULE_ROBOTS__TOKEN__SRE_LEAD"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+	for name, value := range held {
+		if there, _ := s.vault.get(name); there != value {
+			t.Errorf("%s is %q after a forced disconnect, want %q", name, there, value)
 		}
 	}
 }

@@ -850,13 +850,15 @@ type codingHooks struct {
 }
 
 // codingHook is one hook of the settings file: a call of a bridge tool, or, at a
-// call or its refusal, a command (the bridge's guard, auto mode's).
+// call or its refusal, a command (the bridge's guard, auto mode's): a program where it has
+// arguments, a command line where it has none.
 type codingHook struct {
 	Type    string            `json:"type"`
 	Server  string            `json:"server"`
 	Tool    string            `json:"tool"`
 	Input   map[string]string `json:"input"`
 	Command string            `json:"command"`
+	Args    []string          `json:"args"`
 	Timeout int               `json:"timeout"`
 	// matcher is its entry's, which picks the calls a hook at one runs on.
 	matcher string
@@ -970,8 +972,8 @@ func (h codingHooks) allow(ctx context.Context, thread *codingSessionThread, ser
 }
 
 // before plays the run's [codingEventToolCall] hooks before call, as Claude Code does:
-// each whose matcher takes its tool runs, a command under sh, its input on stdin, within
-// its timeout, and a call of the bridge's over a session of its own. through is whether one
+// each whose matcher takes its tool runs, a command with its input on stdin, within its
+// timeout, and a call of the bridge's over a session of its own. through is whether one
 // said to take the step, which then asks nobody. A hook that denies the call or stops the
 // loop, or fails, is the run's failure in its words, the call never made, so a guard that
 // refused the bridge's own server fails the case rather than passing unplayed.
@@ -1027,6 +1029,9 @@ func (h codingHooks) run(ctx context.Context, hook codingHook, call codingToolCa
 			return nil, err
 		}
 		cmd := exec.CommandContext(ctx, "sh", "-c", hook.Command)
+		if hook.Args != nil {
+			cmd = exec.CommandContext(ctx, hook.Command, hook.Args...)
+		}
 		cmd.Stdin = bytes.NewReader(in)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

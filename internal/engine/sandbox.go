@@ -271,7 +271,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
-		opts.API, opts.Uses, opts.Activated = api, uses, activated
+		opts.API, opts.Uses, opts.Activated, opts.Admit = api, uses, activated, owner.admit
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
 		case err != nil:
@@ -1306,7 +1306,7 @@ func (e *Engine) resumePanicked(ctx context.Context, run sandbox.PendingRun, pan
 		}
 	}
 	trace := events.TraceContext{TraceID: run.TraceID, SpanID: run.SpanID}
-	if breach := panicBreach(role, agentID, run.TurnID, run.WorkKey, trace, panicked); breach != nil {
+	if breach := panicBreach(role, agentID, run.TurnID, run.WorkKey, run.EmailsHeld(), trace, panicked); breach != nil {
 		e.observe(ctx, breach)
 	}
 	return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, turn.AbandonedPanicked, panicked)
@@ -1494,7 +1494,11 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	if err != nil {
 		return err
 	}
-	in.Run = claimed
+	// AND WHOSE WORDS STAND IN ITS CONVERSATION BY NOW, where that is an
+	// email's (emailwords.go). A RETRY too.
+	if in.Run, err = e.wordsSince(ctx, claimed); err != nil {
+		return err
+	}
 	// THE TURN'S NOTES ARE ON ITS RUN'S RECORD, which this segment claimed:
 	// taken there, pinned to the claim — the job it collects, the resumed
 	// status and the lease the claim stamped — and carried from there, every
@@ -1578,6 +1582,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
 	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
+	// WHAT ITS RELAUNCH WAS TOLD OF ITS SEAT may have held more, which every record below says.
+	tel.emails = tel.emails.With(r.EmailsHeld())
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
 	// run's record is gone is told the turn is over rather than nothing. One
@@ -1636,7 +1642,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		pause, _ := stopOf(stop)
 		role, agentID := seatIdentity(company, in.Turn.Handle())
 		e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
-			in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
+			in.Run.TurnID, in.Run.WorkKey, tel.emailsHeld(), pause, tracing.TraceOf(ctx)))
 		if !stoppedByRun(stop) {
 			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop), stopFacts(stop))
 		}
@@ -1746,7 +1752,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			pause, _ := stopOf(parkErr)
 			role, agentID := seatIdentity(company, in.Turn.Handle())
 			e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
-				in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
+				in.Run.TurnID, in.Run.WorkKey, tel.emailsHeld(), pause, tracing.TraceOf(ctx)))
 			// Not parked after all: the run it relaunched is ended, and so
 			// is the turn. Its end is that stop's own ending's, which records
 			// it from the run's record once its read has kept the relaunched
@@ -2106,8 +2112,8 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		return nil
 	}
 	out := &runner.Asked{
-		Question: asked.Question, Answer: asked.Answer, By: asked.By,
-		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
+		Question: asked.Question, Answer: asked.Answer, Chosen: asked.Chosen, By: asked.By,
+		ByKind: asked.ByKind, Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
 		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt, Stands: asked.Stands,
 	}
@@ -2446,6 +2452,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	suspension.State.Ask = tel.ask
 	suspension.State.AskProvenance = tel.askLabel
 	suspension.State.Interactions = tel.interactions
+	suspension.State.Asked = tel.asked
 	suspension.State.Deadline = tel.deadline
 	// HELD TO ITS SHARE OF THE RUN'S ROW ([sandbox.ExecuteStateBytes]): the
 	// closed rounds condensed where the state is past it — down to one count
@@ -2488,7 +2495,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 			if stop, stopped := stopOf(err); stopped {
 				// THE FRAME IS GONE, whose dispatcher would have said who stopped it.
 				e.observe(ctx, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
-					turnID, tel.workKey, stop, tel.trace)))
+					turnID, tel.workKey, tel.emailsHeld(), stop, tel.trace)))
 			}
 		},
 	})

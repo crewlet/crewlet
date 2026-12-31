@@ -44,6 +44,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -114,6 +115,13 @@ type Event struct {
 	// a test harness builds.
 	Node string `json:"node,omitempty"`
 
+	// Emails is what the turn that the event is about held of its agent's emails as this was
+	// published, "" for none and for an event about no turn. SAID BY WHOEVER PUBLISHES IT, on
+	// the envelope so that no payload has to have a place for it: an event is kept longer than
+	// a turn's row can be, and whoever may not read that agent's emails is shown it without its
+	// words (internal/api/queries).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// Data is the typed body, non-nil when Type is registered in this
 	// build. Marshalled flat into the same JSON object as the envelope.
 	Data Payload `json:"-"`
@@ -136,7 +144,7 @@ var envelopeKeys = map[string]struct{}{
 	"id": {}, "type": {}, "timestamp": {}, "source": {}, "payload": {},
 	"trace_id": {}, "span_id": {}, "parent_span_id": {},
 	"delegation_depth": {}, "parent_turn_id": {}, "delegation_chain": {},
-	"node": {},
+	"node": {}, "emails": {},
 }
 
 // New builds an event of the given type carrying data, stamping a fresh id
@@ -281,8 +289,12 @@ func (e *Event) Summary() string {
 			return out
 		}
 	}
-	return titleWords(strings.ReplaceAll(e.Type, "_", " "))
+	return Title(e.Type)
 }
+
+// Title is an event type as a row says it that has nothing else to say, and nothing of what
+// any one event of the type holds: "Agent Turn Completed".
+func Title(eventType string) string { return titleWords(strings.ReplaceAll(eventType, "_", " ")) }
 
 // References is what [Event.Summary] names, in the order it names them: nil
 // for a payload that names nothing a person can open.
@@ -366,6 +378,8 @@ type envelope struct {
 	ParentTurnID    string         `json:"parent_turn_id"`
 	DelegationChain []string       `json:"delegation_chain,omitempty"`
 	Node            string         `json:"node,omitempty"`
+
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 }
 
 // MarshalJSON emits the envelope and the typed body as ONE flat object.
@@ -380,7 +394,7 @@ func (e *Event) MarshalJSON() ([]byte, error) {
 		Payload: e.Payload, TraceID: e.TraceID, SpanID: e.SpanID,
 		ParentSpanID: e.ParentSpanID, DelegationDepth: e.DelegationDepth,
 		ParentTurnID: e.ParentTurnID, DelegationChain: e.DelegationChain,
-		Node: e.Node,
+		Node: e.Node, Emails: e.Emails,
 	}
 	raw, err := json.Marshal(env)
 	if err != nil {
@@ -432,7 +446,7 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	e.Payload, e.TraceID, e.SpanID = env.Payload, env.TraceID, env.SpanID
 	e.ParentSpanID, e.DelegationDepth = env.ParentSpanID, env.DelegationDepth
 	e.ParentTurnID, e.DelegationChain = env.ParentTurnID, env.DelegationChain
-	e.Node = env.Node
+	e.Node, e.Emails = env.Node, env.Emails
 
 	all := map[string]json.RawMessage{}
 	if err := json.Unmarshal(data, &all); err != nil {

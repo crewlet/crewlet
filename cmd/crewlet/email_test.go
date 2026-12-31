@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/period"
 )
 
 // emailNode is a node with the engine's own routes of the stop and the engine's own answer
@@ -41,6 +42,8 @@ type emailNode struct {
 	unread bool
 	// before runs as a write comes in, for what happens in between.
 	before func()
+	// settings are the company's, where a case changes them.
+	settings *companySettings
 }
 
 type noAudit struct{}
@@ -81,6 +84,7 @@ func newEmailNode(t *testing.T) *emailNode {
 	mux.HandleFunc("GET /email/messages/{id}", func(w http.ResponseWriter, r *http.Request) {
 		ask(w, r, "email_message", map[string]any{"id": r.PathValue("id")})
 	})
+	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) { n.settings.serve(w, r) })
 	mux.HandleFunc("GET /email/status", func(w http.ResponseWriter, r *http.Request) {
 		answer := n.status
 		stop, found, err := n.store.EmailStop(r.Context())
@@ -91,7 +95,8 @@ func newEmailNode(t *testing.T) *emailNode {
 			if n.unread {
 				stop = coord.EmailStop{Version: stop.Version}
 			}
-			answer.Stop = &queries.EmailStop{EmailStop: stop, Version: stop.Version}
+			said := queries.NewEmailStop(stop)
+			answer.Stop = &said
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(answer)
@@ -138,10 +143,14 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 }
 
 // THE STATUS SAYS WHETHER THERE IS EMAIL, EVERY REASON WHY NOT, WHO STOPPED IT, AND WHAT EACH
-// SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. What
-// somebody wrote as the reason moves no terminal's cursor.
+// SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. Where most
+// tests wait for `address` it says so, and of a server that the name has left that it needs no mending.
+// What somebody wrote as the reason moves no terminal's cursor.
 //
-// Mutation: print the first reason only, or the reason as it came.
+// Mutation: print the first reason only, or the reason as it came, or count every open door; say of
+// a node that is no mail server, of one that is asked everything, or of one that the name leads past, that more
+// tests follow; leave out that agents still get what was taken, or say what they write leaves where it waits; leave
+// the reader to mend what the server lacks that the name leads past, or say that of the one it leads to.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -149,10 +158,13 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."},
 		{Why: engine.EmailOffHeld, Said: "The company is on hold (billing)."}},
 		Nodes: []queries.EmailNode{
-			{Node: "node-a", Said: true, State: coord.MailShut, Since: time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC),
+			{Node: "node-a", Server: true, Said: true, State: coord.MailShut, Since: time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC),
 				Address: "203.0.113.7", Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."},
 					{Name: "lock", Answer: coord.MailCantTell}}},
-			{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}}}}
+			{Node: "node-b", Server: true, State: coord.MailOff, Tests: []coord.MailTest{}},
+			{Node: "node-c", Said: true, State: coord.MailOff, Tests: []coord.MailTest{{Name: "boxes_25", Answer: coord.MailYes}}},
+			{Node: "node-d", Server: true, Said: true, State: coord.MailShut, Tests: []coord.MailTest{
+				{Name: "address", Answer: coord.MailNo, Said: "Add the A entry."}, {Name: "boxes_25", Answer: coord.MailYes}}}}}
 	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator,
 		Reason: "wrong\ncustomer \x1b[2Jtold", At: time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)}); err != nil {
 		t.Fatal(err)
@@ -163,8 +175,9 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	for _, want := range []string{"Your agents have no email.", "Email is stopped. Lift the stop.",
 		"The company is on hold (billing).", "omar.ali stopped email on 2026-12-27T07:00:00Z: wrong customer [2Jtold",
-		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)",
-		"no          dns: Add the MX entry.", "can't tell  lock"} {
+		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)", "(no mail server)",
+		"no          dns: Add the MX entry.", "can't tell  lock\n\nnode-c\n  yes         boxes_25\n\nnode-d\n",
+		"no          address: Add the A entry.\n  yes         boxes_25\n  The other tests follow once `address` says yes.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the status does not say %q:\n%s", want, out)
 		}
@@ -174,19 +187,97 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	out, err = n.run(t, "", "status", "-json")
 	var answer queries.EmailStatus
-	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 2 {
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 4 {
 		t.Errorf("-json printed %q (%v), want the node's whole answer", out, err)
 	}
 
 	n.status = queries.EmailStatus{Enabled: true, On: true, Nodes: []queries.EmailNode{
-		{Node: "node-a", Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
+		{Node: "node-a", Server: true, Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
 	n.store = coordmemory.NewFleet()
-	for state, want := range map[coord.MailState]string{coord.MailOpen: "Email is on, and 1 server takes it.",
-		coord.MailShut: "Email is on, and no server takes any yet"} {
-		n.status.Nodes[0].State = state
+	// A door can be open while a checking model is down, and then nobody's email is taken.
+	for takes, want := range map[bool]string{true: "Email is on, and 1 server takes it.",
+		false: "Email is on, and no server takes any now"} {
+		n.status.Nodes[0].Takes = takes
 		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
-			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
+			t.Errorf("with an open door, and that it takes email %t, the status says %q (%v), want %q", takes, out, err, want)
 		}
+	}
+	n.status.Nodes[0].Takes = false
+	const still = "What was taken before still reaches your agents, and what they write "
+	for _, c := range []struct {
+		works, leaves bool
+		says          string
+	}{{true, true, still + "leaves all the same.\n"}, {true, false, still + "waits until the tests below let it leave.\n"}, {false, false, ""}} {
+		n.status.Nodes[0].Works, n.status.Leaves = c.works, c.leaves
+		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, c.says) || strings.Contains(out, still) != c.works {
+			t.Errorf("with a server that takes none, works on emails %t, and what agents write leaves %t, the status says %q (%v)", c.works, c.leaves, out, err)
+		}
+	}
+	n.status.NoServer = engine.EmailNoServer
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now. "+engine.EmailNoServer+"\n") {
+		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
+	}
+	n.status.Nodes = []queries.EmailNode{
+		{Node: "node-a", Server: true, Said: true, State: coord.MailOpen, Tests: []coord.MailTest{
+			{Name: "address", Answer: coord.MailNo, Said: "Change the A entry."}, {Name: "lock", Answer: coord.MailYes}}},
+		{Node: "node-b", Server: true, Said: true, State: coord.MailOpen, Takes: true, Tests: []coord.MailTest{{Name: "address", Answer: coord.MailYes}}},
+		{Node: "node-c", Server: true, Said: true, State: coord.MailShut, Tests: []coord.MailTest{
+			{Name: "address", Answer: coord.MailNo, Said: "Change it so."}, {Name: "boxes_25", Answer: coord.MailYes}}}}
+	// Of one that nobody chose no other test follows either: they do where the name leads to none.
+	const leads = "  The mail server's name leads to \"node-b\", so nothing has to be mended here but a no of `boxes_25` or `lock`.\n"
+	out, err = n.run(t, "", "status")
+	for _, want := range []string{"Change the A entry.\n  yes         lock\n" + leads + "\nnode-b\n", "Change it so.\n  yes         boxes_25\n" + leads} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("of the servers that the name leads past the status doesn't say %q (%v):\n%s", want, err, out)
+		}
+	}
+	if strings.Count(out, "leads to") != 2 || strings.Contains(out, "The other tests follow") {
+		t.Errorf("beside a server that the name leads to the status says\n%s", out)
+	}
+}
+
+// THE STATUS SAYS WHETHER ANYBODY GETS IN, AND WHAT IS LEFT: the way in with when it was seen last,
+// or how to try it, and each budget with its limit, what is kept for answers and when it starts
+// anew. That a mail domain is young is said where it is what holds the company back. A node that
+// can't read them says so, and one with email off nothing at all.
+//
+// Mutation: print the budgets that nobody could read as none, or the limit of a young domain as one
+// that somebody can raise.
+func TestEmailStatusSaysWhatIsLeftAndWhetherAnybodyGetsIn(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	at := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	seen := &engine.EmailWayIn{Answer: coord.MailYes, Last: at.Add(-time.Hour), Said: "Others get in."}
+	n.status = queries.EmailStatus{Enabled: true, On: true, WayIn: seen, Budgets: []engine.EmailBudget{
+		{Counts: "sent", Period: period.Day, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 40, Held: 4, Limit: 50, Left: 6},
+			Shares: []engine.EmailShare{{Of: "outsiders", Percent: 75, EmailRoom: engine.EmailRoom{Limit: 38, Left: 5}}, {Of: "new", Percent: 50, EmailRoom: engine.EmailRoom{Limit: 25, Left: 3}}},
+			Low:    "It is low, and rises by itself."},
+		{Agent: "maya", Counts: "received", Period: period.Month, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 9, Limit: 1000, Left: 991},
+			Shares:  []engine.EmailShare{{Of: "outsiders", Percent: 75, EmailRoom: engine.EmailRoom{Limit: 750, Left: 741}}, {Of: "new", Percent: 50, EmailRoom: engine.EmailRoom{Limit: 500, Left: 491}}},
+			Setting: "email_budget.received.month"}}}
+	out, err := n.run(t, "", "status")
+	const want = `
+FROM OUTSIDE
+  yes         Others get in.
+              The last one came on 2026-12-28T23:00:00Z.
+
+BUDGET                   USED  KEPT  LIMIT  LEFT  FOR OUTSIDERS  FOR NEW WRITERS  STARTS ANEW
+the company, sent a day  40    4     50     6     5              3                2026-12-29T00:00:00Z
+maya, received a month   9     0     1000   991   741            491              2026-12-29T00:00:00Z
+KEPT is for answers still to come. Outsiders have 75% of each budget together, and those of them whom no agent has answered yet 50%.
+It is low, and rises by itself.
+`
+	if err != nil || !strings.HasSuffix(out, want) {
+		t.Errorf("the status ends with\n%s\n(%v), want\n%s", out, err, want)
+	}
+	n.status.WayIn, n.status.Budgets = &engine.EmailWayIn{Answer: coord.MailCantTell, Said: "Nobody was seen.", Do: "Write to an agent."}, nil
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "  can't tell  Nobody was seen. Write to an agent.\n") ||
+		!strings.HasSuffix(out, "\nThe email budgets can't be read at the moment.\n") {
+		t.Errorf("with nothing out of the book the status is\n%s\n(%v)", out, err)
+	}
+	n.status = queries.EmailStatus{Budgets: []engine.EmailBudget{}}
+	if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "OUTSIDE") || strings.Contains(out, "udget") {
+		t.Errorf("with email off the status is\n%s\n(%v)", out, err)
 	}
 }
 
@@ -229,21 +320,27 @@ AT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is 
 // WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
 // value apart, each value alone on its line, the key in pieces as well, and behind the entries of
 // a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
-// address it belongs to. An address that nobody knows here is said to be the one of the server.
+// address it belongs to. In the place of a value that nobody knows here stands where to find it. While
+// there is no key yet to sign with nothing can be printed, and it says that the entries come.
 //
 // Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
-// name among the domain's own.
+// name among the domain's own; print nothing before there is a key.
 func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
 	entry := func(test, kind, name, value string, answer coord.MailAnswer, split ...string) engine.EmailEntry {
-		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Split: split},
+		find := ""
+		if value == "" {
+			find = "Where it is found for " + test + "."
+		}
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Find: find, Split: split},
 			Answer: answer, Said: "What is said of " + test + "."}
 	}
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}}, Entries: []engine.EmailEntry{
 		entry("mx", "MX", "agents.example.com", "10 mx.agents.example.com.", coord.MailNo),
 		entry("a", "A", "mx.agents.example.com", "203.0.113.7", coord.MailYes),
 		entry("a", "A", "mx.agents.example.com", "", coord.MailYes),
+		entry("spf", "TXT", "agents.example.com", "", coord.MailNo),
 		entry("dkim", "TXT", "k1._domainkey.agents.example.com", "v=DKIM1; p=AAAABBBB", coord.MailCantTell, "v=DKIM1; p=AAAA", "BBBB"),
 		entry("reverse_name", "PTR", "203.0.113.7", "mx.agents.example.com.", coord.MailNo),
 	}}
@@ -263,8 +360,12 @@ A new entry can take an hour or longer to be seen.
         203.0.113.7
 
   A     mx.agents.example.com
-        (this server's public IPv4 address: its host shows it)
+        (Where it is found for a.)
         yes: What is said of a.
+
+  TXT   agents.example.com
+        (Where it is found for spf.)
+        no: What is said of spf.
 
   TXT   k1._domainkey.agents.example.com
         v=DKIM1; p=AAAABBBB
@@ -279,8 +380,15 @@ WHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS
         mx.agents.example.com
         no: What is said of reverse_name.
 `
-	if !strings.HasSuffix(out, want) {
+	if !strings.HasSuffix(out, want) || strings.Contains(out, "within a minute") {
 		t.Errorf("the entries are printed as\n%s\nwant\n%s", out, want)
+	}
+	n.status.Entries = nil
+	for domain, comes := range map[string]bool{"agents.example.com": true, "": false} {
+		n.status.Domain = domain
+		if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "What to enter in the DNS comes within a minute") != comes {
+			t.Errorf("without an entry, and with the mail domain %q, the status is\n%s\n(%v)", domain, out, err)
+		}
 	}
 }
 

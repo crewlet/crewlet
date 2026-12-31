@@ -139,13 +139,18 @@ func seatApps(read SeatRead) []string {
 func entryWords(entries []string, names map[string]string) string {
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
+		said := seataccess.SaidID(e)
 		if n := names[e]; n != "" && n != e {
-			e = n + " (" + e + ")"
+			said = seataccess.SaidName(n) + " (" + said + ")"
 		}
-		out = append(out, e)
+		out = append(out, said)
 	}
 	return strings.Join(out, ", ")
 }
+
+// levelWords is the level seat's goal names, as a step's title and the goal say it. A
+// model reads both as the engine's own, and the app may have named the level.
+func levelWords(seat wire.PlanSeat) string { return seataccess.SaidLevel(seat.Level, seat.LevelName) }
 
 // seatSteps are the seat goal's own steps on a setup plan, every value the
 // engine's (ADR-0183): the agent turned on at its level on its entries, and
@@ -178,8 +183,8 @@ func seatSteps(in Input, name string) (on, ready *step) {
 		args := map[string]any{"handle": seat.Handle, "integration": seat.Lane, "enabled": true}
 		grant, reach := "access", name
 		if seat.Level != "" {
-			on.Title += " at " + seat.LevelName
-			args["access"], grant = seat.Level, seat.LevelName
+			on.Title += " at " + levelWords(*seat)
+			args["access"], grant = seat.Level, levelWords(*seat)
 		}
 		if len(apps) > 0 {
 			args["scope"], reach = apps, entryWords(apps, read.Names)
@@ -201,7 +206,7 @@ func seatSteps(in Input, name string) (on, ready *step) {
 	}
 	switch {
 	case otherLevel(*seat, read):
-		ready.Text = who + " works on " + name + " at another level than " + seat.LevelName + " yet."
+		ready.Text = who + " works on " + name + " at another level than " + levelWords(*seat) + " yet."
 	case !ready.done && read.StatusLabel != "":
 		ready.Text = who + "'s row reads " + read.StatusLabel
 		if read.Reason != "" {
@@ -219,13 +224,13 @@ func seatGoal(in Input, name string) *wire.PlanGoal {
 	seat, read := in.Seat, in.SeatRead
 	said := seat.Name + " works on " + name
 	if seat.LevelName != "" {
-		said += " at " + seat.LevelName
+		said += " at " + levelWords(*seat)
 	}
 	goal := &wire.PlanGoal{Said: said, Met: holds(*seat, read)}
 	switch {
 	case goal.Met:
 	case otherLevel(*seat, read):
-		goal.Blocks = seat.Name + " works on " + name + " at another level than " + seat.LevelName + " yet."
+		goal.Blocks = seat.Name + " works on " + name + " at another level than " + levelWords(*seat) + " yet."
 	case read.StatusLabel == "" || read.Status == seataccess.StatusOff:
 		goal.Blocks = seat.Name + " is not turned on at " + name + " yet."
 	default:

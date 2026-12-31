@@ -8,7 +8,7 @@
  * with the measurement it came from, and set where each is used: `testTimeout`
  * and `hookTimeout` in vitest.config.ts and again in vitest.layout.config.ts,
  * a benchmark's `testTimeout` in vitest.bench.config.ts, the wait's as
- * testing-library's `asyncUtilTimeout` in `test/setup.ts`, the wait's again
+ * testing-library's `asyncUtilTimeout` in `test/waits.ts`, the wait's again
  * as the bound `eventually` hands Vitest's own wait, in `test/settle.ts`, and
  * as where `test/laidOut.ts` gives up. A case that sets
  * its own is a second budget beside those, with a figure nobody re-measures:
@@ -70,7 +70,7 @@ import {
  * under. A map of entries rather than an object literal, so that naming the
  * key here is not itself setting it.
  */
-const HOME = new Map([["asyncUtilTimeout", "test/setup.ts"]]);
+const HOME = new Map([["asyncUtilTimeout", "test/waits.ts"]]);
 
 /**
  * The one place Vitest's own waits are called: `eventually`, which hands
@@ -286,7 +286,7 @@ test("no case, hook or wait in the tree names a budget of its own", () => {
   );
   expect(
     offenders,
-    "these set a budget beside the suite's one (vitest.config.ts, test/setup.ts) — split " +
+    "these set a budget beside the suite's one (vitest.config.ts, test/waits.ts) — split " +
       "the case or make it cheaper instead, and wait for what a tick stood for with " +
       "afterMicrotasks() or settled() (test/settle.ts)",
   ).toEqual([]);
@@ -297,6 +297,7 @@ test("the files it reads are the suites and the kits, so a clean answer is not a
   expect(read.length).toBeGreaterThan(200);
   expect(read).toContain("app/App.test.tsx");
   expect(read).toContain("test/setup.ts");
+  expect(read).toContain("test/waits.ts");
   expect(read).toContain("test/settle.ts");
   expect(read).toContain("routes/org/builder/testkit.tsx");
   // And nothing that ships: a module that imports neither the runner nor the
@@ -395,5 +396,5 @@ test("eventually hands Vitest's wait the suite's bound, by its name, and no othe
 });
 
 test("the wait budget may be set in its one place", () => {
-  expect(ownBudgets("configure({ asyncUtilTimeout: 18_000 });", "ts", "test/setup.ts")).toEqual([]);
+  expect(ownBudgets("configure({ asyncUtilTimeout: 18_000 });", "ts", "test/waits.ts")).toEqual([]);
 });

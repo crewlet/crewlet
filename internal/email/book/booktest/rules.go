@@ -3,6 +3,7 @@ package booktest
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -17,7 +18,7 @@ import (
 // working are the states in which an email is not done, with how long its next step may be
 // away. In every other state it is due at once or never.
 var working = map[email.State]time.Duration{email.StateAccepted: 0, email.StateHanded: 12 * time.Hour,
-	email.StateChecking: 5 * time.Minute, email.StateRewrite: 24 * time.Hour, email.StateWaiting: 24 * time.Hour}
+	email.StateChecking: time.Hour, email.StateRewrite: 24 * time.Hour, email.StateWaiting: 24 * time.Hour}
 
 // serversSay are the reasons that other mail servers give in a history.
 var serversSay = []string{"limit", "busy", "no"}
@@ -36,7 +37,10 @@ func (h *history) watch() {
 			changed = true
 			if !was && m.Kind == email.KindSentence {
 				sentence = m
-				h.went[h.today()]++
+				h.goesOut(m)
+			}
+			if m.State == email.StateHanded && old.State != m.State && m.Party.Who == email.WhoOutsider {
+				h.had[m.ID] = h.time()
 			}
 			most := working[m.State]
 			switch m.State {
@@ -71,8 +75,16 @@ func (h *history) watch() {
 			threads[m.Thread] = p
 		}
 	}
+	for _, m := range all {
+		first := now[m.Thread]
+		if m.Stray && m.Thread != uuid.Nil && m.Thread != m.ID || first.Stray && !first.AnswerBy.IsZero() && !m.Out && m.ID != first.ID {
+			h.breaks("a stray that nobody has answered shares its thread with another email that came in")
+		}
+	}
 	if k := h.taken[sentence.Answers]; k != nil {
-		k.word = sentence.ID // one to postmaster was held, and never promised an answer
+		if k.word = sentence.ID; k.letter.arrival.Stray { // one to postmaster was held, and never promised an answer
+			h.breaks("whoever wrote email %d never sent it here, and gets the sentence", k.letter.n)
+		}
 	}
 	late := map[uuid.UUID]bool{} // threads in which somebody has waited for a day, or nobody knows how long
 	for _, old := range h.before {
@@ -91,7 +103,10 @@ func (h *history) watch() {
 			h.promiseEnds(old, m, sentence)
 		}
 		underWay := old.State == email.StateChecking || old.State == email.StateWaiting
-		if underWay && m.State == email.StateDropped && m.Reason == book.ReasonSentence && !late[old.Thread] {
+		switch given := m.State == email.StateDropped && m.Reason == book.ReasonSentence; {
+		case given && old.State == email.StateWaiting:
+			h.breaks("a %s that may leave is given up for the sentence", kindOf(old))
+		case given && underWay && !late[old.Thread]:
 			h.breaks("a %s that was under way is given up, and nobody had waited too long", kindOf(old))
 		}
 	}
@@ -102,33 +117,86 @@ func (h *history) watch() {
 	h.everyLimitHolds(all)
 }
 
-// everyLimitHolds is what is true of the numbers after each step: no budget is passed, what
-// went out is what was counted, and nobody has more emails taken in a day than he may write.
+// everyLimitHolds is what is true of the numbers after each step: no budget is passed, a quarter of
+// each is left by outsiders and half by new writers, no email that comes in counts twice, what went out and
+// what the files take is what was counted, and nobody has more emails taken in a day than he may write.
 func (h *history) everyLimitHolds(all []email.Message) {
 	used, err := h.book.Used(h.Context())
 	h.mine(err, "used")
+	limits, files := map[string]int{}, map[string]int{}
 	for _, u := range used {
+		limits[u.Agent+" "+u.Period+" "+u.Counter] = u.Ceiling
+	}
+	for _, m := range all {
+		files[book.CounterBytes] += int(m.Size)
+		if m.Party.Who == email.WhoOutsider && m.Kind != email.KindFirst {
+			files[ofOutsiders(book.CounterBytes)] += int(m.Size)
+		}
+	}
+	for _, u := range used {
+		whole := book.Whole(u.Counter)
+		limit, quarters := limits[u.Agent+" "+u.Period+" "+whole], map[string]int{whole: 4, ofOutsiders(whole): 3, ofNew(whole): 2}[u.Counter]
 		switch {
-		case u.Counter == book.CounterBytes || u.Counter == book.CounterBytesNew:
-		case u.Used+u.Held > u.Ceiling:
-			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
+		case u.Counter == ofNew(book.CounterBytes): // and no email says whether its writer was new
+		case whole == book.CounterBytes && u.Used != files[u.Counter]:
+			h.breaks("the files that are there take %d bytes, and %d count as %s", files[u.Counter], u.Used, u.Counter)
+		case whole == book.CounterBytes:
+		case 4*(u.Used+u.Held) >= quarters*limit+4: // a part of one is a whole one
+			h.breaks("of %d emails %s a day %d are used up and %d held as %s", limit, whole, u.Used, u.Held, u.Counter)
+		case u.Agent == "" && u.Counter == book.CounterReceived && u.Used > len(h.judged[h.today()]):
+			h.breaks("%d emails were judged today, and %d count as received", len(h.judged[h.today()]), u.Used)
 		case u.Agent == "" && u.Counter == book.CounterSent && u.Used != h.went[h.today()]:
 			h.breaks("%d emails went out today, and %d count", h.went[h.today()], u.Used)
+		case u.Agent == "" && u.Counter == ofOutsiders(book.CounterSent) && u.Used != h.outs[h.today()]:
+			h.breaks("%d emails went to outsiders today who had written, and %d count", h.outs[h.today()], u.Used)
 		}
 	}
 	today := map[string]map[string]bool{} // of a writer, the subjects: an email to two agents is two rows
+	sure := map[string]proven{}
+	for _, l := range h.letters {
+		sure[l.arrival.MessageID] = l.sure()
+	}
 	for _, m := range all {
 		isTaken := slices.Contains([]email.State{email.StateAccepted, email.StateHeld, email.StateHanded, email.StateAnswered, email.StateClosed}, m.State)
 		isOld := m.At.Before(h.current().Windows[0].Start) //fixedwait:stated the clock of the book, which the history sets
 		if !isTaken || isOld || m.Reason == book.ReasonCopy || m.Party.Who != email.WhoOutsider {
 			continue
 		}
-		writer := m.Party.Address.Key()
+		writer := fmt.Sprint(m.Party.Address.Key(), m.Stray, sure[m.MessageID]) // a copy takes nothing from what is surer to be his
 		if today[writer] == nil {
 			today[writer] = map[string]bool{}
 		}
 		if today[writer][m.Subject] = true; len(today[writer]) > 5 {
 			h.breaks("more than five emails of one outsider are taken in a day")
+		}
+	}
+}
+
+// fewWake holds what can be handed now, with what each agent first had within the hour, to three
+// emails from one domain, and to three strays from wherever.
+func (h *history) fewWake(due []email.Message) {
+	if h.wrong {
+		return // and nobody can tell when anything was handed
+	}
+	of := func(m email.Message) string {
+		if m.Stray {
+			return m.Agent + " strays"
+		}
+		return m.Agent + " " + m.Party.Address.Domain()
+	}
+	inHand := map[string]int{}
+	for id, at := range h.had {
+		//fixedwait:stated the clock of the book, which the history sets
+		if m, there := h.find(id); there && m.State == email.StateHanded && h.time().Sub(at) < time.Hour {
+			inHand[of(m)]++
+		}
+	}
+	for _, m := range due {
+		if m.State != email.StateAccepted || m.Party.Who != email.WhoOutsider || m.Late {
+			continue
+		}
+		if inHand[of(m)]++; inHand[of(m)] > 3 {
+			h.breaks("%s can be woken with a fourth email from one domain, or with a fourth stray", m.Agent)
 		}
 	}
 }
@@ -151,7 +219,7 @@ func moving(m email.Message) moved {
 
 // promiseEnds notes how the promise to answer an email ended, which m is by now: with an
 // email of ours that goes to whoever wrote it, or because its agent said that it needs no
-// answer, or somebody erased it. There is no other way.
+// answer, or somebody erased it, or without a word where it is a stray. There is no other way.
 func (h *history) promiseEnds(old, m, sentence email.Message) {
 	k := h.taken[old.ID]
 	switch {
@@ -165,6 +233,10 @@ func (h *history) promiseEnds(old, m, sentence email.Message) {
 		if k.closed = true; !k.woken || m.Reason != book.ReasonNoAnswer {
 			h.breaks("email %d needs no answer, says an agent that never had it", k.letter.n)
 		}
+	case m.Reason == book.ReasonStray:
+		if k.unsaid = true; !k.letter.arrival.Stray {
+			h.breaks("whoever wrote email %d sent it here, and hears nothing", k.letter.n)
+		}
 	case sentence.ID != uuid.Nil:
 		if k.word, k.sentence = sentence.ID, true; k.answered {
 			h.breaks("a run that had email %d has answered, and whoever wrote it gets the sentence as well", k.letter.n)
@@ -173,6 +245,8 @@ func (h *history) promiseEnds(old, m, sentence email.Message) {
 		if k.word = h.at; !slices.Contains(h.sentRow(h.at).handed, old.ID) {
 			h.breaks("email %d is answered by words that were written before its agent had it", k.letter.n)
 		}
+	case k.left && k.letter.arrival.Stray: // its line is gone as well, and there is nothing to read that from
+		k.unsaid = true
 	default:
 		h.breaks("the promise to answer email %d ends, and nobody says why", k.letter.n)
 	}
@@ -232,7 +306,7 @@ func (h *history) rest() {
 			h.tell("nobody is paused any more")
 		case !isOver:
 			h.passTo(day, next)
-		case stuck: // too many new writers for an agent, for an hour
+		case stuck: // too many new writers for an agent, or outsiders of one domain, for an hour
 			h.passTo(h.time().Add(time.Hour), next)
 		case !next.IsZero():
 			h.passTo(next, next)
@@ -249,7 +323,9 @@ func (h *history) worksAll() (any bool) {
 	for lane := range lanes {
 		r := h.ripe(lane, 0)
 		r.Most = 20
-		for _, m := range h.due(r) {
+		due := h.due(r)
+		h.fewWake(due)
+		for _, m := range due {
 			any = true
 			for j := h.work(0, m); j != nil; {
 				h.call("", uuid.Nil)
@@ -293,7 +369,7 @@ func (h *history) atRest() {
 	for id, k := range h.taken {
 		_, removed := h.removed[k.agent]
 		switch ours := h.ours[k.word]; {
-		case k.gone, k.closed:
+		case k.gone, k.closed, k.unsaid:
 		case k.letter.arrival.Writer.Who.Program():
 			if !k.woken && !removed && h.there(id) {
 				h.breaks("email %d was taken, and its agent never got it", k.letter.n)

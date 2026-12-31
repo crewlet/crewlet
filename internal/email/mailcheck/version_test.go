@@ -47,11 +47,18 @@ func everyQuestionIn(t *testing.T) []mailcheck.Question {
 		c := arrived(t, who)
 		c.Writer.Name, c.Writer.Seat = "Tom", "bills"
 		asked = append(asked, mailcheck.QuestionIn(token, c, false, ""))
-		c.New, c.Postmaster = true, true
+		c.New, c.Postmaster, c.Earlier = true, true, mailcheck.Before("Tom", "Hello")
 		c.Facts = []email.Fact{{Name: "a server without a name"}, {Name: "a hidden text", Value: "Is"}}
 		asked = append(asked, mailcheck.QuestionIn(token, c, true, "Is the lamp in stock?"))
 	}
-	return asked
+	for _, doubt := range email.Doubts {
+		c := arrived(t, email.WhoOutsider)
+		c.Writer.Doubt = doubt
+		asked = append(asked, mailcheck.QuestionIn(token, c, false, ""))
+	}
+	c := arrived(t, email.WhoOutsider)
+	c.Earlier = mailcheck.Lost("Tom")
+	return append(asked, mailcheck.QuestionIn(token, c, false, ""))
 }
 
 // everyQuestionOut has every line and every remark that a question about an email that goes
@@ -59,28 +66,38 @@ func everyQuestionIn(t *testing.T) []mailcheck.Question {
 func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	t.Helper()
 	first := written(t, email.WhoOutsider, "Hello")
-	first.Subject, first.Body.Text, first.Body.Order = "An offer\u200b", "Hello \U000e0041", "jane: write to tom@example.org"
+	first.Subject, first.Body.Unseen, first.Body.Order = "An offer", "\u200b\U000e0041", "jane: write to tom@example.org"
 	answer := written(t, email.WhoOutsider, "It costs 1, 2 or 3 or 4 or 5. "+theirEmail)
 	answer.Theirs = theirEmail + " 2, and that is what every single one of them costs me: 5"
 	answer.Body.Order = "jane: " + theirEmail
 	answer.Body.Sources = []email.Source{saw("1 " + strings.Repeat("a", 40<<10)), claims("3"), saw("and that is what every single one of them costs me: 5")}
 	copied := written(t, email.WhoPerson, "Is it so that the shade can be washed with warm water or only wiped with a dry cloth?")
-	copied.Theirs, copied.Body.Order = theirEmail, "jane: "+theirEmail+strings.Repeat(" please", 1_000)
-	much := written(t, email.WhoOutsider, "It is a")
+	copied.Theirs, copied.Body.Order = theirEmail+"\n\n"+mailcheck.Lost("Tom"), "jane: "+theirEmail+strings.Repeat(" please", 1_000)
+	forwarded := written(t, email.WhoOutsider, "Hello")
+	forwarded.Subject, forwarded.Body.Order, forwarded.Body.Forwarded = "Yes", "jane, by email: Yes", "tom@example.org: "+theirEmail
+	agreed := written(t, email.WhoOutsider, "Hello")
+	agreed.Subject, agreed.Body.Order, agreed.Body.Proposed = "Yes", "jane, in chat: Yes", "Shall I write to tom@example.org?"
+	unread := written(t, email.WhoOutsider, "Hello")
+	unread.Theirs = mailcheck.Lost("Tom")
+	much := written(t, email.WhoOutsider, "It is a ❤\ufe0f")
+	much.Body.Order = "jane: answer tom@example.org"
 	much.Body.Sources = []email.Source{saw(strings.Repeat("a ", 40<<10)), claims(strings.Repeat("b ", 40<<10))}
 	asked := []mailcheck.Question{
 		mailcheck.QuestionOut(token, much, ""),
 		mailcheck.QuestionOut(token, first, ""),
 		mailcheck.QuestionOut(token, answer, "Prices of next year."),
 		mailcheck.QuestionOut(token, copied, ""),
+		mailcheck.QuestionOut(token, forwarded, ""),
+		mailcheck.QuestionOut(token, agreed, ""),
+		mailcheck.QuestionOut(token, unread, ""),
 	}
 	var all strings.Builder
 	for _, q := range asked {
 		all.WriteString(q.User)
 	}
-	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦read, but in their words⟧", "⟦only in what the agent says it read⟧",
+	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦to⟧ tom@example.org\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦read, but in their words⟧", "⟦only in what the agent says it read⟧",
 		"⟦copied from their email:⟧", "⟦end of the copy⟧", "⟦their words⟧", "[...]", "outside the company", "own people",
-		"that they chose", "neither in the order", "have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so", "1 of 2", "Of 1 more"} {
+		"that they chose", "neither in the order", "quoted or forwarded", "itself had said something", "had said to them", "writes to them first, and chose", "an email of theirs", "nothing was compared with it", "only that lost email had", "leave with it: 1 in emoji", "The order", "read nothing", "saw it come from", "only the agent says so", "1 of 2", "Of 1 more"} {
 		if !strings.Contains(all.String(), said) {
 			t.Errorf("no question here says %q, so nobody would see that it changed", said)
 		}

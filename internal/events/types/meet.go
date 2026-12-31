@@ -135,8 +135,11 @@ type MeetMessage struct {
 	// message starts continues, is charged to and works for: the caller's, off the
 	// meet's record, but for a reader met in a session of its own on other work or in
 	// another conversation (internal/meet's Participant.Session), whose conversation and
-	// item are that session's.
+	// item are that session's. Elsewhere says that it is another than the meet's own: a turn
+	// started there goes on only from work that came with the same outsider's words as the
+	// meet's, or with none as that has none.
 	Conversation  string        `json:"conversation,omitempty"`
+	Elsewhere     bool          `json:"elsewhere"`
 	WorkItem      *WorkItem     `json:"work_item,omitempty"`
 	WorkItemBasis WorkItemBasis `json:"work_item_basis,omitempty"`
 	WorkingFor    *WorkingFor   `json:"working_for,omitempty"`

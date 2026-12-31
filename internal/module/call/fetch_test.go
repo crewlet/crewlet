@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -97,8 +98,8 @@ func TestACredentialsEndIsWhatTheAnswerSays(t *testing.T) {
 				t.Errorf("a credential answered with %q ends at %s, want it used for %s from now", expires, h.credential.Ends, want)
 			}
 		}
-		if len(b.fetches.held) != 1 || len(b.fetches.turns) != 0 {
-			t.Errorf("it holds %d credentials and %d turns", len(b.fetches.held), len(b.fetches.turns))
+		if len(b.fetches.held) != 1 {
+			t.Errorf("it holds %d credentials", len(b.fetches.held))
 		}
 	}
 }
@@ -209,23 +210,27 @@ func TestAFetchThatFailsSaysWhatFailed(t *testing.T) {
 }
 
 // TestWaitingForAFetchEndsWithItsCaller holds that a caller that leaves does
-// not wait for another's fetch, and takes no turn along.
+// not wait for another's fetch.
 func TestWaitingForAFetchEndsWithItsCaller(t *testing.T) {
-	var f fetches
-	key := fetchKey{place: "agent.access"}
-	done, err := f.take(t.Context(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gone, leave := context.WithCancel(t.Context())
-	leave()
-	if _, err := f.take(gone, key); !errors.Is(err, context.Canceled) {
-		t.Errorf("a caller that left got %v", err)
-	}
-	done()
-	if len(f.turns) != 0 {
-		t.Errorf("%d turns are left", len(f.turns))
-	}
+	synctest.Test(t, func(t *testing.T) { // which fails at once where the caller waits on
+		b, ada := newBench(t), For{Agent: "ada"}
+		i, place, _ := b.def.Issued("agent.access")
+		key, err := b.basis(t.Context(), ada, place, &i.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done, err := b.fetches.turns.Take(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer done()
+		gone, leave := context.WithCancel(t.Context())
+		leave()
+		if _, _, err = b.fetch(gone, ada, place, i, use{needs: aRequest}); !errors.Is(err, context.Canceled) ||
+			!strings.Contains(err.Error(), "fetching {agent.access}") {
+			t.Errorf("a caller that left got %v", err)
+		}
+	})
 }
 
 // discard is a response nobody reads.

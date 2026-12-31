@@ -235,9 +235,13 @@ func ID(w *module.Webhook, d module.Doc) string {
 	return id
 }
 
-// instant reads a moment, zero for one that is not there or is none.
+// instant reads a moment, zero for one that is not there or is none. A DATE ALONE IS NONE: read as
+// one it is the midnight before whatever happened on that day.
 func instant(v module.Value, d module.Doc) time.Time {
 	text, _ := v.Read(d)
+	if _, err := time.Parse(time.DateOnly, strings.TrimSpace(text)); err == nil {
+		return time.Time{}
+	}
 	at, _ := module.Moment(text)
 	return at
 }

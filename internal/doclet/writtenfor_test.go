@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -197,4 +200,54 @@ func TestAPageWriteCarriesWhomItWasWrittenForWhereItMayWakeAnAgent(t *testing.T)
 	}
 	expect("dev's reply to qa's open ask", ada, "CommentPatch.Asks", "CommentPatch.Closes",
 		"MutationRecord.WorkingFor", "Notify.Asks", "Notify.Awaiting")
+}
+
+// A NOTICE SAYS WHOSE WORDS ITS PAGE'S TITLE IS (ADR-0109), whoever makes the change that it tells of: an
+// agent's at work that came with an outsider's words, until somebody gives the page another title. So an
+// agent that hears of jane's comment there takes the title for something it read, and her words for her order.
+//
+// Mutations, each red: say it of who makes this change; keep it off the page, or off the notice; or keep it
+// when somebody else retitles the page.
+func TestANoticeSaysWhoseWordsItsPagesTitleIs(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	theirs := agent("dev")
+	theirs.WrittenFor = types.ForTurn(types.WithWords(nil, "dev", types.OutsiderOf(uuid.New()).Login))
+	page := r.write(theirs, doclet.NewPage{Title: "Drawings for Tom", Body: "prose"}).Page
+	said := 0
+	says := func(what string, want bool) {
+		t.Helper()
+		said++
+		remark := doclet.NewComment{Body: fmt.Sprintf("@bob look at this, %d", said), Mentions: []string{"bob"}}
+		if _, _, err := r.store.Comment(t.Context(), author("jane"), page.ID, remark); err != nil {
+			t.Fatalf("jane's comment: %v", err)
+		}
+		routed := r.routeVia(r.lastRecord(), nil, registry(t, "bob", "dev"))
+		if len(routed) == 0 {
+			t.Fatal("jane's comment reaches nobody")
+		}
+		for _, to := range routed {
+			if to.SubjectFromOutside != want {
+				t.Errorf("%s: %s hears that the title %q came with an outsider's words: %v, want %v", what, to.To.Handle,
+					to.Subject, to.SubjectFromOutside, want)
+			}
+		}
+	}
+	says("dev's title at such work", true)
+	for _, by := range []struct {
+		what, title string
+		actor       doclet.Actor
+		want        bool
+	}{
+		{"jane's title", "Drawings", author("jane"), false},
+		{"dev's next at such work", "Drawings of the ladder", theirs, true},
+		{"the same title in jane's spelling", "drawings of the Ladder", author("jane"), false},
+		{"the same in dev's, at such work", "Drawings of the Ladder", theirs, true},
+		{"dev's own, at clean work", "Ladders", agent("dev"), false},
+	} {
+		if _, err := r.store.Rename(t.Context(), by.actor, page.ID, by.title, true); err != nil {
+			t.Fatalf("%s: %v", by.what, err)
+		}
+		says(by.what, by.want)
+	}
 }

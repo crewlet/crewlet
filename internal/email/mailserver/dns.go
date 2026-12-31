@@ -17,13 +17,22 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/crewlet/crewlet/internal/email/mailproof"
 )
 
-// asker asks DNS servers, one question at a time.
+// Asker asks DNS servers, one question at a time, each of which ends by itself ([anAnswer]).
 //
-// NOT GO'S OWN RESOLVER, which reads this machine's hosts file first: what that says of a name
-// is not what other mail servers read. Nor can it be asked for a CAA record.
-type asker struct {
+// NOT GO'S OWN RESOLVER, which reads this machine's hosts file first, and tries a name that has no
+// dot at its end in the search domains of the machine: what those say of a name is not what other
+// mail servers read. Nor can it be asked for a CAA record.
+//
+//   - NOBODY SAID IS NOT NO. An answer is records, or an error that is a *[net.DNSError]: that there
+//     are none ([mailproof.IsNone]), or with IsTemporary where nobody said, which every other
+//     failure is.
+//   - Only names on the internet are asked for ([absolute]). Of any other there is no record.
+//   - No error holds the name that was asked for, since a stranger may have chosen it.
+type Asker struct {
 	servers func() []string
 	dial    func(ctx context.Context, network, address string) (net.Conn, error)
 	// last is the server that answered last. It is asked first, so that one that is gone takes
@@ -32,7 +41,7 @@ type asker struct {
 }
 
 // machinesDNS asks the DNS servers of this machine, for all who ask [Names].
-var machinesDNS = &asker{servers: dnsServers, dial: new(net.Dialer).DialContext}
+var machinesDNS = &Asker{servers: dnsServers, dial: new(net.Dialer).DialContext}
 
 // Where a machine names its DNS servers (resolv.conf(5)), and where systemd-resolved names the
 // ones that it asks itself (systemd-resolved.service(8)).
@@ -82,13 +91,14 @@ func named(conf string) (servers []string) {
 	return servers
 }
 
-func (a *asker) LookupTXT(ctx context.Context, name string) ([]string, error) {
+// LookupTXT has each text at name whole, whose pieces are one (RFC 7208 section 3.3).
+func (a *Asker) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	return lookup(ctx, a, name, dnsmessage.TypeTXT, func(r *dnsmessage.TXTResource) (string, bool) { return strings.Join(r.TXT, ""), true })
 }
 
 // LookupMX has the records in the order to try them: the ones that are equal are shuffled, so
 // that each of a domain's servers has its share (RFC 5321 section 5.1).
-func (a *asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+func (a *Asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
 	records, err := lookup(ctx, a, name, dnsmessage.TypeMX, func(r *dnsmessage.MXResource) (*net.MX, bool) {
 		host := r.MX.String()
 		return &net.MX{Host: host, Pref: r.Pref}, host == "." || isName(host) // the dot alone is that it takes no email (RFC 7505)
@@ -98,14 +108,20 @@ func (a *asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
 	return records, err
 }
 
-func (a *asker) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
-	if network == "ip4" {
+// LookupNetIP asks for one family of addresses, ip4 or ip6. With both at once, what there is of
+// one would look like all where nobody said what there is of the other.
+func (a *Asker) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
+	switch network {
+	case "ip4":
 		return lookup(ctx, a, name, dnsmessage.TypeA, func(r *dnsmessage.AResource) (netip.Addr, bool) { return netip.AddrFrom4(r.A), true })
+	case "ip6":
+		return lookup(ctx, a, name, dnsmessage.TypeAAAA, func(r *dnsmessage.AAAAResource) (netip.Addr, bool) { return netip.AddrFrom16(r.AAAA), true })
 	}
-	return lookup(ctx, a, name, dnsmessage.TypeAAAA, func(r *dnsmessage.AAAAResource) (netip.Addr, bool) { return netip.AddrFrom16(r.AAAA), true })
+	return nil, &net.DNSError{Err: "nobody was asked: ask for ip4 or ip6, and never for both at once", IsTemporary: true}
 }
 
-func (a *asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
+// LookupAddr has the names that an address says it has, which only its host can enter.
+func (a *Asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
 	ip, err := netip.ParseAddr(addr)
 	if err != nil {
 		return nil, errNone
@@ -139,20 +155,24 @@ const caa = dnsmessage.Type(257)
 // HasCAA is whether name itself has a CAA record that says who may issue a certificate for it.
 // That is one with the tag issue. One with another tag alone, as with iodef, forbids nobody
 // anything.
-func (a *asker) HasCAA(ctx context.Context, name string) (bool, error) {
+func (a *Asker) HasCAA(ctx context.Context, name string) (bool, error) {
 	_, err := lookup(ctx, a, name, caa, func(r *dnsmessage.UnknownResource) (struct{}, bool) {
 		// Its flags, the length of the tag, the tag, and what it says.
 		return struct{}{}, len(r.Data) > 6 && r.Data[1] == 5 && strings.EqualFold(string(r.Data[2:7]), "issue")
 	})
-	if isSilence(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return false, err
 	}
 	return err == nil, nil
 }
 
 // lookup has what show makes of each record of a type, without those that it leaves out.
-// Nothing is [errNone], and every other error is a silence, as [Names] says of both.
-func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a *asker, name string, kind dnsmessage.Type, show func(Body) (T, bool)) ([]T, error) {
+// Nothing is [errNone], and every other error is a silence, as [Asker] says of both.
+func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a *Asker, name string, kind dnsmessage.Type, show func(Body) (T, bool)) ([]T, error) {
+	name, ok := absolute(name)
+	if !ok {
+		return nil, errNone
+	}
 	all, err := a.ask(ctx, name, kind)
 	if err != nil {
 		return nil, err
@@ -174,9 +194,15 @@ func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a *asker, 
 }
 
 const (
+	// anAnswer is the time for one question: two DNS servers of this machine's can be asked,
+	// one after the other ([aServer]). It is half of what all questions of a proof have
+	// ([mailproof.MaxWait]), so one domain whose servers are silent leaves time for the
+	// questions behind it.
+	anAnswer = 5 * time.Second
+
 	// aServer is the time that one DNS server has to say something: less than half of what a
-	// question has ([anAnswer]), so that the second one has as much, or the only one is asked
-	// again where a packet was lost.
+	// question has, so that the second one has as much, or the only one is asked again where a
+	// packet was lost.
 	aServer = 2 * time.Second
 
 	// aDatagram is how long an answer over UDP may be, which no network on the way cuts up:
@@ -188,11 +214,13 @@ const (
 // ask has the records of one type that name has. The servers are asked one after the other
 // until one has said something, and all of them once more, since a packet may get lost. An error
 // says what came of the last.
-func (a *asker) ask(ctx context.Context, name string, kind dnsmessage.Type) ([]dnsmessage.ResourceBody, error) {
+func (a *Asker) ask(ctx context.Context, name string, kind dnsmessage.Type) ([]dnsmessage.ResourceBody, error) {
 	q, err := newQuery(name, kind)
 	if err != nil {
 		return nil, errNone // the DNS has no such names
 	}
+	ctx, over := context.WithTimeout(ctx, anAnswer)
+	defer over()
 	servers, silence := a.servers(), &net.DNSError{IsTemporary: true}
 	if last := a.last.Load(); last != nil {
 		at := max(slices.Index(servers, *last), 0)
@@ -231,7 +259,7 @@ func newQuery(name string, kind dnsmessage.Type) (query, error) {
 
 // askOne has what one server says, over UDP, and over TCP where that is too long for a
 // datagram.
-func (a *asker) askOne(ctx context.Context, server string, q query) ([]dnsmessage.ResourceBody, error) {
+func (a *Asker) askOne(ctx context.Context, server string, q query) ([]dnsmessage.ResourceBody, error) {
 	for _, network := range []string{"udp", "tcp"} {
 		head, rest, err := a.exchange(ctx, network, server, q)
 		if err != nil {
@@ -246,7 +274,7 @@ func (a *asker) askOne(ctx context.Context, server string, q query) ([]dnsmessag
 
 // exchange sends q and has the reply to it, read up to the answers. Whatever else comes in is
 // passed over, since anybody can send a datagram that looks like a reply (RFC 5452).
-func (a *asker) exchange(ctx context.Context, network, server string, q query) (head dnsmessage.Header, rest dnsmessage.Parser, err error) {
+func (a *Asker) exchange(ctx context.Context, network, server string, q query) (head dnsmessage.Header, rest dnsmessage.Parser, err error) {
 	ctx, cancel := context.WithTimeout(ctx, aServer)
 	defer cancel()
 	c, err := a.dial(ctx, network, server)

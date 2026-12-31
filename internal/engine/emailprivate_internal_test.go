@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -20,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -96,7 +96,7 @@ func TestAGuessedAddressDoesNotExist(t *testing.T) {
 		strings.ToUpper(bills):         {Agent: "maya", System: "Bills"},
 		systemsAddress(t, e, "Orders"): {Agent: "ben", System: "Orders"},
 		tool:                           {Agent: "maya", Site: "tool.example.com"},
-		signUpAt(t, e, "ben", "Tool.Example.com"):           {Agent: "ben", Site: "tool.example.com"},
+		signUpAt(t, e, "ben", "tool.example.com"):           {Agent: "ben", Site: "tool.example.com"},
 		signUpAt(t, e, "maya", "crm.example.net"):           {Agent: "maya", Site: "crm.example.net"},
 		signUpAt(t, e, longName+"-one", "tool.example.com"): {Agent: longName + "-one", Site: "tool.example.com"},
 		signUpAt(t, e, longName+"-two", "tool.example.com"): {Agent: longName + "-two", Site: "tool.example.com"},
@@ -211,26 +211,27 @@ func TestASignUpAddressTakesItsSiteAlone(t *testing.T) {
 		"a system that nobody lists either": {email.Target{Agent: "maya", System: "Old"}, from(t, "x@billing.example.net"), email.Party{Who: email.WhoOutsider}},
 	} {
 		c.want.Address, c.want.Name, c.want.Proof = c.p.Writer, c.p.Name, provenBy(c.p)
-		if got, err := who.Writer(t.Context(), c.to, c.p); err != nil || got != c.want {
+		// A program's emails go back to an address of its own, which speaks against nobody here.
+		if got, err := who.Writer(t.Context(), c.to, c.p, email.DoubtReturn); err != nil || got != c.want {
 			t.Errorf("%s: whoever wrote is %+v (%v), want %+v", name, got, err, c.want)
 		}
 	}
-	if got, err := who.Writer(t.Context(), tool, unsure); err == nil {
+	if got, err := who.Writer(t.Context(), tool, unsure, ""); err == nil {
 		t.Errorf("where the proof can't be told the site is %+v, want that it comes again", got)
 	}
 
 	address, sites, err := e.signUpAddress(t.Context(), "maya", "old.example.com")
-	if address != "" || err != nil || !slices.Equal(sites, []string{"example.com", "Tool.example.com", "crm.example.net"}) {
+	if address != "" || err != nil || !slices.Equal(sites, []string{"example.com", "tool.example.com", "crm.example.net"}) {
 		t.Errorf("for a site that nobody listed an agent is given %q beside the sites %v (%v)", address, sites, err)
 	}
 
 	// WHAT THIS SERVER DOESN'T LIST another one can know already, until it has the newest settings.
 	activate(t, e.backends.Fleet, "rev-2")
 	old := email.Target{Agent: "maya", Site: "new.example.com"}
-	if got, err := who.Writer(t.Context(), old, from(t, "x@new.example.com")); err == nil {
+	if got, err := who.Writer(t.Context(), old, from(t, "x@new.example.com"), ""); err == nil {
 		t.Errorf("a server that is behind takes a site it doesn't know for %+v, want that it can't tell", got)
 	}
-	if got, err := who.Writer(t.Context(), tool, from(t, "x@tool.example.com")); err != nil || got.Who != email.WhoSite {
+	if got, err := who.Writer(t.Context(), tool, from(t, "x@tool.example.com"), ""); err != nil || got.Who != email.WhoSite {
 		t.Errorf("a server that is behind takes a site it knows for %+v (%v)", got, err)
 	}
 }
@@ -261,12 +262,12 @@ func (s *mailLoop) writes(to string, p mailproof.Result, text string) uuid.UUID 
 	if err != nil {
 		s.Fatalf("%s is nobody's: %v", to, err)
 	}
-	writer, err := who.Writer(s.Context(), target, p)
+	writer, err := who.Writer(s.Context(), target, p, "")
 	if err != nil || !writer.Who.Program() {
 		s.Fatalf("whoever wrote to %s is %+v: %v", to, writer, err)
 	}
 	s.taken++
-	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: writer, Copy: text}, With: "prompt 1", SPF: true,
+	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: writer, Copy: text}, With: "prompt 1", SPF: true, Own: true,
 		Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", To: []email.Target{target},
 		Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine,
 		Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
@@ -441,7 +442,7 @@ func TestASystemsEmailIsAnsweredToNobody(t *testing.T) {
 
 // nobodyAnswers has the system called system, or where that is empty the site of maya's sign-up,
 // write from an address, and wants its email over once it was handed over, after so long, and
-// nothing written to it in three days.
+// nothing written to it in three days. What a site sent is handed over as that, which no other turn may see.
 //
 //fixedwait:bubble
 func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
@@ -454,6 +455,10 @@ func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
 		to = signUpAt(t, s.e, "maya", "tool.example.com")
 	}
 	id := s.writes(to, from(t, address), "Your code is 481516.")
+	holds := executorkeep.EmailOf(types.EmailConversation(id))
+	if system == "" {
+		holds = executorkeep.EmailOfSite
+	}
 	if after > 0 {
 		time.Sleep(after - time.Minute)
 		if woken, _ := s.since(); len(woken) > 0 {
@@ -461,9 +466,12 @@ func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
 		}
 		time.Sleep(time.Minute + emailEvery)
 	}
-	woken, _ := s.since()
+	woken, sent := s.since()
 	if len(woken) != 1 || woken[0].Email != id || !woken[0].AnswerBy.IsZero() || !woken[0].Who.Program() {
 		t.Fatalf("the email wakes %+v, want maya once, with nobody who waits", woken)
+	}
+	if sent[0].Emails != holds {
+		t.Errorf("its wake says that it holds %q, want %q", sent[0].Emails, holds)
 	}
 	time.Sleep(72 * time.Hour)
 	if again, _ := s.since(); len(again) > 0 {
@@ -604,7 +612,7 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	}
 	keep()
 	state, err := without.EmailState(t.Context())
-	if err != nil || state.Enabled || state.Domain != e.Company().Config.Email.Domain || len(state.Systems) != 1 {
+	if err != nil || state.Enabled || state.Domain != string(e.Company().Config.Email.Domain) || len(state.Systems) != 1 {
 		t.Fatalf("the status is %+v, %v", state, err)
 	}
 	shown := state.Systems[0]
@@ -617,17 +625,5 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	systems := bare.emailSystems(t.Context(), bare.Company())
 	if len(systems) != 2 || systems[0] != (EmailSystem{Name: "Bills", From: "billing.example.net", Agent: "maya"}) {
 		t.Errorf("without the keys the status shows %+v, want the systems without an address", systems)
-	}
-}
-
-// A SERVER THAT KNOWS THE PRIVATE ADDRESSES SAYS SO, so that one that doesn't says "later" of
-// them and not that they don't exist.
-//
-// Mutation: leave emailCarries as it was.
-func TestAServerSaysThatItKnowsPrivateAddresses(t *testing.T) {
-	t.Parallel()
-	config.RunEmailInTests()
-	if status := (&Engine{}).mailStatus(); status.Carries != 2 || status.State != coord.MailOff {
-		t.Errorf("a server says that it carries %d", status.Carries)
 	}
 }

@@ -251,7 +251,7 @@ func serviceInstruments() []Instrument {
 				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
 				"`not_in_meet`, `left`, `closed`, `no_outcome`, `outcome_stands`, " +
 				"`budget`, `everyone_waits`, `awaited`, `meets_full`, " +
-				"`caller_done`, `invalid`). `not_started` climbing is seats " +
+				"`caller_done`, `apart`, `invalid`). `not_started` climbing is seats " +
 				"calling colleagues who are busy, paused or choosing to stay out; " +
 				"`closed` against `put`, meets closed before everyone in them was " +
 				"done; `refused_budget`, meets " +

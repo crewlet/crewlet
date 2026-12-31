@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
@@ -229,8 +230,7 @@ type goesFor struct {
 }
 
 func newNodeOrders() *nodeOrders {
-	return &nodeOrders{taking: newOrderTurn(),
-		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
+	return &nodeOrders{started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 
@@ -326,18 +326,14 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 }
 
 // orderTurn is one order's at a time to be judged and taken in, so that no two are decided from one moment.
-type orderTurn chan struct{}
-
-func newOrderTurn() orderTurn { return make(orderTurn, 1) }
+type orderTurn struct{ one keylock.Lock[struct{}] }
 
 // take waits for the turn, which is the caller's until done is called.
-func (t orderTurn) take(ctx context.Context) (done func(), err error) {
-	select {
-	case t <- struct{}{}:
-		return func() { <-t }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, ctx.Err())
+func (t *orderTurn) take(ctx context.Context) (done func(), err error) {
+	if done, err = t.one.Take(ctx, struct{}{}); err != nil {
+		err = fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, err)
 	}
+	return done, err
 }
 
 // taken is an order that this node is in a state to take.

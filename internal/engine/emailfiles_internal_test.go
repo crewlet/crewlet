@@ -118,11 +118,10 @@ func (b *electingBucket) Usage(ctx context.Context) (objstore.Usage, error) {
 	})
 }
 
-// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
-// is, and a bucket answers nothing before it has a leader again: each step would then wait for as
-// long as its caller can, and fail, also the one that says that an answer has arrived, which would
-// be sent once more. One of them waits for two seconds, once a minute, and all go by the room that
-// was read last. Where none ever was, each waits as long as it can.
+// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Nearly every decision about one asks how much room there
+// is, and a bucket answers nothing before it has a leader again: each would then wait for as long as
+// its caller can, and fail. One of them waits for two seconds, once a minute, and all go by the room
+// that was read last. Where none ever was, each waits as long as it can.
 //
 // Mutation: ask without a time of its own in Engine.roomForEmail, ask again at every call after one
 // that failed, or have the others wait for the one that asks.
@@ -281,7 +280,7 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	out, err := b.Write(t.Context(), email.Draft{ID: uuid.New(), Answers: in.ID, Given: []uuid.UUID{in.ID}, Agent: "swe",
-		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well",
+		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well", Forwarded: "> And the numbat?", Proposed: "Or the possum?",
 			Bytes: []byte("To: <jane.quokka@wombat.example>"), Sources: []email.Source{{Tool: "read_page", Text: "of the bilby"}}}})
 	if err != nil || out.State != email.StateChecking {
 		t.Fatalf("write the answer: %+v, %v", out, err)
@@ -293,7 +292,7 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	e.Stop(context.Background())
 	// is what is there to be found, so that a disk nobody can read proves nothing.
 	is := map[string]bool{"a file in the clear": false, in.ID.String(): false, out.ID.String(): false}
-	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby"}
+	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby", "possum"}
 	files := 0
 	if err := filepath.WalkDir(disk, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {

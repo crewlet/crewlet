@@ -26,20 +26,52 @@ import (
 //
 // AN ADDRESS IS A CREDENTIAL. A system's stands in the status for an administrator, and a
 // site's in the answer that its agent asked for, and nowhere else: in no log line, no error,
-// no event, and in nothing that another agent reads.
+// no event, in nothing that another agent reads, and in no email that leaves ([Engine.privateLetters]).
 
 // emailSystemName is what every system's address begins with.
 const emailSystemName = "system"
 
 // systemAddress is the address that a listed system writes to. ITS NAME ALONE makes it, so it
 // stays what somebody entered at the system when the agent, the domain or the job is another.
-func systemAddress(keys *emaildomain.Keys, domain, name string) (mailtext.Address, error) {
-	return email.Private(emailSystemName, keys.Private("system", name), domain)
+func systemAddress(keys *emaildomain.Keys, domain config.DomainName, name string) (mailtext.Address, error) {
+	return email.Private(emailSystemName, keys.Private("system", name), string(domain))
 }
 
 // siteAddress is the address that an agent signs up at a listed site with.
-func siteAddress(keys *emaildomain.Keys, domain, agent, site string) (mailtext.Address, error) {
-	return email.Private(agent, keys.Private("site", agent, strings.ToLower(site)), domain)
+func siteAddress(keys *emaildomain.Keys, domain config.DomainName, agent string, site config.DomainName) (mailtext.Address, error) {
+	return email.Private(agent, keys.Private("site", agent, string(site)), string(domain))
+}
+
+// privateLetters are the letters that nobody can guess in the private addresses that c lists now: with them
+// anybody has the address, and the names of the agents are no secret. They are small ones, which
+// [mailout.Faults] finds in any case, as a mail server takes them. Where c lists none the key they are made
+// with is not asked for.
+func (e *Engine) privateLetters(ctx context.Context, c *Company) (letters []string, err error) {
+	listed := c.Config.Email
+	if len(listed.Systems)+len(listed.Signups) == 0 {
+		return nil, nil
+	}
+	keys, err := e.emailKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	add := func(private mailtext.Address, err error) error {
+		letters = append(letters, private.Local()[strings.LastIndexByte(private.Local(), '.')+1:])
+		return err
+	}
+	for _, s := range listed.Systems {
+		if err := add(systemAddress(keys, listed.Domain, s.Name)); err != nil {
+			return nil, err
+		}
+	}
+	for _, agent := range advisor.AgentHandles(c.Config) {
+		for _, site := range listed.Signups {
+			if err := add(siteAddress(keys, listed.Domain, agent, site)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return letters, nil
 }
 
 // private is whom a private address stands for by the settings of c, and nobody where it is
@@ -79,7 +111,7 @@ func (w *emailWho) private(ctx context.Context, c *Company, to mailtext.Address)
 	for _, agent := range agents {
 		for _, site := range c.Config.Email.Signups {
 			if is(siteAddress(keys, c.Config.Email.Domain, agent, site)) {
-				return email.Target{Agent: agent, Site: strings.ToLower(site)}, nil
+				return email.Target{Agent: agent, Site: string(site)}, nil
 			}
 		}
 	}
@@ -127,17 +159,16 @@ type emailListed struct {
 func listedIn(c *Company, to email.Target) *emailListed {
 	e := c.Config.Email
 	if to.System == "" {
-		if !slices.ContainsFunc(e.Signups, func(site string) bool { return strings.EqualFold(site, to.Site) }) ||
-			c.Org.AgentSeatByHandle(to.Agent) == nil {
+		if !slices.Contains(e.Signups, config.DomainName(to.Site)) || c.Org.AgentSeatByHandle(to.Agent) == nil {
 			return nil
 		}
-		return &emailListed{agent: to.Agent, from: to.Site, agents: e.Domain}
+		return &emailListed{agent: to.Agent, from: to.Site, agents: string(e.Domain)}
 	}
 	i := slices.IndexFunc(e.Systems, func(s config.EmailSystem) bool { return s.Name == to.System })
 	if i < 0 {
 		return nil
 	}
-	return &emailListed{agent: e.Systems[i].Agent, from: e.Systems[i].From, agents: e.Domain, task: e.Systems[i].Task}
+	return &emailListed{agent: e.Systems[i].Agent, from: string(e.Systems[i].From), agents: string(e.Domain), task: e.Systems[i].Task}
 }
 
 // listedNow is [listedIn] by the settings of this server. ONE THEY DON'T LIST may have been listed
@@ -183,7 +214,7 @@ func (e *Engine) emailSystems(ctx context.Context, c *Company) []EmailSystem {
 	}
 	out := make([]EmailSystem, len(c.Config.Email.Systems))
 	for i, s := range c.Config.Email.Systems {
-		out[i] = EmailSystem{Name: s.Name, From: s.From, Agent: s.Agent}
+		out[i] = EmailSystem{Name: s.Name, From: string(s.From), Agent: s.Agent}
 	}
 	if c.Config.Email.Domain == "" {
 		return out
@@ -204,14 +235,16 @@ func (e *Engine) emailSystems(ctx context.Context, c *Company) []EmailSystem {
 }
 
 // signUpAddress is the address that agent signs up at site with, and empty where the company
-// lists no such site; sites are those it lists. BY THE SETTINGS AS THEY ARE NOW, since a run
-// keeps the tools it began with.
+// lists no such site; sites are those it lists. site is in small letters, as they are. BY THE
+// SETTINGS AS THEY ARE NOW, since a run keeps the tools it began with.
 func (e *Engine) signUpAddress(ctx context.Context, agent, site string) (address string, sites []string, err error) {
 	c := e.Company()
 	if c == nil || c.Config == nil {
 		return "", nil, errors.New("engine: this server runs no company yet")
 	}
-	sites = c.Config.Email.Signups
+	for _, listed := range c.Config.Email.Signups {
+		sites = append(sites, string(listed))
+	}
 	if listedIn(c, email.Target{Agent: agent, Site: site}) == nil {
 		return "", sites, nil
 	}
@@ -219,7 +252,7 @@ func (e *Engine) signUpAddress(ctx context.Context, agent, site string) (address
 	if err != nil {
 		return "", sites, err
 	}
-	made, err := siteAddress(keys, c.Config.Email.Domain, agent, site)
+	made, err := siteAddress(keys, c.Config.Email.Domain, agent, config.DomainName(site))
 	if err != nil {
 		return "", sites, err
 	}

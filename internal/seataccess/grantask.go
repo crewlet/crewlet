@@ -60,13 +60,13 @@ func requestQuestion(seat, permission, reach, vendor, target string) string {
 // allows beyond its name, the sign-in a write asks, what the provisioner lacks.
 func requestBody(seat string, req GrantRequest, entry GrantEntry, vendor, reach string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s asks for %s on %s at %s", seat, entry.Name, reach, vendor)
+	fmt.Fprintf(&b, "%s asks for %s on %s at %s", seat, entry.Said(), reach, vendor)
 	if req.Target != "" {
 		fmt.Fprintf(&b, ", for one change to %s", req.Target)
 	}
 	b.WriteString(".")
 	if entry.Note != "" {
-		b.WriteString(" " + entry.Note)
+		b.WriteString(" " + vendor + " says of it: " + SaidName(entry.Note) + ".")
 	}
 	if entry.Write {
 		b.WriteString(" It can change things there, so granting it asks you to sign in again.")

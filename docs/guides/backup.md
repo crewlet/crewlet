@@ -448,16 +448,13 @@ It restores, a line of progress for each step:
 7. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it.
 8. **The stop of the agents' [email](../concepts/email.md)**, where the backup
-   holds any. The restored company knows nothing of what its emails did after
-   the backup: an answer that arrived long ago would go out once more, whoever
-   got one since would be told that there is none, and an email that was erased
-   since is back. So no node takes, checks or sends an email until an
-   administrator has [looked at them](#before-email-goes-on) and run `crewlet
-   email resume`. `crewlet email status` and the log line `email_stopped` of
-   every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well. It counts for all that
-   was written since the backup, so a data node that comes back with newer rows
-   stops email no second time.
+   holds any ([why](../concepts/email.md#stopping-it-at-once)). No node takes,
+   checks or sends an email until an administrator has [looked at
+   them](#before-email-goes-on) and run `crewlet email resume`. `crewlet email
+   status` and the log line `email_stopped` of every node say so. This stop
+   takes the place of one that the backup holds, and names whose that was, who
+   has to agree as well. It counts for all that was written since the backup, so
+   a data node that comes back with newer rows stops email no second time.
 
 Then the node's own snapshots are removed, since they are of the database that
 was replaced, and then the marker. Without `-force` the refusal says where the
@@ -490,7 +487,7 @@ sets the limit; one onto a limit that the broker doesn't state is tried.
 | | Goes out |
 |---|---|
 | `-state checking,rewrite,waiting` | what your agents had written |
-| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to each of these writers whose day is over by then, also to one who got an answer after the backup |
+| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to whoever wrote one with a line `answer` whose time is over by then, also to one who got an answer after the backup. One who has a finished answer under `waiting` gets that instead |
 
 [`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 

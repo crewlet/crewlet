@@ -32,7 +32,6 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	w.message.Header.To = append(w.message.Header.To, mailread.Recipient{Address: address("ben@" + domain)})
 	w.message.Header.References = []string{"0@customer.example", "9@" + domain}
 	w.message.Header.InReplyTo = []string{"9@" + domain, "8@" + domain}
-	w.message.Header.Date = time.Now().UTC()
 	var kept string
 	w.take = func(_ context.Context, a email.Arrival) (email.Standing, error) {
 		text, err := io.ReadAll(a.Original)
@@ -51,7 +50,7 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 			Writer: email.Party{Who: email.WhoOutsider, Address: address("tom@customer.example"), Name: "Tom", Proof: "SPF for customer.example"},
 			New:    true, Copy: w.message.Text + question,
 		},
-		With: "in-1 strong other", SPF: true, To: []email.Target{{Agent: "maya"}, {Agent: "ben"}}, Kind: email.KindMail,
+		With: "in-1 strong other", SPF: true, Own: true, To: []email.Target{{Agent: "maya"}, {Agent: "ben"}}, Kind: email.KindMail,
 		Subject: "Plan B", MessageID: "1@customer.example", Refers: []string{"0@customer.example", "9@" + domain, "8@" + domain},
 		Date: w.message.Header.Date, Size: int64(len(question)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "strong", Word: email.WordFine}},
@@ -74,9 +73,28 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	w.take, w.proof.SPF.Verdict = nil, mailproof.VerdictSoftFail
 	w.message.Signs = []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
 	w.hears(brings(w.door(), letterTo("maya")), Accepted)
-	if a := w.taken()[1]; a.SPF || !slices.Equal(a.Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) ||
+	if a := w.taken()[1]; a.SPF || a.Own || !slices.Equal(a.Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) ||
 		!slices.Equal(a.Facts, w.checked[1].Facts) {
 		t.Errorf("the book was told %+v, and the check %+v", a, w.checked[1])
+	}
+}
+
+// THE BOOK TAKES AN EMAIL THAT SPF PROVES FOR ONE FROM OUTSIDE, and says by it that other mail
+// servers reach this one. One from the agents' own domain can come from this very server, which that
+// domain lists, so nobody is seen to have sent it here either. Any other shows it, also where a rule
+// refuses it.
+//
+// Mutations, each red: tell the book of SPF as it is proven; ask who sent it before that rule.
+func TestAnEmailFromTheAgentsDomainShowsNobodyOutside(t *testing.T) {
+	t.Parallel()
+	w, letter := newWorld(t), letterTo("maya")
+	w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
+	w.hears(brings(w.door(), letter), Program)
+	w.proof.Writer = address("maya@" + domain)
+	letter.from = "maya@" + domain
+	w.hears(brings(w.door(), letter), FromHere)
+	if took := w.taken(); len(took) != 2 || !took[0].SPF || !took[0].Own || took[1].SPF || took[1].Own {
+		t.Errorf("the book was told %+v", took)
 	}
 }
 
@@ -235,7 +253,7 @@ func TestEachRefusedEmailHasItsLine(t *testing.T) {
 func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.message.Header.MessageID = ""
+		w.message.Header.MessageID, w.message.Header.Date = "", time.Time{}
 		d := w.door()
 		for range 3 {
 			w.hears(brings(d, letterTo("maya")), Accepted)
@@ -255,26 +273,37 @@ func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 
 // TestWhatNobodySignedMakesNoNewEmail: whoever has an email that its writer signed can send it on
 // again and again, each time with another ID or date where the signature is not over that. It is
-// one email all the same, and one a day where the signature is over neither. What the writer's
-// own server brings is as he wrote it.
+// one email all the same, and one a day where the signature is over neither. What a server of the
+// writer's brings is as he wrote it, whatever its return address, as at a help desk. Only one that
+// brings the email of a colleague's who isn't seen to send it can be sending that on.
 func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
 	const id, date = mailproof.LineMessageID, mailproof.LineDate
+	const eves, toms, another = "eve@evil.example", "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
-		what      string
-		open      []mailproof.Line
-		id, date  bool // which of them is another one each time
-		want      Outcome
-		wantLater Outcome // a day later
+		what        string
+		returns     string
+		isColleague bool
+		open        []mailproof.Line
+		id, date    bool // which of them is another one each time
+		want        Outcome
+		wantLater   Outcome // a day later
 	}{
-		{"another ID", []mailproof.Line{id}, true, false, Again, Again},
-		{"another date", []mailproof.Line{date}, false, true, Again, Again},
-		{"another ID and date", []mailproof.Line{date, id}, true, true, Again, Accepted},
-		{"another ID and date of the writer's", nil, true, true, Accepted, Accepted},
+		{"another ID", eves, false, []mailproof.Line{id}, true, false, Again, Again},
+		{"another date", eves, false, []mailproof.Line{date}, false, true, Again, Again},
+		{"another ID and date", eves, false, []mailproof.Line{date, id}, true, true, Again, Accepted},
+		{"another ID and date of the writer's", toms, false, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
+		{"another ID and date of a help desk's", another, false, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
+		{"another ID of an email of a colleague's, sent on", another, true, []mailproof.Line{id}, true, false, Again, Again},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t)
-				w.proof.Unproven = c.open
+				if w.proof.Unproven = c.open; c.returns == eves {
+					w.proof.SPF.Aligned = mailproof.No
+				}
+				if c.isColleague {
+					w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+				}
 				start, d := time.Now(), w.door()
 				w.message.Header.Date = start
 				brought := 0
@@ -286,7 +315,9 @@ func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
 					if c.date {
 						w.message.Header.Date = start.Add(time.Duration(brought) * time.Second)
 					}
-					w.hears(brings(d, letterTo("maya")), want)
+					v := letterTo("maya")
+					v.from = c.returns
+					w.hears(brings(d, v), want)
 				}
 				comes(Accepted)
 				comes(c.want)
@@ -376,6 +407,7 @@ func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
 func TestANoIsForWhatWasAsked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
+		w.message.Header.Cc = []mailread.Recipient{{Address: address("postmaster@" + domain)}}
 		w.word(email.WordSpam)
 		d := w.door()
 		w.hears(brings(d, letterTo("maya")), Stopped)
@@ -440,6 +472,9 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a proof without an answer", func(w *world) { w.proof.Proven = "" }, LaterDNS},
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
+		}, LaterDNS},
+		{"whether his own server brings a blind copy", func(w *world) {
+			w.message.Header.To, w.proof.SPF.Verdict = nil, mailproof.VerdictTempError
 		}, LaterDNS},
 		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, LaterClosed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
@@ -508,8 +543,12 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 // says that he was refused.
 func TestRoomCanGoOnTheWay(t *testing.T) {
 	t.Parallel()
-	for may, want := range map[email.May]Outcome{email.MayLater: LaterRoom, email.MayNo: NoRoom} {
-		gone := email.Room{May: may, Limit: book.LimitReceived}
+	for gone, want := range map[email.Room]Outcome{
+		{May: email.MayLater, Limit: book.LimitReceived}: LaterRoom,
+		{May: email.MayNo, Limit: book.LimitReceived}:    NoRoom,
+		{May: email.MayLater, Limit: book.LimitWord}:     LaterWord, // which is no limit, and neither is the next
+		{May: email.MayLater, Limit: book.LimitLeaving}:  LaterBook,
+	} {
 		w := newWorld(t)
 		w.standing(func(s *email.Standing) { s.Room = gone })
 		w.hears(brings(w.door(), letterTo("maya")), want)
@@ -660,9 +699,24 @@ func TestEachMessageHasTheSettingsOfItsTime(t *testing.T) {
 }
 
 // TestAPrivateClientHearsLater: a load balancer that hides who brings an email is a mistake
-// of ours, so nobody's email is lost for it, and it is counted apart.
+// of ours, so nobody's email is lost for it, and it is counted apart. Nothing more is asked about it.
+// All who come through it share its few places, so whoever finds none there is counted the same, or
+// ten who say nothing would hide the mistake.
 func TestAPrivateClientHearsLater(t *testing.T) {
 	t.Parallel()
+	for name, taken := range map[string]func(*crowd){
+		"its network's places are taken": func(c *crowd) { fill(c, netip.MustParseAddr("10.0.0.77")) },
+		"all places are":                 func(c *crowd) { fillBut(c, tom, 0) },
+	} {
+		w := newWorld(t)
+		d := w.door()
+		taken(d.connections)
+		talk := d.Talk()
+		w.hears(talk.Connect(t.Context(), netip.MustParseAddr("10.0.0.5")), PrivateClient)
+		if talk.End(); len(w.counted) != 1 {
+			t.Errorf("%s: one who finds none is counted as %v", name, w.counted)
+		}
+	}
 	for _, client := range []string{
 		"10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "::ffff:10.0.0.5", "::1", "fe80::1", "fd00::1",
 	} {
@@ -677,8 +731,66 @@ func TestAPrivateClientHearsLater(t *testing.T) {
 	}
 }
 
-// TestConnectionsHaveTheirLimits: two hundred in all and ten of one network at once, and
-// thirty new ones of a network in a minute. What a talk held is free again when it is over.
+// TestAHealthCheckCountsForNothing: a load balancer looks every few seconds whether the server is well,
+// from inside the network or from the internet, and leaves. That is no mail server, and no mail server
+// whose address is hidden. However often it comes from inside, whoever else has that address gets in
+// beside it. One that does want to bring an email from there is somebody nobody can tell.
+func TestAHealthCheckCountsForNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, client := range []string{"10.0.0.5", "93.184.215.99"} {
+			w := newWorld(t)
+			d := w.door()
+			for i := range newOfNetwork {
+				talk := d.Talk()
+				if said := talk.Connect(t.Context(), netip.MustParseAddr(client)); said.Code != yes {
+					t.Fatalf("%s: check %d hears %d %s", client, i+1, said.Code, said.Text)
+				}
+				if len(w.counted) != i {
+					t.Fatalf("%s: a connection that may still bring something is counted as %v", client, w.counted[i:])
+				}
+				talk.End()
+				talk.End() // which counts nothing twice
+			}
+			if d.connections.holds() != 0 || slices.ContainsFunc(w.counted, func(o Outcome) bool { return o != Silent }) ||
+				len(w.counted) != newOfNetwork {
+				t.Errorf("%s: %d connections are left, and all are counted as %v", client, d.connections.holds(), w.counted)
+			}
+		}
+		w := newWorld(t)
+		d := w.door()
+		inside := netip.MustParseAddr("10.0.0.5")
+		for range 10 * newOfNetwork {
+			talk := d.Talk()
+			if said := talk.Connect(t.Context(), inside); said.Code != yes {
+				t.Fatalf("a check from inside hears %d %s", said.Code, said.Text)
+			}
+			talk.End()
+		}
+		v := letterTo("maya")
+		v.client = inside
+		w.hears(brings(d, v), PrivateClient)
+	})
+}
+
+// TestOneWhoIsNotNamedHearsLater: a load balancer of the settings has to say whom it brings, and one
+// that nobody named isn't believed. Either way a setting is wrong and not the writer, so nobody's email
+// is lost, and nothing is asked.
+func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
+	t.Parallel()
+	for want, say := range map[Outcome]func(*Talk) smtptalk.Answer{NoProxyLine: (*Talk).Nameless, UnlistedProxy: (*Talk).Unlisted} {
+		w := newWorld(t)
+		talk := w.door().Talk()
+		said := say(talk)
+		talk.End()
+		w.hears(said, want)
+		if !slices.Equal(w.counted, []Outcome{want}) || len(w.asked) != 0 || !strings.HasSuffix(said.Text, " Contact: "+contact) {
+			t.Errorf("it is counted as %v, %v was asked, and it hears %s", w.counted, w.asked, said.Text)
+		}
+	}
+}
+
+// TestConnectionsHaveTheirLimits: ten of one network at once, a hundred and eighty of all networks that
+// aren't known, and thirty new ones of a network in a minute. What a talk held is free again when it is over.
 func TestConnectionsHaveTheirLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -688,10 +800,15 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			t.Helper()
 			talk := d.Talk()
 			talks = append(talks, talk)
-			w.hears(talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b})), want)
+			said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b}))
+			if want != Open {
+				w.hears(said, want)
+			} else if said.Code != yes {
+				t.Errorf("one more from 94.1.%d.%d hears %d %s", a, b, said.Code, said.Text)
+			}
 			return talk
 		}
-		for network := range byte(20) {
+		for network := range byte(18) {
 			for i := range byte(10) {
 				connects(Open, network, i)
 			}
@@ -700,6 +817,9 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			}
 		}
 		connects(Busy, 200, 1)
+		connects(NetworkBusy, 0, 99) // who has ten of his own hears that
+		d.know(ip("94.1.201.1"))
+		connects(Open, 201, 1)
 		talks[0].End()
 		talks[0].End() // which gives nothing back twice
 		connects(Open, 200, 1)
@@ -834,22 +954,10 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 			t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
 		}
 	}
-
-	lines.Reset()
-	synctest.Test(t, func(t *testing.T) { // a check that took all of its time, when nobody waited any more
-		w := newWorld(t)
-		w.takes(time.Hour, email.WordFine)
-		brings(w.door(), letterTo("maya"))
-		time.Sleep(checkTime)
-		synctest.Wait()
-	})
-	if !strings.Contains(lines.String(), `"later_word"`) {
-		t.Errorf("a model that never answers leaves no line: %s", lines.String())
-	}
 }
 
 // TestWhatIsCountedIsAClosedSet: whatever a client does, it is counted once and under a name
-// that is known beforehand.
+// that is known beforehand. A connection is one, however many messages come over it.
 func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -857,9 +965,13 @@ func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	brings(d, letterTo("maya"))
 	brings(d, letterTo("nobody", "nobody", "maya"))
 	brings(d, letterTo("r1", "maya"))
-	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic}
+	talk := d.Talk()
+	bring(t.Context(), talk, letterTo("nobody"))
+	bringNext(t.Context(), talk, letterTo("nobody"))
+	talk.End()
+	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic, Open, NoSuchAddress, NoSuchAddress}
 	if !slices.Equal(w.counted, want) {
-		t.Errorf("three visits are counted as %v, want %v", w.counted, want)
+		t.Errorf("four visits are counted as %v, want %v", w.counted, want)
 	}
 	for _, o := range w.counted {
 		if !o.Valid() {
@@ -919,10 +1031,12 @@ func TestAnAutomaticReplyWakesNobody(t *testing.T) {
 // email never arrived.
 func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	t.Parallel()
+	failed := &mailread.Notice{Why: mailtext.NoSuchAddress, To: address("tom@customer.example")}
 	report := func(to string) (*world, smtptalk.Answer) {
 		w := newWorld(t)
 		w.proof = proofs("mailer-daemon@customer.example", mailproof.No, mailproof.No, mailproof.ReasonUnproven)
 		w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}, {Kind: mailread.KindProgram}}
+		w.message.Notice = failed
 		v := letterTo(to)
 		v.from = ""
 		return w, brings(w.door(), v)
@@ -930,7 +1044,8 @@ func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	w, said := report("r1")
 	w.hears(said, Returned)
 	got := w.taken()
-	if len(got) != 1 || got[0].Kind != email.KindReturned || !slices.Equal(got[0].To, []email.Target{{Returned: returned}}) {
+	if len(got) != 1 || got[0].Kind != email.KindReturned || !slices.Equal(got[0].To, []email.Target{{Returned: returned}}) ||
+		got[0].Notice != email.Notice(*failed) {
 		t.Errorf("the book has %+v", got)
 	}
 	if w.times("prove") != 0 || w.times("ready") != 0 || w.times("in") != 0 {
@@ -940,28 +1055,49 @@ func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	w, said = report("maya")
 	w.hears(said, Unproven)
 	w = newWorld(t) // a proven one is an automatic reply at most
-	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
+	w.message.Notice = failed
 	v := letterTo("maya")
 	v.from = ""
 	w.hears(brings(w.door(), v), Automatic)
+	if got := w.taken(); len(got) != 1 || got[0].Notice != (email.Notice{}) {
+		t.Errorf("a notice to an agent says of some email of the company's that it came back: %+v", got)
+	}
 }
 
 // TestNoticesAreToldApart: a mail server sends one when it has tried for a while, and
-// another when it gives up. It brings one again that had no answer, and the book has that
-// one once. One that can't be read is turned away like any email.
+// another when it gives up, and only that one ends the email. It brings one again that had no
+// answer, and the book has that one once. One that can't be read is turned away like any email.
 func TestNoticesAreToldApart(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	d := w.door()
 	w.hears(brings(d, letterTo("maya")), Accepted)
-	w.returned = w.answers().ID
-	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
-	for _, id := range []string{"delayed", "failed", "failed"} {
-		w.message.Header.MessageID = id + "@customer.example"
-		w.hears(brings(d, letterTo("r1")), Returned)
+	ours := w.answers()
+	w.returned = ours.ID
+	stands := func() (email.State, string) {
+		t.Helper()
+		i := slices.IndexFunc(w.has(), func(m email.Message) bool { return m.ID == ours.ID })
+		if i < 0 {
+			t.Fatal("the email that came back is gone")
+		}
+		return w.has()[i].State, w.has()[i].Reason
 	}
-	if has := slices.DeleteFunc(w.has(), func(m email.Message) bool { return m.Kind != email.KindReturned }); len(has) != 2 {
-		t.Errorf("the book has %+v, want two notices", has)
+	sends := func(id string, notice *mailread.Notice, want Outcome) {
+		t.Helper()
+		w.message.Header.MessageID, w.message.Notice = id+"@customer.example", notice
+		w.hears(brings(d, letterTo("r1")), want)
+	}
+	sends("delayed", nil, Automatic)
+	if state, _ := stands(); state != email.StateDelivered {
+		t.Errorf("an email that is still tried is %s", state)
+	}
+	sends("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	sends("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	if state, reason := stands(); state != email.StateUndelivered || reason != book.ReasonFull {
+		t.Errorf("an email that came back since the inbox is full is %s for %q", state, reason)
+	}
+	if has := slices.DeleteFunc(w.has(), func(m email.Message) bool { return m.Kind != email.KindReturned }); len(has) != 1 {
+		t.Errorf("the book has %+v, want one notice", has)
 	}
 	w.message = mailread.Message{Broken: mailread.BrokenHeader}
 	w.hears(brings(d, letterTo("r1")), Broken)
@@ -1155,6 +1291,47 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 	w.hears(brings(w.door(), letterTo("maya")), Accepted) // the rest is over
 }
 
+// TestWhatComesTogetherIsReadTogether: the check is told where the writer wrote before. A word that it
+// gave while another email of his was let in there is about half of what he says, so the email has to be
+// brought once more, and is read with both.
+//
+// Mutation: hand Standing.Joins on to the check or to the book no more, or leave it out of what tells one
+// check under way from another.
+func TestWhatComesTogetherIsReadTogether(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	first := w.taken()[0]
+	w.message.Header.MessageID, w.message.Header.References = "2@customer.example", []string{first.MessageID}
+	w.in = func(ctx context.Context, _ email.Case) (email.Word, []email.Look, error) {
+		fine := []email.Look{{Entry: "strong", Word: email.WordFine}}
+		if w.times("in") == 2 { // while the second is read for the first time
+			other := first
+			other.Original, other.Size, other.Copy = nil, 0, "Another one."
+			other.MessageID, other.Refers = "3@customer.example", []string{first.MessageID}
+			stands, err := w.book.Look(ctx, other)
+			if err != nil {
+				t.Error(err)
+			}
+			other.Joins = stands.Joins
+			if stands, err = w.book.Take(ctx, other); err != nil || stands.State != email.StateAccepted {
+				t.Errorf("the premise: the third is %q: %v", stands.State, err)
+			}
+		}
+		return email.WordFine, fine, nil
+	}
+	w.hears(brings(d, letterTo("maya")), LaterWord) // no limit is used up
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	if len(w.checked) != 3 {
+		t.Fatalf("the models were asked %d times", len(w.checked))
+	}
+	none, one, both := w.checked[0].Joins, w.checked[1].Joins, w.checked[2].Joins
+	if len(none.Emails) != 0 || len(one.Emails) != 1 || len(both.Emails) != 2 || one.Before == both.Before {
+		t.Errorf("the check was told that the emails join %+v, %+v and %+v", none, one, both)
+	}
+}
+
 // TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and
 // one whose word is there already needs none.
 func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
@@ -1182,33 +1359,55 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	}
 }
 
-// TestANetworkIsKnownByWhoWritesFromIt: that is somebody of the company's own, or whom an agent
-// has answered. He has to write from there himself: what his signature alone proves can be a
-// copy, and whoever sends it on would have the places that are kept from strangers.
+// TestANetworkIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
+// listed. NOBODY ELSE, HOWEVER OFTEN AN AGENT HAS ANSWERED HIM: anybody can bring that about, and he would
+// have what is kept from strangers. A server of theirs has to bring it, under whatever return address:
+// what a signature alone proves can be a copy that somebody sends on, and so can the email of a colleague's
+// who isn't seen to have sent it. Whoever is known is so at the port and at the check.
 func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
+	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
 		what         string
+		to           string
+		who          email.Who
 		new, copied  bool
+		returns      string
 		word         email.Word
 		heard        Outcome
 		knowsNetwork bool
 	}{
-		{"somebody known", false, false, email.WordFine, Accepted, true},
-		{"somebody known, whose email is stopped", false, false, email.WordSpam, Stopped, false},
-		{"somebody new", true, false, email.WordFine, Accepted, false},
-		{"a copy of an email of somebody known", false, true, email.WordFine, Accepted, false},
+		{"a colleague", "maya", email.WhoPerson, false, false, toms, email.WordFine, Accepted, true},
+		{"a colleague no agent has answered yet", "maya", email.WhoPerson, true, false, toms, email.WordFine, Accepted, true},
+		{"a system", bills, email.WhoSystem, false, false, another, email.WordFine, Accepted, true},
+		{"a site", signup, email.WhoSite, true, false, another, email.WordFine, Accepted, true},
+		{"an outsider an agent has answered", "maya", email.WhoOutsider, false, false, toms, email.WordFine, Accepted, false},
+		{"an outsider who is new", "maya", email.WhoOutsider, true, false, toms, email.WordFine, Accepted, false},
+		{"a colleague whose email is stopped", "maya", email.WhoPerson, false, false, toms, email.WordAttack, Stopped, false},
+		{"a system whose email is stopped", bills, email.WhoSystem, false, false, another, email.WordAttack, Held, false},
+		{"a copy of a colleague's email", "maya", email.WhoPerson, false, true, toms, email.WordFine, Accepted, false},
+		{"a copy of a system's email", bills, email.WhoSystem, false, true, another, email.WordFine, Accepted, false},
+		{"a copy that a server of a colleague's domain sends on", "maya", email.WhoPerson, false, false, another, email.WordFine, Accepted, false},
 	} {
 		w := newWorld(t)
 		w.word(c.word)
 		w.standing(func(s *email.Standing) { s.New = c.new })
+		switch c.who {
+		case email.WhoPerson:
+			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+		case email.WhoSystem, email.WhoSite:
+			w.isFrom(listed)
+		}
 		if c.copied {
 			w.proof.SPF.Aligned = mailproof.No
 		}
-		d := w.door()
-		w.hears(brings(d, letterTo("maya")), c.heard)
-		if known := d.places.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
-			t.Errorf("%s has written, and the network is known: %v", c.what, known)
+		d, v := w.door(), letterTo(c.to)
+		v.from = c.returns
+		w.hears(brings(d, v), c.heard)
+		for where, in := range map[string]*crowd{"port": d.connections, "check": d.places} {
+			if known := in.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
+				t.Errorf("%s has written, and the network is known at the %s: %v", c.what, where, known)
+			}
 		}
 	}
 }

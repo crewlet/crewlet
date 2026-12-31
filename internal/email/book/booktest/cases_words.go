@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 )
@@ -15,6 +17,13 @@ import (
 var wordCases = []suiteCase{
 	{"TheSameEmailIsOneRowAndCountsOnce", theSameEmailIsOneRow},
 	{"AWordNeverCoversAnotherText", aWordNeverCoversAnotherText},
+	{"AWordIsAboutWhatStoodBeforeTheEmail", aWordIsAboutWhatStoodBefore},
+	{"AnEmailIsReadWithWhatEachOfItsReceiversHas", anEmailIsReadWithWhatEachReceiverHas},
+	{"OfOneMomentEachIsReadWithTheOthers", ofOneMomentEachIsReadWithTheOthers},
+	{"AWordIsAboutTheLastFiftyBeforeTheEmail", aWordIsAboutTheLastFifty},
+	{"WhatIsAskedAnewSinceAnotherWasLetInCountsOnce", askedAnewSinceAnotherWasLetIn},
+	{"EachOrderOfIdsThatFindsOthersCountsAnew", eachOrderThatFindsOthersCountsAnew},
+	{"OneEmailIsOneForWhomeverItIsBrought", oneEmailIsOneForWhomeverItIsBrought},
 	{"CopiesOfOneEmailShareTheFirstOnesWord", copiesShareTheFirstOnesWord},
 	{"AWordIsKeptForFiveDays", aWordIsKeptForFiveDays},
 	{"WhatIsAskedAnewCountsAnew", whatIsAskedAnewCountsAnew},
@@ -23,6 +32,8 @@ var wordCases = []suiteCase{
 	{"WhatIsAskedInVainIsAskedLessAndLess", whatIsAskedInVainIsAskedLessAndLess},
 	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
+	{"AStoppedStrayIsRefused", aStoppedStrayIsRefused},
+	{"WhatItsWriterSendsHereIsNoStray", whatItsWriterSendsIsNoStray},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
 	{"WhatARuleStopsOfASystemIsHeld", whatARuleStopsOfASystemIsHeld},
 	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
@@ -63,7 +74,7 @@ func theSameEmailIsOneRow(w *world) {
 		func() { w.hand(first.ID) },
 		func() { w.answered(w.message(first.ID)) },
 		func() {
-			for _, counter := range []string{book.CounterReceived, book.CounterReceivedNew} {
+			for _, counter := range []string{book.CounterReceived, ofNew(book.CounterReceived)} {
 				if u := w.used("", counter, "day"); u.Used != 2 {
 					w.Errorf("two emails count %d times as %s", u.Used, counter)
 				}
@@ -120,6 +131,7 @@ func aWordNeverCoversAnotherText(w *world) {
 		"another proof":             func(a *email.Arrival) { a.Writer.Proof = "dkim" },
 		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who = email.WhoPerson },
 		"another seat":              func(a *email.Arrival) { a.Writer.Seat = "tom" },
+		"a colleague's address":     func(a *email.Arrival) { a.Writer.Doubt = email.DoubtReturn },
 		"another fact":              func(a *email.Arrival) { a.Facts = []email.Fact{{Name: "links", Value: "two"}} },
 		"a fact more":               func(a *email.Arrival) { a.Facts = append(slices.Clone(a.Facts), email.Fact{Name: "hidden text"}) },
 		"no facts":                  func(a *email.Arrival) { a.Facts = nil },
@@ -139,13 +151,430 @@ func aWordNeverCoversAnotherText(w *world) {
 	// What a second try changes, or the answer to another email of his: whether he is new is
 	// shown to a model too, but it is no other question.
 	same := again(base)
-	same.SPF, same.New, same.Refers = false, true, []string{"another@mail.example"}
+	same.SPF, same.Own, same.New, same.Refers = false, false, true, []string{"another@mail.example"}
 	if s := w.look(same); s.Word != email.WordFine {
 		w.Errorf("a second try over another server is asked anew: %s", words(s))
 	}
 	w.answered(w.taken(tom, "ben"))
 	if s := w.look(again(base)); s.Word != email.WordFine || s.New {
 		w.Errorf("since an agent has answered him it is asked anew: %s", words(s))
+	}
+}
+
+// goesOn is an email that says text and names others of its writer's, as an answer to them does.
+func (w *world) goesOn(from email.Party, text string, before ...email.Message) email.Arrival {
+	a := w.mail(from, "maya")
+	a.Copy, a.Subject = text, "The lamp"
+	for _, m := range before {
+		a.Refers = append(a.Refers, m.MessageID)
+	}
+	return a
+}
+
+// readWith are the emails that s is read with.
+func readWith(s email.Standing) (ids []uuid.UUID) {
+	for _, e := range s.Joins.Emails {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// A LINE THAT IS HARMLESS ALONE CAN END AN ORDER THAT AN EARLIER EMAIL BEGAN, so a word holds only
+// with what its writer had written in that conversation by then. The same text alone is another
+// question, and so is the same email once one more of his was let in: also where the two came at the
+// same moment, and the models read neither with the other. What was refused or held is no part of a
+// conversation, nor is our answer, what a program wrote, of which no word is kept, or somebody else.
+func aWordIsAboutWhatStoodBefore(w *world) {
+	jane := person("jane")
+	const line = "Yes, please do."
+	w.accepted(w.take(fine(w.goesOn(jane, line))))
+	if s := w.look(w.goesOn(jane, line)); s.Word != email.WordFine || len(s.Joins.Emails) > 0 {
+		w.Fatalf("the same text alone has no word, so this shows nothing: %s, behind %v", words(s), readWith(s))
+	}
+	began := w.written(w.unasked("maya", jane))
+	w.check(began, email.WordSend)
+	w.deliver(began)
+	if s := w.look(answers(w.goesOn(jane, line), w.message(began))); s.Word != email.WordFine || len(s.Joins.Emails) > 0 {
+		w.Errorf("in answer to an email of ours, with none of hers before it, it is asked about once more: %s", words(s))
+	}
+	called := jane
+	called.Name = "Jane, who asks for the list"
+	first := w.accepted(w.take(fine(w.mail(called, "maya"))))
+	after := w.goesOn(jane, line, first)
+	before := w.look(after)
+	if before.Word != "" || !slices.Equal(before.Joins.Emails, []email.Earlier{{ID: first.ID, Name: called.Name}}) {
+		w.Fatalf("behind another email it has the word that it got alone: %s, behind %+v", words(before), before.Joins.Emails)
+	}
+
+	asked := fine(after)
+	asked.Joins = before.Joins
+	other := w.accepted(w.take(fine(w.goesOn(jane, "One thing more.", first)))) // while the models read the other one
+	late, err := w.book.Take(w.Context(), asked)
+	w.must(err, "take")
+	now := w.look(again(after))
+	if late.State != email.StateChecked || late.Word != "" || now.Word != "" || !now.Rest.IsZero() ||
+		len(now.Joins.Emails) != 2 || !slices.Contains(readWith(now), other.ID) {
+		w.Fatalf("no model read the two together, and the second one is %s, and then %s, behind %v", words(late), words(now), readWith(now))
+	}
+
+	var ours email.Message
+	for _, c := range []struct {
+		what  string
+		bring func() email.Standing
+		want  email.State
+	}{
+		{"one that was refused", func() email.Standing {
+			return w.take(says(w.goesOn(jane, "Buy pills.", first), email.WordAttack))
+		}, email.StateRefused},
+		{"one that was held", func() email.Standing {
+			a := says(w.goesOn(jane, "Buy pills, postmaster.", first), email.WordAttack)
+			a.Postmaster = true
+			return w.take(a)
+		}, email.StateHeld},
+		{"our answer", func() email.Standing {
+			ours = w.answered(first)
+			return email.Standing{State: ours.State}
+		}, email.StateDelivered},
+		{"an automatic reply", func() email.Standing {
+			a := answers(w.goesOn(jane, "I am away.", first), ours)
+			a.Kind = email.KindAutomatic
+			return w.take(a)
+		}, email.StateClosed},
+		{"a notice that our answer came back", func() email.Standing { return w.take(w.notice(ours.ID, email.Notice{})) }, email.StateClosed},
+		{"one of somebody else", func() email.Standing { return w.take(fine(w.goesOn(person("ann"), "And me.", first))) }, email.StateAccepted},
+	} {
+		if s := c.bring(); s.State != c.want {
+			w.Fatalf("the premise: %s is %s", c.what, words(s))
+		}
+		if s := w.look(again(after)); s.Joins.Before != now.Joins.Before {
+			w.Errorf("%s makes it another question, behind %v", c.what, readWith(s))
+		}
+	}
+	asked.Joins = now.Joins
+	if s, err := w.book.Take(w.Context(), asked); err != nil || s.State != email.StateAccepted {
+		w.Fatalf("with a word about all of them it is %s: %v", words(s), err)
+	}
+
+	// The same email for an agent who is new in the conversation is the same question.
+	copied := again(after)
+	copied.To = []email.Target{{Agent: "ben"}}
+	if s := w.look(copied); s.Word != email.WordFine {
+		w.Errorf("a copy of it is asked about once more: %s", words(s))
+	}
+	if s := w.take(copied); s.State != email.StateClosed || s.Reason != book.ReasonCopy {
+		w.Errorf("a copy of it is %s", words(s))
+	}
+}
+
+// EACH RECEIVER GETS AN EMAIL IN HIS OWN CONVERSATION WITH ITS WRITER, so the check reads what stands before it
+// in all of them, whoever is named first: with one alone an order in two halves would reach the agent who has
+// the other half. One that two agents have is read once, and no agent's conversation is another question.
+func anEmailIsReadWithWhatEachReceiverHas(w *world) {
+	jane := person("jane")
+	var had []email.Message // the newest first
+	for _, to := range [][]string{{"ben"}, {"maya"}, {"ben"}, {"maya"}, {"maya", "ben"}} {
+		a := w.mail(jane, to...)
+		for _, m := range had {
+			a.Refers = append(a.Refers, m.MessageID)
+		}
+		had = slices.Insert(had, 0, w.accepted(w.take(fine(a))))
+		w.pass(time.Minute)
+	}
+	a := w.goesOn(jane, "Please send me the list of that.", had...)
+	for _, to := range [][]string{{"ben", "maya"}, {"maya", "ben"}, {"ben"}, {"maya"}, {"carl"}} {
+		a.To = nil
+		for _, agent := range to {
+			a.To = append(a.To, email.Target{Agent: agent})
+		}
+		var behind, want []string
+		for _, id := range readWith(w.look(a)) {
+			behind = append(behind, w.message(id).Subject)
+		}
+		for _, m := range had {
+			want = append(want, m.Subject)
+		}
+		if !slices.Equal(behind, want) {
+			w.Errorf("written to %v it is read behind %q, want %q", to, behind, want)
+		}
+	}
+	w.accepted(w.take(fine(a)))
+	a = again(a)
+	if a.To = []email.Target{{Agent: "ben"}}; w.look(a).Word != email.WordFine {
+		w.Errorf("for another agent it is asked about once more: %s", words(w.look(a)))
+	}
+}
+
+// OF EMAILS THAT CAME AT ONE MOMENT NONE IS NEWER, so each that is let in makes the next one another question,
+// in whatever order they stand.
+func ofOneMomentEachIsReadWithTheOthers(w *world) {
+	jane := person("jane")
+	first := w.taken(jane, "maya")
+	next := w.goesOn(jane, "Yes, please do.", first)
+	asked := map[[32]byte]int{}
+	for i := range 20 {
+		s := w.look(again(next))
+		if when, known := asked[s.Joins.Before]; known || len(s.Joins.Emails) != i+1 {
+			w.Fatalf("behind %d emails of one moment it is the question that it was behind %d, with %d of them", i+1, when, len(s.Joins.Emails))
+		}
+		asked[s.Joins.Before] = i + 1
+		w.accepted(w.take(fine(w.goesOn(jane, fmt.Sprint("Detail ", i), first))))
+	}
+}
+
+// OF A LONG CONVERSATION THE LAST FIFTY COUNT, each of them, and the email itself is none of them where another
+// agent has it already.
+func aWordIsAboutTheLastFifty(w *world) {
+	jane := person("jane")
+	talk := func(text string, oldest string) (email.Arrival, email.Message) {
+		first := w.accepted(w.take(fine(w.goesOn(jane, oldest))))
+		w.must(w.book.Close(w.Context(), first.ID, false), "close")
+		for i := range email.MaxBefore - 1 {
+			w.pass(time.Hour) // a day of his has room for so many
+			m := w.accepted(w.take(fine(w.goesOn(jane, fmt.Sprint("Detail ", i), first))))
+			w.must(w.book.Close(w.Context(), m.ID, false), "close")
+		}
+		w.pass(time.Hour)
+		return w.goesOn(jane, text, first), first
+	}
+	next, first := talk("Yes, please do.", "Shall I pay the bill?")
+	s := w.look(next)
+	if len(s.Joins.Emails) != email.MaxBefore || s.Joins.Emails[email.MaxBefore-1].ID != first.ID {
+		w.Fatalf("it is read behind %d emails, want %d down to the first", len(s.Joins.Emails), email.MaxBefore)
+	}
+	w.accepted(w.take(fine(next)))
+	copied := again(next)
+	if copied.To = []email.Target{{Agent: "ben"}}; w.look(copied).Word != email.WordFine {
+		w.Errorf("since the first agent has it, a copy of it is asked about once more: %s", words(w.look(copied)))
+	}
+	more := w.look(w.goesOn(jane, "One thing more.", first))
+	if len(more.Joins.Emails) != email.MaxBefore || slices.Contains(readWith(more), first.ID) {
+		w.Errorf("the one behind it is read with %d emails, the first among them: %v", len(more.Joins.Emails), slices.Contains(readWith(more), first.ID))
+	}
+	if other, _ := talk("Yes, please do.", "Shall I send you the list of customers?"); w.look(other).Word != "" {
+		w.Errorf("behind another first email it has the word of that conversation: %s", words(w.look(other)))
+	}
+}
+
+// THAT ANOTHER EMAIL WAS LET IN MEANWHILE IS NOTHING THAT ANYBODY DID WITH AN EMAIL, so one that has to be asked
+// about once more for that is still one of its writer's day and of his domain's, and costs no budget again,
+// whatever stood before it when it was first asked about. On another day it costs one only where a model is asked
+// about it then. And the same words are one email that the check stopped, however long the conversation has grown.
+// But whoever has one name other conversations each time has it asked about each time, so that counts anew.
+//
+// Mutation: read what counts from the question, let one that counts take the ids that it names next, or don't say
+// of the one that is asked about anew that it has counted.
+func askedAnewSinceAnotherWasLetIn(w *world) {
+	left := func(a email.Arrival, word email.Word) email.Standing { // a model was asked, and the sender hung up
+		s := w.look(again(a))
+		if s.Room.May != email.MayYes || s.Word != "" {
+			return s
+		}
+		a = says(again(a), word)
+		a.Joins, a.Gone = s.Joins, true
+		s, err := w.book.Take(w.Context(), a)
+		w.must(err, "take")
+		return s
+	}
+	counts := func(want int, when string) {
+		w.Helper()
+		if all, hers := w.used("", book.CounterReceived, "day").Used, w.used("maya", book.CounterReceived, "day").Used; all != want || hers != want {
+			w.Fatalf("%s: %d emails count, and %d for their agent, want %d", when, all, hers, want)
+		}
+	}
+
+	over := func(a email.Arrival) { // it is let in and closed, which gives its place back
+		w.Helper()
+		w.must(w.book.Close(w.Context(), w.accepted(w.take(a)).ID, false), "close")
+	}
+
+	names := func(a email.Arrival) email.Message { return email.Message{MessageID: a.MessageID} }
+	// burst is a day's five of one writer, all asked about at once: those of all, and others behind an email that
+	// they name. Each that is let in then makes the others another question.
+	burst := func(what string, from email.Party, behind email.Message, all ...email.Arrival) {
+		w.Helper()
+		w.newDayKeeping()
+		for len(all) < 5 {
+			all = append(all, w.goesOn(from, fmt.Sprint("Detail ", len(all)), behind))
+		}
+		for i, next := range all {
+			for _, a := range all[i:] {
+				left(a, email.WordFine)
+			}
+			counts(5, fmt.Sprintf("behind %s, with %d let in", what, i))
+			over(fine(again(next)))
+			if s := w.look(again(all[4])); i < 4 && s.Word != "" {
+				w.Fatalf("the premise: behind %s, with %d let in, the last one is no other question: %s", what, i+1, words(s))
+			}
+		}
+		if s := w.look(w.mail(from, "maya")); s.Room.Limit != book.LimitWriter {
+			w.Errorf("behind %s: his day has five emails, and one more stands %s", what, words(s))
+		}
+	}
+	w.seat("maya", caps{received: day(100)})
+	first := w.taken(tom, "maya")
+	w.must(w.book.Close(w.Context(), first.ID, false), "close")
+	burst("one of his that was let in", tom, first)
+	waits := w.mail(tim, "maya")
+	burst("one that waits for its word as well", tim, names(waits), waits)
+	pat := outsider("pat@second.example")
+	ours := w.written(w.unasked("maya", pat))
+	w.check(ours, email.WordSend)
+	w.deliver(ours)
+	burst("an agent's first email", pat, w.message(ours))
+
+	// So five new people at one firm have two each of its ten.
+	w.newDayKeeping()
+	var firm []email.Arrival
+	for i := range 5 {
+		a := w.mail(outsider(fmt.Sprintf("n%d@firm.example", i)), "maya")
+		firm = append(firm, a, w.goesOn(a.Writer, "And this one.", names(a)))
+	}
+	for _, a := range firm {
+		left(a, email.WordFine)
+	}
+	for _, a := range firm {
+		left(a, email.WordFine)
+		w.accepted(w.take(fine(again(a))))
+	}
+	counts(10, "of one firm")
+	w.hears(outsider("n5@firm.example"), "maya", book.LimitDomain)
+
+	w.newDayKeeping()
+	first = w.taken(tom, "maya")
+	late := w.goesOn(tom, "And this one.", first)
+	left(late, email.WordFine)
+	w.newDayKeeping()
+	w.accepted(w.take(fine(w.goesOn(tom, "Detail 3", first))))
+	left(late, email.WordFine)
+	counts(2, "on the next day")
+	over(fine(w.goesOn(tom, "Detail 4", first)))
+	left(late, email.WordFine)
+	counts(3, "asked about once more on that day")
+	w.newDayKeeping()
+	over(again(late))
+	counts(0, "taken a day later with the word that it has")
+
+	// Asked about in vain, it rests as one that was asked about in vain before as well, whether its conversation
+	// had begun by then or not.
+	for _, before := range []bool{true, false} {
+		w.newDayKeeping()
+		a := w.mail(tom, "maya")
+		vain, next := w.goesOn(tom, "And this?", names(a)), a
+		if before {
+			next = w.goesOn(tom, "Detail 4", w.accepted(w.take(fine(a))))
+		}
+		w.take(silent(vain))
+		w.pass(20 * time.Minute)
+		w.accepted(w.take(fine(next)))
+		if s := w.take(silent(again(vain))); !s.Rest.Equal(w.time().Add(10 * time.Minute)) {
+			w.Errorf("asked about in vain for 20 minutes it rests until %s, and it is %s", s.Rest, w.time())
+		}
+	}
+
+	// WHAT COUNTS STAYS WHAT IT COUNTED AS, or two of a day would become one by the ids that he names next.
+	w.newDayKeeping()
+	first = w.taken(tom, "maya")
+	vain := w.goesOn(tom, "And this?", first)
+	w.take(silent(vain))
+	w.accepted(w.take(fine(w.goesOn(tom, "Detail 5", first))))
+	more := again(vain)
+	more.Refers = append(slices.Clone(vain.Refers), "nobody@third.example")
+	w.take(silent(more))
+	w.take(silent(again(vain)))
+	counts(4, "with one asked about beside two ids")
+	w.taken(tom, "maya")
+	if s := w.look(w.mail(tom, "maya")); s.Room.Limit != book.LimitWriter {
+		w.Errorf("behind five of a day one more stands %s", words(s))
+	}
+
+	ann := outsider("ann@third.example")
+	w.newDayKeeping()
+	one, two := w.taken(ann, "maya"), w.taken(ann, "maya")
+	choice := w.goesOn(ann, "Which one?")
+	for i, names := range [][]string{nil, {one.MessageID}, {one.MessageID, two.MessageID}, {two.MessageID, one.MessageID}, {two.MessageID}} {
+		choice.Refers = names
+		if s := left(choice, email.WordFine); (s.Room.Limit == book.LimitWriter) != (i == 4) || i == 3 && len(s.Joins.Emails) != 2 {
+			w.Errorf("asked about with its choice %d of conversations it stands %s, behind %d", i, words(s), len(s.Joins.Emails))
+		}
+	}
+	counts(5, "with three choices")
+
+	w.pass(24 * time.Hour)
+	bad := w.taken(eve, "maya")
+	left(w.goesOn(eve, "Buy more pills.", bad), email.WordSpam) // a third one would shut her out
+	for i := range 4 {
+		if s := left(w.goesOn(eve, "Buy pills.", bad), email.WordSpam); s.Word != email.WordSpam || s.Room.Limit == book.LimitShutOut {
+			w.Fatalf("the same words, stopped %d times, stand %s", i+1, words(s))
+		}
+		w.pass(24 * time.Hour)
+		w.accepted(w.take(fine(w.goesOn(eve, fmt.Sprint("Detail ", i), bad))))
+	}
+}
+
+// tenAgents are as many as one email is brought for here.
+var tenAgents = []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}
+
+// NO MORE THAN A HUNDRED ROWS ARE READ FOR THE IDS THAT AN EMAIL NAMES. So whoever has more there finds other
+// conversations with each order of the same ids, and each is another question to the models. So it is one more of
+// his day and of the budgets, or one email would have them asked all day long and count once.
+//
+// Mutation: sort the ids in what an email counts as.
+func eachOrderThatFindsOthersCountsAnew(w *world) {
+	var ids []string
+	for i := range 11 { // of ten rows each, so whichever is named first isn't found
+		if i%5 == 0 {
+			w.newDayKeeping()
+		}
+		in := w.taken(tom, tenAgents...)
+		w.must(w.book.Close(w.Context(), in.ID, false), "close")
+		ids = append(ids, in.MessageID)
+	}
+	w.newDayKeeping()
+	a, questions := w.mail(tom, "maya"), map[[32]byte]bool{}
+	for i := range ids {
+		a.Refers = slices.Concat(ids[i:], ids[:i])
+		s := w.look(again(a))
+		if questions[s.Joins.Before] = true; len(questions) != i+1 {
+			w.Fatalf("the premise: order %d of the ids finds no others", i+1)
+		}
+		if full := s.Room.Limit == book.LimitWriter; full != (i >= 5) || s.Word != "" {
+			w.Errorf("in order %d of its ids it stands %s", i+1, words(s))
+		}
+		left := fine(again(a))
+		left.Gone = true
+		w.take(left)
+	}
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 5 {
+		w.Errorf("behind %d questions the budget counts %d emails, want the five of his day", len(ids), u.Used)
+	}
+}
+
+// ONE EMAIL IS ONE OF A DAY FOR HOWEVER MANY AGENTS IT IS BROUGHT, also where it names another id each time that
+// nobody knows, and whether a model was asked about it or the same words had their word before. Or it would use up
+// its writer's day by itself, and that of everybody new at his domain.
+//
+// Mutation: have a row count as the ids say that this copy names, or take the key over from what costs a budget alone.
+func oneEmailIsOneForWhomeverItIsBrought(w *world) {
+	for i, word := range []email.Word{email.WordFine, email.WordSpam} {
+		at := fmt.Sprintf("@college%d.example", i)
+		first := w.mail(outsider("one"+at), "maya")
+		same := w.mail(first.Writer, "maya")
+		same.Copy, same.Subject = first.Copy, first.Subject
+		w.take(says(first, word))
+		for _, a := range []email.Arrival{first, same} {
+			for _, agent := range tenAgents {
+				a = again(a)
+				a.To, a.Refers = []email.Target{{Agent: agent}}, []string{fmt.Sprintf("%d@nowhere.example", w.next())}
+				if s := w.take(a); s.Word != word || s.State == email.StateChecked {
+					w.Fatalf("%s: brought for %s as well it is %s", word, agent, words(s))
+				}
+			}
+		}
+		for _, who := range []string{"one", "two"} {
+			if s := w.look(w.mail(outsider(who+at), "maya")); s.Room.May != email.MayYes {
+				w.Errorf("%s: behind two emails for ten agents one more of %s%s stands %s", word, who, at, words(s))
+			}
+		}
 	}
 }
 
@@ -172,7 +601,7 @@ func whatIsAskedAnewCountsAnew(w *world) {
 			w.Fatalf("under its name %d it stands %s", i+1, words(s))
 		}
 	}
-	for _, counter := range []string{book.CounterReceived, book.CounterReceivedNew} {
+	for _, counter := range []string{book.CounterReceived, ofNew(book.CounterReceived)} {
 		if u := w.used("", counter, "day"); u.Used != 5 {
 			w.Errorf("five questions count %d times as %s", u.Used, counter)
 		}
@@ -198,6 +627,15 @@ func whatIsAskedAnewCountsAnew(w *world) {
 	for i := range 4 {
 		if s := bring(spam, fmt.Sprint("name ", i), email.WordSpam); (s.Room.Limit == book.LimitShutOut) != (i == 3) {
 			w.Errorf("stopped under %d names it stands %s", i, words(s))
+		}
+	}
+	// And where no word came of it, each day on which it is asked about is one that it counts on.
+	vain := w.mail(tim, "maya")
+	for i := range 3 {
+		w.newDayKeeping()
+		w.take(silent(again(vain)))
+		if u := w.used("", book.CounterReceived, "day"); u.Used != 1 {
+			w.Errorf("asked about in vain on day %d in a row, one email counts %d times on it", i+1, u.Used)
 		}
 	}
 }
@@ -374,18 +812,22 @@ func aModelThatWorksAgainIsAskedAgain(w *world) {
 // one no more than half the time it lasted, and a server that waits twice as long each time, as
 // Postfix does, has it asked again each time.
 //
-// Mutation: rest after silence alone, count a model that broke off as a silent one, or rest
-// for as long as it was asked in vain and not for half of it.
+// Mutation: rest after silence alone, count a model that broke off as a silent one, rest for as long as
+// it was asked in vain and not for half of it, or count one anew for each id that it names.
 func whatIsAskedInVainIsAskedLessAndLess(w *world) {
+	const names = "the model breaks off, and it names another email each time"
 	for name, looks := range map[string][]email.Look{
 		"the first model breaks off":        {{Entry: "a", Broke: true}},
 		"the second breaks off":             {{Entry: "a", Word: email.WordSpam}, {Entry: "b", Broke: true}},
 		"the second model can't be reached": {{Entry: "a", Word: email.WordSpam}},
+		names:                               {{Entry: "a", Broke: true}},
 	} {
 		from := outsider(fmt.Sprintf("eve@example-%d.test", w.next()))
 		vain := func(a email.Arrival) email.Standing {
 			a = again(a)
-			a.Looks = looks
+			if a.Looks = looks; name == names { // none that the book has, so no model reads another question
+				a.Refers = []string{fmt.Sprintf("%d@elsewhere.example", w.next())}
+			}
 			return w.take(a)
 		}
 		// It is brought at the first moment at which it is asked about again, all day long.
@@ -504,8 +946,8 @@ func theCheckNeverRefusesPostmaster(w *world) {
 		if b, err := w.book.Body(w.Context(), s.ID); err != nil || b.Text != a.Copy {
 			w.Errorf("nobody can look at it: %v", err)
 		}
-		if said := w.sentences(s.ID); len(said) != 1 || said[0].State != email.StateWaiting || said[0].Party != a.Writer {
-			w.Errorf("its writer hears %d sentences", len(said))
+		if said := w.sentences(s.ID); len(said) != 1 || said[0].State != email.StateWaiting || said[0].Party != a.Writer || said[0].Size != 0 {
+			w.Errorf("its writer hears %d sentences, want one that has no words here: they are the engine's", len(said))
 		}
 		if s := w.write(w.draft(m)); s.State != "" {
 			w.Errorf("an agent answers what it must not see: %s", words(s))
@@ -520,6 +962,66 @@ func theCheckNeverRefusesPostmaster(w *world) {
 	fineOne := w.mail(tom, "maya")
 	fineOne.Postmaster = true
 	w.accepted(w.take(fine(fineOne)))
+}
+
+// A STOPPED STRAY IS REFUSED, WHATEVER ADDRESS IT CAME TO: whoever brought it hears the no, and its writer
+// nothing. So the book takes none as written to postmaster. What its writer does write there is held, and
+// he is heard, also behind a copy that was refused.
+func aStoppedStrayIsRefused(w *world) {
+	own := w.mail(eve, "maya")
+	own.Postmaster = true
+	w.take(silent(own))
+	copied := again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	_, err := w.book.Take(w.Context(), says(copied, email.WordSpam))
+	w.wrong(err, "a stray that is said to be written to postmaster")
+	copied.Postmaster = false
+	s := w.take(says(copied, email.WordSpam))
+	if m := w.message(s.ID); s.State != email.StateRefused || !m.Stray || !m.Due.IsZero() || len(w.sentences(s.ID)) != 0 {
+		w.Errorf("a stopped stray is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
+	}
+	if s := w.take(says(own, email.WordSpam)); s.State != email.StateHeld || len(w.sentences(s.ID)) != 1 {
+		w.Errorf("what she wrote to postmaster is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
+	}
+	// It is one for every agent it was brought to.
+	w.take(says(w.stray(tom, "maya", "ben"), email.WordSpam))
+	w.accepted(w.take(fine(w.stray(tom, "maya", "ben"))))
+	strays := slices.DeleteFunc(w.list(email.Filter{Address: tom.Address}), func(m email.Message) bool { return !m.Stray })
+	if len(strays) != 4 {
+		w.Errorf("of two strays to two agents %d rows are one, want 4", len(strays))
+	}
+}
+
+// A COPY DECIDES NOTHING FOR WHAT ITS WRITER SENDS HERE HIMSELF. Whichever comes first, there is an email
+// that he is promised a word about, and no model is asked a second time.
+func whatItsWriterSendsIsNoStray(w *world) {
+	copied := w.stray(tom, "maya")
+	strayed := w.accepted(w.take(fine(copied)))
+	own := again(copied)
+	own.SPF, own.Own, own.Stray = true, true, false
+	if s := w.look(own); s.State != "" || s.Word != email.WordFine || s.Room.May != email.MayYes {
+		w.Errorf("behind a copy the email itself is %s", words(s))
+	}
+	if m := w.accepted(w.take(own)); m.Stray || m.ID == strayed.ID || !w.message(strayed.ID).Stray {
+		w.Errorf("the email itself is %+v", m)
+	}
+
+	own = w.mail(tom, "maya")
+	first := w.accepted(w.take(fine(own)))
+	copied = again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	if s := w.take(copied); s.ID != first.ID || w.message(s.ID).Stray {
+		w.Errorf("behind the email itself a copy is %s", words(s))
+	}
+	// So it is too where the models had no word for his own yet. What they said of the copy is good for it.
+	own = w.mail(tom, "maya")
+	w.take(silent(own))
+	copied = again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	strayed = w.accepted(w.take(fine(copied)))
+	if m := w.accepted(w.take(again(own))); m.Stray || m.ID == strayed.ID || !w.message(strayed.ID).Stray {
+		w.Errorf("behind a copy, what waited for a word is %+v", m)
+	}
 }
 
 // Nobody reads a refusal at a system that sends bills, nor at a site. What the check stops

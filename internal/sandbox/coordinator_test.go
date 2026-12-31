@@ -1117,9 +1117,7 @@ func TestASettleWhoseRecordCannotBeReadEndsTheRunAnyway(t *testing.T) {
 			rig.resumer.err = tc.resume
 			// The read that says which box to settle, and nothing else:
 			// the claim, the collect and the resume all land.
-			rig.coordinator.pending = &refusingStore{
-				inner: rig.pending, refuse: []string{"Get"},
-			}
+			rig.unreadOnceResumed()
 
 			payload, ev := rig.completion("t1")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -1165,9 +1163,7 @@ func TestAnUnreadableSettleLeavesARelaunchedJobAlone(t *testing.T) {
 		}
 		relaunched = res.SandboxID
 	}
-	rig.coordinator.pending = &refusingStore{
-		inner: rig.pending, refuse: []string{"Get"},
-	}
+	rig.unreadOnceResumed()
 
 	payload, ev := rig.completion("t1")
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -361,13 +362,15 @@ func TestACallGivenUpIsOver(t *testing.T) {
 
 // A SESSION WHOSE NEW BEGINNING THE SERVER LEAVES UNANSWERED HOLDS NO LATER CALL:
 // it ends with the request it was for, given up or at its limit, and after half a
-// minute where nobody gives that one up. A call that waited behind it begins a session whole.
+// minute where nobody gives that one up. A call that waited behind it begins a session whole where it was
+// given up, and shares its end where the server let the time pass.
 // Nothing is said in one half begun, which a server may refuse, and a message
 // nobody waits for begins none.
 //
 // Mutations, each red: begin it again under the relay's own context, or until the
 // call's cancel is out; count the new session from its id on; begin one for a
-// notification or a cancel too; give the beginning no limit.
+// notification or a cancel too; give the beginning no limit; have whoever waited begin its own whatever became
+// of it, or share a beginning given up.
 func TestABeginningLeftUnansweredHoldsNoLaterCall(t *testing.T) {
 	for _, stuck := range []string{"initialize", "notifications/initialized"} {
 		for name, c := range map[string]struct {
@@ -459,8 +462,12 @@ func TestABeginningLeftUnansweredHoldsNoLaterCall(t *testing.T) {
 					}
 					time.Sleep(c.within)
 					synctest.Wait()
-					if !strings.Contains(heard.String(), `"id":8,"result"`) {
-						t.Errorf("the call that waited has no answer: heard\n%s", heard.String())
+					waited := `"id":8,"result"`
+					if name == "a list nobody gives up" {
+						waited = `"id":8,"error":{"code":-32603,"message":"the MCP server gave no answer: it ended the session and did not begin another in time"}`
+					}
+					if !strings.Contains(heard.String(), waited) {
+						t.Errorf("the call that waited has no answer: heard\n%s\nwant %s", heard.String(), waited)
 					}
 					say(`{"jsonrpc":"2.0","id":9,"method":"tools/call"}`)
 					_ = out.Close()
@@ -1178,10 +1185,124 @@ func TestAStartThatFailsIsTold(t *testing.T) {
 				t.Errorf("heard %v", m)
 			}
 			h.end()
-			if told := h.told(); len(told) != 1 || told[0] != c.want {
-				t.Errorf("told %q, wanted %q", told, c.want)
+			if told := h.told(); !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, c.want}) {
+				t.Errorf("told %q, wanted %q once it was", told, c.want)
 			}
 		})
+	}
+}
+
+// A START NOBODY ANSWERS IS TOLD AS THAT FROM ITS FIRST MOMENT, in either revision's beginning: a harness that waits no longer may end
+// the relay with nothing more to say. One refused and begun in the older way is told by that.
+//
+// Mutations, each red: tell it at the end alone; tell it of an initialize alone.
+func TestAStartNobodyAnswersIsTold(t *testing.T) {
+	const discover = `{"jsonrpc":"2.0","id":0,"method":"server/discover"}`
+	for name, c := range map[string]struct {
+		says []string
+		want []mcphttp.Outcome
+	}{
+		"initialize":             {[]string{hello}, []mcphttp.Outcome{mcphttp.Unanswered}},
+		"discover":               {[]string{discover}, []mcphttp.Outcome{mcphttp.Unanswered}},
+		"the older way after it": {[]string{strings.Replace(discover, `"id":0`, `"id":9`, 1), hello}, []mcphttp.Outcome{mcphttp.Unanswered, mcphttp.Refused, mcphttp.Unanswered}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var told []mcphttp.Outcome
+				relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com"}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
+					if body, _ := io.ReadAll(q.Body); bytes.Contains(body, []byte(`"id":9`)) {
+						return &http.Response{StatusCode: http.StatusNotFound, Request: q, Header: http.Header{}, Body: http.NoBody}, nil
+					}
+					<-q.Context().Done()
+					return nil, q.Context().Err()
+				})}, func(o mcphttp.Outcome) { mu.Lock(); defer mu.Unlock(); told = append(told, o) })
+				in, out := io.Pipe()
+				done := make(chan error, 1)
+				go func() { done <- relay.Run(t.Context(), in, io.Discard) }()
+				for _, line := range c.says {
+					_, _ = io.WriteString(out, line+"\n")
+					synctest.Wait()
+				}
+				mu.Lock()
+				if !slices.Equal(told, c.want) {
+					t.Errorf("told %q with the harness waiting, want %q", told, c.want)
+				}
+				mu.Unlock()
+				_ = out.Close()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+				if !slices.Equal(told, c.want) {
+					t.Errorf("told %q once it left, want %q", told, c.want)
+				}
+			})
+		})
+	}
+}
+
+// A STREAM CUT SHORT IS TAKEN UP IN THE SESSION IT BELONGS TO: the new one's own beginning in that, and a call's of the session before
+// in the one before, whichever the relay is in by then.
+//
+// Mutations, each red: take either up in the session the relay is in.
+func TestAStreamIsTakenUpInItsOwnSession(t *testing.T) {
+	var mu sync.Mutex
+	begun, resumed := 0, map[string]string{}
+	again := make(chan struct{})
+	h := relayTo(t, scripted(func(w http.ResponseWriter, q *http.Request, a asked) {
+		mu.Lock()
+		if a.method == "initialize" {
+			begun++
+		}
+		nth, in, after := begun, a.header.Get("Mcp-Session-Id"), a.header.Get("Last-Event-ID")
+		if a.http == http.MethodGet && after != "" {
+			resumed[after] = in
+		}
+		mu.Unlock()
+		stream := func(text string) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, text)
+			w.(http.Flusher).Flush()
+		}
+		switch {
+		case a.method == "initialize" && nth == 2:
+			w.Header().Set("Mcp-Session-Id", "two")
+			stream("id: begin\nretry: 1\ndata: \n\n")
+		case after == "begin":
+			stream("data: " + agreed + "\n\n")
+		case after == "call":
+			stream(`data: {"jsonrpc":"2.0","id":5,"result":{}}` + "\n\n")
+		case usual(w, a, "one"):
+		case a.id == "5":
+			stream("id: call\nretry: 1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+			select {
+			case <-again:
+			case <-q.Context().Done():
+			}
+		case in == "one":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, a.id)
+		}
+	}))
+	h.begin()
+	h.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"x"}}`)
+	if m := h.hear(); m["method"] != "notifications/progress" {
+		t.Fatalf("heard %v first", m)
+	}
+	h.say(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"x"}}`)
+	if m := h.hear(); m["id"] != 6.0 || m["result"] == nil {
+		t.Errorf("heard %v, wanted the answer of the call that began another session", m)
+	}
+	close(again)
+	if m := h.hear(); m["id"] != 5.0 || m["result"] == nil {
+		t.Errorf("heard %v, wanted the answer that was cut short", m)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := map[string]string{"begin": "two", "call": "one"}; !maps.Equal(resumed, want) {
+		t.Errorf("the streams were taken up in %v, want %v", resumed, want)
 	}
 }
 
@@ -1207,7 +1328,7 @@ func TestAStartIsToldThoughTheHarnessLeaves(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-		if !slices.Equal(told, []mcphttp.Outcome{mcphttp.SignedOut}) {
+		if !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, mcphttp.SignedOut}) {
 			t.Errorf("told %q", told)
 		}
 	})
@@ -1252,8 +1373,8 @@ func TestARedirectStaysWithinTheServersOrigin(t *testing.T) {
 				t.Errorf("heard %v, which doesn't name %s", m, other.URL)
 			}
 			h.end()
-			if told := h.told(); len(told) != 1 || told[0] != c.want {
-				t.Errorf("told %q, wanted %q", told, c.want)
+			if told := h.told(); !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, c.want}) {
+				t.Errorf("told %q, wanted %q once it was", told, c.want)
 			}
 		})
 	}

@@ -475,12 +475,11 @@ export function SourceBody() {
 
   const discard = async () => {
     const refusal = await draft.discard();
-    if (refusal) {
-      toast.show({ variant: "danger", title: "The draft was not discarded", message: refusal });
-      return;
+    if (refusal === null) {
+      toast.ok("Draft discarded");
+      go();
     }
-    toast.ok("Draft discarded");
-    go();
+    return refusal;
   };
 
   const runKeys = ["Mod", "Enter"] as const;
@@ -819,7 +818,7 @@ export function SourceBody() {
           discarding={draft.discarding}
           onStay={stay}
           onLeave={go}
-          onDiscard={() => void discard()}
+          onDiscard={discard}
         />
       ) : null}
     </CreateShell>

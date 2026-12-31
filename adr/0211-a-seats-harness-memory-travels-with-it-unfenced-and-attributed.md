@@ -173,6 +173,10 @@
   - `internal/sandbox/executor.TestAHookARunSetByItsPathRunsInTheSeatsNextBox`
   - `internal/sandbox/executor.TestASetupsFilesThatNameTheHomeStayTheSetups`
   - `internal/sandbox.TestASavesAnswerNamesTheHomeOfItsBox`
+  - `internal/sandbox/executor.TestWhatARunWritesWhereItStartsIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheWorkspacesOwnNamesAreTheProgramsList`
+  - `internal/sandbox/executor.TestAFileWhereARunStartsIsTheSeatsInEveryTurn`
+  - `internal/sandbox/executor.TestARepositorysOwnConfigurationIsTheRepositorys`
   - `internal/executorkeep.TestTwoRunsServersEachLand`
   - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
   - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
@@ -745,6 +749,15 @@ what the vendor's own runner leaves out of the folder it seeds a session with,
 measured and committed as a fixture: sign-ins, sessions, caches, logs, the state
 of the machine.
 
+**So is the folder it reads where a run starts**, with the instructions and the
+servers beside it: Claude Code puts what it makes for a project there by default, and
+a box's workspace goes with the box. The rest of the workspace is a run's work. What
+the harness keeps there for itself is told by its own list, what it has git ignore in a
+project. Where the workspace is itself a repository's checkout all of it is the
+repository's, kept by its commits, as in the vendor's own cloud: carried, a seat's
+configuration would go into a commit by `git add -A`, and a colleague's change to the
+repository's would be undone by the seat's older copy.
+
 **It costs nothing but itself.** The harness works in the folder whether or not
 the seat's files are there. So one that is a link, or holds more than a launch
 lists, is left alone and named, where any other shared directory fails the launch
@@ -798,6 +811,10 @@ Its vendor's runner seeds a session with that member of the file and no other.
   machine keeps them all. What is named is what decides a launch.
 - **Handing the kept servers over with the run's own** (`--mcp-config`). A run could
   neither list one nor take it out, and one it changed would stand twice.
+- **Moving what a run wrote for the project into the home.** A subagent of the
+  project's holds over the home's of its name, and the home's settings reach a run
+  that starts in a checkout, where the project's do not. Moved, each would mean
+  something else in the next run.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
 

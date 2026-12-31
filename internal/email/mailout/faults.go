@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -34,22 +35,21 @@ const (
 // holds it, and a link that stands in nothing the agent read. There are none where the
 // email may go on.
 //
-// text is all that the agent wrote, the subject on a line of its own among it, and given is
-// all that it read, the email it answers among it. held finds the secrets that Crewlet
-// holds, and nil is none. A caller that could not read them can't ask.
+// text is all that the agent wrote as it leaves ([Compose]), the subject on a line of its own among
+// it, and given is all that it read, the email it answers among it. held finds the secrets that
+// Crewlet holds, and nil is none. A caller that could not read them can't ask.
 func Faults(text string, given []email.Source, held *redact.Known) []string {
-	written := text
-	text = plainText(written)
 	if len(text) > MaxText {
 		return []string{fmt.Sprintf("The text has %d bytes, and an email holds %d. Shorten it.", len(text), MaxText)}
 	}
 	// One that Crewlet holds is looked for in every form that the words leave in, since what is
-	// left out or put in between can part a secret or make one whole.
-	ours := func(as string) int { return heldAt(as, held) }
+	// left out or put in between can part a secret or make one whole. Of small letters alone it is
+	// found in any case: an address or a number to the base 16 is the same one in capitals.
+	ours := func(as string) int { return min(heldAt(as, held), heldAt(inSmall(as), held)) }
 	for _, faults := range [][]string{
 		secretFaults(text, func(as string) int { return min(shapeAt(as), ours(as)) }),
-		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours), // as its lines end on the way
-		secretFaults(oneLine(allSeen(written)), ours),              // as a subject has them, and as a person reads them
+		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours),    // as its lines end on the way
+		secretFaults(mailtext.OneLine(unseen.WithoutAny(text)), ours), // as a subject has them, and as a person reads them
 	} {
 		if len(faults) > 0 {
 			return faults
@@ -60,14 +60,15 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 	return faults[:min(len(faults), maxFaults)]
 }
 
-// allSeen is text without the signs that nobody sees, also where an alphabet needs them.
-func allSeen(text string) string {
-	return strings.Map(func(r rune) rune {
-		if mailtext.IsUnseen(r) {
-			return -1
+// inSmall is text with small letters for its capitals, byte for byte, those of other alphabets as they are.
+func inSmall(text string) string {
+	low := []byte(text)
+	for i, b := range low {
+		if 'A' <= b && b <= 'Z' {
+			low[i] += 'a' - 'A'
 		}
-		return r
-	}, text)
+	}
+	return string(low)
 }
 
 // secretFaults is a sentence for each line of text that a secret begins in, as firstAt finds

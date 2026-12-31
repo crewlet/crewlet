@@ -107,7 +107,7 @@ type VendorStep struct {
 	Label string `json:"label"`
 
 	// Add is each permission to add, as the vendor shows it.
-	Add []string `json:"add"`
+	Add []string `json:"add" untrusted:"name"`
 
 	// URL is where, from the catalogue's engine-built [GrantEntry.ActionURL].
 	URL string `json:"url,omitempty" link:"engine"`
@@ -145,8 +145,8 @@ type LookupEntry struct {
 	// ID is the vendor's name a grant stores; Name how a person finds it; Group its
 	// heading.
 	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Group string `json:"group,omitempty"`
+	Name  string `json:"name" untrusted:"name"`
+	Group string `json:"group,omitempty" untrusted:"name"`
 
 	// Write is a permission that changes things, so granting it asks a step-up.
 	Write bool `json:"write"`
@@ -156,9 +156,9 @@ type LookupEntry struct {
 
 	// Grantable is "Yes", or why the connection cannot grant it yet; Missing is what
 	// to add at the vendor, and ActionURL where.
-	Grantable string `json:"grantable"`
-	Missing   string `json:"missing,omitempty"`
-	ActionURL string `json:"action_url,omitempty"`
+	Grantable string `json:"grantable" untrusted:"fence"`
+	Missing   string `json:"missing,omitempty" untrusted:"name"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
 }
 
 // lookupEntry is e as a lookup answers it for a seat on level.

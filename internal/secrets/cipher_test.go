@@ -70,6 +70,18 @@ func TestADerivedKeyIsTheFleetsOnePerPurpose(t *testing.T) {
 	if bytes.Equal(key, one) {
 		t.Error("the derived key is the active key itself")
 	}
+	// A RING WHOSE ACTIVE KEY CHANGES BY ITSELF NAMES ONE THAT STAYS, or its fleet would no longer know its own boxes and sign-ins.
+	rotated.DerivesFrom = ring.ActiveID
+	if !bytes.Equal(key, rotated.Derive("crewlet/llm-sign-in-id/v1")) {
+		t.Error("a ring that names the former key derives from another")
+	}
+	if err := rotated.Validate(); err != nil {
+		t.Errorf("a ring that names one of its keys to derive from is refused: %v", err)
+	}
+	rotated.DerivesFrom = "missing"
+	if err := rotated.Validate(); !errors.Is(err, ErrNoKey) {
+		t.Errorf("a ring that derives from a key it hasn't = %v, want it refused", err)
+	}
 	if got := (&Keyring{ActiveID: "missing"}).Derive("x"); got != nil {
 		t.Errorf("a keyring with no active key derived %x", got)
 	}

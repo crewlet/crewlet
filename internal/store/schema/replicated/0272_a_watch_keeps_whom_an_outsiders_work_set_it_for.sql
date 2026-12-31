@@ -1,0 +1,11 @@
+-- A watch keeps whom it was set for where an outsider's words came with that
+-- work, so the wait that it ends says whose words are in it (ADR-0109, ADR-0162).
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, written by the tracker's
+-- applier alone, as 0217 states for the row.
+--
+-- `working_for` is the carrier's JSON as `tracker_history.working_for` has it, and
+-- NULL for every other watch. No index: the watch duty reads it with the row.
+--
+-- NO BACKFILL: an older build's record says nothing of it.
+ALTER TABLE tracker_watches ADD COLUMN working_for TEXT;

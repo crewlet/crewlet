@@ -190,8 +190,8 @@ func (e *Engine) meetRunAnswers(ctx context.Context, caller sandbox.PendingRun, 
 // where it is live and takes a note now, or goes on in the meet from a wait and may
 // ([Engine.meetMayCarryOn], asked again as the first message lands, with nothing claimed
 // till then), else declined, and why, busy on its work or unavailable where its row could
-// not be read. A run no row names, another seat's, one ending or one the caller's work
-// may not join ([mayJoinFor]) is refused ([meetRunRefused]).
+// not be read. A run no row names, another seat's, one ending or one the caller's may
+// not talk with ([mayMeet]) is refused ([meetRunRefused]).
 func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, in meetInvite) (meetSeatAnswer,
 	error) {
 
@@ -212,7 +212,7 @@ func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, i
 	case run.Ending != nil:
 		return meetSeatAnswer{}, &meetRunRefused{said: "Run " + in.Run + " has ended, so it meets nobody: name a run `" +
 			builtin.ListRunsTool + "` shows still running."}
-	case !mayJoinFor(runsFor(caller), runsFor(run)):
+	case !mayMeet(runsFor(caller), runsFor(run)):
 		return meetSeatAnswer{}, &meetRunRefused{said: "Run " + in.Run + " does not meet this one: " + apartLine +
 			". Go on without it."}
 	case goesOnInMeet(run):
@@ -800,7 +800,7 @@ func (e *Engine) publishMeetStart(ctx context.Context, m meet.Meet, caller sandb
 	if err != nil {
 		return err
 	}
-	msg.Conversation, msg.WorkItem = conversation, itemCopy(item)
+	msg = messageOn(msg, m, conversation, item)
 	ev := events.New(m.Start(claim, p.Seat, msg), tracing.TraceOf(ctx))
 	ev.ID = uuid.NewSHA1(m.ID, []byte(types.MeetStartType+":"+p.Seat))
 	ev.Source = caller.AgentHandle

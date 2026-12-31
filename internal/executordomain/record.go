@@ -24,6 +24,7 @@ const (
 	fieldKeptOn            = "End.Ending.KeptOn"
 	fieldEndItem           = "End.WorkItem"
 	fieldWorkedFor         = "End.WorkedFor"
+	fieldWorkedWords       = "End.WorkedFor.WordsOf"
 	opHarnessApplyField    = "RecordEnvelope.Op harness_apply"
 	opHarnessRemoveField   = "RecordEnvelope.Op harness_remove"
 	opHarnessRemoveEntry   = "RecordEnvelope.Op harness_remove_entry"
@@ -51,6 +52,10 @@ const (
 	opFollowUpCancelField  = "RecordEnvelope.Op followup_cancel"
 	opFollowUpFiredField   = "RecordEnvelope.Op followup_fired"
 	fieldFollowUpItem      = "FollowUpSet.WorkItem"
+	fieldFollowUpAsked     = "FollowUpSet.Asked"
+	fieldFollowUpWords     = "FollowUpSet.WorkingFor.WordsOf"
+	fieldFollowUpEmails    = "FollowUpSet.Emails"
+	fieldFollowUpFreed     = "FollowUpSet.Asked.Freed"
 )
 
 // MediaCaptureNeeds is what a capture naming media needs: its media and the
@@ -66,9 +71,13 @@ func ShedCaptureNeeds() []string { return []string{fieldShedPlans} }
 // KeptOnEndNeeds is what an end naming the node that kept its box needs.
 func KeptOnEndNeeds() []string { return []string{fieldKeptOn} }
 
-// WorkedForEndNeeds is what an end naming its turn's work item or whom it worked for
-// needs. Nearly every end names both.
+// WorkedForEndNeeds is what an end naming its turn's work item, or whom it worked for,
+// needs, as nearly every end does.
 func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor} }
+
+// WordsEndNeeds is what one needs that names whose words from outside the company came with
+// that: any other's, and those.
+func WordsEndNeeds() []string { return append(WorkedForEndNeeds(), fieldWorkedWords) }
 
 // HarnessRecordNeeds is what a record of a seat's harness files applied in order may
 // need, all of it, because the seat is every such record's scope: one a node retains
@@ -94,7 +103,8 @@ func BoxArchiveNeeds() []string {
 func PlanResetNeeds() []string { return []string{opPlansResetField} }
 
 // FollowUpNeeds is what any record of a seat's follow-ups may need but one naming
-// its work item, all of it for [HarnessRecordNeeds]' reason.
+// its work item, its order or whose words it came with, all of it for
+// [HarnessRecordNeeds]' reason.
 func FollowUpNeeds() []string {
 	return []string{opFollowUpSetField, opFollowUpCancelField, opFollowUpFiredField}
 }
@@ -102,6 +112,22 @@ func FollowUpNeeds() []string {
 // FollowUpItemNeeds is what a follow-up naming its work item may need: any other's
 // record's and the item, so a writer that read this set need not ask for the other.
 func FollowUpItemNeeds() []string { return append(FollowUpNeeds(), fieldFollowUpItem) }
+
+// FollowUpAskedNeeds is what a follow-up naming its order may need: any other's
+// record's, its work item among it, and the order.
+func FollowUpAskedNeeds() []string { return append(FollowUpItemNeeds(), fieldFollowUpAsked) }
+
+// FollowUpWordsNeeds is what a follow-up of work that came with an outsider's words may
+// need: any other's record's, its order among it, and whose words they are.
+func FollowUpWordsNeeds() []string { return append(FollowUpAskedNeeds(), fieldFollowUpWords) }
+
+// FollowUpEmailsNeeds is what one planned by a turn that held emails may need: any other's record's,
+// and what it held.
+func FollowUpEmailsNeeds() []string { return append(FollowUpWordsNeeds(), fieldFollowUpEmails) }
+
+// FollowUpFreedNeeds is what one that takes a person's word along may need: any other's record's, since
+// work with an outsider's words may hold emails too, and that word.
+func FollowUpFreedNeeds() []string { return append(FollowUpEmailsNeeds(), fieldFollowUpFreed) }
 
 // harnessNarrowFiles and harnessNarrowEntries are the most files a record writes, or
 // removes, and the most keyed entries it holds, that a build before
@@ -159,6 +185,11 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "handed_to"}},
 	{Name: fieldEndItem, Op: string(OpEnd), Path: []string{"mutation", "work_item"}},
 	{Name: fieldWorkedFor, Op: string(OpEnd), Path: []string{"mutation", "worked_for"}},
+	{Name: fieldWorkedWords, Op: string(OpEnd), Path: []string{"mutation", "worked_for", "words_of"}},
+	{Name: "Begin.Emails", Op: string(OpBegin), Path: []string{"mutation", "emails"}},
+	{Name: "Capture.Emails", Op: string(OpCapture), Path: []string{"mutation", "emails"}},
+	{Name: "End.Emails", Op: string(OpEnd), Path: []string{"mutation", "emails"}},
+	{Name: fieldFollowUpEmails, Op: string(OpFollowUpSet), Path: []string{"mutation", "emails"}},
 	{Name: opHarnessApplyField, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
 	{Name: opHarnessRemoveField, Path: []string{"op"},
@@ -206,6 +237,10 @@ var versionedFields = statelog.RecordFields{
 	{Name: opFollowUpFiredField, Path: []string{"op"},
 		Equals: string(OpFollowUpFired)},
 	{Name: fieldFollowUpItem, Op: string(OpFollowUpSet), Path: []string{"mutation", "work_item"}},
+	{Name: fieldFollowUpAsked, Op: string(OpFollowUpSet), Path: []string{"mutation", "asked"}},
+	{Name: fieldFollowUpWords, Op: string(OpFollowUpSet),
+		Path: []string{"mutation", "working_for", "words_of"}},
+	{Name: fieldFollowUpFreed, Op: string(OpFollowUpSet), Path: []string{"mutation", "asked", "freed"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

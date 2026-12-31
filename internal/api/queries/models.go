@@ -309,7 +309,7 @@ type ModelUse struct {
 	Advisor string `json:"advisor,omitempty"`
 	// Email is "check" where the entry reads every email (`email.checks.model`),
 	// and "second_check" where it has to agree before one is refused
-	// (`email.checks.second_model`), set whether or not email is on.
+	// (`email.checks.second_model`). Neither while email is off.
 	Email    string `json:"email,omitempty"`
 	Position int    `json:"position"`
 	// Written is whether the seat wrote the field that resolved the job;
@@ -857,7 +857,7 @@ func usedBy(company *config.Company, key string) []ModelUse {
 	}
 	for _, h := range company.HelperModels() {
 		use, ok := helperUse(models, h.Ref, key)
-		if !ok {
+		if !ok || h.Off { // Nothing runs on what a part of Crewlet names that is off.
 			continue
 		}
 		switch h.Job {

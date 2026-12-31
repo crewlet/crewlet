@@ -36,6 +36,10 @@
   - `internal/engine.TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread`
   - `internal/sandbox.TestARunIsHandedItsTrustsWithEachGrantKeyedByItsID`
   - `internal/repoconfig.TestWalkRefusesWhatNoDigestCanStandFor`
+  - `internal/sandbox/executor.TestACheckoutOverrulesNothingARunIsLaunchedWith`
+  - `internal/sandbox/executor.TestTheCheckoutARunStartsInOverrulesNothingOfItsLaunch`
+  - `internal/notehelper.TestACheckoutsSettingsDoNotMoveTheRunsSignIn`
+  - `internal/sandbox/executor.TestNoShellIsAroundAHookOfTheRunsOwn`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -116,10 +120,14 @@ it for the run alone, and a run whose init event names a plugin from a folder th
 cover is ended there. A remote marketplace's plugins do load as it has them: the
 digest covers the settings that name it.
 
-**A trust covers what a checkout loads, never where the run signs in.** Claude
-Code lets a checkout's settings name an address, a key or a proxy, so the run's
-own settings, which come before them, name each of those the checkout does, with
-the value the run has without it.
+**A trust covers what a checkout loads, never where the run signs in nor what it is
+launched with.** Claude Code lets a checkout's settings name an address, a key or a
+proxy, and set any variable over the one the run was started with: its `PATH`, the
+company's own, or one that has another model answer. So the run's own settings, which
+come before them, name each of those the checkout does, with the value the run has
+without it. What the launch gives counts in its vendor's own cloud too. What it says
+nothing of is the checkout's to set, a program before every command line among it,
+which the run's own hooks are started without.
 
 **A Claude Code run's checkout is held to its digest until it ends** by a hook
 that Claude Code asks before it takes up a changed file: anything but the

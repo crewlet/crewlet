@@ -44,6 +44,7 @@ import {
   TableDateCell,
 } from "@crewlethq/ui";
 import { BrainGlyph } from "@crewlethq/icons/glyphs";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
 import { href } from "~/app/router.tsx";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
@@ -306,6 +307,7 @@ export function Turns({
         >
           <Card.Title as="h3">Turns</Card.Title>
         </Card.Header>
+        <EmailsWithheld said={list.answers.map((p) => p.emails_withheld)} />
         <QueryState error={list.error} refusal={list.refusal} loading={false}>
           <DataGrid
             name="prof-turns"
@@ -343,6 +345,8 @@ export function Turns({
                   return (
                     <TurnWhatCell
                       summary={t.summary}
+                      emails={t.emails}
+                      withheld={list.answers.some((p) => p.emails_withheld)}
                       item={t.work_item ?? live?.item}
                       doing={live?.words}
                     />
