@@ -326,3 +326,33 @@ func TestACloserLookGivesTheReadersUp(t *testing.T) {
 		}
 	}
 }
+
+// A QUESTION THAT SOMEBODY STILL OWES AN ANSWER TO IS KEPT, however often one that answers at once is asked meanwhile, as an election
+// does. One that nobody ever answers goes in its turn.
+//
+// Mutation: forget the oldest one first, answered or not; forget none; or take a question to everybody for answered by those known.
+func TestAQuestionThatIsOwedAnAnswerIsKept(t *testing.T) {
+	t.Parallel()
+	r, own := recordOf("a"), copies(held("a", 266, 1, 266), false)
+	r.isThere(idOf("b"), "B1", noon)
+	r.isThere(idOf("c"), "C1", noon)
+	kept := func(number uint64) bool { return r.question(number).own != nil }
+	everybody := r.asksNow([]string{everyServer}, own, noon)
+	r.isDone(idOf("b"), everybody)
+	r.isDone(idOf("c"), everybody)
+	both := r.asksNow([]string{"B1", "C1"}, own, noon)
+	r.isDone(idOf("b"), both)
+	for range electionAsks {
+		r.isDone(idOf("b"), r.asksNow([]string{"B1"}, own, noon))
+	}
+	if !kept(everybody) || !kept(both) || len(r.questions) != questionsKept {
+		t.Errorf("after an election's questions to one member: it keeps the one to everybody %t, the one that the other owes %t, and %d in all; want both of %d",
+			kept(everybody), kept(both), len(r.questions), questionsKept)
+	}
+	for range questionsKept {
+		r.asksNow([]string{"C1"}, own, noon)
+	}
+	if kept(everybody) || kept(both) || len(r.questions) != questionsKept {
+		t.Errorf("after as many that nobody answers it keeps the old ones: %t and %t, and %d in all", kept(everybody), kept(both), len(r.questions))
+	}
+}

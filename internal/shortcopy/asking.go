@@ -15,8 +15,9 @@ const (
 	// server that is gone, holds up that member's alone, and until the tick after ([relookEvery]) at most.
 	answersIn = relookEvery - time.Second
 
-	// questionsKept is how many regular questions are remembered with what this member held before each. A server that is that far
-	// behind gets twelve a minute, so its answers count for a minute and a half. One to an older question decides nothing.
+	// questionsKept is how many regular questions are remembered with what this member held before each, those that everybody answered
+	// forgotten first: one election may ask one member fifty times while another's answer is on its way. A server that far behind gets
+	// twelve a minute, so its answers count for a minute and a half. One to an older question decides nothing.
 	questionsKept = 20
 )
 
@@ -27,6 +28,8 @@ type asking struct {
 	own    map[string]streamCopy
 	// stood is up to where a server, by its id, had applied each group's log before it counted.
 	stood map[string]map[string]uint64
+	// due is who hasn't answered it yet, [everyServer] among them where that was asked: nobody knows how many that are.
+	due map[peerID]bool
 }
 
 // waiting is a regular question that a member hasn't answered: which, since when, and whether something came up meanwhile that asks
@@ -96,13 +99,20 @@ func (r *record) isFree(member peerID, now time.Time) bool {
 // asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
 func (r *record) asksNow(whom []string, own map[string]streamCopy, now time.Time) uint64 {
 	r.numbered++
-	r.questions = append(r.questions, asking{r.numbered, own, map[string]map[string]uint64{}})
-	r.questions = r.questions[max(0, len(r.questions)-questionsKept):]
+	due, everyone := map[peerID]bool{}, slices.Contains(whom, everyServer)
+	if everyone {
+		due[everyServer] = true
+	}
 	for member, s := range r.servers {
-		if slices.Contains(whom, everyServer) || slices.Contains(whom, s.id) {
-			r.waits[member] = waiting{number: r.numbered, at: now}
+		if everyone || slices.Contains(whom, s.id) {
+			r.waits[member], due[member] = waiting{number: r.numbered, at: now}, true
 		}
 	}
+	if len(r.questions) >= questionsKept {
+		answered := slices.IndexFunc(r.questions, func(q asking) bool { return len(q.due) == 0 })
+		r.questions = slices.Delete(r.questions, max(0, answered), max(0, answered)+1)
+	}
+	r.questions = append(r.questions, asking{r.numbered, own, map[string]map[string]uint64{}, due})
 	return r.numbered
 }
 
@@ -117,6 +127,7 @@ func (r *record) question(number uint64) asking {
 
 // isDone ends the wait for member's answer to the question of that number, and is whether one more is due.
 func (r *record) isDone(member peerID, number uint64) (again bool) {
+	delete(r.question(number).due, member)
 	q, asked := r.waits[member]
 	if !asked || q.number != number {
 		return false
