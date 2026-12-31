@@ -418,7 +418,8 @@ bucket's stream leader**, which has applied every write it acknowledged. The
 guarantee is *read-your-writes across the fleet*: a read reflects every write
 acknowledged anywhere before the read began, but for
 [a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
-may miss what other nodes wrote. A read of a key never misses what its own node wrote, unless an
+may miss what other nodes wrote. A read of a key never misses what its own node wrote, unless
+[the broker's clock is ahead and it made the bucket a moment before](#the-three-valued-answer), or an
 external cluster [has no way to show it](#the-three-valued-answer).
 
 The client's own reads do not give that. Measured on a three-member cluster

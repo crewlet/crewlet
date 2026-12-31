@@ -70,10 +70,10 @@ func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 // what is known of one stream against another of its name.
 //
 // Mutations: let what is known go after a while; never take less, or never an older stream; count from the
-// first word of less though more was stated or written since, or from another leader's; have a write below
-// the end count for the end; leave out a write of meanwhile, or of just before the question, or hold that
-// against a word for good or a stream made after it; hold a word to what was known as it came; let what is
-// known of a stream before stand; take an older stream's word.
+// first word of less though more was stated or written since, or from one of another leader or stream; have
+// a write below the end count for the end; leave out a write of meanwhile, or of just before the question,
+// or hold that against a word for good or a stream made after it; hold a word to what was known as it came;
+// let what is known of a stream before stand; take an older stream's word.
 func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -165,7 +165,9 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		first, second = second, third
 
 		// OF ONE MADE ANEW BY A CLOCK THAT IS BEHIND, whose writes may show more than was known.
-		says("of one made before", Index{Last: 1, Made: first}, false)
+		says("of one made longer before", Index{Last: 1, Made: first.Add(-time.Millisecond)}, false)
+		time.Sleep(lessFor)
+		says("of one made before, by the same leader", Index{Last: 1, Made: first}, false)
 		p.Wrote(8, time.Now())
 		time.Sleep(lessFor)
 		says("once no old leader states it", Index{Last: 2, Made: first}, true)
