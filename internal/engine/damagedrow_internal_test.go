@@ -260,8 +260,8 @@ func TestANodeBehindTheCutKnowsItWhateverTheTrimsRow(t *testing.T) {
 	}
 	behind("no row")
 
-	// THE NEXT TRIM SAYS IT TOO, though it permits nothing itself (no backup, and nothing old enough): as the row broke
-	// between the last one's row and its purge, or was removed.
+	// THE NEXT TRIM SAYS IT TOO, whatever it permits itself, which hangs on when each node's position arrives: as the row
+	// broke between the last one's row and its purge, or was removed.
 	r := trimsAs(f.a, "node-t")
 	for _, what := range []string{"no row", "a damaged row"} {
 		if what == "a damaged row" {
@@ -275,8 +275,8 @@ func TestANodeBehindTheCutKnowsItWhateverTheTrimsRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		row, _, err := f.b.backends.Fleet.Floor(t.Context(), days)
-		if err != nil || !row.Blocked() || row.Removed != stats.FirstSeq || row.Floor != stats.FirstSeq || row.By != r.nodeID {
-			t.Errorf("%s: the trim wrote %+v (%v), want a blocked one with all below %d gone", what, row, err, stats.FirstSeq)
+		if err != nil || row.Removed != stats.FirstSeq || row.Floor != stats.FirstSeq || row.By != r.nodeID {
+			t.Errorf("%s: the trim wrote %+v (%v), want one of its own with all below %d gone", what, row, err, stats.FirstSeq)
 		}
 		behind("the row written over " + what)
 	}
