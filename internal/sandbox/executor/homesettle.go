@@ -305,6 +305,7 @@ const settleLent = `hzmid() { [ -z "${hzgo-}" ] && [ -n "${crh-}" ] && [ -n "${h
 	// A copy with no entry is a killed hold's ([holdHomeWith]).
 	`if [ -z "$b$r$m" ]; then COPYGONE; fi; [ -e "$k" ] || [ -e "$kNONE" ] || { hcopy "$t" "$k.lockn.$hln" && hzclean "$k.lockn.$hln" "$t" && hours && mv -f "$k.lockn.$hln" "$k"; } || exit 1; ` +
 	// WHAT WAS CHANGED IN THAT FILE SINCE THE WORD WAS LEFT, no run holding it, is told by the word's own text (settings-back's `word`).
+	// Where the word has no time none is known, and the note is empty: the file was last saved before that run's hold then, so before the link was saved over.
 	`hheld "$t" || [ -d "$kRAN" ] || [ ! -f "$k" ] || { ( umask 077; rm -rf "$kRAN.new"; mkdir "$kRAN.new" && for hzf in launched from; do cat < "$k" > "$kRAN.new/$hzf" || exit 1; done && cat < "$hwtSHAREDLENT/own" > "$kRAN.new/word" && ` +
 	`{ if [ -f "$hwtSHAREDLENT/left" ] && hsame "$t" "$hwtSHAREDLENT/left"; then [ ! -f "$hwtSHAREDLENT/when" ] || cat < "$hwtSHAREDLENT/when"; else hztimes "$t"; fi; } > "$kWHEN.new" && mv -f "$kWHEN.new" "$kWHEN" && : > "$kRAN.new/whole" ) && hours && mv -f "$kRAN.new" "$kRAN"; } || exit 1; ` +
 	`[ -f "$k" ] && [ ! -L "$k" ] && mkdir -p "$k.d" && { printf '%s\n%s\n%s\n\n%s\n' "$hn" "$crh" "$crb" "$hwt"; ( hvia "$hwt" "$hzto" ); } > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k.d/$o" || exit 1; hzruns ) || hly=$?; hlfree; exit "$hly" ) || { hzlet; return 1; }; ` +
