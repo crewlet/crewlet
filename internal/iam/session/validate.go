@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -441,10 +442,16 @@ func (s *Signer) ValidateOpen(ctx context.Context, directory Directory,
 }
 
 // validate is [Signer.Validate], and [Signer.ValidateOpen] when open is true.
+//
+// THE KEYS ARE READ ONCE, so a cookie is re-issued under a key that ends no
+// later than the one it arrived under. They may change while the rows are read,
+// as everybody is signed out because somebody has the old ones: read again for
+// the re-issue, they would hand that somebody a cookie under the new one.
 func (s *Signer) validate(ctx context.Context, directory Directory,
 	cookie string, open bool) Validation {
 
-	b, err := s.parse(cookie)
+	keys := s.keys.Get()
+	b, err := s.parse(cookie, keys)
 	switch {
 	case errors.Is(err, errKeyEnded):
 		return Validation{Row: RowEnded, Detail: err.Error()}
@@ -484,7 +491,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// proof, so both must move the idle deadline: an arm that served
 	// without re-issuing would let a session in continuous use on a
 	// lagging node expire on the deadline it was minted with.
-	return s.served(v, identity, limits)
+	return s.served(v, identity, limits, keys)
 }
 
 // Standing is the row one read of the estate puts a bearer on — the half of
@@ -650,7 +657,7 @@ func StandingOf(person string, since uint64, identity Identity, err error) Valid
 // why the throttle exists at all. Its idle window is the shorter of the one it
 // was issued with and the limit in force, so a raised limit stretches no
 // session signed in before it.
-func (s *Signer) served(v Validation, identity Identity, limits Limits) Validation {
+func (s *Signer) served(v Validation, identity Identity, limits Limits, keys runtoken.DomainKeys) Validation {
 
 	b := v.Bearer
 	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Detail: v.Detail}.filled(identity)
@@ -658,6 +665,6 @@ func (s *Signer) served(v Validation, identity Identity, limits Limits) Validati
 	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out
 	}
-	out.Reissue = s.issue(b, window)
+	out.Reissue = s.issue(b, window, keys)
 	return out
 }

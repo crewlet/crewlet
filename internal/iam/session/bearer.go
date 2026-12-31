@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // THE BEARER'S WIRE FORMAT.
@@ -196,16 +197,14 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		EnrolmentOnly:     m.EnrolmentOnly,
 		Undated:           m.Undated,
 		Issuer:            m.Issuer,
-	}, s.limits().Idle), nil
+	}, s.limits().Idle, s.keys.Get()), nil
 }
 
 // issue signs one bearer issued now, its idle deadline idle later.
 //
-// IT ALWAYS SIGNS UNDER THE ACTIVE KEY, including when it is re-issuing a
-// cookie that arrived under an older one, so a session that is used moves to the
-// key in use.
-func (s *Signer) issue(b Bearer, idle time.Duration) string {
-	keys := s.keys.Get()
+// UNDER THE ACTIVE ONE OF keys, including when it is re-issuing a cookie that
+// arrived under an older one, so a session that is used moves to the key in use.
+func (s *Signer) issue(b Bearer, idle time.Duration, keys runtoken.DomainKeys) string {
 	b.KeyTag = keys.Active
 	b.IssuedAt = s.clock.Started()
 	b.IdleExpiresAt, b.idle = b.IssuedAt.Deadline(idle), idle
@@ -249,7 +248,7 @@ const fields = 11
 // issuer's proof.
 const attributes = 3
 
-// parse reads a cookie's structure and verifies its signature.
+// parse reads a cookie's structure and verifies its signature under one of keys.
 //
 // THE SIGNATURE IS CHECKED BEFORE ANY FIELD IS BELIEVED, which is the ordinary
 // rule and worth stating because the fields here are tempting to act on early:
@@ -260,13 +259,13 @@ const attributes = 3
 // AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. ONE UNDER A
 // KEY THAT ENDED IS TOLD FROM A FORGERY ([Options.Known]), AND NOTHING OF IT IS
 // HANDED ON: a key ends for whoever got hold of it, who may have written this.
-func (s *Signer) parse(cookie string) (Bearer, error) {
+func (s *Signer) parse(cookie string, keys runtoken.DomainKeys) (Bearer, error) {
 	parts := strings.Split(cookie, ".")
 	if len(parts) < fields || len(parts) > fields+attributes || parts[0] != Version {
 		return Bearer{}, fmt.Errorf("%w: %d fields at version %q",
 			ErrMalformed, len(parts), firstField(parts))
 	}
-	key, counts := s.keys.Get().ByTag[parts[1]]
+	key, counts := keys.ByTag[parts[1]]
 	ended := false
 	if !counts {
 		key, ended = s.known.Get().ByTag[parts[1]]

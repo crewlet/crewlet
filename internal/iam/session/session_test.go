@@ -122,12 +122,18 @@ type directory struct {
 	err      error
 	calls    int
 	mu       sync.Mutex
+
+	// meanwhile is what happens while the rows are read, nil for nothing.
+	meanwhile func()
 }
 
 func (d *directory) Resolve(context.Context, string, string) (session.Identity, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
+	if d.meanwhile != nil {
+		d.meanwhile()
+	}
 	if d.err != nil {
 		return session.Identity{}, d.err
 	}
@@ -387,6 +393,41 @@ func TestARenewalReachesTheSignerThatIsBuiltAlready(t *testing.T) {
 	}
 	if tag := strings.Split(after, ".")[1]; tag != runtoken.KeyTag(session.SigningDomain, "k2") {
 		t.Errorf("after the renewal a cookie names the key tagged %q, want k2's", tag)
+	}
+}
+
+// A COOKIE IS RENEWED UNDER THE KEYS THAT LET IT IN. Somebody has the old ones, everybody is signed out with another,
+// and that happens while a request of theirs waits for the rows. Read again for the answer, the keys would hand them a
+// cookie under the new one, which says whatever they wrote into the old.
+//
+// Mutation: read the keys again where the cookie is renewed.
+func TestACookieIsRenewedUnderTheKeysThatLetItIn(t *testing.T) {
+	t.Parallel()
+	for name, world := range map[string]func(*session.Identity){
+		"on rows that hold the session": func(*session.Identity) {},
+		"on rows that don't yet":        func(is *session.Identity) { is.Applied, is.Session.Found = startPos-1, false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newSignedIn(t)
+			world(&rig.dir.identity)
+			after := runtoken.OneKey("k3", "the-key-that-came-after")
+			live, known := rings.NewLive(keyring()), keyring()
+			known.Keys = append(known.Keys, after.Keys...)
+			signer, err := session.New(session.Options{Material: live, Known: known, Clock: fleettime.New(rig.clock.now, nil)})
+			if err != nil {
+				t.Fatalf("build a signer: %v", err)
+			}
+			rig.clock.advance(session.ReissueAfter + time.Minute)
+			rig.dir.meanwhile = func() { live.Replace(after) }
+			got := signer.Validate(t.Context(), rig.dir, rig.cookie)
+			if got.Answer(session.NeedRead) != session.AnswerServe || got.Reissue == "" {
+				t.Fatalf("a request that was let in before landed on %q (%s) and got the cookie %q, want one", got.Row, got.Detail, got.Reissue)
+			}
+			if next := signer.Validate(t.Context(), rig.dir, got.Reissue); next.Row != session.RowEnded {
+				t.Errorf("the cookie that it got lands on %q (%s), want %q as the one it came with", next.Row, next.Detail, session.RowEnded)
+			}
+		})
 	}
 }
 
