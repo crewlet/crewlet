@@ -134,6 +134,7 @@ type Leg struct {
 // nobody through, since it has not said that a state is unused.
 type Claims interface {
 	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	SpendClaimed(ctx context.Context, key string) (bool, error)
 	ReleaseSpend(ctx context.Context, key string) error
 }
 
@@ -265,9 +266,9 @@ func (p *Pages) use(ctx context.Context, s state) (bool, error) {
 	if !first {
 		return false, nil
 	}
-	unknown, err := p.Claims.ClaimSpend(ctx, s.handedOut(), keptFor)
+	known, err := p.Claims.SpendClaimed(ctx, s.handedOut())
 	if err != nil {
 		return false, errors.Join(fmt.Errorf("trips: look up a state: %w", err), p.Claims.ReleaseSpend(ctx, s.usedUp()))
 	}
-	return !unknown, nil
+	return known, nil
 }

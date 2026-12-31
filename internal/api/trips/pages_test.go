@@ -49,17 +49,34 @@ func person(login string) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: login, Kind: iam.KindPerson, Via: iam.SessionName(uuid.NewString())}
 }
 
-// claims are a fleet's, of which those whose key begins with down can't be reached.
+// claims are a fleet's, of which those whose key begins with down can't be reached, and what
+// becomes of those that begin with lost is never heard of: such a claim is made all the same.
 type claims struct {
 	*coordmemory.Fleet
-	down string
+	down, lost string
 }
 
 func (c *claims) ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if c.down != "" && strings.HasPrefix(key, c.down) {
 		return false, coord.ErrUnavailable
 	}
-	return c.Fleet.ClaimSpend(ctx, key, ttl)
+	first, err := c.Fleet.ClaimSpend(ctx, key, ttl)
+	return first, errors.Join(err, c.unheard(key))
+}
+
+func (c *claims) SpendClaimed(ctx context.Context, key string) (bool, error) {
+	if c.down != "" && strings.HasPrefix(key, c.down) {
+		return false, coord.ErrUnavailable
+	}
+	stands, err := c.Fleet.SpendClaimed(ctx, key)
+	return stands, errors.Join(err, c.unheard(key))
+}
+
+func (c *claims) unheard(key string) error {
+	if c.lost != "" && strings.HasPrefix(key, c.lost) {
+		return coord.ErrUnavailable
+	}
+	return nil
 }
 
 // stage is the two pages on one node, for an app that a case fills in.
@@ -586,6 +603,21 @@ func TestARegistryThatIsAwayLetsNobodyIn(t *testing.T) {
 	if address, err := s.pages.Start(t.Context(), create, ada); !errors.Is(err, coord.ErrUnavailable) || address != "" {
 		t.Errorf("a trip begins at %q, %v with the registry away", address, err)
 	}
+}
+
+// NOR DOES A LOOK-UP WHOSE ANSWER IS LOST HAND A STATE OUT: one that somebody sealed under the
+// fleet's own key is refused the next time too.
+//
+// Mutation: look it up by claiming it.
+func TestALookUpHandsNoStateOut(t *testing.T) {
+	t.Parallel()
+	s, ada := newStage(t), person("ada.admin")
+	forged := s.sealedAs("trips/state", s.begins(s.pages, ada, create), ada.Via, iam.SessionName(uuid.NewString()))
+	s.claims.lost = "trip|out|"
+	s.page(s.lands(ada, forged), http.StatusServiceUnavailable, forged, "Reload this page")
+	s.claims.lost = ""
+	s.page(s.lands(ada, forged), http.StatusBadRequest, forged, "Begin again in Crewlet")
+	s.landed(0, "one that was never handed out")
 }
 
 // WHAT IS NOT THERE ANY MORE IS SAID BEFORE ANYTHING IS USED UP, with what to do about an app that

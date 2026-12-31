@@ -317,6 +317,11 @@ type SpendClaims interface {
 	// error.
 	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
 
+	// SpendClaimed reports whether a claim of key stands, and MAKES NONE: a
+	// caller that claimed to find out would leave one where its answer is lost.
+	// An empty key is an error.
+	SpendClaimed(ctx context.Context, key string) (bool, error)
+
 	// ReleaseSpend drops a spend claim this caller made and must not keep.
 	ReleaseSpend(ctx context.Context, key string) error
 }
