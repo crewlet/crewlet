@@ -246,8 +246,8 @@ func codexPluginsOn(ctx context.Context, a *appServer, read codexConfigRead) boo
 	if codexConfiguredPlugin(read.Config.Plugins) {
 		return true
 	}
-	defer func(bound time.Duration) { a.bound = bound }(a.bound)
-	a.bound = min(a.bound, codexPluginsWait)
+	ctx, cancel := context.WithTimeout(ctx, codexPluginsWait)
+	defer cancel()
 	answer, err := a.call(ctx, "plugin/installed", map[string]any{})
 	if err != nil {
 		return true
