@@ -34,7 +34,7 @@ import (
 )
 
 // together serves the broker's store as it lies to both nodes at once, so that one goes on while the other starts.
-func (n *lostRead) together(t *testing.T) {
+func (n *lostRead) together(t *testing.T) *externaltest.Server {
 	t.Helper()
 	dir := n.node.Stream.StoreDir
 	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
@@ -45,6 +45,7 @@ func (n *lostRead) together(t *testing.T) {
 		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
 		b.Coordination.Type, b.Coordination.LeaseTTLSeconds = config.CoordinationEmbeddedKV, time.Hour.Seconds()
 	}
+	return srv
 }
 
 // bootPresent is [bootNodeWith] of a node that holds its presence and watches the others', as only a whole start does.

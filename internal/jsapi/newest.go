@@ -26,7 +26,8 @@ import (
 // so nobody removes it: the leader drops it once unheard for [passStays].
 //
 // NEVER OVER A STREAM THAT DROPS WHAT WAS READ: a work queue, as every mailbox stream is, or one kept
-// by interest. The leader alone counts the pass as a reader (measured on v2.15.4). One without
+// by interest. [Leader.Messages] and [Leader.Next] refuse it; [Leader.Newest] is for a bucket or a state
+// log and doesn't ask. The leader alone counts the pass as a reader (measured on v2.15.4). One without
 // acknowledgements deletes what no other reader is to have. With them, what others acknowledge while it
 // stands goes from the leader's copy alone (by interest) or stays for good (a work queue of one copy).
 
@@ -45,9 +46,10 @@ var errNoWord = errors.New("no word of the leader arrived either")
 // both made the consumer and deliver to the one inbox ([deliveries]).
 var ErrLedBefore = errors.New("a server that led before answers too")
 
-// ErrOtherCopy is a server that made a pass's consumer an ordinary one, which any member's
-// copy may serve. Another pass would be no better.
-var ErrOtherCopy = errors.New("jsapi: the server does not read a pass from the stream leader's own copy")
+// ErrOtherCopy is a server that made a pass's consumer an ordinary one, which any member's copy may
+// serve, or a stream not kept by age or limits, over which none is asked for ([Leader.Messages]). Another pass
+// would be no better.
+var ErrOtherCopy = errors.New("jsapi: no pass is to be had over the stream leader's own copy")
 
 // Pass is one reading of the messages under its filters ([Leader.Newest], [Leader.Messages]).
 type Pass struct {
@@ -70,6 +72,10 @@ type Pass struct {
 	// its way on top ([PassQuiet]). Where the leader shows that nothing is, it is taken for lost after
 	// [PassIdle] ([word]).
 	Quiet time.Duration
+
+	// first, where it is set, ends the pass with the first message from that sequence on, and the
+	// server sends no other ([Leader.none]).
+	first uint64
 }
 
 // Delivery is one message a pass delivered.
@@ -307,7 +313,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
 			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
 		reached = reached || meta.Sequence.Stream >= p.UpTo
-		if meta.NumPending == 0 && reached {
+		if meta.NumPending == 0 && reached || p.first > 0 {
 			return nil
 		}
 	}
@@ -364,6 +370,11 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 		DeliverPolicy: policy, AckPolicy: server.AckNone, MaxDeliver: 1,
 		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
 		MemoryStorage: true, Replicas: 1}
+	if p.first > 0 {
+		// THE SERVER STOPS AFTER ONE: it sends no more than it waits to hear of, and nobody tells it
+		// of any. By its flow control alone it sends two megabytes before it waits.
+		config.OptStartSeq, config.AckPolicy, config.MaxAckPending = p.first, server.AckExplicit, 1
+	}
 	if len(p.Filters) == 1 {
 		config.FilterSubject = p.Filters[0]
 	} else {
