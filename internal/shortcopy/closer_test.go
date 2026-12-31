@@ -714,8 +714,8 @@ func TestAnAskingLetsLooksBeginEveryFewSeconds(t *testing.T) {
 		w.record.begun[c] = last
 		w.asksCloser(func(*record, peerID, time.Time) bool { return true })
 		q, asked := w.record.closerAsked[c]
-		if !asked || q.underWay != tc.underWay || w.record.begun[c].After(last) == tc.underWay {
-			t.Errorf("%s: it is asked: %t, for the looks under way alone: %t, want %t; noted as a round: %t", name, asked, q.underWay, tc.underWay, w.record.begun[c].After(last))
+		if round := !w.record.begun[c].Equal(last); !asked || q.underWay != tc.underWay || round == tc.underWay {
+			t.Errorf("%s: it is asked: %t, for the looks under way alone: %t, want %t; noted as a round: %t", name, asked, q.underWay, tc.underWay, round)
 		}
 	}
 }
