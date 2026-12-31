@@ -59,12 +59,11 @@ func codexStartDocs(name string, names []string, limit int) []byte {
 }
 
 // writeCodexStart readies the run's file in its start directory: the
-// directory asked ([startRules.look]), but where the seat's own instructions
-// come there (given, [codexStartInstructions]); a name taken for the file
-// ([leased.claim]) and what Codex is started with written ([codexStartDocs]).
-// It returns what the standing instructions say in the file's place, "" where
-// the script writes it.
-func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded, given bool) (string, error) {
+// directory asked ([startRules.look]), the seat's own instructions there by
+// now ([memoryStore.Composes]); a name taken for the file ([leased.claim]) and
+// what Codex is started with written ([codexStartDocs]). It returns what the
+// standing instructions say in the file's place, "" where the script writes it.
+func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded) (string, error) {
 	h := Codex{}.checkoutHome(paths)
 	name, err := startRulesName()
 	if err != nil {
@@ -73,7 +72,7 @@ func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guar
 	if err = h.start.lease.lookOver(ctx, box); err != nil {
 		return "", err
 	}
-	taken, err := h.start.look(ctx, box, guarded.docNames, guarded.docNamesUnread || given)
+	taken, err := h.start.look(ctx, box, guarded.docNames, guarded.docNamesUnread)
 	if err != nil {
 		return "", err
 	}

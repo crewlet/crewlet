@@ -57,14 +57,14 @@ func TestNoOtherPackageLinksTheLibrary(t *testing.T) {
 		if err != nil || !strings.Contains(string(text), `"github.com/BurntSushi/toml`) {
 			return err
 		}
-		rel, err := filepath.Rel(root, file)
+		rel, err := filepath.Rel(root, filepath.Dir(file))
 		by = append(by, filepath.ToSlash(rel))
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"internal/tomltext/tomltext.go"}; !slices.Equal(by, want) {
+	if want := []string{"internal/tomltext"}; !slices.Equal(slices.Compact(by), want) {
 		t.Errorf("the TOML library is linked by %q, want %q alone: read TOML through internal/tomltext", by, want)
 	}
 }

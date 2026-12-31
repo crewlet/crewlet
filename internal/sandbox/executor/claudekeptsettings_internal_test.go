@@ -184,7 +184,11 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := treeOf(t, dir)
-	faults, err := claudeFaults(t.Context(), box, paths, switches, string(content))
+	seats, err := executorkeep.ClaudeSettings.Split(string(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults, err := claudeFaults(t.Context(), box, paths, switches, nil, seats)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +201,7 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 		"permissions.defaultMode", "sandbox", "statusLine"}; !slices.Equal(names, want) {
 		t.Errorf("Claude Code's answer names %q, want %q", names, want)
 	}
-	if about := readBoxFile(asked, "about"); about != string(content) {
+	if about := readBoxFile(asked, "about"); about != executorkeep.ClaudeSettings.Join(seats) {
 		t.Errorf("Claude Code was asked about\n%s", about)
 	}
 	env := "\n" + readBoxFile(asked, "env")
