@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // messagesOf is a reading of LOG by p, each message as "subject@sequence=data".
