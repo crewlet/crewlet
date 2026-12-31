@@ -1521,6 +1521,55 @@ func TestBehindAShutDoorAModelIsAskedOftenOnlyWhereEmailWaitsForIt(t *testing.T)
 	}
 }
 
+// THE LOG SAYS WHEN A MODEL THAT GAVE NO ANSWER IS ASKED AGAIN, by what the other tests say once it has given none: a
+// server that starts asks them all at once, and they answer while the model thinks. So the first line of a start says
+// three minutes where only the models keep the door shut. One that says an hour may be early, and never late.
+//
+// Not parallel: it reads the process's log.
+//
+// Mutations, each red: work the wait out before the model is asked; say "in 1h".
+func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		port, later coord.MailAnswer // as the model breaks off, and behind that
+		says        string
+		again       time.Duration
+	}{
+		"only the models keep the door shut": {coord.MailYes, coord.MailYes, "in 3m", emailTrialAtWork},
+		"there is no port to listen at":      {coord.MailNo, coord.MailNo, "within 1h", emailTrialEvery},
+		"the port answers later":             {coord.MailCantTell, coord.MailYes, "within 1h", emailTrialAtWork},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lines := processLog(t)
+			synctest.Test(t, func(t *testing.T) {
+				other, port := keepsWaiting(), &scriptedTest{answer: c.port}
+				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": &promptModel{word: "fine"}, "other": other})
+				r.e.clock = nil
+				r.e.email.tests = append(theTests(t, r.e, "builds"), testsCalled(t, r.e, emailModelTest, emailSecondModelTest)...)
+				r.e.email.tests = append(r.e.email.tests, port.test("port", true, true))
+				r.e.startEmail(t.Context())
+				defer r.e.stopEmail()
+				other.goesOn(&llm.Error{Kind: llm.KindServer, Err: errUnsaid})
+				port.says(c.later)
+				said := lines("email_model_gave_no_word")
+				if len(said) != 1 {
+					t.Fatalf("a model that broke off once has the lines %v", said)
+				}
+				if detail, _ := said[0]["detail"].(string); !strings.Contains(detail, "is asked again "+c.says+", ") {
+					t.Errorf("the log says %q, want that the model is asked again %s", detail, c.says)
+				}
+				time.Sleep(c.again - time.Second)
+				if had := other.had(); had != "test" {
+					t.Errorf("a second before that the model was asked %q", had)
+				}
+				time.Sleep(time.Second)
+				if had := other.had(); had != "test test" {
+					t.Errorf("after %v the model was asked %q", c.again, had)
+				}
+			})
+		})
+	}
+}
+
 // A TRIAL THAT ASKED NOBODY IS NO ANSWER OF THE MODEL'S, and is made again at the next test: no
 // slot came free for it, the coordination store didn't say what was left, the last tokens went
 // meanwhile, or email went off while the model thought. Kept for an hour, it would hold a door
