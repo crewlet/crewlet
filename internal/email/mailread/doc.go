@@ -167,6 +167,9 @@
 //     what the format of a cell does not write, a layer of a PDF that is off, and a field or a
 //     note that is.
 //
+// Letters of an office file are seen by the line around them as well as by their ink, and with a
+// shadow, a glow or a relief in any color.
+//
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
 // A PDF has no text, only letters at places. They are put on lines as they stand on the page,

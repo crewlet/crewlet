@@ -14,6 +14,17 @@ type drawnThing struct {
 	covers  bool // whether nobody sees what lies behind it
 }
 
+// hollowForms are the forms of shapes that have their letters in a hole or beside a bend, such
+// as the ring around a number.
+const hollowForms = " arc bentArrow bentUpArrow blockArc chord circularArrow corner curvedDownArrow curvedLeftArrow curvedRightArrow " +
+	"curvedUpArrow diagStripe donut frame halfFrame leftCircularArrow leftRightCircularArrow line lineInv noSmoking pie swooshArrow uturnArrow "
+
+// isHollow is whether the element of a form says one of these, or one that is drawn point by
+// point, of which nobody knows it.
+func isHollow(e *officeTag) bool {
+	return e.name == "a:custGeom" || isAmong(e.attr("prst"), hollowForms)
+}
+
 // thing reads the one that begins with e. in is how the groups move it that it stands in.
 func (w *officeText) thing(e *officeTag, in matrix) drawnThing {
 	w.r.spend(workKept)
@@ -60,6 +71,9 @@ func (w *officeText) thing(e *officeTag, in matrix) drawnThing {
 	}
 	return t
 }
+
+// isPaint is whether a fill can be seen.
+func (c *color) isPaint() bool { return c != nil && (c.any || c.a > faint) }
 
 // placed reads from the element begun last where a thing lies, and if it is a group how that
 // moves what it holds.

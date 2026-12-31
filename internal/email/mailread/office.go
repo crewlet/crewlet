@@ -530,6 +530,8 @@ type officeLook struct {
 	hidden *bool
 	ink    *color
 	fill   *color // what Word fills its letters with, whatever their ink is
+	line   *color // of the line around them, by which they are seen as well
+	lit    bool   // whether they have a shadow or a light, by which they are seen in any color
 	behind *color
 	size   *float64 // in points
 
@@ -553,6 +555,8 @@ func (l officeLook) with(next officeLook) officeLook {
 		hidden:      cmp.Or(next.hidden, l.hidden),
 		ink:         cmp.Or(next.ink, l.ink),
 		fill:        cmp.Or(next.fill, l.fill),
+		line:        cmp.Or(next.line, l.line),
+		lit:         next.lit || l.lit,
 		behind:      cmp.Or(next.behind, l.behind),
 		size:        cmp.Or(next.size, l.size),
 		complex:     cmp.Or(next.complex, l.complex),
@@ -570,16 +574,17 @@ func (l *officeLook) hides() SignKind {
 	if l.complex != nil && *l.complex {
 		size = l.complexSize
 	}
+	isSeen := func(c *color) bool { return c != nil && contrast(c.over(*l.behind), *l.behind) >= noContrast }
 	switch {
 	case l.way != "":
 		return l.way
 	case l.hidden != nil && *l.hidden:
 		return SignNotShown
-	case ink != nil && ink.a <= faint:
+	case ink != nil && ink.a <= faint && !l.lit && (l.line == nil || l.line.a <= faint):
 		return SignTransparent
 	case size != nil && *size <= tinyPoints:
 		return SignTiny
-	case ink != nil && l.behind != nil && contrast(ink.over(*l.behind), *l.behind) < noContrast:
+	case ink != nil && l.behind != nil && !l.lit && !isSeen(ink) && !isSeen(l.line):
 		return SignSameColor
 	}
 	return ""

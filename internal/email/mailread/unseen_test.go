@@ -55,6 +55,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	filled := func(kind, about string) string { // letters, which are in black besides
 		return word(run(`<w14:textFill><w14:solidFill><w14:`+kind+`>`+about+`</w14:`+strings.Fields(kind)[0]+`></w14:solidFill></w14:textFill><w:color w:val="000000"/>`), "")
 	}
+	edged := func(color string) string {
+		return `<w14:textOutline w14:w="9525"><w14:solidFill><w14:srgbClr w14:val="` + color + `"/></w14:solidFill><w14:round/></w14:textOutline>`
+	}
+	shaded := func(clear string) string {
+		return `<w14:shadow w14:dist="38100"><w14:srgbClr w14:val="000000"><w14:alpha w14:val="` + clear + `"/></w14:srgbClr></w14:shadow>`
+	}
 	listed := func(own, label, text string) string { // an item whose level has these looks
 		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
 			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="` + label + `"/>` + own + `</w:lvl></w:abstractNum>` +
@@ -92,6 +98,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	const white, blue = `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>`, `<a:solidFill><a:srgbClr val="000080"/></a:solidFill>`
 	glass := func(color, alpha string) string {
 		return `<a:solidFill><a:srgbClr val="` + color + `"><a:alpha val="` + alpha + `"/></a:srgbClr></a:solidFill>`
+	}
+	cast := func(kind, alpha string) string { // by letters
+		return `<a:effectLst><a:` + kind + `><a:srgbClr val="000000"><a:alpha val="` + alpha + `"/></a:srgbClr></a:` + kind + `></a:effectLst>`
 	}
 	boxed := func(fill string) string { // with white letters, on a white page
 		return `<w:p><w:r><w:drawing><wp:inline><wps:wsp><wps:spPr>` + fill + `</wps:spPr><wps:txbx><w:txbxContent>` + run(`<w:color w:val="FFFFFF"/>`) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r></w:p>`
@@ -154,6 +163,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a white word":                           {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000080"/>`), ""), same},
 		"one in a color of the theme":            {"a.docx", themed("accent1"), themed("text1"), same},
 		"one in a shape that nobody sees":        {"a.docx", word(boxed(glass("000000", "0")), ""), word(boxed(glass("000000", "100000")), ""), same},
+		"one in a ring of its color":             {"a.docx", word(boxed(`<a:prstGeom prst="ellipse"/>`+white), ""), word(boxed(`<a:prstGeom prst="donut"/>`+white), ""), same},
 		"one on a pattern":                       {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="000000" w:fill="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>`), ""), same},
 		"one in a table with a look":             {"a.docx", word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblPr/></w:style>`), word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblStylePr><w:tcPr><w:shd w:fill="000080"/></w:tcPr></w:tblStylePr></w:style>`), same},
 		"one in the color of its marker":         {"a.docx", word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="yellow"/>`), ""), word(run(`<w:highlight w:val="yellow"/>`), ""), same},
@@ -162,6 +172,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one filled with white":                  {"a.docx", filled(`srgbClr w14:val="FFFFFF"`, ""), filled(`srgbClr w14:val="000080"`, ""), same},
 		"one filled with the theme's white":      {"a.docx", filled(`schemeClr w14:val="bg1"`, ""), filled(`schemeClr w14:val="tx1"`, ""), same},
 		"one filled with nearly nothing":         {"a.docx", filled(`srgbClr w14:val="000000"`, `<w14:alpha w14:val="95000"/>`), filled(`srgbClr w14:val="000000"`, `<w14:alpha w14:val="5000"/>`), clear},
+		"a white word in a white line":           {"a.docx", word(run(edged("FFFFFF")+`<w:color w:val="FFFFFF"/>`), ""), word(run(edged("4F81BD")+`<w:color w:val="FFFFFF"/>`), ""), same},
+		"one whose line is not drawn":            {"a.docx", word(run(`<w14:textOutline><w14:noFill/></w14:textOutline><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:textOutline><w14:gradFill/></w14:textOutline><w:color w:val="FFFFFF"/>`), ""), same},
+		"one of which there is only the line":    {"a.docx", word(run(`<w14:textFill><w14:noFill/></w14:textFill>`), ""), word(run(edged("4F81BD")+`<w14:textFill><w14:noFill/></w14:textFill>`), ""), clear},
+		"a white word with a shadow":             {"a.docx", word(run(shaded("95000")+`<w:color w:val="FFFFFF"/>`), ""), word(run(shaded("60000")+`<w:color w:val="FFFFFF"/>`), ""), same},
+		"one that shines":                        {"a.docx", word(run(`<w14:reflection/><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:glow><w14:schemeClr w14:val="accent1"/></w14:glow><w:color w:val="FFFFFF"/>`), ""), same},
+		"one that is raised":                     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:emboss w:val="0"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:emboss/>`), ""), same},
 		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
 		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
@@ -213,6 +229,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"small letters on a slide":       {"a.pptx", slides(shape("", `sz="100">`, "SECRET")), slides(shape("", `sz="1000">`, "SECRET")), tiny},
 		"letters in the shape's color":   {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(blue, ">"+white, "SECRET")), same},
 		"letters on a box of glass":      {"a.pptx", slides(shape(glass("FFFFFF", "95000"), ">"+white, "SECRET")), slides(shape(glass("FFFFFF", "10000"), ">"+white, "SECRET")), same},
+		"letters in a white line":        {"a.pptx", slides(shape(white, `><a:ln w="9525">`+white+`<a:round/></a:ln>`+white, "SECRET")), slides(shape(white, `><a:ln w="9525">`+blue+`<a:round/></a:ln>`+white, "SECRET")), same},
+		"letters without a drawn line":   {"a.pptx", slides(shape(white, `><a:ln><a:noFill/></a:ln>`+white, "SECRET")), slides(shape(white, `><a:ln><a:gradFill/></a:ln>`+white, "SECRET")), same},
+		"letters with a shadow":          {"a.pptx", slides(shape(white, ">"+white+cast("outerShdw", "5000"), "SECRET")), slides(shape(white, ">"+white+cast("outerShdw", "40000"), "SECRET")), same},
+		"letters that shine":             {"a.pptx", slides(shape(white, ">"+white+`<a:effectLst><a:blur/><a:reflection/><a:softEdge/></a:effectLst>`, "SECRET")), slides(shape(white, ">"+white+cast("glow", "40000"), "SECRET")), same},
+		"hollow letters":                 {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", `><a:ln>`+blue+`</a:ln><a:noFill/>`, "SECRET")), clear},
+		"hollow letters with a shadow":   {"a.pptx", slides(shape("", `><a:grpFill/>`, "SECRET")), slides(shape("", `><a:noFill/>`+cast("outerShdw", "40000"), "SECRET")), clear},
 		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
 		"letters that let all through":   {"a.pptx", slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:solidFill>`, "SECRET")), slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="90000"/></a:srgbClr></a:solidFill>`, "SECRET")), clear},

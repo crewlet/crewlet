@@ -443,15 +443,13 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		case "w:cs", "w:rtl":
 			l.complex = new(isOn(value))
 		case "w14:textFill":
-			l.fill = &pattern
-			w.x.each(func(e *officeTag) {
-				switch e.name {
-				case "w14:solidFill":
-					l.fill = w.filled()
-				case "w14:noFill":
-					l.fill = &color{}
-				}
-			})
+			l.fill = cmp.Or(w.wordFill(), &pattern)
+		case "w14:textOutline":
+			l.line = cmp.Or(w.wordFill(), l.line)
+		case "w14:shadow", "w14:glow":
+			l.lit = l.lit || w.filled().isPaint()
+		case "w:shadow", "w:emboss", "w:imprint", "w14:props3d":
+			l.lit = l.lit || isOn(value)
 		case "w:w": // how wide its letters are, in hundredths
 			if e.number("val", 100) <= 10 {
 				l.size = new(0.0)
@@ -479,6 +477,22 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 	})
 }
 
+// wordFill is what the element begun last fills letters or the line around them with, or nil
+// where it doesn't say it.
+func (w *officeText) wordFill() (fill *color) {
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "w14:solidFill":
+			fill = w.filled()
+		case "w14:gradFill":
+			fill = &pattern
+		case "w14:noFill":
+			fill = &color{}
+		}
+	})
+	return fill
+}
+
 // wordPlaces are the attributes that move a paragraph, a frame or a table.
 var wordPlaces = map[string]string{"w:ind": "left start firstLine hanging", "w:framePr": "x y", "w:tblInd": "w", "w:tblpPr": "tblpX tblpY"}
 
@@ -489,18 +503,28 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 	}
 	w.x.each(func(e *officeTag) {
 		switch e.name {
+		case "a:ln":
+			w.x.each(func(e *officeTag) { l.line = cmp.Or(w.fillOf(e), l.line) })
 		case "a:solidFill":
 			l.ink = w.filled()
-		case "a:noFill":
+		case "a:noFill", "a:grpFill": // which Office takes for none in a text
 			l.ink = &color{}
 		case "a:gradFill", "a:blipFill", "a:pattFill":
 			l.ink = &pattern
+		case "a:effectLst", "a:effectDag":
+			w.x.each(func(e *officeTag) { l.lit = l.lit || w.isLight(e) })
 		case "a:highlight":
 			l.behind = w.filled()
 		case "a:hlinkClick":
 			l.link = w.r.linkOf(w.uses, e.used())
 		}
 	})
+}
+
+// isLight is whether an effect shows letters that have the color of what is behind them, as a
+// shadow and a glow do. A blur and a reflection have no color but theirs.
+func (w *officeText) isLight(effect *officeTag) bool {
+	return !isAmong(effect.name, " a:blur a:reflection a:softEdge ") && w.filled().isPaint()
 }
 
 // filled is the color in the element begun last.
@@ -545,9 +569,10 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 // shape reads what is behind the text of a shape. One that does not say what fills it has that
 // from elsewhere, and through one that fills it with glass shows what is behind all of it.
 func (w *officeText) shape(l *officeLook) {
-	was := cmp.Or(l.behind, &pattern)
+	was, hollow := cmp.Or(l.behind, &pattern), false
 	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
+		hollow = hollow || isHollow(e)
 		if e.name == "a:custGeom" {
 			w.x.leave(e)
 			return
@@ -558,4 +583,7 @@ func (w *officeText) shape(l *officeLook) {
 			}
 		}
 	})
+	if hollow {
+		l.behind = &pattern
+	}
 }
