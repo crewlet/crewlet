@@ -481,6 +481,22 @@ func TestARowOfAListIsTheEmailItself(t *testing.T) {
 	}
 }
 
+// A SUBJECT OF THE OTHER SIDE'S HAS PLAIN BRACKETS FOR PEOPLE TOO, in the row of their email and of what the agent
+// answered. What the agent wrote itself is shown as it leaves.
+//
+// Mutation: show a row's subject as it is kept.
+func TestTheirSubjectIsShownWithPlainBrackets(t *testing.T) {
+	t.Parallel()
+	const subject = "\u3010\u91cd\u8981\u3011 \u301ayes\u301b (a) \u300cb\u300d"
+	const plain = "[\u91cd\u8981] [yes] (a) \u300cb\u300d"
+	for kind, want := range map[email.Kind]string{email.KindMail: plain, email.KindAnswer: plain, email.KindSentence: plain,
+		email.KindFirst: subject, email.KindColleague: subject} {
+		if got := queries.NewEmailRow(email.Message{Kind: kind, Out: kind != email.KindMail, Subject: subject}).Subject; got != want {
+			t.Errorf("the subject of one that is %s is shown as %q, want %q", kind, got, want)
+		}
+	}
+}
+
 // AN ADMINISTRATOR SEES WHY AN EMAIL FROM A COLLEAGUE'S ADDRESS COUNTS AS AN OUTSIDER'S, in a sentence
 // for each reason, and in half of it for one of a newer build's. What the agent wrote there needs no reason.
 //

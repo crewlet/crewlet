@@ -1,12 +1,16 @@
 package builtin_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"net/mail"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -243,7 +247,7 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			if c.fenced == "" {
 				text = ""
 			}
-			c.m.Subject = "Our order"
+			c.m.Subject = "Our 【order】"
 			call, _ := readsOver(t, s, s.puts(c.m, text))
 			res := call("")
 			a := readAnswerOf(t, res)
@@ -252,11 +256,11 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			}
 			e := a.Emails[0]
 			// Whom one went to, and about what, is said of an email that answers nobody: of any other, the one
-			// that it answers says both.
-			to, subject := "", "Our order"
+			// that it answers says both. Of theirs the brackets are plain ones, as in the copy of an email.
+			to, subject := "", "Our [order]"
 			switch begins := c.m.Kind == email.KindFirst || c.m.Kind == email.KindColleague; {
 			case begins:
-				to = c.m.Party.Address.String()
+				to, subject = c.m.Party.Address.String(), c.m.Subject
 			case c.m.Out:
 				subject = ""
 			}
@@ -372,4 +376,46 @@ func TestALongConversationIsReadWhole(t *testing.T) {
 	if a := readAnswerOf(t, call(s.emails[0].ID.String()+"/99999999999")); len(a.Emails) == 0 || a.Emails[0].ID != s.emails[0].ID {
 		t.Errorf("to read on behind the end of a text shows %+v", a)
 	}
+}
+
+// AN ANSWER REPEATS THE SUBJECT WITH ITS WRITER'S BRACKETS, since some mail programs tell by it which thread an
+// email belongs to. Wherever the agent is shown it, a plain bracket stands for each that could pass for a mark of
+// the engine's.
+//
+// Mutation: answer with the subject that the agent is shown, or show it the one that is kept, in any of the three tools.
+func TestAnAnswerRepeatsTheSubjectWithItsWritersBrackets(t *testing.T) {
+	t.Parallel()
+	const came, shown = "【重要】 Our order", "[重要] Our order"
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		about := func(who email.Who) email.Message {
+			a := m.written(who, "Where is it?", "agent-cto")
+			a.Subject = came
+			return m.takes(a)
+		}
+		in := about(email.WhoOutsider)
+		turn := m.turnOf(in)
+		m.checkSays(email.WordSend, time.Second)
+		if got := statusOf(t, m.send(turn, "It is on its way.")); got != "on_its_way" {
+			t.Fatalf("premise: the answer is %q", got)
+		}
+		body, err := m.Body(t.Context(), m.ours()[0].ID)
+		m.must(err)
+		read, err := mail.ReadMessage(bytes.NewReader(body.Bytes))
+		m.must(err)
+		if leaves, err := new(mime.WordDecoder).DecodeHeader(read.Header.Get("Subject")); err != nil || leaves != "Re: "+came {
+			t.Errorf("the answer has the subject %q (%v), want the one that came", leaves, err)
+		}
+		about(email.WhoSite)
+		code, _ := m.signsUp(m.working(), "tool.example.com")
+		if code.Email == nil || code.Email.Subject != shown {
+			t.Errorf("the email of a site is shown as %+v, want the subject %q", code.Email, shown)
+		}
+		for tool, turn := range map[string]*turnctx.Turn{builtin.ListEmailsTool: m.askedBy("founder", "What came in?"), builtin.ReadEmailTool: turn} {
+			res := m.call(turn, tool, map[string]any{}) // the newest of the conversation is the answer
+			if res.Failed || !strings.Contains(res.Output, `"`+shown+`"`) || strings.Contains(res.Output, "【") {
+				t.Errorf("%s shows %+v, want the subject %q", tool, res, shown)
+			}
+		}
+	})
 }

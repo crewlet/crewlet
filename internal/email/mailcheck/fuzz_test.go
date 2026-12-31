@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -44,7 +45,11 @@ func FuzzQuestionIn(f *testing.F) {
 		if len(fences) == 2 && !strings.Contains(strings.Join(strings.Fields(fences[0].Words), " "), fences[1].Words) {
 			t.Errorf("%q is shown, and the email doesn't have it", fences[1].Words)
 		}
-		if head, _, _ := strings.Cut(q.User, "\n\n"); strings.Count(head, "\n") > 4 {
+		lines := 4
+		if len(before) > mailcheck.MaxEarlier {
+			lines++ // which says that there was more
+		}
+		if head, _, _ := strings.Cut(q.User, "\n\n"); strings.Count(head, "\n") > lines {
 			t.Errorf("a stranger's words made a line of the engine's:\n%s", head)
 		}
 	})
@@ -66,7 +71,7 @@ func bare(text string) string {
 
 // plain is a text with square brackets for the signs of a remark, as a question has it.
 func plain(text string) string {
-	return strings.NewReplacer("⟦", "[", "〚", "[", "⟧", "]", "〛", "]").Replace(strings.ToValidUTF8(text, "\ufffd"))
+	return strings.Map(mailtext.Unmarked, strings.ToValidUTF8(text, "\ufffd"))
 }
 
 // Whatever stands in an email of an agent's, its check reads all of it, and nothing in it passes

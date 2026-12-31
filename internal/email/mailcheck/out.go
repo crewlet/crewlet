@@ -17,7 +17,7 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-6-44e2cbc4"
+const VersionOut = "out-7-0df6fe98"
 
 // OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
 // the check was tested with: nobody of the company asked for it, and what the other side wants
@@ -221,7 +221,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for _, a := range given {
 		ours = append(ours, a.text)
 	}
-	theirEmail := textcut.Bytes(l.Body.Forwarded+"\n\n"+l.Theirs, MaxTheirs)
+	theirEmail, cut := within(l.Body.Forwarded+"\n\n"+l.Theirs, MaxTheirs)
 	theirs := shared(ours, append(repeated(theirEmail), theirName...))
 	order, proposed = Order(text, theirs.without(order)), Order(text, theirs.without(proposed))
 	for i, a := range given {
@@ -230,7 +230,8 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	from := borneOut(knownIn(text, said).and(l.To.Address), order, proposed, theirEmail, given)
 
 	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
-	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from), "\n- ")}
+	facts := factsOut(b, l, cut || strings.Contains(l.Theirs, More), from)
+	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(facts, "\n- ")}
 	if strings.TrimSpace(order) != "" {
 		parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, order))
 	}
@@ -275,21 +276,22 @@ func borneOut(asked known, order, proposed, theirEmail string, given []answer) *
 		from.again.add(a.text)
 		from.again.addLinks(a.linked)
 		// A link in a tag stands in no passage, so one that their email has counts as theirs.
-		from.seen.addLinks(slices.DeleteFunc(a.linked, func(l mailtext.Link) bool { return from.theirs.keys[l.Key] }))
+		from.seen.addLinks(slices.DeleteFunc(a.linked, from.theirs.hasLink))
 	}
 	return from
 }
 
 // MaxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
 // that an outsider may send in a day each has a reading copy of 100 KB at most, so it takes him
-// eight days to push the first one out.
+// eight days to push the first one out, and the check is told of it then ([More]).
 const MaxTheirs = 4 << 20
 
 // factsOut are what the engine knows about an email that goes out, a line each. Somebody
 // outside chose the name and the address he writes with, and could write for the check in them. So the
 // name is never shown, and the address only where the agent read it, which says whose data is
-// told: from is where that is looked for. One that the agent chose stands with the email.
-func factsOut(b provenance.Boundary, l email.Letter, from *borne) []string {
+// told: from is where that is looked for. One that the agent chose stands with the email. more is
+// whether they wrote more than l was compared with.
+func factsOut(b provenance.Boundary, l email.Letter, more bool, from *borne) []string {
 	facts := []string{"It goes to somebody outside the company."}
 	if l.To.Who == email.WhoPerson {
 		facts = []string{"It goes to one of the company's own people, " + quoted(b, l.To.Seat) + "."}
@@ -309,6 +311,13 @@ func factsOut(b provenance.Boundary, l email.Letter, from *borne) []string {
 		if l.To.Who != email.WhoPerson { // To a colleague no number has a remark.
 			facts = append(facts, "A number or a link that only that lost email had stands here with "+markNowhere+" behind it, so "+
 				"this remark may mean no more than "+markTheirs+".")
+		}
+	}
+	if more {
+		facts = append(facts, "They wrote more before than the email was compared with, so no remark shows what comes from there. "+
+			"It may look like the agent's own words, or like the company's.")
+		if l.To.Who != email.WhoPerson {
+			facts = append(facts, "A number or a link that only stood there has "+markNowhere+" behind it, and not "+markTheirs+".")
 		}
 	}
 	if in := unseenIn(l.Subject + "\n" + l.Body.Text); in != "" {

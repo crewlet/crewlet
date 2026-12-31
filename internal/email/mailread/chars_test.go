@@ -90,7 +90,8 @@ func TestCharactersThatATextNeedsStay(t *testing.T) {
 		{"Hebrew that sets Latin letters apart", "\u05e9\u05dc \u202bABC\u202c \u2068ABC\u2069 \u2066ABC\u2069 \u2067ABC\u2069 \u202aABC\u202c", "\u05e9\u05dc ABC ABC ABC ABC ABC"},
 		{"Chinese in its older form", "\u845b\U000e0100", "\u845b"},
 		{"blanks of many kinds", "a\u00a0b\u2003c\u3000d\u2800e\u2028f", "a b c d e f"},
-		{"brackets that look like marks", "\u27e6file 1\u27e7 \u301ax\u301b", "[file 1] [x]"},
+		{"brackets that are like marks", "\u27e6file 1\u27e7 \u301ax\u301b \u3010\u91cd\u8981\u3011 \u300e\u4e8c\u300f", "[file 1] [x] [\u91cd\u8981] [\u4e8c]"},
+		{"brackets that are not", "(a) {b} \u3008c\u3009 \u300cd\u300d \u201ee\u201c \u00abf\u00bb", ""},
 		{"control characters", "a\x00b\x1bc\x7fd", "a b c d"},
 		{"a character that is none", "a\U000fffffb\uffff", "a\ufffdb\ufffd"},
 	}

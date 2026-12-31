@@ -56,7 +56,15 @@
 // # The engine's own remarks
 //
 // In a copy of an email, and in a question about one, the engine says something of its own beside words
-// of others. It stands between [MarkOpen] and [MarkShut], and those words are [Unmarked].
+// of others. It stands between [MarkOpen] and [MarkShut], and those words are [WithoutMarks]: they have the
+// plain [ and ] for the two marks, and for EVERY BRACKET OF UNICODE THAT COULD PASS FOR ONE. That is each
+// of a square form, such as ［ and ］, tortoise shells and lenticular ones, such as 〔 and 【, and of the
+// other forms what is drawn with a second line, such as 『 and 《. A round, curly or pointed one, a corner
+// and a quotation mark stay, since none of them is more like a mark than [ is. Texts in Chinese and
+// Japanese have many of these brackets, and say the same with the plain ones.
+//
+// Unicode says what a bracket is, by its categories Ps and Pe. A sign of any other category, such as a letter
+// or a symbol, stays as it is.
 //
 // # The words of an agent's email
 //
