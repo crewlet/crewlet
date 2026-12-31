@@ -1378,7 +1378,10 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 
 // A SAVE MADE BEFORE A RUN LAUNCHED IS NO CHANGE OF WHAT CAME AFTER IT: with the path a link to a link, one saved over the first and one over
 // the second, and another run's hold of that second by then, the launch finds both, and each counts for what it changed itself. A save made
-// from what the second held by then counts by that.
+// from what the second held by then counts by that. WHERE THE SECOND WAS SAVED LAST NOTHING TELLS WHICH OF THE TWO THE FIRST WAS MADE FROM,
+// unless that has the second's own text somewhere, or the second changed nothing: what the second changed counts, and the first is kept and named, once.
+//
+// Mutations, each red: say nothing there; say it where the first has the second's text; hold the first to the second there.
 func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 	t.Parallel()
 	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
@@ -1400,26 +1403,35 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 	hold0, hold1, hold2 := step{run: "hold zero"}, step{run: "hold one"}, step{run: "hold two"}
 	launch0, launch1, launch2 := step{run: "launch zero"}, step{run: "launch one"}, step{run: "launch two"}
 	adds, sets := step{at: near, was: "c = 1\n", is: "c = 1\nb = 1\n"}, step{at: far, was: "a = 1", is: "a = 7"}
+	again := step{at: far} // the same text saved once more
 	for name, c := range map[string]struct {
-		steps []step
-		want  string
+		steps  []step
+		want   string
+		unsure string // what the first may have set back
 	}{
-		"both before the launch, another run between": {[]step{hold1, adds, sets, hold2, launch1}, "a = 7\nb = 1\nc = 1\n"},
-		"the second saved first":                      {[]step{hold1, sets, adds, hold2, launch1}, "a = 7\nb = 1\nc = 1\n"},
-		"that run launched since":                     {[]step{hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n"},
-		"that run launched first":                     {[]step{hold1, adds, sets, hold2, launch2, launch1}, "a = 7\nb = 1\nc = 1\n"},
-		"no other run":                                {[]step{hold1, adds, sets, launch1}, "a = 7\nb = 1\nc = 1\n"},
-		"launched before both":                        {[]step{hold1, launch1, adds, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
-		"launched between them":                       {[]step{hold1, adds, launch1, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
-		"back to what it was before a third's launch": {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1", bare: true}, sets, hold2, launch1}, "a = 7\nc = 1\n"},
-		"so with that launch's entries still in it":   {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1"}, sets, hold2, launch1}, "a = 7\nc = 1\n"},
-		"never launched":                              {[]step{hold1, adds, sets, hold2}, "a = 7\nb = 1\nc = 1\n"},
-		"a third's launch in what they read":          {[]step{hold0, launch0, hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n"},
-		"the second takes one out":                    {[]step{hold1, {at: near, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: far, was: "c = 1\n"}, hold2, launch1}, "a = 1\nb = 1\n"},
-		"the second changed again since":              {[]step{hold1, adds, sets, hold2, {at: far, was: "c = 1", is: "c = 5"}, launch1}, "a = 7\nb = 1\nc = 5\n"},
-		"one read from the second takes out its own":  {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, hold2, {at: near, was: "b = 1\n", is: "d = 1\n"}, launch1}, "a = 1\nc = 1\nd = 1\n"},
-		"so where it was read before that run's hold": {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch1}, "a = 1\nc = 1\nd = 1\n"},
-		"and that run launched first":                 {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch2, launch1}, "a = 1\nc = 1\nd = 1\n"},
+		"both before the launch, another run between":  {[]step{hold1, adds, sets, hold2, launch1}, "a = 7\nb = 1\nc = 1\n", "a"},
+		"the second saved first":                       {[]step{hold1, sets, adds, hold2, launch1}, "a = 7\nb = 1\nc = 1\n", ""},
+		"that run launched since":                      {[]step{hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n", "a"},
+		"that run launched first":                      {[]step{hold1, adds, sets, hold2, launch2, launch1}, "a = 7\nb = 1\nc = 1\n", "a"},
+		"no other run":                                 {[]step{hold1, adds, sets, launch1}, "a = 7\nb = 1\nc = 1\n", ""},
+		"launched before both":                         {[]step{hold1, launch1, adds, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n", ""},
+		"launched between them":                        {[]step{hold1, adds, launch1, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n", ""},
+		"back to what it was before a third's launch":  {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1", bare: true}, sets, hold2, launch1}, "a = 7\nc = 1\n", "a"},
+		"so with that launch's entries still in it":    {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1"}, sets, hold2, launch1}, "a = 7\nc = 1\n", "a"},
+		"never launched":                               {[]step{hold1, adds, sets, hold2}, "a = 7\nb = 1\nc = 1\n", ""},
+		"a third's launch in what they read":           {[]step{hold0, launch0, hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n", "a"},
+		"the second takes one out":                     {[]step{hold1, {at: near, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: far, was: "c = 1\n"}, hold2, launch1}, "a = 1\nb = 1\n", "c"},
+		"the second changed again since":               {[]step{hold1, adds, sets, hold2, {at: far, was: "c = 1", is: "c = 5"}, launch1}, "a = 7\nb = 1\nc = 5\n", "a"},
+		"one read from the second takes out its own":   {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, hold2, {at: near, was: "b = 1\n", is: "d = 1\n"}, launch1}, "a = 1\nc = 1\nd = 1\n", ""},
+		"so where it was read before that run's hold":  {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch1}, "a = 1\nc = 1\nd = 1\n", ""},
+		"and that run launched first":                  {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch2, launch1}, "a = 1\nc = 1\nd = 1\n", ""},
+		"set back there, the second saved again":       {[]step{hold1, sets, {at: near, was: "a = 7", is: "a = 1"}, again, hold2, launch1}, "a = 7\nc = 1\n", "a"},
+		"taken out there, the second saved again":      {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n"}, again, hold2, launch1}, "a = 1\nb = 1\nc = 1\n", "b"},
+		"another in its place, the second saved again": {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, again, hold2, launch1}, "a = 1\nb = 1\nc = 1\nd = 1\n", "b"},
+		"with the second's own text, that saved again": {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 7\nb = 1\n"}, {at: near, was: "b = 1\n"}, again, hold2, launch1}, "a = 7\nc = 1\n", ""},
+		"the second alone saved":                       {[]step{hold1, sets, hold2, launch1}, "a = 7\nc = 1\n", ""},
+		"the second saved as it was":                   {[]step{hold1, again, hold2, launch1}, "a = 1\nc = 1\n", ""},
+		"so after one that changed something":          {[]step{hold1, adds, again, hold2, launch1}, "a = 1\nb = 1\nc = 1\n", ""},
 	} {
 		for _, ends := range [][]string{{"zero", "one", "two"}, {"two", "one", "zero"}} {
 			t.Run(name+"/"+ends[0]+" ends first", func(t *testing.T) {
@@ -1441,17 +1453,23 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 						linkTo(t, far(h), s.live)
 						runs[box] = s
 					}
-					said := ""
+					said, saved := "", ""
+					does := func(cmd string) {
+						code, words := h.runs(stands + cmd)
+						if said += words; code != 0 {
+							t.Fatalf("it exited %d saying %q", code, words)
+						}
+					}
 					for i, one := range c.steps {
 						what, box, _ := strings.Cut(one.run, " ")
 						s := runs[box]
 						switch what {
 						case "hold":
-							h.runsWhole(stands + holdHomeShell(s.live, s.held, s.box, s.settle()))
+							does(holdHomeShell(s.live, s.held, s.box, s.settle()))
 						case "launch":
 							p := Paths{Home: root + "/" + box, Box: box}
 							putAt(t, p.LaunchedSettings(), strings.Replace(readAt(s.held), launchs, "", 1)+fmt.Sprintf(table, box))
-							h.runsWhole(stands + launchedStands(s, p) + "ownhome")
+							does(launchedStands(s, p) + "ownhome")
 							if info, err := os.Lstat(far(h)); err == nil && info.Mode().IsRegular() {
 								putAt(t, far(h)+".times", "9000 9000\n") // our own write moves them
 							}
@@ -1466,6 +1484,9 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 								text, _, _ = strings.Cut(text, launchs)
 							}
 							h.savedOver(path, text)
+							if path == h.live {
+								saved, _, _ = strings.Cut(text, launchs)
+							}
 							putAt(t, path+".times", fmt.Sprintf("%[1]d %[1]d\n", 100*(i+1)))
 						}
 					}
@@ -1473,10 +1494,7 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 						if !slices.ContainsFunc(c.steps, func(s step) bool { return s.run == "hold "+box }) {
 							continue
 						}
-						code, words := h.runs(stands + runs[box].putBack())
-						if said += words; code != 0 {
-							t.Fatalf("%s's end exited %d saying %q", box, code, said)
-						}
+						does(runs[box].putBack())
 					}
 					lines := strings.SplitAfter(readAt(h.target), "\n")
 					slices.Sort(lines)
@@ -1492,6 +1510,18 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 					}
 					if got != c.want {
 						t.Errorf("the file reads %q, want %q; said %q", got, c.want, said)
+					}
+					const unknown = ". Whether it was set back is not known, so what "
+					want := map[bool]int{true: 1}[c.unsure != ""]
+					if n := strings.Count(said, unknown); n != want || want != 0 && !strings.Contains(said, ", or has it as it was before: "+c.unsure+unknown) {
+						t.Errorf("it said %d times that nobody can tell, want %d, of %q: %q", n, want, c.unsure, said)
+					}
+					if _, kept, _ := strings.Cut(said, unknown); want != 0 {
+						_, kept, _ = strings.Cut(kept, " had is ")
+						kept, _, _ = strings.Cut(kept, ", ")
+						if text, _, _ := strings.Cut(readAt(kept), launchs); linesOf(text) != linesOf(saved) || strings.Contains(readAt(kept), "crewlet_rt1") {
+							t.Errorf("%q reads %q, want what was saved, %q, and no address of a run's", kept, readAt(kept), saved)
+						}
 					}
 				})
 			})

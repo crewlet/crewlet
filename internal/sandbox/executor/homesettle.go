@@ -69,8 +69,8 @@ const (
 	// heldWhen is that file's times, as a look first read there what somebody saved, or as the first launch found it: OUR OWN
 	// WRITES move them, and no save's time is taken from what one of them left.
 	heldWhen = ".when"
-	// heldSince is that file's times as the shared copy was made of it, which no look moves: a file saved over a link that led
-	// there before that was made from what the link led to until then.
+	// heldSince is that file's times as the shared copy was made of it, which no look moves: THOSE OF ITS LAST SAVE, not of when the
+	// link there became a file. A file saved over a link that led there before that was only probably made from what that led to till then.
 	heldSince = ".since"
 	// heldOut is what the copy is to be.
 	heldOut = ".out"
@@ -221,7 +221,7 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	// THE FILE AS IT STANDS THEN goes along where the path is about to be the link again: what it has too is its own to say since.
 	`{ [ ! -f "${hzbes-}" ] || cat < "$hzbes" > "$hzr/new.over/beside"; } && ` +
 	`if [ -n "$hzt1" ]; then for hzf in launched from seen; do cat < "$hzt1" > "$hzr/new.over/$hzf" || return 1; done; else for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$hzr/new.over/$hzf" || return 1; done; [ "$hze" != "$hzbRAN" ] || hzbefore "$1" || return 1; fi && rm -rf "$hzr/over.$hzg" && mv -f "$hzr/new.over" "$hzr/over.$hzg" && rm -f "$hzbHALVES/$hzg"; }; ` +
-	// What it was made from where its path led elsewhere until another run held the file: a launch's alone to say ([launchedStands]).
+	// What it was probably made from where its path led elsewhere until another run held the file: a launch's alone to say ([launchedStands]).
 	`hzbefore() { :; }; hzsince() { ( umask 077; hztimes "$1" > "$2SINCE" ); }; ` +
 	`hztimes() { stat -c '%Y %Z' -- "$1" 2> /dev/null || stat -f '%m %c' -- "$1" 2> /dev/null || :; }; ` +
 	// How many links the home's path is from the file: of two whose order can't be told, the nearer the home counts.
@@ -425,8 +425,8 @@ func launchedStands(s homeSettings, paths Paths) string {
 	).Replace(`ownhome() { ( HOLD; haw=; ` + sameFile + heldCopy + homePlaces + heldPiece + `SETTLE hours() { hstays; }; hzd= hzt= hwa= hwk= hwt= hzany=1 hzpla=PLACE; ! [ -f PLACE ] || { IFS= read -r hwa; IFS= read -r hwk; IFS= read -r hwt; } < PLACE || :; [ -n "$hwt" ] || hwt=$hwa; ` +
 		`if [ -n "$hvn" ]; then hwt=$hvn; [ "$hwa" != "$hwt" ] || hwk=; fi; if [ -n "$hln" ]; then hzt=${k%SHARED} hzk=$k hzs=HELD; else hzk=HELD hzs=HELDFROM hzt=$hwt; ` +
 		`[ -e "$hzs" ] || [ ! -f HELD ] || ( umask 077; cat < HELD > "$hzs" ) || exit 1; fi; [ -n "$hzt" ] || hzt=$l; hzb=$hzk hzr=$hzkRAN; ` +
-		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that has
-		// nothing to do with it: what the link led to till then goes along, a launch's there or the run's own copy, with the times that tell (settings-back).
+		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that file's
+		// last save was probably made from what the link led to: that goes along, a launch's there or the run's own copy, with those times (settings-back tells).
 		`hzbefore() { [ -n "$hvn" ] && [ -s "$kSINCE" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$kSINCE" > "$hzr/new.over/before/when" || return 1; ` +
 		`for hzf in launched from; do if [ -d "$hzx" ]; then hzy=$hzx/$hzf; else hzy=HELD; fi; [ ! -f "$hzy" ] || cat < "$hzy" > "$hzr/new.over/before/$hzf" || return 1; done; }; ` +
 		`hzas() { if [ -e NOFILE ]; then [ ! -e "$1" ]; else hsame RECORD "$1"; fi; }; ` +

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -1429,7 +1430,8 @@ func TestAKeptTextIsHeldToTheHomeBeforeAnyLook(t *testing.T) {
 }
 
 // A SAVE OLDER THAN THE FILE ITS PATH NOW LEADS TO SAYS NOTHING OF THAT FILE: it is held to what the path led to till then. One saved
-// since was made from the file, as is one whose time can't be told, and one a launch has written the text of is held to that launch.
+// since was made from the file, as is one whose time can't be told or that has the file's own text somewhere, and one a launch has written the text
+// of is held to that launch. What the file has otherwise than an older one is said, and that one kept, unless the file has nothing otherwise than that link.
 func TestASaveOlderThanTheFileIsHeldToWhatItsPathLedTo(t *testing.T) {
 	t.Parallel()
 	const first, file, saved = "a = 1\nc = 1\n", "a = 7\nc = 1\n", "a = 1\nb = 1\nc = 1\n"
@@ -1437,21 +1439,29 @@ func TestASaveOlderThanTheFileIsHeldToWhatItsPathLedTo(t *testing.T) {
 		over, file, seen string // the times of the save and of the file, and what a launch wrote since
 		none             bool   // the path led to nothing till then
 		want             []string
+		text, stands     string // the save and the file where they are others
+		says             string // what may have been set back there
 	}{
-		"before the file":                    {"100 100\n", "200 200\n", "", false, []string{"a = 7", "b = 1", "c = 1"}},
-		"after it":                           {"300 300\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
-		"in one second":                      {"200 200\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
-		"where no time is told":              {"\n", "\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
-		"before it, a launch having it":      {"100 100\n", "200 200\n", saved, false, []string{"a = 7", "c = 1"}},
-		"before it, from a link to nothing":  {"100 100\n", "200 200\n", "", true, []string{"a = 1", "b = 1", "c = 1"}},
-		"before it, by a file with no times": {"100 100\n", "", "", false, []string{"a = 1", "b = 1", "c = 1"}},
+		"before the file":                        {"100 100\n", "200 200\n", "", false, []string{"a = 7", "b = 1", "c = 1"}, "", "", "a"},
+		"after it":                               {"300 300\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}, "", "", ""},
+		"in one second":                          {"200 200\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}, "", "", ""},
+		"where no time is told":                  {"\n", "\n", "", false, []string{"a = 1", "b = 1", "c = 1"}, "", "", ""},
+		"before it, a launch having it":          {"100 100\n", "200 200\n", saved, false, []string{"a = 7", "c = 1"}, "", "", ""},
+		"before it, from a link to nothing":      {"100 100\n", "200 200\n", "", true, []string{"a = 1", "b = 1", "c = 1"}, "", "", ""},
+		"before it, by a file with no times":     {"100 100\n", "", "", false, []string{"a = 1", "b = 1", "c = 1"}, "", "", ""},
+		"before it, with the file's own text":    {"100 100\n", "200 200\n", "", false, []string{"a = 7", "b = 1", "c = 1"}, "a = 7\nb = 1\nc = 1\n", "a = 7\nc = 1\nd = 1\n", ""},
+		"before it, all of that otherwise":       {"100 100\n", "200 200\n", "", false, []string{"a = 7", "b = 1", "c = 1", "d = 1"}, "", "a = 7\nc = 1\nd = 1\n", "a, d"},
+		"before it, the file as the link led to": {"100 100\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}, "", first, ""},
+		"before it, the same changed at both":    {"100 100\n", "200 200\n", "", false, []string{"a = 5", "c = 1"}, "a = 5\nc = 1\n", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			base := filepath.Join(dir, "base")
 			over := base + settingsRan + "/" + settingsOver + "1/"
-			records := map[string]string{base: file, over + "path": dir + "/path\n", over + "text": saved, over + settingsWhen: "1\n" + tc.over,
+			stands, text := cmp.Or(tc.stands, file), cmp.Or(tc.text, saved)
+			records := map[string]string{base: stands, over + "path": dir + "/path\n", over + "text": text, over + settingsWhen: "1\n" + tc.over,
+				over + "launched": stands, over + "from": stands,
 				over + settingsBefore + "/when": tc.file}
 			if !tc.none {
 				records[over+settingsBefore+"/launched"], records[over+settingsBefore+"/from"] = first, first
@@ -1467,12 +1477,21 @@ func TestASaveOlderThanTheFileIsHeldToWhatItsPathLedTo(t *testing.T) {
 				"-base", base, "-kept", base, "-none", base + ".none", "-now", "", "-file", filepath.Join(dir, "config.toml"), "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
 			out := readSettings(base + ".out")
 			if code == exitDone {
-				out = file
+				out = stands
 			}
 			lines := strings.Fields(strings.ReplaceAll(out, " = ", "="))
 			slices.Sort(lines)
 			if got := strings.ReplaceAll(strings.Join(lines, ","), "=", " = "); got != strings.Join(tc.want, ",") {
 				t.Errorf("it answered %d, giving %q, want %q; it said %q", code, got, tc.want, stderr.String())
+			}
+			said := stderr.String()
+			if _, kept, unsure := strings.Cut(said, "or has it as it was before: "+tc.says+". Whether it was set back is not known, so what "); unsure != (tc.says != "") || !unsure && strings.Contains(said, "not known") {
+				t.Errorf("it said %q, want %q named as what may have been set back", said, tc.says)
+			} else if unsure {
+				_, kept, _ = strings.Cut(kept, " had is ")
+				if kept, _, _ = strings.Cut(kept, ", "); readSettings(kept) != text {
+					t.Errorf("%q reads %q, want the save's text", kept, readSettings(kept))
+				}
 			}
 		})
 	}
