@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 )
@@ -106,6 +107,10 @@ func TestEveryRefusalToGiveUpAStoreIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{engine.ErrFleetSettingsMoved, aGoneStore, http.StatusServiceUnavailable, "unavailable", "changed each time", types.AuditRefused},
 		{fmt.Errorf("%w: %w", engine.ErrFleetSettingsUnanswered, noLeader), aGoneStore, http.StatusServiceUnavailable, "unavailable",
 			"may have been given up all the same", types.AuditUnknown},
+		{&auth.Ended{Refusal: signedOut}, aGoneStore, http.StatusUnauthorized, "invalid_token", "has ended meanwhile", types.AuditRefused},
+		{&auth.Ended{Refusal: seatGone}, aGoneStore, http.StatusForbidden, "seat_unavailable", "holds no such seat", types.AuditRefused},
+		{&auth.Ended{Unsure: noLeader}, aGoneStore, http.StatusServiceUnavailable, "unavailable",
+			"still signed in can't be read now", types.AuditRefused},
 		{errors.New("something else"), aGoneStore, http.StatusInternalServerError, "fleet_settings_failed", "Something else.", types.AuditFailed},
 	} {
 		for query, recorded := range map[string]int{"&confirm=" + url.QueryEscape(aGoneStore): 1, "&dry_run=true": 0} {

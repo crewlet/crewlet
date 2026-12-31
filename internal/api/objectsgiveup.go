@@ -115,5 +115,8 @@ func RenderGiveUpRefusal(err error) FleetRefusal {
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "the store that keeps where the files are gave no answer, so "+
 			"it may have been given up all the same", "read GET /fleet/settings before you ask again")
 	}
+	if out, gone := renderAskerGone(err); gone {
+		return out
+	}
 	return refusedFor(http.StatusInternalServerError, httpjson.CodeFleetSettingsFailed, err.Error(), "look at this node's log")
 }

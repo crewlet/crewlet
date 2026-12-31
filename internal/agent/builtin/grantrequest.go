@@ -60,7 +60,8 @@ type GrantDesk interface {
 
 	// Grant saves request id's grant for asker from the stored request (ADR-0118),
 	// after admit(raise) admits it. A lapsed request is [seataccess.ErrNoRequest];
-	// one it cannot save is a [*seataccess.GrantRefused].
+	// one it cannot save is a [*seataccess.GrantRefused]; and an answer whose sender was
+	// signed out meanwhile is an [ErrRefused], or an [ErrUndecidable] where nobody can tell.
 	Grant(ctx context.Context, asker, id string, permanent bool, admit func(raise bool) error) error
 
 	// Fleet is the fleet's time a seat's grants are judged and minted on (the
@@ -291,17 +292,19 @@ func (d WorkDeps) grantRequestChosen(ctx context.Context, choice string,
 		refusal := authorityRefusal(string(authz.ActionSetupAccessWrite), err)
 		return &refusal
 	}
+	asked := authz.ActionSetupAccessWrite
 	err = d.Grants.Grant(ctx, thread.AnsweredAuthor, id, permanent, func(raise bool) error {
 		if !raise {
 			return nil
 		}
-		return d.authorizeGrant(ctx, authz.ActionSetupAccessRaise)
+		asked = authz.ActionSetupAccessRaise
+		return d.authorizeGrant(ctx, asked)
 	})
 	var refusedGrant *seataccess.GrantRefused
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrRefused) || errors.Is(err, ErrUndecidable) || errors.Is(err, ErrNoAuthorizer):
-		refusal := authorityRefusal(string(authz.ActionSetupAccessRaise), err)
+		refusal := authorityRefusal(string(asked), err)
 		return &refusal
 	case errors.Is(err, seataccess.ErrNoRequest):
 		refused := failed(fmt.Sprintf("%s: the agent's request %s has lapsed or was already settled, "+

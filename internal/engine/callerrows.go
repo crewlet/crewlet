@@ -60,6 +60,10 @@ type callerRows struct {
 	// file is this node's replicated file, which a read and what corrects it are of one
 	// opening of ([corrected]). Nil holds them to none.
 	file statelog.Opened
+
+	// proof is set where what is asked stays ([Engine.provenRows]), so a copy out of
+	// service answers in no data node's place.
+	proof bool
 }
 
 // callerRows is the rows a caller is checked against now, or false on an engine
@@ -226,7 +230,7 @@ func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
 	if err == nil {
 		return answer, nil
 	}
-	if rows.own == nil {
+	if rows.own == nil || rows.proof {
 		return none, fmt.Errorf("engine: ask a data node for %s: %w", what, err)
 	}
 	mine, ownErr := own(ctx, true)
