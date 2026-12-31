@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
@@ -379,6 +380,12 @@ func TestTheKeyInTheFilesChangesWithoutTheFleets(t *testing.T) {
 		t.Errorf("the entries are sealed so often: %v, want each key's own once under each of the two, and the others as they were: %v",
 			sealed, want)
 	}
+}
+
+// A KEY WITH THE LONGEST NAME THAT A FILE TAKES seals the fleet's too: the record has room for it.
+func TestAKeyOfTheLongestNameSealsTheFleets(t *testing.T) {
+	t.Parallel()
+	opens(t, node("node-a", coordmemory.NewFleet(), nil, strings.Repeat("k", config.MaxSecretKeyID)))
 }
 
 // WHAT A STORE LOST IS PUT BACK BY A NODE THAT KEEPS IT, and the one that it went by is gone by again. No other comes into use:

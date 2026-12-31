@@ -4987,7 +4987,7 @@ property once: its header carries the name,
 credential. **The name is the table's one flexible column and is never cut** (a
 reader matches it against the `${VAR}` in their configuration); every other
 fact is its content's width. Where the row cannot hold them all, whole columns
-give way in this order: **Key id** (one id covers every row until a rekey),
+give way in this order: **Key id** (as a rule one id covers every row),
 **Set by**, **Source**, **Updated** (each carried by the peek), then **Read by**
 (what would break if the name went, never does). Beside a peek at 1440 the name,
 Read by and Updated stay. See [the secret store](../concepts/secret-store.md).

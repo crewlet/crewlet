@@ -936,7 +936,7 @@ func TestAnOfflineActivationOfARevisionThisBuildCannotRunIsRefused(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secrets.Seal(cs.cipher, []byte(storedRevisionDoc))
+	sealed, err := cs.seal(t.Context(), []byte(storedRevisionDoc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1271,7 +1271,7 @@ func seeStored(t *testing.T, cfg, payload string) string {
 		t.Fatalf("open the store: %v", err)
 	}
 	defer closeStore()
-	sealed, err := secrets.Seal(cs.cipher, []byte(payload))
+	sealed, err := cs.seal(t.Context(), []byte(payload))
 	if err != nil {
 		t.Fatalf("seal the revision: %v", err)
 	}

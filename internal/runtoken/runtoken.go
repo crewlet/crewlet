@@ -51,16 +51,10 @@
 // the tag up; a tag it does not hold is refused, never quietly retried against
 // the active key.
 //
-// That is what makes a keyring rotation survivable. Derived from the whole
-// keyring instead — which is what this did — every process that had loaded a
-// different key SET derived a different key, so the moment an operator added
-// k2 the nodes that had restarted refused every token minted by the nodes that
-// had not, in both directions, for the length of the rollout. Worse, it
-// invalidated tokens MID-RUN: a detached executor's box would keep exporting
-// telemetry and calling tools against a credential the fleet no longer
-// recognised, with nothing in the config looking wrong. Tagged, the runbook is
-// add a key, restart, flip active, restart, drop the old key once the longest
-// token lifetime has passed, and nothing in flight ever dies.
+// That is what lets a new key come into use while runs go on: a token under an
+// older one is good for as long as the fleet has that key. Derived from the
+// whole ring instead, each set of keys would derive a key of its own, and every
+// token in flight would end at the first node that heard of a new one.
 //
 // The tag is a digest of (domain, key id) rather than the id itself, so the
 // grammar constrains nothing an operator may name and a token in a proxy log
@@ -187,8 +181,7 @@ type Material struct {
 	ActiveID string
 
 	// Keys is every key a token may have been signed under, including the
-	// active one. A key stays here for as long as a token signed under it
-	// could still be presented.
+	// active one, from the oldest to the newest.
 	Keys []KeyMaterial
 }
 
@@ -279,13 +272,12 @@ func New(opts Options) (*Signer, error) {
 func signingKeys(domain string, ring Material) (DomainKeys, error) {
 	if !ring.Usable() {
 		if len(ring.Keys) == 0 {
-			return DomainKeys{}, fmt.Errorf("%w: secrets.keys is empty, and a %s token "+
+			return DomainKeys{}, fmt.Errorf("%w: the ring is empty, and a %s token "+
 				"signed under a key of this process's own would be refused by "+
-				"every other node — run `crewlet secrets keygen`", ErrNoKeyring, domain)
+				"every other node", ErrNoKeyring, domain)
 		}
-		return DomainKeys{}, fmt.Errorf("%w: secrets.active_key_id %q names none of "+
-			"secrets.keys, so a %s token has no key to be signed under",
-			ErrNoKeyring, ring.ActiveID, domain)
+		return DomainKeys{}, fmt.Errorf("%w: the active key %q is none of the ring's, "+
+			"so a %s token has no key to be signed under", ErrNoKeyring, ring.ActiveID, domain)
 	}
 	return KeysIn(domain, ring), nil
 }

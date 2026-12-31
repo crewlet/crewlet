@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -161,8 +162,7 @@ func (s *LeadSeal) Open(turnID string, kept KeptLead) (Lead, error) {
 	switch verdict {
 	case recordseal.Verified:
 	case recordseal.KeyUnknown:
-		return Lead{}, fmt.Errorf("%w (it holds %s): add the key the fleet sealed it under to secrets.keys",
-			ErrLeadKeyUnknown, words.And(s.verifier.KeyIDs()))
+		return Lead{}, fmt.Errorf("%w (it holds %s): %s", ErrLeadKeyUnknown, words.And(s.verifier.KeyIDs()), keyring.Shut)
 	default:
 		return Lead{}, fmt.Errorf("%w: the frame does not verify under the key it names", ErrLeadUnopened)
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -485,7 +486,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 	case d.Verifier == nil:
 		// Refused, not defaulted to accepting: the boot fails naming the keyring.
 		return nil, fmt.Errorf("%w: %s's applier has no verifier, so it would apply "+
-			"any record that reached the broker — Tier A secrets.keys is required "+
+			"any record that reached the broker — the fleet's keys are required "+
 			"wherever a state-log domain runs", recordseal.ErrUnsigned, d.Domain.Name())
 	}
 	spec := d.Spec
@@ -3233,9 +3234,9 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 			r.logger.WarnContext(ctx, "statelog_record_unverifiable",
 				"domain", r.domain.Name(), "position", rec.Position.String(),
 				"kind", rec.Kind, "node_holds", r.verifier.KeyIDs(),
-				"detail", "retained until this node's secrets.keys holds the key "+
-					"it was signed under; expected briefly during a keyring "+
-					"rotation and an operator error if it persists")
+				"detail", "retained until this node has the key it was signed "+
+					"under; expected briefly as a new one comes into use. If it "+
+					"persists, "+keyring.Shut)
 		case noteDeferred:
 			r.logger.WarnContext(ctx, "statelog_record_deferred",
 				"domain", r.domain.Name(), "position", rec.Position.String(),

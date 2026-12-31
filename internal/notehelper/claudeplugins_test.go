@@ -67,18 +67,21 @@ func (r *claudeRig) team(t *testing.T, settings string, files map[string]string)
 // as they were trusted, and goes on doing so whatever else in the checkout changes.
 //
 // Mutation, red: walk the fixed roots alone; or take the checkout whole for a marketplace
-// at its root; or a plugin's folder there out of the roots.
+// at its root; or a plugin's folder there out of the roots; or read the setting by one name.
 func TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		at             string // HERE standing for the checkout
+		by             string // the setting's name, "" for the one Claude Code writes itself
 		files          map[string]string
 		link           [2]string // a link and its target
 		covered, other string
 	}{
 		"a folder":             {at: "./tools", files: teamFiles("tools"), covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
 		"a folder with no dot": {at: "tools", files: teamFiles("tools"), covered: "tools/README.md", other: "README.md"},
-		"a folder deep down":   {at: "./a/b/tools", files: teamFiles("a/b/tools"), covered: "a/b/tools/lint/h.sh", other: "a/b/x"},
+		"a folder by the setting's other name": {at: "./tools", by: "additionalMarketplaces", files: teamFiles("tools"),
+			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
+		"a folder deep down": {at: "./a/b/tools", files: teamFiles("a/b/tools"), covered: "a/b/tools/lint/h.sh", other: "a/b/x"},
 		"a folder by its full path": {at: "HERE/tools", files: teamFiles("tools"),
 			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
 		"a folder through a link": {at: "./link", files: teamFiles("tools"), link: [2]string{"link", "tools"},
@@ -104,7 +107,11 @@ func TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newClaudeRig(t, "api")
-			r.team(t, teamMarket(strings.ReplaceAll(tc.at, "HERE", filepath.Join(r.work, "api"))), tc.files)
+			settings := teamMarket(strings.ReplaceAll(tc.at, "HERE", filepath.Join(r.work, "api")))
+			if tc.by != "" {
+				settings = strings.Replace(settings, "extraKnownMarketplaces", tc.by, 1)
+			}
+			r.team(t, settings, tc.files)
 			if tc.link[0] != "" {
 				if err := os.Symlink(tc.link[1], filepath.Join(r.work, "api", tc.link[0])); err != nil {
 					t.Fatal(err)
@@ -488,17 +495,17 @@ func TestAListAStartCannotWriteKeepsTheRunOut(t *testing.T) {
 }
 
 // A PLUGIN LOADED FROM A FOLDER THE TRUSTED CONFIG DOES NOT COVER ENDS THE RUN BY NAME,
-// however it came there; one the checkout switches on that did not load is said, and
-// ends nothing; and the home's own plugins, the run's and Claude Code's are nobody's to end.
+// however it came there; one the checkout switches on that did not load ends nothing, nor does
+// an event that states none; and the home's own, the run's and Claude Code's are nobody's to end.
 //
 // Mutation, red: judge by a plugin's name; or let one in the checkout go unlooked at.
 func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 	t.Parallel()
 	const lint = `{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}`
 	for name, tc := range map[string]struct {
-		event       string // the init event, or its plugins where it begins with a [
-		ends, warns string
-		above       bool
+		event string // the init event, or its plugins where it begins with a [
+		ends  string
+		above bool
 	}{
 		"its own":                              {event: `[` + lint + `]`},
 		"its own by a link":                    {event: `[{"name":"lint","path":"HERE/link/lint","source":"lint@team"}]`},
@@ -516,11 +523,11 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			ends: `"lint@team" from`},
 		"one of a repository's":       {event: `[` + lint + `,{"name":"far","path":"HOME/.claude/plugins/cache/far/far/1","source":"far@far"}]`},
 		"one that was a repository's": {event: `[` + lint + `,{"name":"far","path":"/srv/far","source":"far@far"}]`, ends: `"far@far" from "/srv/far"`},
-		"none of its own":             {event: `[]`, warns: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
-		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`, warns: "could not tell which plugins"},
+		"none of its own":             {event: `[]`},
+		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`},
 		"no paths stated":             {event: `[{"name":"lint","source":"lint@team"}]`},
-		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`, warns: "could not tell which plugins"},
-		"no JSON":                     {event: `{"type"`, warns: "could not tell which plugins"},
+		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`},
+		"no JSON":                     {event: `{"type"`},
 		"a start in the workspace":    {event: `[{"name":"lint","path":"/x","source":"lint@team"}]`, above: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -561,10 +568,8 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			if out.Len() == 0 {
 				t.Error("it says neither that the run goes on nor why not")
 			}
-			for what, held := range map[string][2]string{"ends the run": {at(tc.ends), ends}, "says": {at(tc.warns), errs.String()}} {
-				if want, got := held[0], held[1]; want == "" && got != "" || !strings.Contains(got, want) {
-					t.Errorf("it %s with %q, want %q", what, got, want)
-				}
+			if want := at(tc.ends); want == "" && ends != "" || !strings.Contains(ends, want) || errs.Len() > 0 {
+				t.Errorf("it ends the run with %q, want %q, and says %q", ends, want, errs.String())
 			}
 		})
 	}

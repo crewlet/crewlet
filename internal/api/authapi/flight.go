@@ -147,8 +147,7 @@ func newFlights(m runtoken.Source) (*flights, error) {
 func deriveFlightKeys(ring runtoken.Material) (flightKeys, error) {
 	derived := runtoken.KeysIn(flightDomain, ring)
 	if derived.Active == "" {
-		return flightKeys{}, errors.New("authapi: the keyring has no active key to seal a " +
-			"sign-in flight under. Set `secrets.keys` and its active key")
+		return flightKeys{}, errors.New("authapi: the ring has no active key to seal a sign-in flight under")
 	}
 	out := flightKeys{active: derived.Active, byTag: make(map[string]cipher.AEAD, len(derived.ByTag))}
 	for tag, key := range derived.ByTag {

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -654,7 +655,7 @@ func (a *accessChanges) of(ctx context.Context, handle string, asked time.Time) 
 	if !ok {
 		p, found, err := a.reviews.PendingAccessReview(ctx, handle)
 		if err != nil {
-			log.WarnContext(ctx, "decisions_access_review_unread", "agent", handle,
+			log.Log(ctx, logging.UnreadLevel(ctx), "decisions_access_review_unread", "agent", handle,
 				"error", err.Error(), "detail", "this seat's open questions show no access note")
 		}
 		if found && err == nil {

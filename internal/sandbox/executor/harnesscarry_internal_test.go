@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -225,35 +226,77 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	}
 }
 
-// A RUN'S OWN WEB TOOL MARKS ITS TAKE: a stream holding a call to Claude
-// Code's WebFetch flags the take as having read words from outside, and one
-// holding none does not.
+// A RUN'S OWN WEB TOOL MARKS ITS TAKE, ON EVERY HARNESS THAT KEEPS MEMORY: a stream holding a call
+// to one flags the take as having read words from outside, one holding none does not, and the
+// stream is the file that harness's own stdout goes to.
 //
-// Mutation: drop the Claude row's WebMarks, and the flag never rises.
+// Mutations, each red: drop a row's WebMarks; read one harness's stream where another's lands.
 func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	t.Parallel()
-	r, box, _ := memoryBox(t)
-	ctx := t.Context()
-	paths := PathsFor(box)
-	mem := &sandbox.HarnessMemory{}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
-	if err != nil {
-		t.Fatal(err)
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		if !on {
+			continue
+		}
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			box, r := storesBox(t), New(h)
+			launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			for line, web := range webLines(row) {
+				if err := box.WriteFile(t.Context(), h.Output(PathsFor(box)).Stdout, []byte(line+"\n")); err != nil {
+					t.Fatal(err)
+				}
+				if take, err := r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || take.Launch == "" || take.Web != web {
+					t.Errorf("a run whose stream holds %s is flagged web %v (%v), want %v", line, take.Web, err, web)
+				}
+			}
+		})
 	}
-	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
-		t.Fatal(err)
+}
+
+// webLines are lines of a stream of row's harness, by whether each calls a web tool of its own.
+func webLines(row memoryStore) map[string]bool {
+	lines := map[string]bool{`{"type":"assistant","message":{"content":[]}}`: false}
+	for _, mark := range row.WebMarks {
+		if !strings.HasSuffix(mark, `"`) {
+			mark += `exec"` // what the names of several open with
+		}
+		lines[`{"type":"tool_use",`+mark+`,"input":{}}`] = true
 	}
-	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
-		t.Fatal(err)
-	}
-	if take, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil || take.Web {
-		t.Fatalf("a run that called no web tool is flagged web: %+v, %v", take, err)
-	}
-	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebFetch","input":{}}`+"\n")); err != nil {
-		t.Fatal(err)
-	}
-	if take, err := r.TakeMemory(ctx, box, nil, nil, true); err != nil || !take.Web {
-		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
+	return lines
+}
+
+// A WEB MARK IS SPELLED AS ITS HARNESS SPELLS A TOOL: a recorded stream of each harness that keeps
+// memory names a tool as its marks do, to the space between a key and its value.
+//
+// Mutation: take the space out of a mark of Hermes's, and nothing it writes is marked.
+func TestAWebMarkIsSpelledAsItsHarnessSpellsATool(t *testing.T) {
+	t.Parallel()
+	recorded := map[string]string{AntigravityCLIName: "agy", ClaudeCodeName: "claude", GrokName: "grok", HermesName: "hermes",
+		MuseName: "muse", QwenCodeName: "qwen"}
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		if !on {
+			continue
+		}
+		var streams strings.Builder
+		err := filepath.WalkDir(filepath.Join("testdata", recorded[h.Name()]), func(at string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || !strings.HasSuffix(at, ".jsonl") || !strings.Contains(e.Name(), "stream") {
+				return err
+			}
+			raw, err := os.ReadFile(at)
+			streams.Write(raw)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mark := range row.WebMarks {
+			tool := mark[:strings.LastIndex(strings.TrimSuffix(mark, `"`), `"`)+1] // up to its name
+			if !strings.Contains(streams.String(), tool) {
+				t.Errorf("%s: no recorded stream names a tool as %s does", h.Name(), mark)
+			}
+		}
 	}
 }
 

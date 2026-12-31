@@ -345,7 +345,7 @@ const FLEET_REFUSALS = new Map<string, string>([
   ],
   [
     "record_unverified",
-    "A log this backup replays holds a record signed under a key this node does not hold; add the key to its secrets.keys and restart it, or take the backup from a node that holds it.",
+    "A log this backup replays holds a record signed under a key this node does not hold; take the backup from a node that holds it.",
   ],
   [
     "log_recreated",

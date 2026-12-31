@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
@@ -182,7 +183,7 @@ func (s Sources) objects(ctx context.Context) FleetObjects {
 	r, found, err := s.Objects.ObjectCollection(ctx)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "fleet_objects_unavailable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_objects_unavailable", "error", err)
 		return FleetObjects{State: ObjectsUnavailable}
 	case !found:
 		return FleetObjects{State: ObjectsNotYet}

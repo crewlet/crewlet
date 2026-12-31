@@ -1062,10 +1062,10 @@ describe("every class the dashboard names", () => {
 // and who held the browser on a turn's trace, which
 // `routes/live/browser/BrowserPanel.tsx` and `routes/live/trace/BrowserHolds.tsx`
 // import; and `browser-control.css`, the controls a person takes that browser
-// by, which `routes/live/browser/control/ControlLayer.tsx` imports. Each is
-// appended after the entry's sheets, so each of its rules must select a class
-// of the screen it arrives with, or a tie it wins would change other screens
-// from the moment a reader first opened that one.
+// by, which `routes/live/browser/control/ControlLayer.tsx` imports. Each stays
+// once it has come, so each of its rules must select a class of the screen it
+// arrives with, or other screens would change from the moment a reader first
+// opened that one. Beside an app class it loses every tie (`ties.test.ts`).
 const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> = {
   "create.css": {
     importer: "routes/artifacts/new/CreateShell.tsx",
@@ -1179,8 +1179,8 @@ test("a screen's own sheet selects only that screen's classes", () => {
       .filter((selector) => !owns.test(selector));
     expect(
       foreign,
-      `${file} arrives after the entry's sheets, so these selectors, which name ` +
-        "no class of its screen, would win ties on other screens once it loads",
+      `${file} stays once its screen has opened, so these selectors, which name ` +
+        "no class of its screen, would change other screens from then on",
     ).toEqual([]);
   }
 });

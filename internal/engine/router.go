@@ -212,24 +212,6 @@ func (g engineGit) Git() (estate.GitServer, bool) {
 	return gitHalf{reads: n.gitReads, writes: n.gitletHost, previews: n.mergePreviews}, true
 }
 
-// estateEnvelopes signs and verifies every envelope the estate's router and
-// server exchange, under the fleet keyring state-log records are signed under
-// (ADR-0031), with the estate's own domains. ONE PER NODE, built in [New] and
-// handed to both halves: a node that signed requests it could not verify the
-// answers to would believe nothing. It fails only on a bootstrap
-// [config.Bootstrap.Validate] already refuses.
-func estateEnvelopes(boot *config.Bootstrap) (*estate.Envelopes, error) {
-	records, err := recordKeyring(boot)
-	if err != nil {
-		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
-	}
-	envelopes, err := estate.NewEnvelopes(records)
-	if err != nil {
-		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
-	}
-	return envelopes, nil
-}
-
 // newLocalEstate is this data node's own copy, as the router answers from it.
 func newLocalEstate(e *Engine) *localEstate {
 	return &localEstate{e: e, now: time.Now,

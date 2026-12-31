@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -226,7 +227,7 @@ var errNoDroppedSeal = errors.New("engine: these run steers hold no seal for a d
 
 // errWakeKeyUnknown is a message, or its copy, sealed under a key this node does
 // not hold: nothing says it was forged.
-var errWakeKeyUnknown = errors.New("sealed under a key this node does not hold; add the key to secrets.keys")
+var errWakeKeyUnknown = errors.New("sealed under a key this node does not hold; " + keyring.Shut)
 
 // lostKeyWait is how long a run's ending waits for a key this node does not hold
 // before it ends without the messages sealed under it, each marked given back unread:
@@ -550,8 +551,8 @@ func (s *runSteers) awaitsKey(ctx context.Context, run sandbox.PendingRun, wake 
 			"wake_id", wake, "key", recordseal.ClaimedKeyID(sealed), "held_keys", held,
 			"until", until.UTC().Format(time.RFC3339),
 			"detail", "the run ended and a message it read is sealed under a key this node does not hold, so "+
-				"the ending waits and the seat's other messages wait behind it; add the key to secrets.keys, "+
-				"or the message is given up at until")
+				"the ending waits and the seat's other messages wait behind it, until the message is given up; "+
+				keyring.Shut)
 	})
 	return true
 }

@@ -693,7 +693,9 @@ export const AgentsAccess = memo(function AgentsAccess({
         !lane.scoped || !laneWords(lane).scope ? null : offRow(seat, want) ? (
           <OffCell />
         ) : (
-          <Inline gap={1}>
+          // THE COUNT GOES UNDER THE NAME where the column has no room for both.
+          // On one line the count kept its width and the name was cut to nothing.
+          <Inline gap={1} wrap>
             <ScopeHeld lane={lane} want={want} />
           </Inline>
         ),
@@ -874,11 +876,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             <div className="agent-access-under">
               {message}
               {placed && (
-                <p
-                  id={refusalId(row.seat, row.lane)}
-                  className="t-caption agent-access-refused"
-                  role="alert"
-                >
+                <p id={refusalId(row.seat, row.lane)} className="agent-access-refused" role="alert">
                   {placed.words}
                 </p>
               )}

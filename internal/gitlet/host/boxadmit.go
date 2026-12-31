@@ -40,9 +40,9 @@ const (
 	boxUserSentence = "a coding box authenticates as `" + BoxUser + "` with its run token, and a check's " +
 		"box as `" + gitlet.CheckUser + "` with its check's token"
 	boxTokenSentence = "this run token is not valid here: forged, expired, or signed under a key this " +
-		"node's secrets.keys does not hold"
+		"node does not hold"
 	checkTokenSentence = "this check token is not valid here: forged, expired with its check, or signed " +
-		"under a key this node's secrets.keys does not hold"
+		"under a key this node does not hold"
 )
 
 // admitBox is admit for a box: the name, then the credential, whose user name
