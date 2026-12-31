@@ -359,8 +359,10 @@ webhook:
 		DoChange: func(b *bench) error {
 			return second(b.Change(t.Context(), ChangeQuestion{Change: "mint", Steps: 1, Agent: ada()}, new(vault).keep))
 		},
-		DoTrip:     func(b *bench) error { return second(b.Trip(t.Context(), "approve", ada(), tripState)) },
-		DoTripBack: func(b *bench) error { return second(b.TripBack(t.Context(), "approve", ada(), nil, new(vault).keep)) },
+		DoTrip: func(b *bench) error { return second(b.Trip(t.Context(), "approve", ada(), tripState)) },
+		DoTripBack: func(b *bench) error {
+			return second(b.TripBack(t.Context(), "approve", ada(), nil, nil, new(vault).keep))
+		},
 	} {
 		for _, settling := range []bool{false, true} {
 			b := benchOf(t, file)

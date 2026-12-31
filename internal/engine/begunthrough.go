@@ -22,12 +22,21 @@ import (
 // here before anything that comes of it is kept. Otherwise whoever had got into an
 // account goes on with it once they were signed out.
 
-// errStarterOut and errStarterUnknown are why nothing is kept of a sign-in, in the words
-// that its page and its record say.
+// errStarterOut and errStarterUnknown are why nothing is kept of it, in the words that
+// its page and its record say.
 var (
-	errStarterOut     = errors.New("the Crewlet session that this sign-in was started in has ended")
-	errStarterUnknown = errors.New("this node could not tell whether the Crewlet session that this sign-in was started in still stands")
+	errStarterOut     = errors.New("the Crewlet session that this was started in has ended")
+	errStarterUnknown = errors.New("this node could not tell whether the Crewlet session that this was started in still stands")
 )
+
+// starterAskBudget bounds one question of whether what somebody began may be kept
+// ([Engine.awaitStarter]): this node's wait for its rows ([requestReadBudget]), and once
+// more where their file was replaced meanwhile ([statelog.OnOneFile]).
+const starterAskBudget = 2 * requestReadBudget
+
+// starterAskPause is between two of them where this node can't tell: a replay or
+// a broker's election takes seconds, and a node without rows answers at once.
+const starterAskPause = time.Second
 
 // CredentialStands reports whether the session or the machine token called name still
 // lets its holder in, ON ROWS THAT HOLD ALL THE IDENTITY LOG DID as this was asked. A
@@ -51,25 +60,27 @@ func (e *Engine) CredentialStands(ctx context.Context, name string) (bool, error
 // THAT FILE: a snapshot put in place after the wait can end before it.
 func (e *Engine) standsInFile(ctx context.Context, file statelog.Opened, name string) (stands bool, err error) {
 	err = statelog.WholeOnOneFile(file, func() (err error) {
-		if err = e.awaitIdentityLog(ctx); err == nil {
-			stands, err = e.standsOnRows(ctx, name)
+		rows, end, err := e.provenRows(ctx)
+		if err == nil {
+			stands, err = e.standsOnRows(ctx, rows, end, name)
 		}
 		return err
 	})
 	return err == nil && stands, err
 }
 
-// standsOnRows is whether the session or the machine token called name stands on the rows as they are.
-func (e *Engine) standsOnRows(ctx context.Context, name string) (bool, error) {
+// standsOnRows is whether the session or the machine token called name stands on rows, which
+// hold all that the log did up to end.
+func (e *Engine) standsOnRows(ctx context.Context, rows callerRows, end uint64, name string) (bool, error) {
 	clock := e.FleetTime().WithinAtMost(fleettime.WindowClockErr)
 	if lineage, isSession := strings.CutPrefix(name, iam.SessionPrefix); isSession {
-		held, err := e.SessionStanding(ctx, lineage)
+		held, err := rows.standing(ctx, lineage, end)
 		if err == nil {
 			err = vouched(name, held.Vouch.Lag, held.Vouch.Deferred)
 		}
 		return err == nil && held.Live(clock), err
 	}
-	row, err := e.MachineToken(ctx, credential.Token{ID: strings.TrimPrefix(name, iam.MachineTokenPrefix)})
+	row, err := rows.machineToken(ctx, credential.Token{ID: strings.TrimPrefix(name, iam.MachineTokenPrefix)})
 	if err == nil {
 		err = vouched(name, row.Lag, row.Deferred)
 	}
@@ -86,34 +97,37 @@ func vouched(name string, lag time.Duration, deferred bool) error {
 	return nil
 }
 
-// awaitIdentityLog waits, for [requestReadBudget] at most, until the rows that this node
-// checks people on hold all that the identity log did as this was asked.
+// provenRows is the rows that this node checks people on once they hold all that the
+// identity log did as this was asked, and where that ended: waited for, for
+// [requestReadBudget] at most.
 //
 // A BARRIER PROVES WHERE THAT ENDS, where [Engine.IdentityLogEnd] is the broker's word: a
-// former leader's is from before what the others have written since.
-func (e *Engine) awaitIdentityLog(ctx context.Context) error {
+// former leader's is from before what the others have written since. A COPY OUT OF SERVICE
+// PROVES NOTHING, even of what it holds: another data node says it, or nobody can tell.
+func (e *Engine) provenRows(ctx context.Context) (rows callerRows, end uint64, err error) {
 	rows, ok := e.callerRows(ctx)
 	if !ok || rows.own == nil {
-		return errNoCoreRuntime
+		return rows, 0, errNoCoreRuntime
 	}
 	s, err := e.stateLogOf()
 	if err != nil {
-		return err
+		return rows, 0, err
 	}
 	running := s.Domain(iamdomain.Domain{}.Name())
 	if running == nil || running.reader == nil {
-		return errors.New("engine: the identity log is not running on this node")
+		return rows, 0, errors.New("engine: the identity log is not running on this node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestReadBudget)
 	defer cancel()
-	end, err := running.reader.End(ctx)
+	at, err := running.reader.End(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: learn where the identity log ends: %w", statelog.ErrUnavailable, err)
+		return rows, 0, fmt.Errorf("%w: learn where the identity log ends: %w", statelog.ErrUnavailable, err)
 	}
-	if err = rows.awaitApplied(ctx, uint64(end.Packed())); err != nil {
-		return fmt.Errorf("engine: wait for the rows to hold all that the identity log does: %w", err)
+	end, rows.proof = uint64(at.Packed()), true
+	if err = rows.awaitApplied(ctx, end); err != nil {
+		return rows, 0, fmt.Errorf("engine: wait for the rows to hold all that the identity log does: %w", err)
 	}
-	return nil
+	return rows, end, nil
 }
 
 // starterStands is nil while what was begun through the credential called name may be
@@ -128,4 +142,40 @@ func (e *Engine) starterStands(ctx context.Context, name string) error {
 		return errStarterOut
 	}
 	return nil
+}
+
+// awaitLanded is [Engine.awaitStarter] for whoever set out for a vendor and is back with what
+// that hands out once. THEIR BROWSER WAITS, so for no longer than [oauthStoreBudget], and for
+// that long whatever becomes of it: they would have to approve it all again.
+func (e *Engine) awaitLanded(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.signIns.budget(e.landingWait, oauthStoreBudget))
+	defer cancel()
+	return e.awaitStarter(ctx, name)
+}
+
+// awaitStarter is [Engine.starterStands] for what somebody approved at its vendor, and
+// would have to approve again: asked until this node can tell, for as long as a node may
+// be behind before that is anybody's concern ([statelog.StallGrace]), and ONCE where run
+// is over, since a person's cancel or the node's stop waits for it.
+func (e *Engine) awaitStarter(run context.Context, name string) error {
+	asks := e.starterAsks
+	if asks == nil {
+		asks = e.starterStands
+	}
+	long := time.NewTimer(statelog.StallGrace)
+	defer long.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(run), starterAskBudget)
+		err := asks(ctx, name)
+		cancel()
+		if errors.Is(err, errStarterUnknown) {
+			select {
+			case <-time.After(starterAskPause):
+				continue
+			case <-long.C:
+			case <-run.Done():
+			}
+		}
+		return err
+	}
 }

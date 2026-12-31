@@ -246,8 +246,10 @@ type allowed struct {
 	// silent says that it may send nothing.
 	silent bool
 
-	// keep seals what a request brings, nil where the question keeps nothing.
-	keep Keeper
+	// keep seals what a request brings, nil where the question keeps nothing. stands says
+	// before that whether whoever it is for may still have it kept, nil where nobody is asked.
+	keep   Keeper
+	stands func(ctx context.Context) error
 
 	// tells is the secret a request's body may hold, so that the vendor has it, and empty
 	// where there is none to tell.

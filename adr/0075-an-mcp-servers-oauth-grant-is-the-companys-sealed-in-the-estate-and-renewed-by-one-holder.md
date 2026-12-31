@@ -17,6 +17,8 @@
   - `internal/engine.TestARefusedServiceIdentityIsHeldUntilItsWaitOrNewCredentials`
   - `internal/engine.TestAServiceIdentitysTokenEndpointIsDialledOnlyThroughTheGuard`
   - `internal/mcp/oauth.TestAServiceIdentitysSecretGoesOnlyByAMethodTheServerOffers`
+  - `internal/engine.TestARenewalThatMeetsSomebodyElseLosesNoToken`
+  - `internal/engine.TestASignOutRevokesWhatWasRenewedMeanwhile`
 - **Cost-when-tried:** a remote MCP server that signs in with OAuth (Linear, Notion, Sentry, Atlassian, Cloudflare, Stripe) could only be reached by pasting a personal access token into a header, where a vendor offers one at all: a token tied to one person, never renewed, and readable back from the secret store by any administrator.
 - **Tag-status:** unreleased
 
@@ -37,7 +39,7 @@ one.
   secret store's engine namespace, `mcp/<server>/refresh`
   (`fleetsecrets.Estate`): a name no `${VAR}` reaches, which no operator
   surface lists, reveals, sets or deletes, and no `${VAR}` snapshot opens. It
-  is rewritten only at the version a renewal read (`Estate.Swap`).
+  is rewritten only while it is what a renewal read (`Estate.Swap`).
 - The public half (who signed in, when, the issuer and client, the scopes,
   when it runs out, and the vendor's words for a renewal it refused for good)
   is a coordination record per server (`mcp_oauth`), which every node's answer
@@ -55,13 +57,16 @@ at the new one.
 **One renewer at a time, across the fleet.** A renewal spends the refresh
 token, which a vendor rotates and treats as stolen if presented twice. So a
 node renews while it holds the server's renewal lease (`mcp_oauth_renewal`),
-reading the sealed grant inside it and writing the rotated token back at the
-version it read. The lease keeps two nodes from spending one token; the
-version keeps a renewer whose lease lapsed from writing over the one that took
-over. A 401 to a token is one renewal and one retry, and a token issued within
-the last thirty seconds is not renewed again. A refusal the vendor gives for
-good is recorded on the grant, and no node asks the vendor again until
-somebody signs in.
+reading the sealed grant inside it and writing the rotated token back in its
+place, in time of its own: the vendor has retired the old one by then, whether
+whoever asked still waits or not. The lease keeps two nodes from spending one
+token. A renewer writes only over the grant and the token it read, so one whose
+lease lapsed never writes over the one that took over, and a rekey, which moves
+the row and leaves both, costs nothing. Where somebody signed in again or out
+meanwhile, the token just issued is revoked. A 401 to a token is one renewal
+and one retry, and a token issued within the last thirty seconds is not renewed
+again. A refusal the vendor gives for good is recorded on the grant, and no
+node asks the vendor again until somebody signs in.
 
 **A sign-in is a state the fleet signed, spent once.** The person's browser
 carries the sign-in's id signed under the fleet keyring and nothing else; the

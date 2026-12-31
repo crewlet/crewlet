@@ -131,18 +131,9 @@ func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(Devic
 	if err != nil {
 		return err
 	}
-	holds, err := p.inCredentialHome(ctx, syncLogin, stamp, nil,
+	holds, err := p.inCredentialHome(ctx, syncLogin, stamp, nil, keep,
 		func(ctx context.Context, home string, env []string) error {
-			ended := p.runDeviceLogin(ctx, home, env, rx, timing, out)
-			// A RUN THAT FAILED IS ASKED FOR TOO, cancelled or not: what it had
-			// written by then is carried out like any other's.
-			if refused := keep(ctx); refused != nil {
-				if ended == nil {
-					ended = refused
-				}
-				return &notKeptError{ended}
-			}
-			return ended
+			return p.runDeviceLogin(ctx, home, env, rx, timing, out)
 		})
 	if err != nil {
 		return err
@@ -152,13 +143,6 @@ func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(Devic
 	}
 	return nil
 }
-
-// notKeptError is how a command ended whose login may not be kept.
-type notKeptError struct{ why error }
-
-func (e *notKeptError) Error() string { return e.why.Error() }
-
-func (e *notKeptError) Unwrap() error { return e.why }
 
 // devicePatterns are the profile's device_code_patterns, compiled.
 type devicePatterns struct {

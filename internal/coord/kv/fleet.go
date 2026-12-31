@@ -920,12 +920,8 @@ func claimIn[B coord.StoreBucket](ctx context.Context, f *FleetStore, kv jetstre
 		case err != nil:
 			return false, unavailable("read the "+what+" claim", err)
 		}
-		now, err := coord.ReadStoreNow[B](ctx, f)
-		if err != nil {
-			return false, err
-		}
-		if held := decodeClaim(entry.Value()).TTL; held > 0 && !stampOf[B](entry).StoodFor(now, held) {
-			return true, nil
+		if stands, err := claimStands[B](ctx, f, entry); err != nil || stands { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+			return stands, err
 		}
 		// LAPSED, or naming no TTL (the contract fails open): taken over at
 		// the revision just read, so two callers cannot both win it.
@@ -949,6 +945,17 @@ func claimIn[B coord.StoreBucket](ctx context.Context, f *FleetStore, kv jetstre
 		return false, contended("claim", key)
 	}
 	return first, nil
+}
+
+// claimStands is whether the claim in entry holds still, on its bucket's clock as it is once
+// the entry was read ([claimIn]).
+func claimStands[B coord.StoreBucket](ctx context.Context, f *FleetStore, entry jetstream.KeyValueEntry) (bool, error) {
+	now, err := coord.ReadStoreNow[B](ctx, f)
+	if err != nil {
+		return false, err
+	}
+	held := decodeClaim(entry.Value()).TTL
+	return held > 0 && !stampOf[B](entry).StoodFor(now, held), nil
 }
 
 // claimRecord is one claim: how long it holds from the instant its bucket's
@@ -982,6 +989,21 @@ func (f *FleetStore) Release(ctx context.Context, key string) error {
 // ClaimSpend records a setup state's key in the spends bucket ([claimIn]).
 func (f *FleetStore) ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	return claimIn[coord.InSpends](ctx, f, f.spends, &f.spendTrips, f.maxSpend, "spends", key, ttl)
+}
+
+// SpendClaimed reports whether a spend claim of key stands, as its stream's leader has it.
+func (f *FleetStore) SpendClaimed(ctx context.Context, key string) (bool, error) {
+	if key == "" {
+		return false, errors.New("coord/kv: a claim needs a key")
+	}
+	entry, err := f.get(ctx, f.spends, encodeKey(key))
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return false, nil
+	case err != nil:
+		return false, unavailable("read the spends claim", err)
+	}
+	return claimStands[coord.InSpends](ctx, f, entry)
 }
 
 // ReleaseSpend drops a spend claim.

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/trips"
@@ -200,10 +201,12 @@ func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.T
 	return f.way, f.tripErr
 }
 
-func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error) {
+func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor,
+	session string) (connection.Landed, error) {
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name))
+	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s in %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name, session))
 	return f.landed, f.tripErr
 }
 
@@ -655,6 +658,46 @@ func TestTheSeatActions(t *testing.T) {
 		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/"+path, "", nil)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, res.Code)
+		}
+	}
+}
+
+// meanwhiles are what may have become of whoever sent a request once a vendor or another node
+// has had its say, and what the request is answered with then.
+var meanwhiles = map[string]struct {
+	is      func(*authtest.Person)
+	answers int
+}{
+	"signed out":      {(*authtest.Person).SignOut, http.StatusUnauthorized},
+	"nobody can tell": {(*authtest.Person).LoseSight, http.StatusServiceUnavailable},
+	"still signed in": {func(*authtest.Person) {}, http.StatusOK},
+}
+
+// AN AGENT'S ACCESS IS CHANGED ONLY FOR WHOEVER IS STILL SIGNED IN once the vendor has said what
+// it offers. For anybody else what they save or keep is in no revision, and nothing is asked for
+// the agent. The CONTROL is one who stays.
+//
+// Mutations: ask nothing before a save, before what is asked for an agent, or before a keep.
+func TestAnAgentsAccessIsChangedOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	const at = "/setup/integrations/robots/access"
+	for name, asks := range map[string]struct{ method, path, body string }{
+		"a save":        {http.MethodPut, at, `{"seats": {"cto": {"robots": {"enabled": true, "level": "build"}}}}`},
+		"a fresh token": {http.MethodPost, at + "/seats/sre-lead/robots/rotate", ""},
+		"a keep":        {http.MethodPost, at + "/seats/sre-lead/robots/keep", ""},
+	} {
+		for state, now := range meanwhiles {
+			s, person := newAccessSurface(t), authtest.SignIn(t)
+			s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
+				"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
+			}
+			s.access.asked = func() { now.is(person) }
+			base, res := s.active(t).ID, httptest.NewRecorder()
+			person.Through(s.mux).ServeHTTP(res, request(asks.method, asks.path, asks.body, nil))
+			changed := s.active(t).ID != base || len(s.access.agentsSyncs()) > 0
+			if res.Code != now.answers || changed != (now.answers == http.StatusOK) {
+				t.Errorf("%s, %s by then: answered %d %s, want %d, and changed = %t", name, state, res.Code, res.Body, now.answers, changed)
+			}
 		}
 	}
 }

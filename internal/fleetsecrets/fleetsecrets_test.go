@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -706,6 +707,241 @@ func TestACreatesRetryReclaimsOnlyItsOwnRows(t *testing.T) {
 	if wrote, _ := store.Reclaim(ctx, "ABSENT", "x", nodeA, secrets.SourceModels, clock, "op-1",
 		clock.Add(-time.Hour)); wrote {
 		t.Error("a reclaim wrote a row nothing created")
+	}
+}
+
+// slipsIn is a fleet where something happens between a write's read of a row and its write, and
+// whose write can be done with its answer lost, or not be done at all.
+type slipsIn struct {
+	coord.Fleet
+	between  func()
+	lost     bool // the next write lands, and says that it failed
+	away     bool // the next write fails
+	late     bool // the next write says that it failed, and lands before the one after it or with lands
+	rewrites int  // how many reads are followed by a write of somebody else's
+	pending  func()
+}
+
+// lands has a write that is late come.
+func (f *slipsIn) lands() {
+	if f.pending != nil {
+		f.pending()
+		f.pending = nil
+	}
+}
+
+var errAway = errors.New("the store is away")
+
+func (f *slipsIn) Secret(ctx context.Context, name string) (coord.SecretRecord, bool, error) {
+	row, found, err := f.Fleet.Secret(ctx, name)
+	if f.rewrites > 0 {
+		f.rewrites--
+		f.between()
+	}
+	return row, found, err
+}
+
+func (f *slipsIn) answers(write func() (bool, error)) (bool, error) {
+	f.lands()
+	if f.away {
+		f.away = false
+		return false, errAway
+	}
+	if f.late {
+		f.late, f.pending = false, func() { _, _ = write() }
+		return false, errAway
+	}
+	wrote, err := write()
+	if f.lost && err == nil {
+		f.lost = false
+		return false, errAway
+	}
+	return wrote, err
+}
+
+func (f *slipsIn) CreateSecret(ctx context.Context, rec coord.SecretRecord) (bool, error) {
+	return f.answers(func() (bool, error) { return f.Fleet.CreateSecret(ctx, rec) })
+}
+
+func (f *slipsIn) UpdateSecret(ctx context.Context, rec coord.SecretRecord, version uint64) (bool, error) {
+	return f.answers(func() (bool, error) { return f.Fleet.UpdateSecret(ctx, rec, version) })
+}
+
+// A WRITE THAT IS TAKEN BACK LEAVES THE ROW AS IT WAS: its value and who stored it, when and
+// through what, its write-only mark and its create's key, or no row where there was none. That
+// a rekey moved the row in between changes nothing, and taking it back twice does nothing more.
+//
+// Mutations: put the value back as a write of one's own; go by the envelope; drop the mark while
+// it stands; leave a row that the write made.
+func TestAWriteThatIsTakenBackLeavesTheRowAsItWas(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]func(*testing.T, *fleetsecrets.Store){
+		"nothing": func(*testing.T, *fleetsecrets.Store) {},
+		"a value": func(t *testing.T, s *fleetsecrets.Store) { mustSet(t, s, "TOKEN", "the-one-before") },
+		"a write-only value": func(t *testing.T, s *fleetsecrets.Store) {
+			if err := s.SetWriteOnly(t.Context(), "TOKEN", "the-one-before", sam, secrets.SourceAPI, clock); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a create's": func(t *testing.T, s *fleetsecrets.Store) {
+			if made, err := s.Create(t.Context(), "TOKEN", "the-one-before", sam, secrets.SourceModels, clock, "op-1"); err != nil || !made {
+				t.Fatal(made, err)
+			}
+		},
+	} {
+		for _, rekeyed := range []bool{false, true} {
+			s, fleet := fleetStore(t, ring(t, "k1", "k2"))
+			before(t, s)
+			was, held, err := fleet.Secret(t.Context(), "TOKEN")
+			if err != nil {
+				t.Fatal(err)
+			}
+			undo, err := s.Replace(t.Context(), "TOKEN", "a-trip's", nodeA, secrets.SourceProvision, clock.Add(time.Hour))
+			if err != nil {
+				t.Fatalf("over %s: %v", name, err)
+			}
+			if got, err := s.Resolve(t.Context(), "TOKEN"); err != nil || got != "a-trip's" {
+				t.Errorf("over %s: it reads %q, %v", name, got, err)
+			}
+			if row, _, err := fleet.Secret(t.Context(), "TOKEN"); err != nil || row.WriteOnly != was.WriteOnly || row.UpdatedBy != nodeA.Name {
+				t.Errorf("over %s: the row is %+v, %v", name, row, err)
+			}
+			if rekeyed {
+				if moved, err := fleetsecrets.New(fleet, ring(t, "k2", "k1")).Rekey(t.Context()); err != nil || len(moved.Moved) != 1 {
+					t.Fatalf("over %s: the rekey moved %+v, %v", name, moved, err)
+				}
+			}
+			for range 2 {
+				if err := undo(t.Context()); err != nil {
+					t.Errorf("over %s: taken back: %v", name, err)
+				}
+				got, there, err := fleet.Secret(t.Context(), "TOKEN")
+				got.Version = was.Version
+				if err != nil || there != held || got != was {
+					t.Errorf("over %s, rekeyed %t: the row is %+v, %t, %v, want %+v, %t", name, rekeyed, got, there, err, was, held)
+				}
+			}
+		}
+	}
+}
+
+// WHAT SOMEBODY ELSE HAS STORED SINCE STAYS as a write is taken back, and so does what they
+// deleted, also where they come between the look at the row and the write that puts it back.
+//
+// Mutations: put it back whatever stands there; go by the value; write without the version read.
+func TestAWriteIsTakenBackOnlyWhileItStands(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		does func(context.Context, *fleetsecrets.Store) error
+		want string // "" for no row
+	}{
+		"another value": {func(ctx context.Context, s *fleetsecrets.Store) error {
+			return s.Set(ctx, "TOKEN", "somebody-else's", sam, secrets.SourceAPI, clock)
+		}, "somebody-else's"},
+		"the same value": {func(ctx context.Context, s *fleetsecrets.Store) error {
+			return s.Set(ctx, "TOKEN", "a-trip's", sam, secrets.SourceAPI, clock)
+		}, "a-trip's"},
+		"nothing": {func(ctx context.Context, s *fleetsecrets.Store) error {
+			_, err := s.Unset(ctx, "TOKEN")
+			return err
+		}, ""},
+	} {
+		for _, held := range []bool{true, false} {
+			for _, meanwhile := range []bool{true, false} {
+				f := &slipsIn{Fleet: coordmem.NewFleet()}
+				s := fleetsecrets.New(f, ring(t, "k1"))
+				theirs := func() {
+					if err := c.does(t.Context(), fleetsecrets.New(f.Fleet, ring(t, "k1"))); err != nil {
+						t.Errorf("%s: %v", name, err)
+					}
+				}
+				if held {
+					mustSet(t, s, "TOKEN", "the-one-before")
+				}
+				undo, err := s.Replace(t.Context(), "TOKEN", "a-trip's", nodeA, secrets.SourceProvision, clock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if meanwhile {
+					f.between, f.rewrites = theirs, 1
+				} else {
+					theirs()
+				}
+				if err := undo(t.Context()); err != nil {
+					t.Errorf("%s, over a value %t: taken back: %v", name, held, err)
+				}
+				row, there, err := f.Fleet.Secret(t.Context(), "TOKEN")
+				if err != nil || there != (c.want != "") || there && row.UpdatedBy != sam.Name {
+					t.Errorf("%s, over a value %t, in between %t: the row is %+v, %t, %v, want theirs", name, held, meanwhile, row, there, err)
+				}
+				if got, _ := s.Resolve(t.Context(), "TOKEN"); got != c.want {
+					t.Errorf("%s, over a value %t, in between %t: it reads %q, want %q", name, held, meanwhile, got, c.want)
+				}
+			}
+		}
+	}
+}
+
+// A WRITE IS TAKEN BACK TO WHAT IT REPLACED, which is what somebody stored a moment before where
+// they came first, and also where nobody heard that it had landed, or it lands only once
+// somebody has looked for it. One that never landed leaves nothing to take back, and one that
+// never comes to land says so.
+//
+// Mutations: take back to what was read first; answer no way back beside an error; write over
+// whatever stands there; go by one look where nobody answered the write.
+func TestAWriteKnowsWhatItReplaced(t *testing.T) {
+	t.Parallel()
+	const before = "the-one-before"
+	for name, c := range map[string]struct {
+		does  func(f *slipsIn, theirs func())
+		fails bool
+		reads string // what stands before it is taken back
+		want  string // and after
+	}{
+		"somebody came first":  {does: func(f *slipsIn, theirs func()) { f.between, f.rewrites = theirs, 1 }, reads: "a-trip's", want: "theirs-1"},
+		"its answer was lost":  {does: func(f *slipsIn, _ func()) { f.lost = true }, fails: true, reads: "a-trip's", want: before},
+		"it never landed":      {does: func(f *slipsIn, _ func()) { f.away = true }, fails: true, reads: before, want: before},
+		"it lands only later":  {does: func(f *slipsIn, _ func()) { f.late = true }, fails: true, reads: before, want: before},
+		"somebody always came": {does: func(f *slipsIn, theirs func()) { f.between, f.rewrites = theirs, 50 }, fails: true, reads: "theirs-3", want: "theirs-3"},
+	} {
+		for _, held := range []bool{true, false} {
+			f := &slipsIn{Fleet: coordmem.NewFleet()}
+			s := fleetsecrets.New(f, ring(t, "k1"))
+			if held {
+				mustSet(t, s, "TOKEN", before)
+			}
+			stands := func(when, want string) {
+				if want == before && !held {
+					want = ""
+				}
+				if got, _ := s.Get(t.Context(), "TOKEN"); got != want {
+					t.Errorf("%s, over a value %t: %s it reads %q, want %q", name, held, when, got, want)
+				}
+			}
+			stored := 0
+			c.does(f, func() {
+				stored++
+				mustSet(t, fleetsecrets.New(f.Fleet, ring(t, "k1")), "TOKEN", fmt.Sprintf("theirs-%d", stored))
+			})
+			undo, err := s.Replace(t.Context(), "TOKEN", "a-trip's", nodeA, secrets.SourceProvision, clock)
+			f.rewrites = 0
+			if (err != nil) != c.fails {
+				t.Errorf("%s, over a value %t: it answers %v", name, held, err)
+			}
+			stands("before it is taken back", c.reads)
+			if undo != nil {
+				if err := undo(t.Context()); err != nil {
+					t.Errorf("%s, over a value %t: taken back: %v", name, held, err)
+				}
+			}
+			stands("taken back", c.want)
+			f.lands()
+			stands("whatever still comes", c.want)
+		}
+	}
+	s, _ := fleetStore(t, ring(t, "k1"))
+	if undo, err := s.Replace(t.Context(), "iam/blind-index-key", "x", nodeA, secrets.SourceProvision, clock); err == nil || undo != nil {
+		t.Errorf("the engine's own name is replaced: %v", err)
 	}
 }
 

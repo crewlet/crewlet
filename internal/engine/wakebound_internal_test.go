@@ -265,7 +265,7 @@ func TestTheBrokerTakesTheWakeOfALongText(t *testing.T) {
 	if kept := dead(); kept != 0 || len(woken) != 1 {
 		t.Fatalf("the agent was woken %d times and %d deliveries were given up, want one and none", len(woken), kept)
 	}
-	if said, wire := wakeSays(t, <-woken); !strings.Contains(said, "left out the middle of this text here. The whole is 690 KiB long") {
+	if said, wire := wakeSays(t, <-woken); !strings.Contains(said, " left out here: the text is 690 KiB long") {
 		t.Errorf("a wake of %d bytes does not say what it leaves out", len(wire))
 	}
 }
