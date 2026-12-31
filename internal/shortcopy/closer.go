@@ -33,7 +33,8 @@ const (
 	// more than 11 askings of 39 that showed a loss. Of 160 at copies that lacked one letter or more, 158 had a third.
 	shortIn = 3
 	// fewestAsked is how many askings such a look needs for that. Of those cut down to their first 5, 10, 15 and 20, a third at whole
-	// copies would have found 33 of 800 short, 4 of 727, 1 of 684 and none of 623. So many come where an answer takes half a second.
+	// copies would have found 33 of 800 short, 4 of 727, 1 of 684 and none of 623. So many come where an answer takes half a second;
+	// a machine too busy for that finds a short copy by the regular looks alone.
 	fewestAsked = 20
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
@@ -305,7 +306,8 @@ func (r *record) asksReaders(member peerID, now time.Time) bool {
 func (q question) said() bool { return q.theirs != nil && len(q.to) == len(q.groups) }
 
 // askPlaced asks whom for its counts, and before and after them where the logs of q's groups stand. IN THIS ORDER, as
-// [askWrites] and [askCounts] are.
+// [askWrites] and [askCounts] are. EACH LOG BY ITSELF, for one request for them all has the server list the logs of the streams'
+// consumers too: 652 KB beside 1 KB where one mailbox of 1,000 is in question, and 407 beside 237 for all of 200, which took longer.
 func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
 	places := func() error {
 		for _, group := range q.groups {
