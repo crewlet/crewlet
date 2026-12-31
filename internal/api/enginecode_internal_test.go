@@ -23,7 +23,7 @@ import (
 // [EngineCode]'s VerifyBox is the seam box routes ask on a node serving none of
 // Gitlet ([App.boxGitRoute], [App.boxCodeRoute]); route suites drive a fake, so
 // this holds the adapter over a real engine whose company hosts no code. An
-// executor's token and a check's, minted over the booted keyring, are told the
+// executor's token and a check's, minted over the node's own keys, are told the
 // reason (404, as a person's /git/ is); tokens minted over another fleet's
 // keyring, or presented under the other's user name, get the box admission's
 // own challenge, in its bytes.
@@ -33,7 +33,7 @@ import (
 // handed for the check tokens, or either built with Gitlet rather than at New.
 func TestTheEnginesCodeSurfaceTellsABoxWhyOnlyByTheFleetsKeyring(t *testing.T) {
 	t.Parallel()
-	e, boot := bootNode(t)
+	e, _ := bootNode(t)
 	if _, hosts := e.GitletHost(); hosts {
 		t.Fatal("the premise: a company hosting no code built Gitlet")
 	}
@@ -44,10 +44,7 @@ func TestTheEnginesCodeSurfaceTellsABoxWhyOnlyByTheFleetsKeyring(t *testing.T) {
 	surface := EngineCode(e)
 	a := &App{code: surface}
 
-	fleet, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		t.Fatal(err)
-	}
+	fleet, _ := e.TokenKeys().Ring()
 	boxes, checks := tokensOver(t, fleet)
 	otherBoxes, otherChecks := tokensOver(t, runtoken.OneKey("k", "another fleet's key"))
 	run := host.BoxRunRef{TurnID: uuid.Must(uuid.NewV7()).String(), LaunchID: uuid.NewString()}

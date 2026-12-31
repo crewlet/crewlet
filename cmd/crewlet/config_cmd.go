@@ -19,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -34,7 +36,7 @@ import (
 // so re-activating an unchanged one mints a new epoch every node watches, which
 // is how a rotated secret reaches a running fleet.
 //
-// Offline, `import`, `activate` and `rekey` write an OFFER: the pointer lives in
+// Offline, `import` and `activate` write an OFFER: the pointer lives in
 // the coordination store they do not open, so this node boots on it at its next
 // start and publishes it only while the fleet still runs the revision it was
 // built on ([store.Configs.Restorable], bootpublish.go). Via the API: at once.
@@ -51,20 +53,14 @@ Usage:
   crewlet config diff ID [-against ID|active]
                                    Compare two revisions
   crewlet config activate ID       Boot on a stored revision here, offered at the next start
-  crewlet config rekey [-dry-run]  Re-seal the revision this node boots on under the active key
 
 Flags:
-  -config PATH   Tier A config naming the store and its keyring (default %q)
-  -dry-run       Report what a rekey would do without writing
+  -config PATH   Tier A config naming the store and its keys (default %q)
 
-Offline, import, activate and rekey choose what this node boots on: it starts
-on that revision and publishes it to the fleet only while the fleet still runs
-the revision the change was built on. "active" names the company this node
-knows: the fleet's revision as it last saw it, or an offline change built on it.
-A keyring rotation needs BOTH halves: "crewlet config rekey" moves the company
-document and "crewlet secrets rekey" moves the secret store. Run both before
-dropping a retired key from secrets.keys, or whatever is still sealed under it
-becomes unreadable.
+Offline, import and activate choose what this node boots on: it starts on that
+revision and publishes it to the fleet only while the fleet still runs the
+revision the change was built on. "active" names the company this node knows:
+the fleet's revision as it last saw it, or an offline change built on it.
 An import never refuses a company file for its charter (a mission or policy
 past its length, or on two lines): it prints each fault as a warning and
 imports, offline or through a running node, which it reaches as an admin's
@@ -78,7 +74,7 @@ import (PUT /config?import=true) rather than as an edit.
 // directions, because the two lists are three screens apart and nothing else
 // connects them.
 var configSubcommands = []string{
-	"import", "show", "export", "revisions", "diff", "activate", "rekey",
+	"import", "show", "export", "revisions", "diff", "activate",
 }
 
 // defaultRevisionLimit is how many revisions `crewlet config revisions` lists.
@@ -113,11 +109,10 @@ func runConfig(environ config.Source, args []string, stdout, stderr io.Writer) e
 	fs := flag.NewFlagSet("config "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bootstrapPath := fs.String("config", defaultBootstrapPath,
-		"Tier A config: this node's store and its secret keyring")
-	// EACH SUBCOMMAND REGISTERS ONLY THE FLAGS IT READS. One shared set let
-	// `config import company.yaml -dry-run` parse cleanly and write the revision
-	// anyway: -dry-run is rekey's, and every other subcommand silently ignored it
-	// (likewise -revision, -against, -limit, -redact). Go's flag package refuses a
+		"Tier A config: this node's store and its keys")
+	// EACH SUBCOMMAND REGISTERS ONLY THE FLAGS IT READS. Over one shared set
+	// `config import company.yaml -redact` would parse cleanly and store every
+	// credential all the same: -redact is export's. Go's flag package refuses a
 	// flag it was not given, so registering per subcommand turns each silent no-op
 	// into a usage error, as `run` refuses a leftover positional.
 	var (
@@ -125,7 +120,6 @@ func runConfig(environ config.Source, args []string, stdout, stderr io.Writer) e
 		against  = "active"
 		limit    = defaultRevisionLimit
 		redact   bool
-		dryRun   bool
 	)
 	var (
 		apiURL  = new(string)
@@ -149,9 +143,6 @@ func runConfig(environ config.Source, args []string, stdout, stderr io.Writer) e
 	case "diff":
 		fs.StringVar(&against, "against", "active",
 			"what to compare with: a revision id, or active for the company this node knows")
-	case "rekey":
-		fs.BoolVar(&dryRun, "dry-run", false,
-			"report what would be re-sealed without writing")
 	}
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -194,8 +185,6 @@ func runConfig(environ config.Source, args []string, stdout, stderr io.Writer) e
 		return diffRevisions(ctx, cs, subject, against, stdout)
 	case "activate":
 		return activateRevision(ctx, cs, subject, stdout)
-	case "rekey":
-		return rekeyConfig(ctx, cs, dryRun, stdout)
 	default:
 		// Unreachable: the guard above admits only configSubcommands,
 		// `import` returned before the store was opened, and a test
@@ -207,26 +196,40 @@ func runConfig(environ config.Source, args []string, stdout, stderr io.Writer) e
 	}
 }
 
-// configStore is the store plus the keyring that opens what it holds.
+// configStore is the store plus the keys that open what it holds.
 //
 // The two travel together because every revision is sealed: a handle to the
 // table without the cipher can list ids and read nothing.
 type configStore struct {
 	configs *store.Configs
-	cipher  secrets.Cipher
 
-	// activeKeyID is the key a fresh seal uses, carried from the same Tier
-	// A document the cipher was built from. Held rather than re-read: the
-	// two disagreeing is how a rekey comes to report moving a revision
-	// onto a key it did not use.
-	activeKeyID string
+	// cipher is over the fleet's keys, as this node keeps them in the same
+	// file. Nil where it has none yet: a node that never ran, and onto which
+	// nothing was imported.
+	cipher secrets.Cipher
 
-	// boot is that Tier A document, for the one more thing a command asks
-	// of it: whether the company document is managed ([refuseManagedOffline]).
+	// firstKey has the node make one, which joins the fleet's as it starts
+	// ([fleetkeys]).
+	firstKey func(context.Context) (secrets.Cipher, error)
+
+	// boot is the Tier A document that named the store, for the one more thing
+	// a command asks of it: whether the company document is managed
+	// ([refuseManagedOffline]).
 	boot *config.Bootstrap
 }
 
-// openConfigStore opens this node's store under the keyring Tier A names.
+// seal seals a revision's document. ONLY THE COMMAND THAT WRITES ONE HAS A NODE
+// WITHOUT A KEY MAKE ITS FIRST: a key is there for ever.
+func (cs *configStore) seal(ctx context.Context, document []byte) (_ json.RawMessage, err error) {
+	if cs.cipher == nil && cs.firstKey != nil {
+		if cs.cipher, err = cs.firstKey(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return secrets.Seal(cs.cipher, document)
+}
+
+// openConfigStore opens this node's store, and the fleet's keys that it keeps there with those that Tier A names.
 //
 // remedy is what the caller's operator should do when a running engine holds
 // the file ([engineHoldsTheStore]): every command has its own route around
@@ -242,16 +245,19 @@ func openConfigStore(ctx context.Context, bootstrapPath, remedy string) (*config
 			"and activates it on every node, this one included."); err != nil {
 		return nil, nil, err
 	}
-	// THE KEYRING IS NOT OPTIONAL HERE ANY MORE. It used to be — the
-	// store's revisions had a plaintext mode for a node with no keyring —
-	// and every node holds one now, so a revision this command writes is
-	// sealed and one it reads must be (see [secrets.Open]).
+	// THE KEYS IN THE FILE ARE NOT OPTIONAL: a revision this command writes is
+	// sealed and one it reads must be (see [secrets.Open]), so a node without
+	// any is refused before its store is made.
 	if err = boot.Secrets.OpenFromVault(ctx); err != nil {
 		return nil, nil, err
 	}
-	cipher, err := boot.Secrets.Cipher()
+	file, err := boot.Secrets.Keyring()
 	if err != nil {
 		return nil, nil, fmt.Errorf("secrets keyring: %w", err)
+	}
+	node, err := config.ResolveNodeID(boot, nil)
+	if err != nil {
+		return nil, nil, err
 	}
 	// THE NODE'S OWN FILE ALONE: revisions are the node's own, and this
 	// command reads nothing a state log applies, so it opens no replicated
@@ -267,11 +273,26 @@ func openConfigStore(ctx context.Context, bootstrapPath, remedy string) (*config
 		return nil, nil, engineHoldsTheStore(fmt.Errorf("open store: %w", err),
 			bootstrapPath, remedy)
 	}
-	return &configStore{
-		configs: db.Configs(), cipher: cipher,
-		activeKeyID: boot.Secrets.ActiveKeyID, boot: boot,
+	keys := func(ctx context.Context, none error) (_ secrets.Cipher, err error) {
+		ring, err := fleetkeys.Kept(ctx, fleetkeys.Config{Copy: fleetkeys.NewCopy(db), File: file, Node: node,
+			New: func(context.Context) error { return none }})
+		if err != nil {
+			return nil, fmt.Errorf("the fleet's keys, as this node keeps them: %w", err)
+		}
+		return secrets.NewCipher(ring)
+	}
+	cipher, err := keys(ctx, errNoKeyKept)
+	if err != nil && !errors.Is(err, errNoKeyKept) {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return &configStore{configs: db.Configs(), cipher: cipher, boot: boot,
+		firstKey: func(ctx context.Context) (secrets.Cipher, error) { return keys(ctx, nil) },
 	}, func() { _ = db.Close() }, nil
 }
+
+// errNoKeyKept is a node that keeps none of the fleet's keys, for a command that makes none.
+var errNoKeyKept = errors.New("this node keeps none yet")
 
 // importConfig writes a company document as a new revision this node boots on,
 // offered to the fleet over the company this node knows ([offlineBase]).
@@ -319,7 +340,7 @@ func importConfig(ctx context.Context, cs *configStore, path string,
 		}
 	}
 
-	payload, err := secrets.Seal(cs.cipher, document)
+	payload, err := cs.seal(ctx, document)
 	if err != nil {
 		return err
 	}
@@ -379,7 +400,7 @@ func sayWhatBoots(ctx context.Context, cs *configStore, about string, out io.Wri
 // the import failed, or not guess a behind node's change is withheld.
 //
 // WHAT REACHES A RUNNING FLEET IS EACH COMMAND'S OWN, so the notes below add to
-// this one: `PUT /config` activates nothing already stored and re-seals nothing.
+// this one: `PUT /config` activates nothing already stored.
 func offlinePublishNote(over store.Offer) string {
 	return "This node boots on it at its next start and publishes it to the fleet " +
 		publishedWhile(over) + "; if the fleet has moved on, it runs the fleet's " +
@@ -405,15 +426,6 @@ func activatePublishNote(revisionID string, over store.Offer) string {
 		"holding this store while it is up."
 }
 
-// rekeyPublishNote is an offline rekey's: a running node re-seals the fleet's
-// document under its own active key whenever it stores it again, which is what
-// a reload does.
-func rekeyPublishNote(over store.Offer) string {
-	return offlinePublishNote(over) + " On a running fleet, POST /config/reload " +
-		"to a node that is up stores the fleet's document again, sealed under that " +
-		"node's active key, and activates it."
-}
-
 // lockedStoreRemedy is what a `crewlet config` subcommand tells an operator
 // whose engine holds the store: the route to the same answer through a
 // running node, where there is one.
@@ -437,10 +449,6 @@ func lockedStoreRemedy(sub string) string {
 		return "Activate it through the running node instead (POST " +
 			"/config/revisions/<id>/revert stores that revision's document " +
 			"again and activates it fleet-wide), or " + stop
-	case "rekey":
-		return "Re-seal through the running node instead (POST " +
-			"/config/reload stores the fleet's document again under that " +
-			"node's active key), or " + stop
 	default:
 		// Every subcommand that opens the store is named above; a new one
 		// still gets the stop, which is always true.
@@ -620,15 +628,14 @@ func openStored(cipher secrets.Cipher, rev store.Revision) ([]byte, error) {
 }
 
 // storedRefusal is why a revision this node's store holds does not open, and
-// what brings it back, for every command that meets one, a rekey's check of
-// its seal included.
+// what brings it back, for every command that meets one.
 //
 // An UNSEALED revision is refused: nothing vouches for who wrote it, and its
 // document comes back only by importing it again from the operator's own
 // copy. A revision SEALED IN A FORM THIS BUILD DOES NOT READ is somebody's
 // document, most likely a newer build's, which that build reads and nothing
-// here replaces. A revision sealed under a key the keyring does not hold needs
-// that key back.
+// here replaces. And one sealed under a key of the fleet's that doesn't open
+// here is as good as ever once the file has what opens that key.
 func storedRefusal(revisionID string, err error) error {
 	switch {
 	case errors.Is(err, secrets.ErrUnsealedWithKey):
@@ -638,9 +645,8 @@ func storedRefusal(revisionID string, err error) error {
 			"doesn't read, most likely by a newer build, so nothing here reads or "+
 			"replaces it; run the build that sealed it: %w", revisionID, err)
 	default:
-		return fmt.Errorf("revision %s does not open under this node's "+
-			"keyring; restore the key it was sealed under to secrets.keys: %w",
-			revisionID, err)
+		return fmt.Errorf("revision %s is sealed under one of the fleet's keys "+
+			"that this node can't open; %s: %w", revisionID, keyring.Shut, err)
 	}
 }
 

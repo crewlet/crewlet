@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -263,8 +265,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	case config.PlacementKubernetes:
 		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
-				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
-				"active key, as every node's must have")
+				"to make boxes under, since it has none of the fleet's keys to derive one from")
 		}
 		api, err := kubeAPI()
 		if err != nil {
@@ -2821,6 +2822,11 @@ func sandboxMCP(
 			// For the run's brief to say: the box reaches this server past the
 			// bridge, whose endpoint would say it as the server's instructions.
 			Description: server.Description,
+			// The company's cap on one call, held by the harness here as the
+			// engine's own child of the server holds it.
+			CallTimeout: cmp.Or(mcpTimeout(server.RequestTimeoutSeconds), mcp.DefaultRequestTimeout),
+			// And its cap on the server's start.
+			StartTimeout: cmp.Or(mcpTimeout(server.StartupTimeoutSeconds), mcp.DefaultStartupTimeout),
 		}
 		if server.Kind() == config.TransportHTTP {
 			box.Headers = values.values

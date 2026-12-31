@@ -20,21 +20,20 @@ import (
 // ([Writer.UpdatePerson]) carrying the same values sealed afresh.
 //
 // An open invitation's address is not moved, since a re-issue is refused while
-// it is open: it is counted ([SealedCount.Invitations]) and a rotation waits
-// for it to be redeemed or lapse, as it waits out the cookies the old key
-// signed; a lapsed one is not counted, since nothing opens its address again.
+// it is open: it is counted ([SealedCount.Invitations]); a lapsed one is not
+// counted, since nothing opens its address again.
 // The authentication trail is not moved either: nothing opens its
 // payloads, and who did what is in the clear.
 
 // SealedCount is how many of the values this estate opens are sealed under
-// each keyring key — what a rotation has to move before the old key goes.
+// each keyring key.
 type SealedCount struct {
 	// People counts every person's name, address, password digest and
 	// second-factor seed, by the key each is sealed under.
 	People map[string]int `json:"people,omitempty"`
 
 	// Invitations counts the addresses of invitations nobody has redeemed
-	// and that have not lapsed, by key: not re-sealed, and waited out.
+	// and that have not lapsed, by key: not re-sealed.
 	Invitations map[string]int `json:"invitations,omitempty"`
 }
 
@@ -42,14 +41,8 @@ type SealedCount struct {
 // than active — what a rekey would move.
 func (c SealedCount) Outside(active string) int { return secrets.KeyCounts(c.People).Outside(active) }
 
-// InvitationsOutside is how many live invitations' addresses are sealed under
-// a key other than active — what a rotation waits out rather than moves.
-func (c SealedCount) InvitationsOutside(active string) int {
-	return secrets.KeyCounts(c.Invitations).Outside(active)
-}
-
 // sealedMethods are the credentials whose verifier is sealed, and as which of
-// the person's values: a rotation moves each of them ([Sealer.reseal]).
+// the person's values: a rekey moves each of them ([Sealer.reseal]).
 var sealedMethods = map[CredentialMethod]Field{
 	MethodPassword: FieldPassword, MethodTOTP: FieldTOTP,
 }
@@ -74,7 +67,7 @@ const (
 // opens, by the keyring key each is sealed under, without opening one; fleet
 // judges an invitation's expiry ([openBound]). The key id comes off the envelope
 // ([secrets.EnvelopeKeyID]), so a node that cannot open a value can still count
-// what a rotation must move.
+// what a rekey has to move.
 func (r *Reader) SealedKeys(ctx context.Context, fleet fleettime.Clock) (SealedCount, error) {
 	out := SealedCount{People: map[string]int{}, Invitations: map[string]int{}}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
@@ -130,7 +123,7 @@ func (w *Writer) Reseal(ctx context.Context, reader *Reader) (ResealReport, erro
 		return report, errors.New("iamdomain: this node holds no keyring to " +
 			"re-seal anybody's values with")
 	}
-	people, err := reader.sealedOutside(ctx, w.sealer.active)
+	people, err := reader.sealedOutside(ctx, w.sealer.cipher.ActiveKeyID())
 	if err != nil {
 		return report, err
 	}
@@ -142,7 +135,7 @@ func (w *Writer) Reseal(ctx context.Context, reader *Reader) (ResealReport, erro
 		moved := 0
 		result, err := w.UpdatePerson(ctx, PersonUpdate{
 			PersonID: id, OpID: statelog.NewOpID(w.Now(), "reseal"),
-			Reason: "re-sealed under keyring key " + w.sealer.active,
+			Reason: "re-sealed under keyring key " + w.sealer.cipher.ActiveKeyID(),
 			Apply: func(p Person) (Person, error) {
 				// The last run's count is the landed record's: a decide may rerun
 				// against a fresh snapshot.
@@ -228,17 +221,15 @@ func (r *Reader) sealedOutside(ctx context.Context, active string) ([]string, er
 // than the active one opened and sealed again, and how many it moved.
 //
 // A value this keyring cannot open refuses the whole person rather than being
-// skipped: its key is already dropped, and a record moving the rest would
-// report the person moved while that value stays unreadable, the very state
-// the operator drops the old key on. internal/fleetsecrets' rekey refuses the
-// same way.
+// skipped: a record moving the rest would report the person moved while that
+// value stays unreadable. internal/fleetsecrets' rekey refuses the same way.
 func (s *Sealer) reseal(personID string, p Person) (Person, int, error) {
 	moved := 0
 	move := func(sealed string, open func(string) (string, error),
 		seal func(string) (string, error)) (string, error) {
 
 		key, ok := secrets.EnvelopeKeyID(sealed)
-		if !ok || key == s.active {
+		if !ok || key == s.cipher.ActiveKeyID() {
 			return sealed, nil
 		}
 		plain, err := open(sealed)

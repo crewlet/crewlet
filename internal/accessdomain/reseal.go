@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A keyring rotation re-seals what the old key sealed before dropping it. These
+// A rekey re-seals what an older key sealed. These
 // rows derive from the log, so a node never rewrites its own: each command or
 // verdict under another key is moved by an [OpResealed] RECORD on its own
 // subject, carrying the same texts sealed afresh.
@@ -50,7 +50,7 @@ func (w *Writer) Reseal(ctx context.Context, by iam.Actor, reader *Reader) (Rese
 		{KindCommand, &report.Commands, w.reseal},
 		{KindVerdict, &report.Verdicts, w.resealVerdict},
 	} {
-		sealed, err := reader.sealedOutside(ctx, table.kind, w.sealer.active)
+		sealed, err := reader.sealedOutside(ctx, table.kind, w.sealer.cipher.ActiveKeyID())
 		if err != nil {
 			return report, errors.Join(append(errs, err)...)
 		}
@@ -84,7 +84,7 @@ func (w *Writer) reseal(ctx context.Context, by iam.Actor, handle, id string) (s
 				SELECT command_sealed, content_key FROM access_commands
 				WHERE agent_handle = ? AND command_id = ?`, handle, id).Scan(&sealed, &key)
 			switch {
-			case errors.Is(err, sql.ErrNoRows), err == nil && key == w.sealer.active:
+			case errors.Is(err, sql.ErrNoRows), err == nil && key == w.sealer.cipher.ActiveKeyID():
 				return statelog.Decision{}, errResealed
 			case err != nil:
 				return statelog.Decision{}, err
@@ -116,7 +116,7 @@ func (w *Writer) resealVerdict(ctx context.Context, by iam.Actor, handle, id str
 				SELECT subject_sealed, words_sealed, content_key FROM access_verdicts
 				WHERE agent_handle = ? AND verdict_id = ?`, handle, id).Scan(&subjectSealed, &wordsSealed, &key)
 			switch {
-			case errors.Is(err, sql.ErrNoRows), err == nil && key == w.sealer.active:
+			case errors.Is(err, sql.ErrNoRows), err == nil && key == w.sealer.cipher.ActiveKeyID():
 				return statelog.Decision{}, errResealed
 			case err != nil:
 				return statelog.Decision{}, err

@@ -1684,24 +1684,17 @@ func seatHandles(ctx context.Context, tx *sql.Tx, after string, take func(string
 }
 
 // SealedCount is how many session, media, summary and harness file objects sit
-// sealed under each keyring key: what a keyring rotation waits out before it
-// drops an old key.
+// sealed under each keyring key.
 //
-// Waited out, never moved: an object is sealed once, by the write that
-// uploaded it, and leaves only with its row. So a rotation keeps the old key
-// until its count reaches zero; dropped sooner, those sessions read as
-// [ErrUnreadable] and their next turns start fresh.
+// Never moved to a newer one: an object is sealed once, by the write that
+// uploaded it, and leaves only with its row.
 type SealedCount struct {
 	Values secrets.KeyCounts `json:"values,omitempty"`
 }
 
-// Outside is how many of the sessions are sealed under a key other than
-// active.
-func (c SealedCount) Outside(active string) int { return c.Values.Outside(active) }
-
 // sealedKeysStatement counts the named objects by the key that sealed them,
 // sealedMediaKeysStatement the media rows likewise (a media object two rows
-// name counts twice, which waits out the same key),
+// name counts twice),
 // sealedSummaryKeysStatement the named summaries, and
 // sealedHarnessKeysStatement the harness files kept in an object.
 const (

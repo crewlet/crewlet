@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -333,7 +334,7 @@ func (s Sources) applyStatus(ctx context.Context) map[string]coord.NodeApply {
 	}
 	rows, err := s.Plane.Fleet(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_apply_status_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_apply_status_failed", "error", err)
 		return nil
 	}
 	out := make(map[string]coord.NodeApply, len(rows))
@@ -355,7 +356,7 @@ func (s Sources) statuses(ctx context.Context, nodes []coord.Lease,
 	}
 	records, err := s.NodeStatuses.NodeStatusRecords(ctx, read)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_node_statuses_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_node_statuses_failed", "error", err)
 		return nil
 	}
 	return coord.LiveNodeStatuses(records, nodes)
@@ -400,7 +401,7 @@ func (s Sources) lastRuns(ctx context.Context) map[string]lastRuns {
 	}
 	kept, err := s.SeatUses.ListSeatBoxUses(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_last_runs_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_last_runs_failed", "error", err)
 		return nil
 	}
 	out := make(map[string]lastRuns, len(kept))
@@ -428,7 +429,7 @@ func (s Sources) leaseClocks(ctx context.Context, live map[coord.Class][]coord.L
 		}
 		left, err := coord.TimeLeft(ctx, s.Coord, class)
 		if err != nil {
-			log.WarnContext(ctx, "fleet_store_clock_unavailable", "class", string(class), "error", err)
+			log.Log(ctx, logging.UnreadLevel(ctx), "fleet_store_clock_unavailable", "class", string(class), "error", err)
 			continue
 		}
 		out[class] = left
@@ -467,7 +468,7 @@ func (s Sources) activation(ctx context.Context) activationTarget {
 	target, found, err := s.Plane.Target(ctx)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "fleet_activation_unavailable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_activation_unavailable", "error", err)
 		return activationTarget{}
 	case !found:
 		return activationTarget{}

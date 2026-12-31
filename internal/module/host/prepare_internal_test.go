@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -201,30 +202,40 @@ func TestAProgramIsCompiledOnce(t *testing.T) {
 	}
 }
 
-// A COMPILE THAT TAKES TOO MUCH MEMORY ON SEVERAL PROCESSORS HAS ONE, and only that one says
-// that the node can't: what it needs grows with how many work on it. Any other fault would
-// be the same on one.
-func TestACompileThatTakesTooMuchHasOneProcessor(t *testing.T) {
+// A COMPILE THAT TAKES TOO MUCH MEMORY HAS ANOTHER TRY WITH ALL THERE IS, on one processor, since
+// what it needs grows with how many work on it, and only that try says that the node can't. The
+// line is charged what each may have and no more. Any other fault would be the same again.
+func TestACompileThatTakesTooMuchHasAnotherTry(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(8))
+	type try struct {
+		cpus string
+		room int64
+	}
+	least, most := try{"-cpus=2", compileRoom}, try{"-cpus=1", mostCompileRoom}
 	for name, c := range map[string]struct {
-		fails, fits string // how it ends, but on so many processors
-		want        []string
-		says        string
+		fails string // how it ends, but in the try that fits
+		fits  try
+		want  []try
+		says  string
 	}{
-		"it fits":       {"swells", "-cpus=4", []string{"-cpus=4"}, ""},
-		"on one":        {"swells", "-cpus=1", []string{"-cpus=4", "-cpus=1"}, ""},
-		"never":         {"swells", "", []string{"-cpus=4", "-cpus=1"}, "compiling it takes more than the 640 MiB a node has for that"},
-		"another fault": {"breaks", "-cpus=1", []string{"-cpus=4"}, "compiling it ended with exit status 2"},
+		"it fits":       {"swells", least, []try{least}, ""},
+		"with all":      {"swells", most, []try{least, most}, ""},
+		"never":         {"swells", try{}, []try{least, most}, "compiling it takes more than the 640 MiB a node has for that"},
+		"another fault": {"breaks", most, []try{least}, "compiling it ended with exit status 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := alone(t)
-			var had []string
+			var had []try
 			h.command = func(args []string) *exec.Cmd {
 				if !compiles(args) {
 					return workerProcess(args)
 				}
-				had = append(had, args[len(args)-1])
-				if args[len(args)-1] != c.fits {
+				this := try{args[len(args)-1], h.Holds()}
+				had = append(had, this)
+				if held := "-room=" + strconv.FormatInt(this.room, 10); !slices.Contains(args, held) {
+					t.Errorf("a compile charged %d is held to %q", this.room, args)
+				}
+				if this != c.fits {
 					return exec.Command(os.Args[0], c.fails)
 				}
 				return workerProcess(args)
@@ -236,7 +247,7 @@ func TestACompileThatTakesTooMuchHasOneProcessor(t *testing.T) {
 				t.Error(err)
 			}
 			if !slices.Equal(had, c.want) {
-				t.Errorf("it was compiled with %v, want %v", had, c.want)
+				t.Errorf("it was compiled with %+v, want %+v", had, c.want)
 			}
 		})
 	}

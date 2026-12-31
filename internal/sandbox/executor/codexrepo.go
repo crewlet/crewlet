@@ -59,10 +59,10 @@ func codexStartDocs(name string, names []string, limit int) []byte {
 }
 
 // writeCodexStart readies the run's file in its start directory: the
-// directory asked ([startRules.look]), a name taken for the file
-// ([leased.claim]) and what Codex is started with written ([codexStartDocs]).
-// It returns what the standing instructions say in the file's place, "" where
-// the script writes it.
+// directory asked ([startRules.look]), the seat's own instructions there by
+// now ([memoryStore.Composes]); a name taken for the file ([leased.claim]) and
+// what Codex is started with written ([codexStartDocs]). It returns what the
+// standing instructions say in the file's place, "" where the script writes it.
 func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded) (string, error) {
 	h := Codex{}.checkoutHome(paths)
 	name, err := startRulesName()

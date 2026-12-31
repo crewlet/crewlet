@@ -198,7 +198,7 @@ func pairedNodes(t *testing.T) (*Engine, *Engine, *pairClock) {
 	start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	clock.at.Store(&start)
 	node := func(id string) *Engine {
-		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot,
+		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot, keys: fleetKeysOn(t, fleet, boot),
 			testNode: id, webhookBase: "https://crewlet.example.com", externalBase: "https://crewlet.example.com",
 			environ: config.MapSource{"SECRET": "sh-1"}, clock: clock.now}
 		e.epoch.current.Store(company)

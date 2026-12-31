@@ -1020,7 +1020,36 @@ test("disconnecting anyway says what stays, and takes one yes", () => {
 // gone. Mutation: say the one sentence of all of them.
 test.each<[string, Parameters<typeof asking>[0], RegExp, RegExp | null]>([
   ["one account", { accounts: { made: true, who: ["Ada"] } }, /for Ada stays at Acme/, /for an/],
-  ["accounts not read", { accounts: { made: true } }, /for an agent stays at Acme/, null],
+  [
+    "accounts not read",
+    { accounts: { made: true } },
+    /for an agent stays at Acme and may still be on\. Delete it there if nothing else uses it\./,
+    null,
+  ],
+  [
+    "an account that another app uses",
+    { accounts: { made: true, who: [], shared: [{ who: ["Ada"], at: ["Wiki"], unread: false }] } },
+    /for Ada is also used for Wiki\. Keep it, and take away only its access to Acme/,
+    /Delete/,
+  ],
+  [
+    "several that other apps use",
+    {
+      accounts: {
+        made: true,
+        who: [],
+        shared: [{ who: ["Ada", "Ben"], at: ["Mail", "Wiki"], unread: false }],
+      },
+    },
+    /for Ada and Ben are also used for Mail and Wiki\. Keep them, and take away only their access to Acme/,
+    /Delete/,
+  ],
+  [
+    "an account that another app may use",
+    { accounts: { made: true, who: [], shared: [{ who: ["Ada"], at: ["Wiki"], unread: true }] } },
+    /for Ada may also be used for Wiki, which Crewlet could not check\. Delete it only if it isn’t\./,
+    /Delete it there|is also used/,
+  ],
   ["no account left", { accounts: { made: false, who: [] } }, /wrote there stays/, /Delete/],
   [
     "accounts that people gave",
@@ -1033,6 +1062,20 @@ test.each<[string, Parameters<typeof asking>[0], RegExp, RegExp | null]>([
   expect(asked().text).toMatch(said);
   if (not) expect(asked().text).not.toMatch(not);
   expect(asked().text).not.toMatch(/sending events|The key you entered/);
+});
+
+// ONLY AN ACCOUNT THAT IS THIS APP'S ALONE IS TO BE DELETED, and each other one is named with what
+// else uses it. Mutation: name them all in the first sentence.
+test("disconnecting anyway tells an account to delete from one to keep", () => {
+  const accounts = {
+    made: true,
+    who: ["Ada"],
+    shared: [{ who: ["Ben"], at: ["Wiki"], unread: false }],
+  };
+  render(asking({ stuck: "It could not be reached.", stuckOn: "vendor", accounts }));
+  const { text } = asked();
+  expect(text).toContain("made for Ada stays at Acme and may still be on. Delete it there.");
+  expect(text).toContain("made for Ben is also used for Wiki. Keep it");
 });
 
 // ASKING THE FIRST WAY AGAIN KEEPS WHAT WAS CHOSEN: the engine takes the last ask for the whole of

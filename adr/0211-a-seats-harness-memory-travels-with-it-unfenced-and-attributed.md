@@ -181,6 +181,23 @@
   - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
   - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
   - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
+  - `internal/executorkeep.TestAMarketplaceIsOneSettingByEitherName`
+  - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
+  - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
+  - `internal/sandbox/executor.TestASkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestWhatACodexRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesCodexKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatCodexReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestASkillLinkedBetweenCodexsFoldersIsTakenOnce`
+  - `internal/sandbox/executor.TestACodexSkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
+  - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
+  - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
+  - `internal/executorkeep.TestTwoRunsCodexSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsCodexRunNoSettingDecides`
+  - `internal/sandbox/executor.TestASettingCodexCannotReadIsWithheldFromARunAndStands`
+  - `internal/sandbox/executor.TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -786,10 +803,29 @@ file's. Kept, one would start every later run by another model or sign-in than i
 entry's, or without its tools. Each launch judges the stored ones again, since what
 a launch gives is its own to change: one it decides itself is withheld and stays.
 
+**Of a plugin the settings are kept, and its files are fetched again.** On a person's
+machine both last, and a new box has neither. The settings say which plugins there are
+and where each comes from, so each launch has the harness fetch what is missing before
+its first request, as its vendor's cloud has a person's plugins in every session. Of one
+that then did not load the run's transcript says so, since the harness goes on without it.
+
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
-alone and in a home of their own.
+alone and in a home of their own. So it is with a file the harness drops others for:
+one rules file Codex can't read costs a run every command rule, its company's too.
+Codex starts nothing at all for one setting it can't read. So there a launch asks as
+well: once a release stops reading what an earlier one read, no later run of the seat
+would start, and none could take the setting out.
+
+**Codex's `~/.codex` is the second such folder**, with the skills it reads in
+`~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
+what is the program's own there was read in its source, held to a real run and committed
+as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
+
+**A skill's name is one across the folders its harness reads.** A harness that reads
+several starts the first skill it lists by a name, so a seat's in one could stand in for
+the launch's in another. It is not the seat's under such a name, wherever it lies.
 
 **Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
 the MCP servers somebody added in its state, with an account, the machine's ids and
@@ -797,12 +833,25 @@ what it has asked and shown. So those servers are taken out of it, one at a time
 the settings are, and put into it as the box has it, and nothing else of it is stored.
 Its vendor's runner seeds a session with that member of the file and no other.
 
+**A settings file its launch writes into is read once it is the home's again.** A run's
+Codex works on one file, so its launch lays the seat's part in the home's own, makes the
+run's of that and holds the home's until the run is over. Read before that, the file would
+give the seat the run's own server, its address and its instructions as settings of the
+seat's. So a take reads the home's own, what the run changed merged into it, puts it back
+first where a run was killed, and takes nothing of it while a run still has it.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
   of a seat overlap, and the second would put back what the first removed.
 - **Carrying what a program fetched there.** One `node_modules` holds more files
   than a set does, and the program fetches it again.
+- **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
+  33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
+  release it was taken at.
+- **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
+  packages and caches it can make again, and one that finds its own mark there and
+  not its packages does not fetch them.
 - **Keeping an installer's directory and its links as they are.** A link is a path
   of one box, and the installer's directory is shared by every harness in it.
 - **The settings file whole.** The image's settings would become the seat's and

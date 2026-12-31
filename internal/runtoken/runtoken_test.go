@@ -354,9 +354,9 @@ func TestAKeyringThatCannotSignForTheFleetIsRefused(t *testing.T) {
 		material runtoken.Material
 		says     string
 	}{
-		"empty":            {runtoken.Material{}, "secrets.keys is empty"},
-		"no active id":     {ring("", k1), "names none of"},
-		"active id unheld": {ring("k9", k1), `"k9" names none of`},
+		"empty":            {runtoken.Material{}, "the ring is empty"},
+		"no active id":     {ring("", k1), "is none of the ring's"},
+		"active id unheld": {ring("k9", k1), `"k9" is none of the ring's`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

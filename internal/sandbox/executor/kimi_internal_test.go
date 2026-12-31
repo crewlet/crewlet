@@ -723,7 +723,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	readJSON(t, box, paths.LaunchedSettings(), &mcp)
 	bridge := mcp.Servers["crewlet"]
 	if bridge["url"] != "http://engine:1/mcp" || bridge["deferred"] != false || bridge["toolTimeoutMs"] != float64(600000) ||
-		bridge["startupTimeoutMs"] != float64(kimiServerStartMs) || settings.ServerStartMs != kimiServerStartMs ||
+		bridge["startupTimeoutMs"] != float64(kimiServerStartMs) || settings.ServerStartMs["crewlet"] != kimiServerStartMs ||
 		bridge["headers"].(map[string]any)["Authorization"] != "Bearer t" {
 		t.Errorf("the bridge reads %v", bridge)
 	}

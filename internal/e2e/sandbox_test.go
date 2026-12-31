@@ -281,8 +281,8 @@ func bootCompanyIn(t *testing.T, doc string, model *scriptedModel, dbPath, strea
 
 // sameHost is what a node restarted on its host keeps of the one before it:
 // the address its API listened on — the URL a run's box was handed names it —
-// held for the whole case ([hostPort]), and its Tier A keyring, which signed
-// that URL's token. Both are the operator's file, and a restart changes
+// held for the whole case ([hostPort]), and its Tier A keyring, which opens what
+// signed that URL's token. Both are the operator's file, and a restart changes
 // neither; a harness that changed either would be testing a redeploy, in
 // which a box still running cannot reach its tools by design.
 type sameHost struct {

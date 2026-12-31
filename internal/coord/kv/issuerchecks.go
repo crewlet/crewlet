@@ -98,7 +98,7 @@ func (f *FleetStore) DeleteIssuerCheck(ctx context.Context, id uuid.UUID, versio
 	if version == 0 {
 		return false, nil
 	}
-	err := f.issuerChecks.Purge(ctx, coord.IssuerCheckKey(id.String()), jetstream.LastRevision(version))
+	err := f.issuerChecks.Purge(ctx, coord.IssuerCheckKey(id.String()), lastRevision(version))
 	switch {
 	case err != nil && lostUpdateRace(err):
 		return false, nil

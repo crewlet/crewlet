@@ -210,6 +210,11 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 // Mutations: weigh only who stands beside e's rows; ask who is evicted only of those in e's generation or a later one.
 func weighsTheTailOfAnEarlierGeneration(t *testing.T, e *Engine, running *runningLog) {
 	t.Helper()
+	// WITH NO BEAT MEANWHILE: one that read node-late's row would stop e's applier at that later generation, as it should,
+	// and the eviction below would never be applied here.
+	s := e.core.Load().log
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
 	for node, gen := range map[string]uint32{"node-early": 0, "node-late": running.runner.Committed().Generation + 1} {
 		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC(),
 			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: gen, Seq: 99_999,

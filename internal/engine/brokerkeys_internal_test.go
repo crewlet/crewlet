@@ -58,7 +58,7 @@ func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		material, err := b.Secrets.TokenMaterial()
+		material, err := b.Secrets.BrokerMaterial()
 		if err != nil {
 			t.Fatal(err)
 		}

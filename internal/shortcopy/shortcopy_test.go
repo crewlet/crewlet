@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 var noon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
@@ -517,7 +519,7 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	stream := func(name, group string) server.StreamDetail {
 		return server.StreamDetail{Name: name, RaftGroup: group, Created: noon.Add(-time.Hour),
 			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "a", LeaderSince: &noon, Replicas: peers("b", "c")},
-			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy},
+			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy, MaxMsgsPer: 1, Metadata: map[string]string{jsprovision.EmptiedThrough: "1"}},
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
 	}
 	info := &server.JSInfo{ID: "started once", Now: noon.Add(time.Second), AccountDetails: []*server.AccountDetail{
@@ -531,8 +533,8 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)
 	}
 	s := got["S"]
-	if !s.leads || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
-		!s.firstAt.Equal(noon) || !s.created.Equal(noon.Add(-time.Hour)) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
+	if !s.leads || !s.ledSince.Equal(noon) || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
+		!s.firstAt.Equal(noon) || !s.created.Equal(noon.Add(-time.Hour)) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks || !s.replaces || s.emptied != 1 {
 		t.Errorf("S reads as %+v", s)
 	}
 	// A stream of one copy has no group and a leader all the same. One whose log closed while

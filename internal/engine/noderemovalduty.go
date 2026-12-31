@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -59,14 +58,7 @@ type removalHands interface {
 
 // nodeRemovalsDuty is this node's part in the removals: the duty while it holds it.
 type nodeRemovalsDuty struct {
-	claim   schedule.DutyFunc // nil on a node with no fleet, which always holds it
-	claimed time.Time         // when it last asked, by this machine's clock
-
-	// declines is why this node leaves the duty to another now ([Engine.declinesRemovals]), nil where nothing is ever in the way, and
-	// giveBack gives up the claim it may hold then ([Engine.workerGiveBack]).
-	declines func(context.Context) declineReason
-	declined dutyDecline
-	giveBack func(context.Context) (bool, error)
+	claimedDuty // left to another where [Engine.declinesRemovals] says why
 
 	// holder names the node that holds the duty now, "" for nobody ([Engine.dutyHolder]), nil on a node with no fleet, and free is for how
 	// long this node saw nobody hold it while it left the removals to another.
@@ -95,11 +87,16 @@ func (e *Engine) startNodeRemovals(ctx context.Context) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	e.nodeRemovals = &nodeRemovalsDuty{claim: e.workerDuty(nodeRemovalsDutyName, nodeRemovalsDutyTTL), records: e.backends.Fleet,
-		declines: e.declinesRemovals, giveBack: e.workerGiveBack(nodeRemovalsDutyName),
-		holder: e.dutyHolder(nodeRemovalsDutyName), tells: e.fleetSettings.wake, hands: removalByEngine{e},
-		node: e.id, clock: e.FleetTime}
+	e.nodeRemovals = e.nodeRemovalsHere()
+	e.nodeRemovals.tells = e.fleetSettings.wake
 	e.nodeRemovals.start(ctx)
+}
+
+// nodeRemovalsHere is this node's part in them, which doesn't look yet.
+func (e *Engine) nodeRemovalsHere() *nodeRemovalsDuty {
+	return &nodeRemovalsDuty{claimedDuty: claimedDuty{of: nodeRemovalsDecline, every: nodeRemovalsLook, declines: e.declinesRemovals,
+		claim: e.workerDuty(nodeRemovalsDutyName, nodeRemovalsDutyTTL), giveBack: e.workerGiveBack(nodeRemovalsDutyName)},
+		holder: e.dutyHolder(nodeRemovalsDutyName), records: e.backends.Fleet, hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
 }
 
 // declinesRemovals is why this node leaves the removals to another now, the zero value where it doesn't. WHOM THE STATE LOGS COUNT it reads from
@@ -163,7 +160,7 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 		held, err = d.holds(ctx)
 	}
 	if err != nil || !held {
-		d.claimed, d.seen, d.told, d.quiet = time.Time{}, nil, nil, 0
+		d.seen, d.told, d.quiet = nil, nil, 0
 		if err == nil {
 			err = d.saysNobodyDoes(ctx, all)
 		}
@@ -258,20 +255,6 @@ func leavesRemovals(node string, why declineReason) string {
 
 // now is the fleet's time.
 func (d *nodeRemovalsDuty) now() time.Time { return coord.CutAt(d.clock()) }
-
-// holds reports whether the duty is this node's, by a claim of now or of the last [nodeRemovalsLook]. One that this node has a reason to
-// leave to another it gives back.
-func (d *nodeRemovalsDuty) holds(ctx context.Context) (bool, error) {
-	if d.declines != nil && d.declined.record(ctx, nodeRemovalsDecline, d.declines(ctx)) {
-		d.declined.giveBack(ctx, nodeRemovalsDecline, d.giveBack)
-		return false, nil
-	}
-	if d.claim == nil || !d.claimed.IsZero() && time.Since(d.claimed) < nodeRemovalsLook {
-		return true, nil
-	}
-	d.claimed = time.Now()
-	return d.claim(ctx)
-}
 
 // bring brings each of all on as far as it can be now, and answers them as they stand then and whether anything is new.
 //

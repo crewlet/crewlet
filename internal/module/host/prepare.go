@@ -156,20 +156,15 @@ func (h *Host) bring(ctx context.Context, p Program, prep *preparation) error {
 	if err := fetch(ctx, p, filepath.Join(dir, programFile)); err != nil {
 		return err
 	}
-	t := &ticket{room: h.limits.compile, compiles: prep, turn: make(chan struct{})}
-	if err := h.take(ctx, t); err != nil {
-		return err
-	}
-	defer h.leave(t)
-	began := time.Now()
-	if err := h.compile(ctx, p, dir); err != nil {
+	took, err := h.compile(ctx, p, dir, prep)
+	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		return err
 	}
 	log.Info("module_program_compiled", "module", p.Module, "sha256", p.SHA256,
-		"took", time.Since(began).Round(time.Millisecond).String())
+		"took", took.Round(time.Millisecond).String())
 	h.sweep()
 	return nil
 }
@@ -232,25 +227,37 @@ func fetch(ctx context.Context, p Program, path string) error {
 	return nativelib.Commit(map[string]string{path: staged})
 }
 
-// compile has the program in dir compiled into it. One that takes too much memory on several
-// processors has one, which needs some 130 MiB less: each holds what it works on.
-func (h *Host) compile(ctx context.Context, p Program, dir string) error {
-	cpus := min(h.limits.compilers, runtime.GOMAXPROCS(0))
-	tooMuch, err := h.compileOn(ctx, p, dir, cpus)
-	if tooMuch && cpus > 1 {
-		_, err = h.compileOn(ctx, p, dir, 1)
+// compile has the program in dir compiled into it once it has its turn, and says how long the
+// compiler took. IN THE ROOM THAT NEARLY ALL NEED FIRST, which leaves the other programs theirs.
+// One that takes more has another turn, with all that a compile may have and on one processor,
+// which needs less than several: each holds what it works on.
+func (h *Host) compile(ctx context.Context, p Program, dir string, prep *preparation) (time.Duration, error) {
+	var took time.Duration
+	compiled := func(room int64, cpus int) (tooMuch bool, err error) {
+		t := &ticket{room: room, compiles: prep, turn: make(chan struct{})}
+		if err := h.take(ctx, t); err != nil {
+			return false, err
+		}
+		defer h.leave(t)
+		began := time.Now()
+		defer func() { took += time.Since(began) }()
+		return h.compileOn(ctx, p, dir, room, cpus)
 	}
-	return err
+	tooMuch, err := compiled(h.limits.compile, min(h.limits.compilers, runtime.GOMAXPROCS(0)))
+	if tooMuch {
+		_, err = compiled(h.limits.mostCompile, 1)
+	}
+	return took, err
 }
 
 // compileOn has a process of its own compile the program in dir into it, and says whether it
-// took more memory than there is. What a program is made of can make its compiler slow, large
+// took more memory than room. What a program is made of can make its compiler slow, large
 // or wrong, and all three end there.
-func (h *Host) compileOn(ctx context.Context, p Program, dir string, cpus int) (tooMuch bool, err error) {
+func (h *Host) compileOn(ctx context.Context, p Program, dir string, room int64, cpus int) (tooMuch bool, err error) {
 	unloadable := func(said, format string, args ...any) error {
 		return &RunError{Module: p.Module, Reason: Unloadable, Why: fmt.Sprintf(format, args...), Said: said}
 	}
-	s := settings{version: version.String(), compile: true, dir: dir, digest: p.SHA256, memory: h.limits.memory, room: h.limits.compile, cpus: cpus}
+	s := settings{version: version.String(), compile: true, dir: dir, digest: p.SHA256, memory: h.limits.memory, room: room, cpus: cpus}
 	cmd := h.command(s.args())
 	var said ends
 	cmd.Stderr = &said
@@ -285,7 +292,7 @@ func (h *Host) compileOn(ctx context.Context, p Program, dir string, cpus int) (
 	case err != nil && !inTime:
 		return false, unloadable("", "it was not compiled within %s", h.limits.compiling)
 	case err != nil && walled.OutOfMemory(said.String()):
-		return true, unloadable("", "compiling it takes more than the %d MiB a node has for that", h.limits.compile>>20)
+		return true, unloadable("", "compiling it takes more than the %d MiB a node has for that", room>>20)
 	case filtered != nil:
 		return false, unloadable("", "%v", filtered)
 	case err != nil:

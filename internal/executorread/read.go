@@ -35,9 +35,9 @@ const (
 	// TranscriptMissing is an object the store no longer holds.
 	TranscriptMissing TranscriptState = "missing"
 
-	// TranscriptUnreadable is an object that does not open: sealed under a
-	// key the keyring no longer holds, or bytes that are not the ones sealed
-	// for this turn.
+	// TranscriptUnreadable is an object that does not open: sealed under one of
+	// the fleet's keys that this node can't open, or bytes that are not the ones
+	// sealed for this turn.
 	TranscriptUnreadable TranscriptState = "unreadable"
 
 	// TranscriptMalformed is an object that opened and is not an archive its
@@ -437,7 +437,7 @@ func unread(page Page, err error) (Page, error) {
 			"session's object, which the turn's row still names"
 	case errors.Is(err, executordomain.ErrUnreadable):
 		page.State, page.Why = TranscriptUnreadable, "this session's object does not open: it "+
-			"is sealed under a key this fleet's keyring no longer holds, or its bytes are "+
+			"is sealed under one of the fleet's keys that this node can't open, or its bytes are "+
 			"not the ones sealed for this turn"
 	case errors.As(err, &malformed):
 		// THE ENGINE'S SENTENCE ALONE, never the decoder's beneath it: a

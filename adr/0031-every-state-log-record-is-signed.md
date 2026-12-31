@@ -81,6 +81,9 @@
   - `internal/browser/control.TestABatchIsQueuedOnceAndARetryJoinsItsOutcome`
   - `internal/browser/control.TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing`
   - `internal/browser/control.TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead`
+  - `internal/statelog.TestAKeyIsLookedForBeforeARecordUnderItIsJudged`
+  - `internal/statelog.TestWhatWaitedForAKeyIsAppliedOnceItIsThere`
+  - `internal/engine.TestALogLooksForAKeyAmongTheFleets`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -96,9 +99,9 @@ cluster port may write.
 
 So the FRAMEWORK signs, on the way to the appender, and the FRAMEWORK verifies,
 before any domain decodes. A domain never sees the frame and never sees a byte
-this fleet did not write. The key is Tier A's keyring (ADR-0011), which is why
-a node with no keyring refuses to start rather than running one log signed and
-another not.
+this fleet did not write. The key is one of the fleet's own (ADR-4456), which the
+key in a node's file opens, which is why a node with none in its file refuses to
+start rather than running one log signed and another not.
 
 The frame itself — the keyring it is derived from, the signer, the verifier
 and the three verdicts below — is `internal/recordseal`'s, a leaf that imports
@@ -122,11 +125,12 @@ other does not fail as a signature problem — it fails as its own decoder
 rejecting every record in the company.
 
 Two failures, and only one is recoverable. A key this node does not hold is a
-fact about THIS NODE and changes when an operator adds the key, so the record
-is RETAINED and reprocessed — the same disposition a record from a newer build
-gets, because both mean "this build cannot read this yet". A MAC that fails
-under a key the node DOES hold is a fact about the RECORD, no operator action
-makes it true, and the applier stops.
+fact about THIS NODE, which may not have heard of one that came into use a
+moment ago. So it looks for the key in the fleet's store, and a record whose key
+is not there either is RETAINED and applied once it is — the disposition a record
+from a newer build gets, because both mean "this node cannot read this yet". A
+MAC that fails under a key the node DOES hold is a fact about the RECORD, no
+operator action makes it true, and the applier stops.
 
 ## Why the obvious alternative is wrong
 
@@ -214,7 +218,7 @@ answers that the request DID NOT RUN, so the asker moves on to a node that
 holds it rather than counting a refusal — or, where only one node can take it,
 as only the node running a turn can take its note, answers that it took
 nothing, which the asking node refuses under no wait, its tool telling the
-assistant that called it that the keyring is what to fix (a person at the
+assistant that called it that the node's keys are what to fix (a person at the
 dashboard is answered in the refusal's code alone, ADR-0060), and as only a
 box's host can read the box, answers nothing, so
 the asker hears a host that did not answer and the host's own waiter

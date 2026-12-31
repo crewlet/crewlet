@@ -136,6 +136,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -429,8 +430,8 @@ func New(opts Options) (*Service, error) {
 			"takes effect only once the fleet's activation pointer names it")
 	case opts.Cipher == nil:
 		return nil, errors.New("configapi: Options.Cipher is required: every " +
-			"revision is sealed under the keyring (secrets.keys) every node holds, " +
-			"and one written without it is a revision no node applies")
+			"revision is sealed under the fleet's keys, and one written without " +
+			"them is a revision no node applies")
 	case opts.Holders == nil:
 		return nil, errors.New("configapi: Options.Holders is required: a write " +
 			"that removes a human seat is refused while the identity directory " +
@@ -1995,9 +1996,6 @@ func (e *UnreadableRevisionError) Remedy() string {
 			"admin sends the whole document with PUT /config, or imports it with " +
 			"`crewlet config import`, either of which stores it sealed and " +
 			"activates it"
-	case e.Fleet:
-		return "add the key the fleet seals under to this node's secrets.keys " +
-			"and restart it"
 	case e.Unsealed():
 		return "it is stored without a seal, so nothing vouches for who wrote it " +
 			"and it is neither shown, edited nor reverted to; to replace it, an " +
@@ -2005,8 +2003,7 @@ func (e *UnreadableRevisionError) Remedy() string {
 			"or imports it with `crewlet config import`, either of which stores " +
 			"it sealed"
 	default:
-		return "it is sealed under a key that is no longer in the keyring; " +
-			"restore that key to the node's secrets.keys first"
+		return "it is sealed under a key this node does not hold; " + keyring.Shut
 	}
 }
 

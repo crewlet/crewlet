@@ -278,7 +278,7 @@ func codexLoads(t *testing.T) {
 			t.Errorf("the app-server started with %s set, which a person's session leaves on:\n%s", limit, argv)
 		}
 	}
-	if !strings.Contains(cfg, "[analytics]\n  enabled = false") {
+	if !strings.Contains(cfg, "[analytics]\nenabled = false") {
 		t.Errorf("Codex started on a configuration without analytics off:\n%s", cfg)
 	}
 	for _, on := range []string{"mcp_servers.crewlet.enabled=true", "mcp_servers.crewlet.disabled_tools=[]"} {

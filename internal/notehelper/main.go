@@ -196,7 +196,8 @@
 // (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
 // checkout-start prints it if its config loads, copilot-held judges it mid-run,
 // copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
-// claude-distrust, claude-plugins). It keeps what it handed in state/launched.json, for
+// claude-distrust, claude-plugins; claudelaunch.go: claude-launch, every start's).
+// It keeps what it handed in state/launched.json, for
 // copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
@@ -248,8 +249,7 @@
 // history too) to the run's text, every other line byte for byte, its line
 // count kept, by a rename over the file. A rollout recording none, which
 // resumed would hand the model no standing instructions at all, is refused, and
-// the run starts a session of its own, as Kimi Code's, Grok Build's and
-// Hermes's runners renew theirs or start fresh.
+// the run starts a session of its own.
 //
 // # The Codex bridge check
 //
@@ -260,19 +260,18 @@
 // character outside [A-Za-z0-9_] made `_`, no prefix where it then opens with
 // `mcp__`), under each tool's cleaned name. Two servers whose namespaces clean
 // alike BOTH get a hashed namespace; of two tools whose namespace and name
-// joined with no separator spell the same, one keeps its name and the other
-// is hashed (codex-rs/codex-mcp/src/tools.rs). So a server `mcp__crewlet` or
-// `mcp::crewlet` from any layer renames the engine's own `mcp__crewlet`
-// namespace, and a server `crewle` listing `tsubmit_work` renames its
-// `submit_work` to `submit_work_<hash>` (measured), each unseen. The helper
-// reads Codex's effective configuration with its layers (config/read, from
-// the working directory the thread starts in) and every server's tools as the
-// server names them (mcpServerStatus/list, which starts each server once, as
-// the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it, whatever would hide or rename a
-// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
-// ([codexRenamingFeatures]), which the run pins off on its command line where
-// no managed layer turns it on.
+// join to one spelling, one is hashed (codex-rs/codex-mcp/src/tools.rs). So a
+// server `mcp__crewlet` or `mcp::crewlet` from any layer renames the engine's
+// own `mcp__crewlet` namespace, and a server `crewle` listing `tsubmit_work`
+// renames its `submit_work` to `submit_work_<hash>` (measured), each unseen. The
+// helper reads Codex's effective configuration with its layers (config/read, from
+// the thread's working directory) and the tools of the bridge and of each server
+// whose namespace could spell one of them (mcpServerStatus/list by `serverName`,
+// which starts that server alone; of all where a plugin may be on), names them
+// as Codex does, and refuses whatever would hide or rename a bridge's tool,
+// naming the server and its layer ([bridgeRefusals], [placeRefusals]), and each
+// feature that could ([codexRenamingFeatures]), which the run pins off where no
+// managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //

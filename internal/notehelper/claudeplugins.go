@@ -73,7 +73,7 @@ func claudePlugins(dir string) ownPlugins {
 		if err != nil {
 			continue
 		}
-		added := claudesettings.Members(settings["extraKnownMarketplaces"])
+		added := claudesettings.Marketplaces(settings)
 		for _, name := range slices.Sorted(maps.Keys(added)) {
 			delete(own.markets, name) // the later file's counts
 			if remoteMarket(added[name]) {
@@ -136,7 +136,6 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 		places, why := pluginPlaces(top, folder, base, held["source"])
 		plugin := market.plugins[claudesettings.Text(held["name"])] // one listed twice may load from either
 		plugin.name, plugin.places = claudesettings.Text(held["name"]), append(plugin.places, places...)
-		plugin.runsMain(path.Join(rel, marketList), held["settings"])
 		if why != "" {
 			return market, is + ", " + why
 		}
@@ -150,7 +149,7 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 			if rel == "." && place == "." {
 				return market, is + ", whose folder is the checkout itself, any file of which its manifest may name"
 			}
-			manifest, err := plugin.reads(checkoutFiles(top), place)
+			manifest, err := readManifest(checkoutFiles(top), place)
 			if err != nil {
 				return market, is + ", whose " + err.Error()
 			}
@@ -500,8 +499,6 @@ type judgedPlugins struct {
 
 // judgedMarket is an [ownMarket] of them.
 type judgedMarket struct {
-	File   string   `json:"file"`
-	Folder string   `json:"folder"`
 	Remote []string `json:"remote,omitempty"`
 }
 
@@ -509,7 +506,7 @@ type judgedMarket struct {
 func (own ownPlugins) judged() judgedPlugins {
 	j := judgedPlugins{Top: own.top, Roots: own.roots, On: own.switchedOn(), Markets: map[string]judgedMarket{}}
 	for name, m := range own.markets {
-		j.Markets[name] = judgedMarket{File: m.file, Folder: m.folder, Remote: m.remote}
+		j.Markets[name] = judgedMarket{Remote: m.remote}
 	}
 	return j
 }
@@ -522,16 +519,15 @@ type startedPlugin struct {
 }
 
 // strayPlugins holds the plugins a run started in own's checkout with, started, to what
-// its digest covers: stray is the first loaded from another place than it should be, ""
-// for none, and missing each one the checkout switches on from a folder of its own that
-// is not among them. BY WHERE IT WAS LOADED FROM, so whatever put another folder in the
-// place of the one that was digested ends the run: a second run in the same home, or a
-// release that takes plugins from elsewhere. A plugin whose place is not stated as a path
-// is no verdict (`builtin`; or all, on a release that states none).
-func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlugin) (stray string, missing []string) {
+// its digest covers: it is the first loaded from another place than it should be, "" for
+// none. BY WHERE IT WAS LOADED FROM, so whatever put another folder in the place of the one
+// that was digested ends the run: a second run in the same home, or a release that takes
+// plugins from elsewhere. A plugin whose place is not stated as a path is no verdict
+// (`builtin`; or all, on a release that states none).
+func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlugin) string {
 	roots, err := repoconfig.AllRoots(rc.Harness, own.Roots...)
 	if err != nil || own.Top == "" {
-		return "the folders of plugins of the checkout it started in cannot be told any more", nil
+		return "the folders of plugins of the checkout it started in cannot be told any more"
 	}
 	installed := func(at string) bool {
 		return slices.ContainsFunc(rc.markets.places(), func(dir string) bool { return within(dir, at) })
@@ -551,31 +547,19 @@ func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlu
 		}
 		return !slices.Contains(own.On, p.Source) || slices.Contains(claudeOwnSources, market) || installed(at)
 	}
-	var seen []string
 	for _, p := range started {
-		seen = append(seen, p.Source)
-		if stray == "" && filepath.IsAbs(p.Path) && !covered(p) {
-			stray = fmt.Sprintf("it loaded the plugin %q from %q, which is no folder the trusted config of the checkout it starts in covers",
+		if filepath.IsAbs(p.Path) && !covered(p) {
+			return fmt.Sprintf("it loaded the plugin %q from %q, which is no folder the trusted config of the checkout it starts in covers",
 				p.Source, p.Path)
 		}
 	}
-	for _, plugin := range own.On {
-		name, market, _ := strings.Cut(plugin, "@")
-		if m, ours := own.Markets[market]; ours && !slices.Contains(seen, plugin) {
-			expected := fmt.Sprintf("it was expected from %q", m.Folder)
-			if slices.Contains(m.Remote, name) {
-				expected = "it is on another machine, and was not installed"
-			}
-			missing = append(missing, fmt.Sprintf("the plugin %q, which the repository's %s switches on, is not among those Claude Code "+
-				"started with: %s", plugin, m.File, expected))
-		}
-	}
-	return stray, missing
+	return ""
 }
 
-// claudeOwnSources are what stands for a marketplace in the source of a plugin of none:
-// one of a `--plugin-dir`, of Claude Code itself or of a skill's folder.
-var claudeOwnSources = []string{"inline", "builtin", "skills-dir"}
+// claudeOwnSources are what stands for a marketplace in the source of a plugin of none: one
+// of a `--plugin-dir`, of Claude Code itself, of a skill's folder or of the account it is
+// signed in to.
+var claudeOwnSources = []string{"inline", "builtin", "skills-dir", "synced"}
 
 // switchedOn is the plugins the checkout's settings switch on, sorted, the later file's
 // word counting.
@@ -601,12 +585,12 @@ const claudePluginsKept = "kept"
 
 // runClaudePlugins judges, for a run that started in a checkout, the init event of the
 // stream at -stream ([launchRepoConfig.strayPlugins]): it prints [claudePluginsKept], or
-// why the run is to end, and says each plugin that is missing, or that the event names none
-// at all, as one of a later release might.
+// why the run is to end. An event that names no plugins at all, as one of a later release
+// might, is no verdict.
 func runClaudePlugins(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	limit := time.AfterFunc(claudePluginsWait, func() { os.Exit(exitError) })
 	defer limit.Stop()
-	stray, err := startedPlugins(f, stderr, getenv)
+	stray, err := startedPlugins(f, getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the plugins the run started with: %v\n", err)
 		return exitError
@@ -616,7 +600,7 @@ func runClaudePlugins(_ context.Context, f flags, _ io.Reader, stdout, stderr io
 }
 
 // startedPlugins is [runClaudePlugins], stray for why the run is to end.
-func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stray string, err error) {
+func startedPlugins(f flags, getenv func(string) string) (stray string, err error) {
 	c, dir, err := startedIn(f.config)
 	if err != nil || dir == "" {
 		return "", err
@@ -641,14 +625,6 @@ func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stra
 			return "", err
 		}
 	}
-	if event.Plugins == nil {
-		fmt.Fprintln(stderr, "crewlet: the run could not tell which plugins Claude Code started with: its stream's init event names none")
-		return "", nil
-	}
 	c.RepoConfig.readRun(getenv)
-	stray, missing := c.RepoConfig.strayPlugins(own, event.Plugins)
-	for _, line := range missing {
-		fmt.Fprintln(stderr, "crewlet: "+line)
-	}
-	return stray, nil
+	return c.RepoConfig.strayPlugins(own, event.Plugins), nil
 }

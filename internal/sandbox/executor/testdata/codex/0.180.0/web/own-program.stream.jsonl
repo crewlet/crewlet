@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"0b5e0000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"web_search","call_id":"exec-0b5e0000-0000-4000-8000-000000000002","query":"","action":{"type":"other"}}}
+{"type":"item.completed","item":{"id":"item_0","type":"web_search","call_id":"exec-0b5e0000-0000-4000-8000-000000000002","query":"question","action":{"type":"search","query":"question"},"results":[]}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"WEB-CODE-DONE"}}
+{"type":"turn.completed","usage":{"input_tokens":2468,"cached_input_tokens":2000,"cache_write_input_tokens":0,"output_tokens":112,"reasoning_output_tokens":14}}

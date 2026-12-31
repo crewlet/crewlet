@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -112,6 +113,9 @@ type joinHarness struct {
 	// lost is the last record of each log that the joiner's rows applied and the log lost
 	// since, nil by default.
 	lost map[string]uint64
+
+	// self is the joiner's name, "joiner" by default. As the donor's, that is its own donor.
+	self string
 
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
@@ -250,7 +254,7 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 	a, err := statelog.NewAdopter(statelog.AdoptDeps{
 		Domains:  map[string]statelog.Registered{"probe": {Domain: probeDomain{}, Spec: specOf(probeDomain{})}},
 		LivePath: h.joinPath,
-		NodeID:   "joiner",
+		NodeID:   cmp.Or(h.self, "joiner"),
 		Conn:     h.nc,
 		Donors: func(ctx context.Context) ([]string, error) {
 			if h.listDonors != nil {

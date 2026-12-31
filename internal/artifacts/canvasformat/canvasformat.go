@@ -37,6 +37,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -243,7 +244,7 @@ func parse(data []byte, m artifacts.Manifest, read jsonform.Reader) (Canvas, err
 
 // Form is every key `canvas.json` may carry and the type of each, derived from
 // [Canvas] ([jsonform.Of]): what [Parse] admits and [Reference] lists.
-var Form = jsonform.Of[Canvas]()
+var Form = sync.OnceValue(jsonform.Of[Canvas])
 
 // decode reads the JSON strictly: one document, no field this build does not
 // know, and the right type for every field, every structural fault at once
@@ -253,7 +254,7 @@ func decode(data []byte, read jsonform.Reader) (Canvas, []Problem) {
 		return Canvas{}, []Problem{{Message: "the file is not UTF-8 text"}}
 	}
 	var c Canvas
-	d := read(data, Form, jsonform.Subject{File: Path, Format: "the canvas format"}, &c)
+	d := read(data, Form(), jsonform.Subject{File: Path, Format: "the canvas format"}, &c)
 	if len(d.Faults) == 0 {
 		return c, nil
 	}
