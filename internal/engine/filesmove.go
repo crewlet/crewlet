@@ -475,41 +475,22 @@ type filesUser struct {
 	mayMove bool
 }
 
-// filesUsers is every such node, taking work or not ([Engine.whereAll]), with what it last said of where the files are ([coord.FilesStatus]), in its
-// status or in its entry among the nodes away: the stores named as record has them, and nothing for one that says nothing. THIS NODE ISN'T READ BUT
-// ASKED: what the fleet has of it is older, and there is none before its presence is there.
+// filesUsers is every such node, by name, with what it last said of where the files are ([coord.FilesStatus]): the stores named as record has them, and
+// nothing for one that says nothing.
 func (e *Engine) filesUsers(ctx context.Context, record coord.ObjectBackends) ([]filesUser, error) {
 	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
 	defer cancel()
-	all, err := e.whereAll(ctx)
+	others, err := e.othersRunning(ctx, coord.NodeStatusRead{Files: true})
 	if err != nil {
 		return nil, err
 	}
-	records, err := e.backends.Fleet.NodeStatusRecords(ctx, coord.NodeStatusRead{Files: true})
-	if err != nil {
-		return nil, fmt.Errorf("read what the nodes say of where the company's files are: %w", err)
-	}
-	var held []coord.Lease
-	for _, at := range all.nodes {
-		if at.held != nil {
-			held = append(held, *at.held)
-		}
-	}
-	status := coord.LiveNodeStatuses(records, held)
 	user := func(node string, says *coord.FilesStatus, does placement.NodeProfile, known bool) filesUser {
 		return filesUser{Node: move.Node{Name: node, Says: e.filesSaidBy(says, record)}, mayMove: known && does.HoldsData() && does.RunsWorkers()}
 	}
 	out := []filesUser{user(e.id, e.filesStatus(), e.profile, true)}
-	for node, at := range all.nodes {
-		if _, runs := at.engine(); !runs || node == e.id {
-			continue
-		}
-		says := status[node].Files
-		if entry := at.entry(); entry != nil {
-			says = entry.Files
-		}
-		does, known := at.profile(node)
-		out = append(out, user(node, says, does, known))
+	for _, at := range others {
+		does, known := at.profile(at.id)
+		out = append(out, user(at.id, at.says.Files, does, known))
 	}
 	slices.SortFunc(out, func(a, b filesUser) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil

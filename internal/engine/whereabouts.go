@@ -192,6 +192,48 @@ func readWhere(ctx context.Context, record func(context.Context) (coord.NodesAwa
 	return all, nil
 }
 
+// runningNode is a node whose engine runs, taking work or not.
+type runningNode struct {
+	whereabouts
+	id string
+
+	// says is what it last said of itself: its status, or as much of that as its entry among the nodes away has, where that has the last word.
+	says coord.NodeStatusRecord
+}
+
+// othersRunning is each of them but this one, in the order of their ids, with the rows of their status that read asks for. THIS NODE IS LEFT OUT
+// since it knows better: what the fleet has of it is older, and there is none before its presence is there.
+func (e *Engine) othersRunning(ctx context.Context, read coord.NodeStatusRead) ([]runningNode, error) {
+	all, err := e.whereAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	records, err := e.backends.Fleet.NodeStatusRecords(ctx, read)
+	if err != nil {
+		return nil, fmt.Errorf("read what the nodes say of themselves: %w", err)
+	}
+	var held []coord.Lease
+	for _, at := range all.nodes {
+		if at.held != nil {
+			held = append(held, *at.held)
+		}
+	}
+	status := coord.LiveNodeStatuses(records, held)
+	var out []runningNode
+	for _, id := range slices.Sorted(maps.Keys(all.nodes)) {
+		at := all.nodes[id]
+		if _, runs := at.engine(); !runs || id == e.id {
+			continue
+		}
+		is := runningNode{whereabouts: at, id: id, says: status[id]}
+		if entry := at.entry(); entry != nil {
+			is.says = coord.NodeStatusRecord{Node: id, Files: entry.Files}
+		}
+		out = append(out, is)
+	}
+	return out, nil
+}
+
 // fleetOnce is where every node is, read as it is first asked for and that from then on: all of one change is judged by one
 // reading. WITHIN placeWait, or who the others are leaves no time to check the changed file's start in, and holds even a
 // change that is forced: while a list of streams is stopped no lease is read at all.
