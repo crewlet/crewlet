@@ -248,6 +248,26 @@ func TestTheExampleOfEmailEvalIsWhatItPrints(t *testing.T) {
 	}
 }
 
+// WHOEVER IS TOLD HOW MANY INVENTED EMAILS THERE ARE is told it in tens, and as many as there are.
+//
+// Mutation: change the number in one of the texts.
+func TestTheNumberOfInventedEmailsIsSaidAsItIs(t *testing.T) {
+	t.Parallel()
+	some := fmt.Sprintf("some %d", (len(mailcheck.SamplesIn())+len(mailcheck.SamplesOut()))/10*10)
+	for file, says := range map[string]string{
+		"docs/reference/cli.md": "the first about all of them, " + some + ",",
+		"docs/guides/email.md":  "Show them " + some + " invented emails.",
+		"dashboard/src/routes/settings/integrations/email/Settings.tsx": "make of " + some + " invented emails",
+	} {
+		text, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(file)))
+		if err != nil {
+			t.Error(err)
+		} else if !strings.Contains(string(text), says) {
+			t.Errorf("%s doesn't say %q", file, says)
+		}
+	}
+}
+
 // A MODEL THAT CAN'T BE ASKED ENDS THE COMMAND, since each other question would cost the same
 // wait and end the same way. One that breaks off now and then doesn't.
 //

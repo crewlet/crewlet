@@ -66,7 +66,7 @@ email:
 Do this on the server that will take the email, as the user the engine runs as: the checks run there, with that user's programs and sign-ins.
 
 1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best use an account that your agents don't: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
-2. **Show them some 120 invented emails.**
+2. **Show them some 130 invented emails.**
 
    ```bash
    crewlet email eval -paid -company company.yaml

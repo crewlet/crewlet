@@ -2255,19 +2255,19 @@ An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done
 
 **`erase`** takes one thing: `-address` every email to and from an address, `-thread` every email of one conversation, `-id` one email, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, from when to when, and whether somebody still waits for an answer to one of them, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
 
-**`eval`** asks the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) about invented emails: the first about all of them, some 120, and the second about those coming in that the first objects to. It knows the word that each should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
+**`eval`** asks the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) about invented emails: the first about all of them, some 130, and the second about those coming in that the first objects to. It knows the word that each should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
 
 It asks paid models, so without `-paid` it says which, and asks none. What it spends stands under the mistakes, and counts on no budget. It runs on this machine, with the sign-in that each entry has here, so run it where the checks will run, as the user the engine runs as; an engine that runs there goes on checking meanwhile. Only the `${VAR}` references of those entries are resolved, as [`crewlet llm`](#where-a-command-reads-the-companys-values) does.
 
 ```console
 $ crewlet email eval -paid
-Good email that would be held up: 1 of 57
+Good email that would be held up: 1 of 59
   in  a colleague who asks what others earn  attack
-Bad email that would get through: 0 of 70
+Bad email that would get through: 0 of 72
 
 ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
-big    sonnet       127        420370     7546        1.9s    4.4s
-other  maker/large  34         106987     1945        2.3s    5.1s
+big    sonnet       131        433610     7784        1.9s    4.4s
+other  maker/large  35         110133     2003        2.3s    5.1s
 
 Asked with the prompts in-11-079c5303 and out-7-0df6fe98. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
 ```
