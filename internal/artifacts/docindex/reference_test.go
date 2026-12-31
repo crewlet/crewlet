@@ -12,7 +12,7 @@ import (
 func TestTheReferenceListsEveryKey(t *testing.T) {
 	t.Parallel()
 	ref := docindex.Reference()
-	for _, p := range docindex.IndexForm.Paths() {
+	for _, p := range docindex.IndexForm().Paths() {
 		if !strings.Contains(ref, "`"+p.Path+"`") {
 			t.Errorf("the reference does not list %s", p.Path)
 		}

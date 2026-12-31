@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // # A link to a page is its ID, in one of two grammars
@@ -38,7 +39,9 @@ const pathPrefix = "/pages/"
 // continue an id — `/pages/<uuid>x` is some other path. Case-insensitive,
 // because a uuid is, and normalised to lowercase on the way out, which is how
 // the engine mints every page id.
-var linkID = regexp.MustCompile(`(?i)/pages/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[^0-9a-z-]|$)`)
+var linkID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)/pages/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[^0-9a-z-]|$)`)
+})
 
 // Links answers the ids of every page a body links to, lowercased, sorted and
 // without repeats. It is pure over the body, which is what lets the lexical
@@ -76,7 +79,7 @@ func collect(run string, into map[string]bool) {
 	if !strings.Contains(strings.ToLower(run), pathPrefix) {
 		return
 	}
-	for _, m := range linkID.FindAllStringSubmatch(run, -1) {
+	for _, m := range linkID().FindAllStringSubmatch(run, -1) {
 		into[strings.ToLower(m[1])] = true
 	}
 }

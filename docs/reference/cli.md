@@ -97,7 +97,7 @@ subcommand below is served by it.
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
-| `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the fleet's key in use. `admin` through a node |
+| `crewlet secrets rekey` | Renew [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, before it is ninety days old. `admin`, through a running node |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
 | `crewlet llm doctor [KEY]` | Verify `providers.llm` entries end to end: CLI installed, something signs it in, a real run calls a tool over the seat's tool route, the CLI's own shell is refused and its web tool reaches the network (`-no-smoke` stops before every real completion); for an entry a seat's executor launches on, also whether its CLI has an in-box runner and which tool bridge its box dials. Exits non-zero when any entry has a problem |
@@ -914,7 +914,9 @@ crewlet secrets list [-config PATH] [-api URL]
 
 Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so one under a key that this node can't open still lists.
 
-The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which a rekey moves too. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors). No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+
+Last comes which of [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own) is in use. A running node also says since when, when the next one comes or which node that one waits for, and how many values are still under an older key.
 
 ### `crewlet secrets unset`
 
@@ -935,14 +937,18 @@ Prints one decrypted value to stdout, with no trailing newline so it pipes. `-re
 ### `crewlet secrets rekey`
 
 ```
-crewlet secrets rekey [-dry-run] [-config PATH] [-api URL]
+crewlet secrets rekey [-config PATH] [-api URL]
 ```
 
-Re-encrypts every stored secret that isn't under [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys), and prints the names it moved (the engine's own keys **counted**, not named). Which key that is, the fleet says: the one in this node's file has no part in it. **Through a running node it also re-seals every person's values in the identity estate**: rows derive from the identity log, so the node publishes one record per person still under another key and prints how many values of how many people it moved (every running node holds the identity estate from boot, company or none); and the SSH commands the access log recorded, one record each. **With the engine stopped** it re-seals every row of the fleet's store (your names and the engine's own keys) alone, and says so.
+Renews [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, **once for the fleet** and only through a running node. Which keys there are is the fleet's: those in this node's file have no part in it. The node makes the next key, brings it into use once every node that runs has it, and waits up to five seconds for that. So where each node only has to read the key, the command says that it is in use:
 
-Each envelope names its sealing key, so values under several of the fleet's keys decrypt correctly side by side. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts what it can't name.
+```
+the fleet's key in use is 3f9c0a7be214, since 2026-12-31T08:14:06Z
+the next one comes into use by itself at 2027-03-31T08:14:06Z
+what is sealed under an older key moves by itself: `crewlet secrets list` says how much is left
+```
 
-The store is shared, so run this **once for the fleet**, not per node. It passes over a record that it can't open, and fails naming it once the others have moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
+Otherwise it names each node that the next key waits for and what that one's file needs, and the renewal goes on by itself. To run it again meanwhile, or within a minute of the last renewal, makes no further key.
 
 ---
 

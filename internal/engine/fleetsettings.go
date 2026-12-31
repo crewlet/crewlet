@@ -570,7 +570,8 @@ func (f *fleetSettingsDuty) take(streams []jetstream.FleetStream) {
 	}
 }
 
-// fleetSettingsAuthor is who set the fleet to what its streams had ([fleetSettingsDuty.remembers]), by the name that people read.
+// fleetSettingsAuthor is who changes what the whole fleet has one value of where nobody asked, by the name that people read: the copies
+// that its streams had ([fleetSettingsDuty.remembers]), and the key that it encrypts under ([Engine.renewKeys]).
 var fleetSettingsAuthor = iam.Actor{Name: "Crewlet", Kind: iam.ActorSystem}
 
 // remembers sets the fleet to as many copies as its streams had, where one of them has lost a server for good and nobody ever said how

@@ -187,12 +187,15 @@ func (p Paths) claudeFaultsHome() string { return p.WorkDir() + "/claude-setting
 // in half a second to two and a half (measured, 2.1.358).
 const claudeFaultsWait = 20 * time.Second
 
-// claudeFaults is every setting of content that box's Claude Code can't read ([layeredFile.Faults]).
+// claudeFaults is every setting of seats that box's Claude Code can't read ([layeredFile.Faults]), whatever
+// the setup's part says.
 // ONE VALUE OF A WRONG TYPE COSTS THE WHOLE FILE, the setup's part too, and nothing says so to a run:
 // which values those are only its own release knows, and `claude doctor` tells, all at once. That runs
 // none of the file's hooks or helper commands, and with no way out ends as soon in every box
 // (measured, 2.1.358). In a home of its own, since it writes there.
-func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error) {
+func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
+	_, seats []executorkeep.Entry) ([]string, error) {
+	content := executorkeep.ClaudeSettings.Join(seats)
 	q, home := shellword.Quote, paths.claudeFaultsHome()
 	room := clearLaunchFiles(paths.WorkDir(), home)
 	if err := execOK(ctx, box, room, "making room to ask Claude Code about the seat's settings"); err != nil {

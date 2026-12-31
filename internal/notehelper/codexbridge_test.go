@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/net/websocket"
 )
@@ -168,17 +170,28 @@ func TestTheBridgeCheckRefusesEveryServerThatWouldRenameTheBridge(t *testing.T) 
 // without an answer, and those after it have theirs.
 var unanswered = &rpcError{Message: "never sent"}
 
+// codexAnswer is what an app-server answers a request with: a result or a refusal
+// ([unanswered]: nothing at all).
+type codexAnswer func(method string, params json.RawMessage) (any, *rpcError)
+
 // fakeCodex is an app-server on a unix socket that answers each request as
-// answer does, with a result or a refusal ([unanswered]: not at all), and is its
-// path.
-func fakeCodex(t *testing.T, answer func(method string, params json.RawMessage) (any, *rpcError)) string {
+// answer does, and is its path.
+func fakeCodex(t *testing.T, answer codexAnswer) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: websocket.Server{Handler: func(ws *websocket.Conn) {
+	srv := &http.Server{Handler: answersCodex(answer)}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return path
+}
+
+// answersCodex answers each request of a connection as answer does.
+func answersCodex(answer codexAnswer) http.Handler {
+	return websocket.Server{Handler: func(ws *websocket.Conn) {
 		dec := json.NewDecoder(ws)
 		for {
 			var m wire
@@ -202,11 +215,55 @@ func fakeCodex(t *testing.T, answer func(method string, params json.RawMessage) 
 				return
 			}
 		}
-	}}}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	return path
+	}}
 }
+
+// pipedCodex is a session with an app-server in memory that answers as answer
+// does, each of its answers bounded as a run's launch bounds them, and what ends both.
+func pipedCodex(t *testing.T, answer codexAnswer) (*appServer, func()) {
+	t.Helper()
+	ours, theirs := net.Pipe()
+	ln := &onePipe{conn: make(chan net.Conn, 1), closed: make(chan struct{})}
+	ln.conn <- theirs
+	srv, over := &http.Server{Handler: answersCodex(answer)}, make(chan struct{})
+	go func() {
+		defer close(over)
+		_ = srv.Serve(ln)
+	}()
+	pace := defaultPacing
+	pace.callBound = 90 * time.Second
+	a, err := openAppSession(t.Context(), ours, "", pace, events{}, skillSet{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, func() {
+		a.close()
+		_ = srv.Close()
+		<-over
+	}
+}
+
+// onePipe is a listener of the one connection conn holds, until it closes.
+type onePipe struct {
+	conn   chan net.Conn
+	closed chan struct{}
+}
+
+func (l *onePipe) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conn:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *onePipe) Close() error {
+	close(l.closed)
+	return nil
+}
+
+func (l *onePipe) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "unix"} }
 
 // checkedCodex is what a [fakeCodexForCheck] was asked.
 type checkedCodex struct {
@@ -479,33 +536,93 @@ func TestTheBridgeCheckAsksForEveryServerWhereAPluginMayBeOn(t *testing.T) {
 }
 
 // ANOTHER SERVER'S LISTING HAS THE SERVERS' OWN BOUND, not the bridge's: it takes
-// as long as their limits allow, asked for by name or with all of them.
+// as long as their limits allow.
 //
-// Mutation: leave either listing the bound of the other answers.
+// Mutation: leave it the bound of the other answers.
 func TestTheBridgeChecksOtherListingsHaveTheServersBound(t *testing.T) {
 	t.Parallel()
-	for name, plugins := range map[string]string{"by name": "", "all of them": `{"notes@here":{}}`} {
+	read, listing := bridgeCase(map[string][]string{"crewle": {"x"}})
+	socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+		switch {
+		case method == "config/read":
+			return read, nil
+		case method == "plugin/installed":
+			return noPlugins()
+		case method == "mcpServerStatus/list" && strings.Contains(string(params), `"serverName":"crewlet"`):
+			return map[string]any{"data": listing[:1]}, nil
+		case method == "mcpServerStatus/list":
+			return nil, unanswered
+		}
+		return map[string]any{}, nil
+	})
+	_, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, bridgeConfig{Socket: socket, Wait: 30, ServersWait: 1}))
+	if err == nil || !strings.Contains(err.Error(), "no answer to mcpServerStatus/list within 1s") {
+		t.Errorf("a listing that never comes ends the check with %v, want the servers' own bound", err)
+	}
+}
+
+// A SERVER THAT NEVER ANSWERS KEEPS NO RUN WITH A PLUGIN FROM STARTING. Codex lists them
+// all once each has answered or its time is up, which its own configuration sets (measured
+// on 0.180.0: no answer in 50 s beside one given 600), and answers for another meanwhile.
+// So that listing is waited for a bound of its own, whatever the servers' is, and past it
+// they are asked for by name: the check still refuses one that would rename a tool.
+//
+// Mutation: wait for the listing as long as for a server asked for by name, end the check
+// with it, or go by the names alone where it does come.
+func TestAServerThatNeverAnswersKeepsNoRunWithAPluginFromStarting(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		others map[string][]string
+		after  time.Duration // when the listing of them all comes, never for 0
+		asked  []string
+		took   time.Duration
+		listed string // whom the check then knows of
+	}{
+		"a listing in time": {map[string][]string{"docs": {"search"}}, 29 * time.Second, []string{""}, 29 * time.Second, "crewlet docs"},
+		"none":              {map[string][]string{"docs": {"search"}}, 0, []string{"", "crewlet"}, 30 * time.Second, "crewlet"},
+		"none, beside one that could spell a tool": {map[string][]string{"crewle": {"tsubmit_work"}, "docs": {"search"}}, 0,
+			[]string{"", "crewlet", "crewle"}, 30 * time.Second, "crewlet crewle"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			read, listing := bridgeCase(map[string][]string{"crewle": {"x"}})
-			read.Config.Plugins = json.RawMessage(plugins)
-			socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
-				switch {
-				case method == "config/read":
-					return read, nil
-				case method == "plugin/installed":
-					return noPlugins()
-				case method == "mcpServerStatus/list" && strings.Contains(string(params), `"serverName":"crewlet"`):
-					return map[string]any{"data": listing[:1]}, nil
-				case method == "mcpServerStatus/list":
-					return nil, unanswered
+			synctest.Test(t, func(t *testing.T) {
+				read, listing := bridgeCase(c.others)
+				read.Config.Plugins = json.RawMessage(`{"notes@here":{}}`)
+				slices.SortFunc(listing[1:], func(a, b codexServerStatus) int { return strings.Compare(a.Name, b.Name) })
+				asked := &record[string]{}
+				a, stop := pipedCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+					if method != "mcpServerStatus/list" {
+						return map[string]any{}, nil
+					}
+					var p struct{ ServerName string }
+					_ = json.Unmarshal(params, &p)
+					if asked.add(p.ServerName); p.ServerName == "" {
+						if c.after == 0 {
+							return nil, unanswered
+						}
+						sleep(t.Context(), c.after)
+						return map[string]any{"data": listing}, nil
+					}
+					return map[string]any{"data": slices.DeleteFunc(slices.Clone(listing),
+						func(s codexServerStatus) bool { return s.Name != p.ServerName })}, nil
+				})
+				began := time.Now()
+				got, err := listCodexServers(t.Context(), a, bridgeConfig{ServersWait: 600, Bridges: theBridge()}, read)
+				if took := time.Since(began); err != nil || took != c.took {
+					t.Errorf("the servers were listed after %s (%v), want %s", took, err, c.took)
 				}
-				return map[string]any{}, nil
+				stop()
+				if all := asked.all(); !slices.Equal(all, c.asked) {
+					t.Errorf("Codex was asked to list %q, want %q", all, c.asked)
+				}
+				var names []string
+				for _, s := range got {
+					names = append(names, s.Name)
+				}
+				if strings.Join(names, " ") != c.listed {
+					t.Errorf("listed are %q, want %q", names, c.listed)
+				}
 			})
-			_, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, bridgeConfig{Socket: socket, Wait: 30, ServersWait: 1}))
-			if err == nil || !strings.Contains(err.Error(), "no answer to mcpServerStatus/list within 1s") {
-				t.Errorf("a listing that never comes ends the check with %v, want the servers' own bound", err)
-			}
 		})
 	}
 }

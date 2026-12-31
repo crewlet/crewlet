@@ -145,11 +145,17 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 // EACH IS ASKED FOR BY NAME, and Codex starts no other: the thread starts them
 // all, so one that never answers would cost the run its limit twice, and a
 // healthy one would start twice. EVERY ONE IS WHERE A PLUGIN MAY BE ON
-// ([codexPluginsOn]), whose servers nothing names before Codex lists them.
+// ([codexPluginsOn]), whose servers nothing names before Codex lists them. Where
+// that listing isn't there in time ([codexListingWait]) they are asked for by name
+// all the same, and a plugin's are held to nothing.
 func listCodexServers(ctx context.Context, a *appServer, c bridgeConfig, read codexConfigRead) ([]codexServerStatus, error) {
 	if codexPluginsOn(ctx, a, read) {
-		a.bound = time.Duration(c.ServersWait) * time.Second
-		return listCodexServer(ctx, a, "")
+		all, cancel := context.WithTimeout(ctx, codexListingWait)
+		listed, err := listCodexServer(all, a, "")
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return listed, err
+		}
 	}
 	var own []codexServerStatus
 	named := map[string]bool{}
@@ -227,6 +233,12 @@ func listCodexServer(ctx context.Context, a *appServer, name string) ([]codexSer
 		cursor = *page.NextCursor
 	}
 }
+
+// codexListingWait bounds the listing of every server, which starts them all: what
+// Codex gives one by itself for each step of its start. ONE THAT NEVER ANSWERS HOLDS
+// THAT LISTING for several times a limit its own configuration sets, and no question
+// for another (measured, 0.180.0), and no run in its box may be refused over it.
+const codexListingWait = 30 * time.Second
 
 // codexPluginsWait bounds the question which plugins are on. Codex may ask its
 // vendor over the network to answer it, and without an answer every server is

@@ -144,15 +144,29 @@ function unconfirmedWords(err: unknown): string | null {
 
 /**
  * The accounts that stay at the app once nobody takes them away there, and what a person does
- * about them. ALL OF THEM, since nothing in Crewlet lists them afterwards. `who` is undefined
- * where they could not be read.
+ * about them. ALL OF THEM, since nothing in Crewlet lists them afterwards, and one that another
+ * app uses too is never among those to delete.
  */
-function accountsLeft(name: string, who: readonly string[] | undefined): string {
+function accountsLeft(name: string, { who, shared = [] }: AccountsThere): string[] {
   if (!who)
-    return `An account that Crewlet made for an agent stays at ${name} and may still be on. Delete it there.`;
-  return who.length === 1
-    ? `The account Crewlet made for ${who[0]} stays at ${name} and may still be on. Delete it there.`
-    : `The accounts Crewlet made for ${andList(who)} stay at ${name} and may still be on. Delete each there.`;
+    return [
+      `An account that Crewlet made for an agent stays at ${name} and may still be on. Delete it there if nothing else uses it.`,
+    ];
+  const said = shared.map(({ who: of, at, unread }) => {
+    const one = of.length === 1;
+    const accounts = `The ${one ? "account" : "accounts"} Crewlet made for ${andList(of)}`;
+    if (unread)
+      return `${accounts} may also be used for ${andList(at)}, which Crewlet could not check. Delete ${one ? "it only if it isn’t" : "only those that aren’t"}.`;
+    return one
+      ? `${accounts} is also used for ${andList(at)}. Keep it, and take away only its access to ${name}, such as roles and tokens.`
+      : `${accounts} are also used for ${andList(at)}. Keep them, and take away only their access to ${name}, such as roles and tokens.`;
+  });
+  if (who.length === 0) return said;
+  const alone =
+    who.length === 1
+      ? `The account Crewlet made for ${who[0]} stays at ${name} and may still be on. Delete it there.`
+      : `The accounts Crewlet made for ${andList(who)} stay at ${name} and may still be on. Delete each there.`;
+  return [alone, ...said];
 }
 
 /** The agents the same steps are for: all of up to three, else two and how many more. */
@@ -525,14 +539,12 @@ export function DisconnectDialog({
   /** What stays at the app once nothing more is taken away there, and what a person does about it. */
   const left: ConsequenceItem[] = [
     ...(module?.agents === "made" && accounts && !reading && accounts.made
-      ? [
-          {
-            kind: "fact" as const,
-            key: "accounts",
-            tone: "warning" as const,
-            text: accountsLeft(name, accounts.who),
-          },
-        ]
+      ? accountsLeft(name, accounts).map((text, i) => ({
+          kind: "fact" as const,
+          key: `accounts-${i}`,
+          tone: "warning" as const,
+          text,
+        }))
       : []),
     ...(module?.agents === "gave"
       ? [

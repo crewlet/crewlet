@@ -194,6 +194,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	ending := hermesEndsHold(req, paths)
 	b.WriteString(endHarness(ending + "endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
+	b.WriteString(saidShell)
 	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
 	b.WriteString(hermesReleaseRead(paths) + hermesReleaseUnread)
 	b.WriteString(hermesReleaseRefusal())
@@ -263,8 +264,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	line(`finish`)
 	line(`htidy`)
 	line(`trap - EXIT TERM INT HUP`)
-	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { echo 'crewlet: hermes said:' >&2; grep -v '^Session: ' %[1]s | tail -c %[2]d >&2; }`,
-		q(paths.HermesStderr()), hermesStderrShown)
+	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { echo 'crewlet: hermes said:' >&2; grep -v '^Session: ' %[1]s | %[2]s >&2; }`,
+		q(paths.HermesStderr()), saidEnd(hermesStderrShown))
 	line(`exit "$code"`)
 	return b.String()
 }

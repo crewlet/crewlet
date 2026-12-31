@@ -146,6 +146,7 @@ type Keys struct {
 type asRead struct {
 	stands Standing
 	says   Said
+	needs  []string // the keys of which its file needs one to open the key in use, nil where it does
 	lacks  []string // those that nothing in its file opens, and that something may be under
 }
 
@@ -572,11 +573,15 @@ func (k *Keys) goesBy(ctx context.Context, held []coord.FleetKey) {
 	var signing recordseal.Keyring
 	var tokens runtoken.Material
 	before, stands := k.last.Load(), standing(held)
-	says, lacks := Said{Node: k.cfg.Node}, []string(nil)
-	defer func() { k.last.Store(&asRead{stands, says, lacks}) }()
+	says := Said{Node: k.cfg.Node}
+	var needs, lacks []string
+	defer func() { k.last.Store(&asRead{stands, says, needs, lacks}) }()
 	for _, is := range each(held) {
 		key := k.opened[is.ID]
 		if key == nil {
+			if is.ID == stands.InUse.ID {
+				needs = sealers(is)
+			}
 			if is.ID == stands.InUse.ID || stands.Next != nil && is.ID == stands.Next.ID {
 				says.Shut = append(says.Shut, is.ID)
 			}

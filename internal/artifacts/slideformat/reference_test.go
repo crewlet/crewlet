@@ -12,7 +12,7 @@ import (
 func TestTheReferenceListsEveryKey(t *testing.T) {
 	t.Parallel()
 	ref := slideformat.Reference()
-	for _, p := range slideformat.IndexForm.Paths() {
+	for _, p := range slideformat.IndexForm().Paths() {
 		if !strings.Contains(ref, "`"+p.Path+"`") {
 			t.Errorf("the reference does not list %s", p.Path)
 		}
