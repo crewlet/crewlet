@@ -43,14 +43,8 @@ type heardOf struct {
 	at time.Time
 }
 
-// undecidedLook is when the latest look at a copy decided nothing ([record.asAsked]), and when a closer one was last begun for that.
+// undecidedLook is when the latest look at a copy decided nothing ([verdict.asAsked]), and when a closer one was last begun for that.
 type undecidedLook struct{ last, closer time.Time }
-
-// cutFront is a copy that begins later than another one: where, and since when.
-type cutFront struct {
-	at    time.Time
-	first uint64
-}
 
 // isThere notes the server that member runs. One question to the server before it holds up none to this one.
 func (r *record) isThere(member peerID, id string, now time.Time) {
@@ -149,7 +143,7 @@ func (w *Watch) numberIn(subject string) uint64 {
 
 // ask puts a regular question to whom: servers by their ids, or [everyServer].
 //
-// THE LOGS OF THE MAILBOXES BEFORE THE COUNTS, and this member's own after its counts ([record.asAsked]).
+// THE LOGS OF THE MAILBOXES BEFORE THE COUNTS, and this member's own after its counts ([verdict.asAsked]).
 func (w *Watch) ask(whom ...string) {
 	if len(whom) == 0 {
 		return
@@ -235,16 +229,13 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 	}
 }
 
-// asAsked is v, what a look at now says of mine, this member's own copy, beside p's, other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
+// asAsked is v, what a look says of mine, this member's own copy, beside other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
 // copy as it was before the question: what was read since looks the same, and moved the leads of whole copies' consumers by the thousand.
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
 // (least and most), every write and every drop in it was made there too, and other may hold what came since and no more.
 // WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
-//
-// ONE THAT BEGINS LATER may have dropped its first letters by itself (stream.ackMsg of nats-server 2.15.4). So that many count only once
-// other still holds one of them a lookEvery later, when a read one is gone there too.
-func (r *record) asAsked(p pair, v verdict, mine, before, other streamCopy, now time.Time) verdict {
+func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 	if v.missing == 0 {
 		return v
 	}
@@ -257,21 +248,6 @@ func (r *record) asAsked(p pair, v verdict, mine, before, other streamCopy, now 
 		return nothing
 	}
 	v.missing = other.msgs - before.msgs - (other.last - before.last)
-	if !before.dropsFirst || before.first <= other.first {
-		return v
-	}
-	if front := before.first - other.first; v.missing > front {
-		v.missing -= front
-		return v
-	}
-	is, seen := r.fronts[p]
-	if !seen || other.first >= is.first {
-		r.fronts[p] = cutFront{now, before.first}
-		return nothing
-	}
-	if now.Sub(is.at) < lookEvery {
-		return nothing
-	}
 	return v
 }
 
@@ -316,7 +292,7 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 	if !mine.dropsOnAcks || other.least == 0 {
 		return false
 	}
-	v := r.asAsked(p, compare(mine, before, other), mine, before, other, now)
+	v := compare(mine, before, other).asAsked(mine, before, other)
 	if v.missing == 0 {
 		return false
 	}

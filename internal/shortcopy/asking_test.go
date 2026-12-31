@@ -13,7 +13,7 @@ import (
 
 // box is member's copy of a mailbox: msgs letters from first to last, all that its log holds up to least, and nothing past most.
 func box(member string, msgs, first, last, least, most uint64) streamCopy {
-	return with(held(member, msgs, first, last), func(c *streamCopy) { c.dropsOnAcks, c.dropsFirst, c.least, c.most = true, true, least, most })
+	return with(held(member, msgs, first, last), func(c *streamCopy) { c.dropsOnAcks, c.least, c.most = true, least, most })
 }
 
 // A COPY LACKS ONLY WHAT IT LACKED BEFORE THE QUESTION, AND A MAILBOX'S ONLY BESIDE ONE THAT HAD APPLIED AS MUCH OF THE LOG. Whatever a seat
@@ -62,43 +62,6 @@ func TestAReaderGoesOnlyForWhatWasLackingBeforeTheQuestion(t *testing.T) {
 		}
 		if _, undecided := r.undecided[p]; undecided != c.undecided || undecided && (again || len(hand) > 0) {
 			t.Errorf("%s: undecided %t, want %t; it hands over %+v, and asks again at once %t", name, undecided, c.undecided, hand, again)
-		}
-	}
-}
-
-// THE FIRST LETTERS OF A MAILBOX MAY HAVE BEEN DROPPED BY THIS MEMBER ALONE, once they were read, so a copy that begins later lacks them only if
-// the other still holds one a minute later. What it lacks beyond those counts at once, as everything does where no member drops alone.
-//
-// Mutation: count them at once, or never; or go on counting from the first time where the other has dropped its own since.
-func TestTheFirstLettersCountOnceTheyStay(t *testing.T) {
-	t.Parallel()
-	type look struct {
-		after      time.Duration
-		own, other streamCopy
-		lacks      uint64
-	}
-	alone := func(c streamCopy) streamCopy { c.dropsFirst = false; return c }
-	for name, looks := range map[string][]look{
-		"read, and dropped there too": {
-			{0, box("a", 97, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 0},
-			{lookEvery, box("a", 90, 21, 110, 0, 600), box("b", 95, 16, 110, 600, 0), 0},
-			{2*lookEvery - time.Second, box("a", 90, 31, 120, 0, 700), box("b", 95, 26, 120, 700, 0), 0},
-		},
-		"lost": {
-			{0, box("a", 97, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 0},
-			{lookEvery - time.Second, box("a", 107, 4, 110, 0, 600), box("b", 110, 1, 110, 600, 0), 0},
-			{lookEvery, box("a", 107, 4, 110, 0, 600), box("b", 110, 1, 110, 600, 0), 3},
-		},
-		"some of them, and more behind":        {{0, box("a", 90, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 7}},
-		"where only the log drops the letters": {{0, alone(box("a", 97, 4, 100, 0, 500)), alone(box("b", 100, 1, 100, 500, 0)), 3}},
-	} {
-		r := recordOf("a")
-		for _, l := range looks {
-			r.before = copies(l.own, false)
-			r.look(copies(l.own, false), copies(l.other, false), noon.Add(l.after))
-			if d := r.differs[pair{"S", idOf("b")}]; d.missing != l.lacks {
-				t.Errorf("%s: after %s it lacks %d, want %d", name, l.after, d.missing, l.lacks)
-			}
 		}
 	}
 }
