@@ -1083,7 +1083,7 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	c *nodeCompany) *secretsClient {
 	t.Helper()
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet,
-		Cipher: cipher, Keys: noKeys{}, Config: c})
+		Cipher: cipher, Keys: noKeys{}, Audit: noAudit{}, Config: c})
 	if err != nil {
 		t.Fatal(err)
 	}

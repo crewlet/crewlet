@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,8 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -97,6 +100,9 @@ func newService(t *testing.T, opts secretsapi.Options) *secretsapi.Service {
 	}
 	if opts.Keys == nil {
 		opts.Keys = &fakeKeys{}
+	}
+	if opts.Audit == nil {
+		opts.Audit = &onRecord{}
 	}
 	svc, err := secretsapi.New(opts)
 	if err != nil {
@@ -266,8 +272,10 @@ func TestWithoutAKeyringTheSurfaceIsRefused(t *testing.T) {
 		{"no keyring", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet()}, "Options.Cipher"},
 		{"none of the fleet's keys", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
 			Cipher: cipherFor(t, "k1")}, "Options.Keys"},
+		{"nowhere to put a rekey on record", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
+			Cipher: cipherFor(t, "k1"), Keys: &fakeKeys{}}, "Options.Audit"},
 		{"no config surface", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-			Cipher: cipherFor(t, "k1"), Keys: &fakeKeys{}}, "Options.Config"},
+			Cipher: cipherFor(t, "k1"), Keys: &fakeKeys{}, Audit: &onRecord{}}, "Options.Config"},
 	} {
 		svc, err := secretsapi.New(c.opts)
 		if err == nil {
@@ -337,6 +345,14 @@ func TestAnOversizedValueIsRefused(t *testing.T) {
 	}
 }
 
+// onRecord is what the surface put on record.
+type onRecord struct{ of []events.Payload }
+
+func (o *onRecord) Publish(_ context.Context, _ string, ev *events.Event) error {
+	o.of = append(o.of, ev.Data)
+	return nil
+}
+
 // fakeKeys are the fleet's keys as a case has them.
 type fakeKeys struct {
 	stands fleetkeys.Standing // How they stand, and renewed how once somebody asked for another.
@@ -384,35 +400,47 @@ func twoWait() []fleetkeys.Waiting {
 
 // A REKEY BRINGS ANOTHER KEY INTO USE FOR THE FLEET, and the answer says how that stands: a 200 once it is in use, and a 202 that
 // names every node that it still waits for, with what the file of one lacks. A node that can't open the key in use can't renew it
-// and says what it needs, and a store that doesn't answer is a condition of the node.
+// and says what it needs, and a store that doesn't answer is a condition of the node. Who asked is on record each time, with what came of
+// it, and of a store that doesn't answer nobody knows.
 //
-// Mutations: say 200 of one that waits; leave out whom it waits for, or what one lacks; say the key that was in use before.
+// Mutations: say 200 of one that waits; leave out whom it waits for, or what one lacks; say the key that was in use before; put a refused one
+// on record nowhere, or one that nobody knows of as refused.
 func TestARekeyRenewsTheFleetsKey(t *testing.T) {
 	t.Parallel()
 	first, second := aKey("00000000000a"), aKey("00000000000b")
 	next := second
 	next.UsedSince = fleettime.Started{}
 	for _, tc := range []struct {
-		name string
-		keys fakeKeys
-		code int
-		says []string
+		name     string
+		keys     fakeKeys
+		code     int
+		says     []string
+		onRecord types.FleetKeyActed
 	}{
 		{"each node has it", fakeKeys{renews: fleetkeys.Standing{InUse: second}}, http.StatusOK,
-			[]string{`{"key_id":"00000000000b",` + saidInUse + `,"next":null}`}},
+			[]string{`{"key_id":"00000000000b",` + saidInUse + `,"next":null}`},
+			types.FleetKeyActed{KeyID: "00000000000b", Outcome: types.AuditApplied}},
 		{"two don't yet", fakeKeys{renews: fleetkeys.Standing{InUse: first, Next: &next}, waits: twoWait()}, http.StatusAccepted,
-			[]string{`{"key_id":"00000000000a",` + saidInUse + `,` + saidWaits + `}`}},
+			[]string{`{"key_id":"00000000000a",` + saidInUse + `,` + saidWaits + `}`},
+			types.FleetKeyActed{KeyID: "00000000000b", Outcome: types.AuditPending}},
 		{"this node can't open the one in use", fakeKeys{err: fmt.Errorf("%w: node-a needs k2", fleetkeys.ErrShut)}, http.StatusConflict,
-			[]string{`"error":"fleet_key_shut"`, "node-a needs k2"}},
+			[]string{`"error":"fleet_key_shut"`, "node-a needs k2"}, types.FleetKeyActed{Outcome: types.AuditRefused, Refusal: "fleet_key_shut"}},
 		{"the store doesn't answer", fakeKeys{err: fmt.Errorf("read them: %w", coord.ErrUnavailable)}, http.StatusServiceUnavailable,
-			[]string{`"error":"`}},
+			[]string{`"error":"`}, types.FleetKeyActed{Outcome: types.AuditUnknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tc.keys.stands = fleetkeys.Standing{InUse: first}
+			said, want := &onRecord{}, tc.onRecord
+			want.ActorName, want.ActorKind, want.OperatorID = "token:ops", string(iam.ActorOperator), "token:ops"
+			want.Action, want.Remote = types.FleetKeyRenew, "192.0.2.1"
+			want = types.NewFleetKeyActed(want)
 			h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
-				Cipher: cipherFor(t, "k1"), Keys: &tc.keys}, iam.AllGrants...)
+				Cipher: cipherFor(t, "k1"), Keys: &tc.keys, Audit: said}, iam.AllGrants...)
 			code, body := call(t, h, http.MethodPost, "/secrets/rekey", "")
+			if !reflect.DeepEqual(said.of, []events.Payload{&want}) {
+				t.Errorf("on record is %+v, want %+v", said.of, want)
+			}
 			if code != tc.code || tc.keys.renewed != 1 {
 				t.Errorf("answered %d after %d renewals, want %d after one: %s", code, tc.keys.renewed, tc.code, body)
 			}

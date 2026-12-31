@@ -43,7 +43,7 @@ func (k *FleetKeyring) WaitsFor(ctx context.Context) ([]fleetkeys.Waiting, error
 func (k *FleetKeyring) Renew(ctx context.Context) ([]fleetkeys.Waiting, error) {
 	keys, until := k.e.backends.Keys, time.Now().Add(fleetKeysAsked)
 	for {
-		waits, err := keys.Renew(ctx, k.e.FleetTime(), fleetkeys.Anew, k.e.keysSaid)
+		waits, err := k.e.renewKeys(ctx, k.e.FleetTime(), fleetkeys.Anew, k.e.keysSaid)
 		if needs := keys.Needs(); err == nil && needs != nil {
 			return nil, fmt.Errorf("%w, which is in use: %s", fleetkeys.ErrShut, fleetkeys.Waiting{Node: k.e.id, Needs: needs})
 		}

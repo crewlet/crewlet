@@ -2011,6 +2011,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Keys: fleetKeys, Clock: e.FleetTime(),
+		Audit: e.Backends().Queue,
 		// What those keys seal beside the store's rows, which the listing
 		// counts: the identity estate's values, the access log's commands, the
 		// assistant's, the executor sessions' and the waiting harness memory's.

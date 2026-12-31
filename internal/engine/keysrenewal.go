@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
+	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -63,7 +65,8 @@ type keysRenewal struct {
 	claimedDuty // left to another where [Engine.declinesKeys] says why
 
 	keys   *fleetkeys.Keys
-	others func(ctx context.Context) ([]fleetkeys.Said, error) // each other node that runs, with what it said last
+	renews func(ctx context.Context, clock fleettime.Clock, age time.Duration, others othersKeys) ([]fleetkeys.Waiting, error)
+	others othersKeys
 	clock  func() fleettime.Clock
 
 	// said is what the renewal waited for as of the last look, "" for nothing, since when that was so by this machine's clock, and whether
@@ -82,6 +85,9 @@ type keysRenewal struct {
 
 	loop, moves *wakeful
 }
+
+// othersKeys answers which keys each other node that runs said last that it has.
+type othersKeys = func(ctx context.Context) ([]fleetkeys.Said, error)
 
 // keysWait is what a renewal waits for, and for how long it has.
 type keysWait struct {
@@ -125,7 +131,7 @@ func (e *Engine) startKeysRenewal(ctx context.Context) {
 func (e *Engine) keysRenewalHere() *keysRenewal {
 	return &keysRenewal{claimedDuty: claimedDuty{of: fleetKeysDecline, every: fleetKeysLook, declines: e.declinesKeys,
 		claim: e.workerDuty(fleetKeysDutyName, fleetKeysDutyTTL), giveBack: e.workerGiveBack(fleetKeysDutyName)},
-		keys: e.backends.Keys, others: e.keysSaid, clock: e.FleetTime, waits: &e.keysWaits,
+		keys: e.backends.Keys, renews: e.renewKeys, others: e.keysSaid, clock: e.FleetTime, waits: &e.keysWaits,
 		under: e.cipher.ActiveKeyID, reseal: e.resealHere, loop: cmp.Or(e.keysMoved, newWakeful()), moves: newWakeful()}
 }
 
@@ -136,6 +142,17 @@ func (e *Engine) stopKeysRenewal() {
 		d.moves.stop()
 		e.keysRenewal = nil
 	}
+}
+
+// renewKeys is [fleetkeys.Keys.Renew] by this node, for the duty and for whoever asks for another key, and answers whom that waits for. ONE
+// THAT IT BRINGS INTO USE IS ON RECORD, as the engine's: somebody may have asked for it long before, or nobody.
+func (e *Engine) renewKeys(ctx context.Context, clock fleettime.Clock, age time.Duration, others othersKeys) ([]fleetkeys.Waiting, error) {
+	did, err := e.backends.Keys.Renew(ctx, clock, age, others)
+	if did.InUse != "" {
+		operator.Audit(ctx, e.backends.Queue, types.NewFleetKeyActed(types.FleetKeyActed{ActorName: fleetSettingsAuthor.Name,
+			ActorKind: string(fleetSettingsAuthor.Kind), Action: types.FleetKeyUse, KeyID: did.InUse, Outcome: types.AuditApplied}))
+	}
+	return did.Waits, err
 }
 
 // keysSaid is each other node that runs, with what it last said of the fleet's keys ([Engine.keysStatus]).
@@ -235,7 +252,7 @@ func (d *keysRenewal) renew(ctx context.Context) error {
 	}
 	ctx, over := context.WithTimeout(ctx, fleetKeysPass)
 	defer over()
-	waits, err := d.keys.Renew(ctx, clock, fleetkeys.Every, d.others)
+	waits, err := d.renews(ctx, clock, fleetkeys.Every, d.others)
 	if err != nil {
 		return err
 	}

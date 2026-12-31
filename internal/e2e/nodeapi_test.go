@@ -164,7 +164,7 @@ func wireAPI(
 		return fail("secret surface", errors.New("the engine opened no identity estate, or none of the fleet's keys"))
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: backends.Fleet, Cipher: cipher, Keys: fleetKeys,
+		Fleet: backends.Fleet, Cipher: cipher, Keys: fleetKeys, Audit: backends.Queue,
 		Identity: keyring, Config: configSurface, Clock: e.FleetTime(),
 	})
 	if err != nil {

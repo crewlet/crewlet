@@ -41,11 +41,11 @@ func saying(nodes ...*fleetkeys.Keys) func(context.Context) ([]fleetkeys.Said, e
 // renews has k take a renewal that somebody asks for as far as it goes, while others run beside it, and answers whom it waits for.
 func renews(t *testing.T, k *fleetkeys.Keys, clock fleettime.Clock, others ...*fleetkeys.Keys) []fleetkeys.Waiting {
 	t.Helper()
-	waits, err := k.Renew(t.Context(), clock, fleetkeys.Anew, saying(others...))
+	did, err := k.Renew(t.Context(), clock, fleetkeys.Anew, saying(others...))
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
-	return waits
+	return did.Waits
 }
 
 // waitsFor is whom the next key waits for by k, while others run beside it.
@@ -168,9 +168,9 @@ func TestARenewalEndsHoweverSlowTheStoreIs(t *testing.T) {
 		waits()
 		ctx, over := context.WithTimeout(t.Context(), time.Hour)
 		defer over()
-		behind, err := k.Renew(ctx, fleettime.New(nil, nil), fleetkeys.Anew, saying())
-		if held := inUse(stands(t, store)); err != nil || behind != nil || len(held) != 2 {
-			t.Errorf("Renew = %+v, %v, and %v came into use; want one new key after the first", behind, err, held)
+		did, err := k.Renew(ctx, fleettime.New(nil, nil), fleetkeys.Anew, saying())
+		if held := inUse(stands(t, store)); err != nil || did.Waits != nil || len(held) != 2 {
+			t.Errorf("Renew = %+v, %v, and %v came into use; want one new key after the first", did, err, held)
 		}
 	})
 }
@@ -275,8 +275,10 @@ func TestOfTwoKeysThatAreMadeAtOnceOneComesIntoUse(t *testing.T) {
 	}
 }
 
-// WHOEVER TAKES THE LAST STEP WHILE ANOTHER ONE DOES TOO takes it once: the store has one entry for it. It is taken though nobody asks
-// any more, and the key in use isn't old.
+// WHOEVER TAKES THE LAST STEP WHILE ANOTHER ONE DOES TOO takes it once: the store has one entry for it, and one of the two says that it
+// brought the key into use. It is taken though nobody asks any more, and the key in use isn't old.
+//
+// Mutation: whoever was overtaken says it too.
 func TestAKeyComesIntoUseOnceWhoeverBringsIt(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
@@ -285,16 +287,52 @@ func TestAKeyComesIntoUseOnceWhoeverBringsIt(t *testing.T) {
 	renews(t, a, in(time.Hour), b)
 	is := next(t, a)
 	looks(t, b)
-	if _, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Every, func(ctx context.Context) ([]fleetkeys.Said, error) {
-		renews(t, b, in(time.Hour), a) //nolint:contextcheck // the other node's own, which nobody ends
+	var other fleetkeys.Renewed
+	did, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Every, func(ctx context.Context) (_ []fleetkeys.Said, err error) {
+		if other, err = b.Renew(ctx, in(time.Hour), fleetkeys.Anew, saying(a)); err != nil {
+			return nil, err
+		}
 		return saying(b)(ctx)
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("Renew: %v", err)
+	}
+	if did.InUse != "" || other.InUse != is {
+		t.Errorf("node-a says that it brought %q into use and node-b %q, want node-b alone to, of %s", did.InUse, other.InUse, is)
 	}
 	if held := inUse(stands(t, store)); !slices.Equal(held, []string{first, is}) {
 		t.Errorf("%v came into use, want %s and then %s", held, first, is)
 	}
 	goesBy(t, a, is, first)
+}
+
+// silenced is a store that says nothing any more once a second key came into use there.
+type silenced struct{ *coordmemory.Fleet }
+
+func (s silenced) FleetKeys(ctx context.Context) ([]coord.FleetKey, error) {
+	held, err := s.Fleet.FleetKeys(ctx)
+	if len(inUse(held)) > 1 {
+		return nil, coord.ErrUnavailable
+	}
+	return held, err
+}
+
+// A KEY THAT IS MADE ISN'T IN USE YET, AND ONE THAT IS STAYS SO WHATEVER FAILS AFTERWARDS: what a node puts on record goes by what this says.
+//
+// Mutations: say it of the key that was made; say nothing where the store then gives no answer.
+func TestARenewalSaysWhichKeyItBroughtIntoUse(t *testing.T) {
+	t.Parallel()
+	store := coordmemory.NewFleet()
+	a, b := opens(t, node("node-a", store, &disk{}, "k1")), opens(t, node("node-b", store, &disk{}, "k1"))
+	if did, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, saying(b)); err != nil || did.InUse != "" || len(did.Waits) != 1 {
+		t.Errorf("while node-b hasn't said that it has the next key the renewal is %+v (%v), want it to have brought none into use", did, err)
+	}
+	quiet := coordmemory.NewFleet()
+	c := opens(t, node("node-c", silenced{quiet}, &disk{}, "k1"))
+	did, err := c.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, saying())
+	if held := inUse(stands(t, quiet)); !errors.Is(err, coord.ErrUnavailable) || len(held) != 2 || did.InUse != held[1] {
+		t.Errorf("node-c says that it brought %q into use (%v), want the second of %v, though the store gives no answer after it", did.InUse, err, held)
+	}
 }
 
 // interrupted is a store that something happens in before it answers for the next time.
@@ -322,11 +360,11 @@ func TestWhoeverRunsAsTheNextKeyIsMadeIsWaitedFor(t *testing.T) {
 		run = []*fleetkeys.Keys{b, c}
 		renews(t, b, in(time.Hour), a, c)
 	}
-	waits, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, func(ctx context.Context) ([]fleetkeys.Said, error) {
+	did, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, func(ctx context.Context) ([]fleetkeys.Said, error) {
 		return saying(run...)(ctx)
 	})
-	if want := []fleetkeys.Waiting{{Node: "node-c"}}; err != nil || !reflect.DeepEqual(waits, want) {
-		t.Errorf("the renewal waits for %+v (%v), want %+v, which hasn't read the key that node-b made", waits, err, want)
+	if want := []fleetkeys.Waiting{{Node: "node-c"}}; err != nil || !reflect.DeepEqual(did.Waits, want) {
+		t.Errorf("the renewal waits for %+v (%v), want %+v, which hasn't read the key that node-b made", did.Waits, err, want)
 	}
 	if held := inUse(stands(t, store)); !slices.Equal(held, []string{first}) {
 		t.Errorf("%v came into use, want %s alone", held, first)
@@ -409,8 +447,8 @@ func TestANextKeyThatNobodyCanOpenGivesWay(t *testing.T) {
 		"one hasn't said so": {in(91 * day), func(context.Context) ([]fleetkeys.Said, error) { return []fleetkeys.Said{{Node: "node-b"}}, nil },
 			[]fleetkeys.Waiting{{Node: "node-b"}, both[1]}},
 	} {
-		if waits, err := a.Renew(t.Context(), c.clock, fleetkeys.Every, c.others); err != nil || !reflect.DeepEqual(waits, c.want) || next(t, a) != second {
-			t.Errorf("%s: it waits for %+v (%v) with %s next, want %+v with %s", what, waits, err, next(t, a), c.want, second)
+		if did, err := a.Renew(t.Context(), c.clock, fleetkeys.Every, c.others); err != nil || !reflect.DeepEqual(did.Waits, c.want) || next(t, a) != second {
+			t.Errorf("%s: it waits for %+v (%v) with %s next, want %+v with %s", what, did.Waits, err, next(t, a), c.want, second)
 		}
 	}
 	renews(t, a, in(time.Hour), b)
@@ -495,7 +533,7 @@ func TestAKeyComesIntoUseInTheStoreAloneWhoseNodesWereAsked(t *testing.T) {
 	}
 	asked := 0
 	renew := func() []fleetkeys.Waiting {
-		waits, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, func(context.Context) ([]fleetkeys.Said, error) {
+		did, err := a.Renew(t.Context(), in(time.Hour), fleetkeys.Anew, func(context.Context) ([]fleetkeys.Said, error) {
 			switch asked++; {
 			case asked == 1: // Nobody runs beside it.
 				store.by = lost
@@ -508,7 +546,7 @@ func TestAKeyComesIntoUseInTheStoreAloneWhoseNodesWereAsked(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Renew: %v", err)
 		}
-		return waits
+		return did.Waits
 	}
 	waits := renew()
 	is := next(t, a)

@@ -4,21 +4,24 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // A KEY THAT SOMEBODY ASKS FOR IS IN USE BY THE ANSWER where each node only has to read it, though none of them takes part in the renewal by
-// itself and one was drained: nobody has to ask again. Two who ask at once, or one after the other, get the same one.
+// itself and one was drained: nobody has to ask again. Two who ask at once, or one after the other, get the same one, and that it came into use
+// is on record once.
 //
 // Mutations: answer after the first try; have the drained one say at its next beat which it has; make another one for whoever asks a moment
-// later.
+// later; put it on record for each that asked.
 func TestAKeyThatSomebodyAsksForIsInUseByTheAnswer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -56,6 +59,9 @@ func TestAKeyThatSomebodyAsksForIsInUseByTheAnswer(t *testing.T) {
 			if is := e.FleetKeyring().Stands(); !reflect.DeepEqual(is, stands) || e.cipher.ActiveKeyID() != stands.InUse.ID {
 				t.Errorf("by %s the keys stand as %+v, and it seals under %s, want %+v", e.id, is, e.cipher.ActiveKeyID(), stands)
 			}
+		}
+		if said := onRecord(t, nodes...); !slices.Equal(said, []types.FleetKeyActed{cameByItself(stands.InUse.ID)}) {
+			t.Errorf("on record is %+v, want that %s came into use", said, stands.InUse.ID)
 		}
 	})
 }

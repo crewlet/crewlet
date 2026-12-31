@@ -117,9 +117,17 @@ func heard(ctx context.Context, mine Said, others func(ctx context.Context) ([]S
 	return append(said, mine), nil
 }
 
-// Renew takes a renewal as far as it goes now, and answers whom it waits for: nobody where it is over, or where none is due. The
-// next key is made where the one in use has been for longer than age ([Every], [Anew]), and comes into use once each node that runs
-// has said that it has it.
+// Renewed is how far a renewal came.
+type Renewed struct {
+	// InUse is the key that this brought into use, "" where it brought none there. It stands beside an error too: nobody else says so of it.
+	InUse string
+
+	// Waits is whom the next key waits for, nobody where the renewal is over, or where none is due.
+	Waits []Waiting
+}
+
+// Renew takes a renewal as far as it goes now, and answers how far that is. The next key is made where the one in use has been for
+// longer than age ([Every], [Anew]), and comes into use once each node that runs has said that it has it.
 //
 // A NEXT ONE OF THAT AGE WHICH NO NODE THAT RUNS CAN OPEN gives way to another: what it was made under may be gone for good.
 //
@@ -129,34 +137,37 @@ func heard(ctx context.Context, mine Said, others func(ctx context.Context) ([]S
 // others is each node that runs but this one, with what it said last. IT IS ASKED ONCE THE KEYS WERE READ, so that whoever ran as
 // the next one was made is asked too. A node that is found later has that key once it looks ([Keys.Look]).
 func (k *Keys) Renew(ctx context.Context, clock fleettime.Clock, age time.Duration,
-	others func(ctx context.Context) ([]Said, error)) ([]Waiting, error) {
+	others func(ctx context.Context) ([]Said, error)) (Renewed, error) {
 
+	var did Renewed
 	clock = clock.Pinned() // Or the key that came into use here could be old again before this is through.
 	for {
 		stored, err := k.read(ctx, false)
 		if err != nil {
-			return nil, err
+			return did, err
 		}
 		held := here(stored)
 		if !standing(held).Due(clock, age) {
-			return nil, nil
+			return did, nil
 		}
 		inUse, next := last(held)
 		mine := k.Says()
 		if slices.Contains(mine.Shut, inUse.ID) {
-			return []Waiting{{Node: mine.Node, Needs: sealers(inUse)}}, nil
+			did.Waits = []Waiting{{Node: mine.Node, Needs: sealers(inUse)}}
+			return did, nil
 		}
 		if next != nil {
 			said, unsaid := heard(ctx, mine, others)
 			if unsaid != nil {
-				return nil, unsaid
+				return did, unsaid
 			}
 			waits := behind(*next, said)
 			switch {
 			case next.MadeAt.Older(clock, age) && lost(*next, said):
 				next = nil
 			case len(waits) > 0:
-				return waits, nil
+				did.Waits = waits
+				return did, nil
 			}
 		}
 		var is coord.FleetKey
@@ -170,14 +181,15 @@ func (k *Keys) Renew(ctx context.Context, clock fleettime.Clock, age time.Durati
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return did, err
 		}
 		// ONE THAT ISN'T TAKEN WAS OVERTAKEN by a node that did the same, which the next round reads.
 		_, taken, err := k.cfg.Records.CreateFleetKey(ctx, is)
 		if err != nil {
-			return nil, fmt.Errorf("fleetkeys: write the fleet's key %s: %w", is.Name(), err)
+			return did, fmt.Errorf("fleetkeys: write the fleet's key %s: %w", is.Name(), err)
 		}
 		if taken && used(is) {
+			did.InUse = is.ID
 			log.InfoContext(ctx, "fleet_key_in_use", "key", is.ID, "instead_of", inUse.ID)
 		} else if taken {
 			log.InfoContext(ctx, "fleet_key_made", "key", is.ID, "to_follow", inUse.ID)

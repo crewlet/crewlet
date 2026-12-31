@@ -252,6 +252,8 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 
 **Whoever wants another key sooner asks for it**: with [`crewlet secrets rekey`](../reference/cli.md#crewlet-secrets-rekey), or Ask Crewlet. The answer says that it is in use, or which node it waits for. A next key that no node can open, since the files' keys that it was sealed under are gone, gives way to another one at once then, and by itself only after ninety days.
 
+**Who asked is on record, and so is each key that comes into use**, whether anybody asked for it or not: as `fleet_key_acted` in [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator), which the audit log shows.
+
 **What moves** is the secret store's rows, every person's sealed values (a record on the identity log per person) and the commands and verdicts that the access log has. Each row is re-sealed only at the version that was read, so a value stored or deleted meanwhile is never undone. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
 
 The value is read from **stdin** by default rather than from `-value`, because an argv value is visible in `ps` output and lands in shell history. Exactly one trailing newline is stripped, so `echo "$TOKEN" | ...` works, and no more, because a secret may legitimately end in whitespace.

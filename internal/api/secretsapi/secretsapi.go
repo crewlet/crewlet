@@ -59,7 +59,8 @@
 // files. `POST /secrets/rekey` brings another one into use ([FleetKeys]), as the
 // engine does by itself every [fleetkeys.Every]. What is sealed under an older
 // key moves by itself after either: people's names and second factors are in
-// rows that only a record can change, so one node does that for the fleet.
+// rows that only a record can change, so one node does that for the fleet. Who
+// asked is on record ([types.FleetKeyActed]), and so is each key that comes into use.
 //
 // NO CALLER NAMES A KEY, and nothing hangs on what stays under an older one,
 // which the fleet keeps for ever. So the Dashboard Assistant's conversations
@@ -146,6 +147,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -295,6 +297,7 @@ type Access interface {
 type Service struct {
 	store      *fleetsecrets.Store
 	keys       FleetKeys
+	audit      operator.AuditPublisher
 	config     Reactivator
 	fleetReads func(context.Context) ([]config.Reference, error)
 	identity   Identity
@@ -324,6 +327,10 @@ type Options struct {
 	// Keys are those keys, which the listing says the standing of and a rekey
 	// renews. Required, as Cipher is.
 	Keys FleetKeys
+
+	// Audit is where each rekey that somebody asks for is put on record: this
+	// node's own queue. Required, as Keys is.
+	Audit operator.AuditPublisher
 
 	// Identity is what the identity estate has sealed. NIL-ABLE for a suite
 	// about the store alone — `crewlet run` always hands one over, since every
@@ -415,6 +422,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("secretsapi: Options.Keys is required: a rekey " +
 			"renews the fleet's keys; pass the engine's FleetKeyring()")
 	}
+	if opts.Audit == nil {
+		return nil, errors.New("secretsapi: Options.Audit is required: who asked " +
+			"for another key is on record; pass the node's queue")
+	}
 	if opts.Config == nil {
 		return nil, errors.New("secretsapi: Options.Config is required: a write " +
 			"re-activates the revision that reads the value, or the running " +
@@ -439,6 +450,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{
 		store:      fleetsecrets.New(opts.Fleet, opts.Cipher),
 		keys:       opts.Keys,
+		audit:      opts.Audit,
 		config:     opts.Config,
 		fleetReads: fleetReads,
 		identity:   opts.Identity,
@@ -1227,21 +1239,34 @@ func (s *Service) rekey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	waits, err := s.keys.Renew(r.Context())
-	if errors.Is(err, fleetkeys.ErrShut) {
+	is := renewal(s.keys.Stands(), waits)
+	s.auditRekey(r, iam.ActorFor(caller), is, err)
+	switch {
+	case errors.Is(err, fleetkeys.ErrShut):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeFleetKeyShut, map[string]string{"detail": err.Error()})
-		return
-	}
-	if err != nil {
+	case err != nil:
 		s.fail(w, r, "renew the fleet's key", err)
-		return
+	case is.Next != nil:
+		httpjson.Write(w, http.StatusAccepted, is)
+	default:
+		httpjson.Write(w, http.StatusOK, is)
 	}
-	is, by := renewal(s.keys.Stands(), waits), iam.ActorFor(caller)
-	status, next := http.StatusOK, ""
-	if is.Next != nil {
-		status, next = http.StatusAccepted, is.Next.KeyID
+}
+
+// auditRekey puts on record that by asked for another key, and what came of it.
+func (s *Service) auditRekey(r *http.Request, by iam.Actor, is Renewal, err error) {
+	record := types.FleetKeyActed{ActorName: by.Name, ActorKind: string(by.Kind), OperatorID: by.OperatorID, Action: types.FleetKeyRenew,
+		KeyID: is.KeyID, Remote: auth.ClientOf(r), Outcome: types.AuditApplied}
+	switch {
+	case errors.Is(err, fleetkeys.ErrShut):
+		record.KeyID, record.Outcome, record.Refusal = "", types.AuditRefused, string(httpjson.CodeFleetKeyShut)
+	case err != nil: // The next key may have been made all the same, and then the renewal goes on.
+		record.KeyID, record.Outcome = "", types.AuditUnknown
+	case is.Next != nil:
+		record.KeyID, record.Outcome = is.Next.KeyID, types.AuditPending
 	}
-	log.InfoContext(r.Context(), "fleet_key_asked_for", "in_use", is.KeyID, "next", next, "by", by.Name, "operator", by.OperatorID)
-	httpjson.Write(w, status, is)
+	log.InfoContext(r.Context(), "fleet_key_asked_for", "key", record.KeyID, "outcome", record.Outcome, "by", by.Name, "operator", by.OperatorID)
+	operator.Audit(r.Context(), s.audit, types.NewFleetKeyActed(record))
 }
 
 // nonNil is a list as JSON renders it for a reader that ranges over it: an

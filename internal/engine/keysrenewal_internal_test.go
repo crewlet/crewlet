@@ -19,15 +19,18 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // renewingFleet is the nodes of a case: what they share, and how far the fleet's time is past the case's.
@@ -84,7 +87,7 @@ func (f *renewingFleet) engine(t *testing.T, name string, file *config.Bootstrap
 		does = placement.Roles(roles...)
 	}
 	return &Engine{id: name, cipher: cipher, profile: placement.NodeProfile{ID: name, Roles: does},
-		backends: &Backends{Fleet: f.records, Coord: f.leases, Keys: keys},
+		backends: &Backends{Queue: startedQueue(t, queuememory.NewBroker()), Fleet: f.records, Coord: f.leases, Keys: keys},
 		clock:    func() time.Time { return time.Now().Add(time.Duration(f.later.Load())) }}
 }
 
@@ -160,6 +163,29 @@ func (f *renewingFleet) renews(t *testing.T, e *Engine, reseal func(context.Cont
 
 func movesNothing(context.Context) (resealed, error) { return resealed{}, nil }
 
+// onRecord is what those nodes put on record of the fleet's key.
+func onRecord(t *testing.T, nodes ...*Engine) (out []types.FleetKeyActed) {
+	t.Helper()
+	for _, e := range nodes {
+		said, ok := e.backends.Queue.(*queuememory.Queue)
+		if !ok {
+			t.Fatalf("%s publishes to %T", e.id, e.backends.Queue)
+		}
+		for _, ev := range said.History() {
+			if is, ok := ev.Data.(*types.FleetKeyActed); ok {
+				out = append(out, *is)
+			}
+		}
+	}
+	return out
+}
+
+// cameByItself is the record of a key that came into use, whoever asked for it.
+func cameByItself(key string) types.FleetKeyActed {
+	return types.NewFleetKeyActed(types.FleetKeyActed{ActorName: "Crewlet", ActorKind: string(iam.ActorSystem), Action: types.FleetKeyUse, KeyID: key,
+		Outcome: types.AuditApplied})
+}
+
 // raises is what e has of the renewal for the alarm.
 func raises(e *Engine) (past time.Duration, waitsFor string) {
 	var out statelog.Reading
@@ -168,9 +194,9 @@ func raises(e *Engine) (past time.Duration, waitsFor string) {
 }
 
 // THE KEY IN USE IS RENEWED BY ITSELF ONCE IT HAS BEEN FOR NINETY DAYS, by the node that holds the duty, and every node that runs seals under the
-// new one from then on. What was sealed before moves to it.
+// new one from then on. What was sealed before moves to it. That it came into use is on record once.
 //
-// Mutations: renew it sooner, or not at all; whoever holds the duty; leave what was sealed under the old one.
+// Mutations: renew it sooner, or not at all; whoever holds the duty; leave what was sealed under the old one; put it on record nowhere.
 func TestTheFleetsKeysAreRenewedByThemselves(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -218,6 +244,9 @@ func TestTheFleetsKeysAreRenewedByThemselves(t *testing.T) {
 		if past, waitsFor := raises(a); past != 0 || waitsFor != "" {
 			t.Errorf("once that is over it raises %s after %s", waitsFor, past)
 		}
+		if said := onRecord(t, a, b, c); !slices.Equal(said, []types.FleetKeyActed{cameByItself(is.ID)}) {
+			t.Errorf("on record is %+v, want that %s came into use", said, is.ID)
+		}
 	})
 }
 
@@ -234,9 +263,9 @@ func TestARenewalGoesOnOnceEachNodeHasTheKey(t *testing.T) {
 		f.renews(t, a, movesNothing)
 		time.Sleep(91 * time.Second) // It looks at 90 and at 120, and each node's next beat is at 105.
 		first := a.cipher.ActiveKeyID()
-		waits, err := b.backends.Keys.Renew(t.Context(), b.FleetTime(), fleetkeys.Anew, b.keysSaid)
-		if err != nil || len(waits) == 0 {
-			t.Fatalf("somebody asks for another key = (%v, %v), want it to wait for a node that hasn't heard of it", waits, err)
+		did, err := b.backends.Keys.Renew(t.Context(), b.FleetTime(), fleetkeys.Anew, b.keysSaid)
+		if err != nil || len(did.Waits) == 0 {
+			t.Fatalf("somebody asks for another key = (%+v, %v), want it to wait for a node that hasn't heard of it", did, err)
 		}
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
@@ -623,6 +652,13 @@ func TestAnEngineRenewsTheKeysAndMovesAllThatIsSealed(t *testing.T) {
 	waitUntil(t, time.Minute, "all three to be under one that came after a key of ninety days", func() bool {
 		is := e.cipher.ActiveKeyID()
 		return is != first && is != old && allUnder(is)
+	})
+	waitUntil(t, 20*time.Second, "the event log to have that another key came into use", func() bool {
+		rows, err := e.backends.Store.Events().List(ctx, store.ListQuery{FloorAt: time.Now(), Type: types.FleetKeyActed{}.EventType(), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rows) == 1 && rows[0].Summary == "Crewlet brought another encryption key into use"
 	})
 
 	e.stopKeysRenewal() // It would take back what is put in here.
