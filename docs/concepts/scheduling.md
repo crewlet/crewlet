@@ -72,7 +72,7 @@ schedules:
 |-------|---------|---------|
 | `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads alike; the run id stays in the event's detail. |
 | `cron` | — (required) | 5-field cron expression, evaluated in `timezone`. |
-| `task` | — (required) | The task prompt handed to the runner agent. |
+| `task` | — (required) | The task prompt handed to the runner agent, at most 32 KiB. |
 | `timezone` | the company's [`timezone`](#which-clock-a-schedule-fires-on) | IANA timezone the cron is evaluated in. |
 | `target` | `each` | **Unit schedules only**; ignored for role schedules. Who runs it ([Delivery](#delivery-who-runs-it)). [Human seats](humans-in-the-org.md) never run schedules: `each` fans out to direct agent roles only, an enabled `lead` schedule under a (possibly inherited) human lead is a config error, and human seats cannot define role schedules. |
 | `enabled` | `true` | `false` keeps the schedule in config but never fires it. An enabled schedule nothing can run (`each` on a unit with no direct agent member, `lead` under a person, a schedule on a human seat, a member made a person's seat included) is refused in the company document. A `lead` schedule on a unit nothing leads is admitted and skipped, and the scheduler logs `schedule_no_runners` whenever it is due. |
@@ -80,13 +80,13 @@ schedules:
 | `catchup` | `true` | Whether to fire a recent missed tick once a node runs the schedules again. |
 
 Config load (and so `crewlet validate`) checks each schedule's shape: a
-non-empty `name` and `task`, a `name` of at most 400 bytes once escaped, a `cron`
-with exactly five fields, a `timezone` that loads and is not `Local` or
-`localtime`, a non-negative `timeout_seconds`, a `target` of `each` or `lead`,
-and names unique within the owning role or unit. A written document is also held
-to the cron **grammar**, the parser the scheduler uses, so five fields with an
-invalid value (`61 * * * *`, `0 9 * * MON-FRY`) is refused at that schedule's
-`cron`, naming the field and value. The grammar is an
+non-empty `name` and `task`, a `name` of at most 400 bytes once escaped, a
+`task` of at most 32 KiB, a `cron` with exactly five fields, a `timezone` that
+loads and is not `Local` or `localtime`, a non-negative `timeout_seconds`, a
+`target` of `each` or `lead`, and names unique within the owning role or unit. A
+written document is also held to the cron **grammar**, the parser the scheduler
+uses, so five fields with an invalid value (`61 * * * *`, `0 9 * * MON-FRY`) is
+refused at that schedule's `cron`, naming the field and value. The grammar is an
 [admission rule](configuration.md#what-a-stored-revision-is-held-to): a revision
 being applied that carries one (a newer peer's) still applies, its node logs
 `org_admission_warning`, and that schedule is skipped on every tick with
