@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -541,21 +542,30 @@ func TestASetGoesWithTheCopy(t *testing.T) {
 	}
 }
 
+// wholeOnThree is member a's watch, under storeDir, over a stream whose copies on a, b and c are alike.
+//
+//fixedwait:bubble
+func wholeOnThree(t *testing.T, storeDir string) *Watch {
+	t.Helper()
+	whole := with(held("a", 266, 1, 266), func(c *streamCopy) { c.copies = 3 })
+	of := func(name string) streamCopy { return with(whole, func(c *streamCopy) { c.member = idOf(name) }) }
+	w := answering(t, func(time.Duration) streamCopy { return whole }, func(time.Duration) map[string]report {
+		return map[string]report{"b": {copies: copies(of("b"), true)}, "c": {copies: copies(of("c"), false)}}
+	})
+	w.storeDir = storeDir
+	return w
+}
+
 // EVERY MEMBER KEEPS ITS SETS RENEWED FROM ITS BROKER'S START ON, though its engine has it refill only once it has started, which
 // can take long. ONE LOOP DOES THAT AT A TIME, since nothing guards the sets against a second.
 //
 // Mutation: renew them only where it refills; or leave the first loop running beside the one that refills.
 func TestEveryMemberRenewsItsSets(t *testing.T) {
 	t.Parallel()
-	whole := with(held("a", 266, 1, 266), func(c *streamCopy) { c.copies = 3 })
 	for name, refills := range map[string]bool{"once it refills": true, "while its engine starts": false} {
 		storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 		synctest.Test(t, func(t *testing.T) {
-			w := answering(t, func(time.Duration) streamCopy { return whole }, func(time.Duration) map[string]report {
-				return map[string]report{"b": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("b") }), true)},
-					"c": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("c") }), false)}}
-			})
-			w.storeDir = storeDir
+			w := wholeOnThree(t, storeDir)
 			defer func() { w.stopMending(); w.mending.Wait() }()
 			if w.mends(t.Context(), false); refills {
 				w.Refill(t.Context(), 0)
@@ -574,6 +584,41 @@ func TestEveryMemberRenewsItsSets(t *testing.T) {
 			t.Errorf("%s: the set of its stream holds %q, want both blocks", name, got)
 		}
 	}
+}
+
+// THE LOOP THAT REFILLS WAITS FOR THE LOOK THAT IS GOING ON, for two at once would write the same sets, which nothing guards. Here
+// that look takes longer than the time between two.
+//
+// Mutation: begin it without that wait (`w.mending.Wait()` in [Watch.mends]).
+func TestTheRefillerWaitsForTheLookThatGoesOn(t *testing.T) {
+	t.Parallel()
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+	synctest.Test(t, func(t *testing.T) {
+		w := wholeOnThree(t, storeDir)
+		var looks atomic.Int32
+		began := make(chan struct{}, 1)
+		w.LeaveFree(func() (int64, error) { // Asked in the middle of a look.
+			if looks.Add(1) > 1 {
+				t.Error("two looks go on at once")
+			}
+			defer looks.Add(-1)
+			select {
+			case began <- struct{}{}:
+			default:
+			}
+			time.Sleep(2 * relookEvery)
+			return 0, nil
+		})
+		defer func() { w.stopMending(); w.mending.Wait() }()
+		w.mends(t.Context(), false)
+		<-began
+		w.Refill(t.Context(), 0)
+		if looks.Load() > 0 {
+			t.Error("the loop that refills began while a look of the first one went on")
+		}
+		time.Sleep(2 * lookEvery)
+		synctest.Wait()
+	})
 }
 
 // asideAs sets blocks of stream aside that became that.
