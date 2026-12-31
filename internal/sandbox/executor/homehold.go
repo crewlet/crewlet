@@ -144,8 +144,8 @@ const homePlaces = dirUp + homeWhere + homeVia + `hstill() { if [ -n "$1" ]; the
 	`[ -n "$hwp" ] || [ ! -d "$hnd" ] || return 2; return 1; }; ` +
 	`hhas() { [ -e "$1" ] || [ -L "$1" ]; }; hkept() { hqk=$1` + heldAside + ` hqn=0; ` +
 	`while hhas "$hqk" || { ! ( set -C; printf '' > "$hqk" ) 2> /dev/null && hhas "$hqk"; }; do hqn=$((hqn+1)); hqk=$1` + heldAside + `.$hqn; done; }; ` +
-	`hlone() { [ -f "$1" ] && [ ! -L "$1" ] || return 0; hlm=$(ls -ldn -- "$1" 2> /dev/null) || hlm=; hlm=${hlm#* }; hlm=${hlm#"${hlm%%[! ]*}"}; ` +
-	`case ${hlm%% *} in ''|1|*[!0-9]*) ;; *) ( umask 077; rm -f "$1.new"; cp "$1" "$1.new" && touch -c -r "$1" "$1.new" && mv -f "$1.new" "$1" ) 2> /dev/null && return 0; ` +
+	`hlone() { [ -f "$1" ] && [ ! -L "$1" ] || return 0; hlnk=$(ls -ldn -- "$1" 2> /dev/null) || hlnk=; hlnk=${hlnk#* }; hlnk=${hlnk#"${hlnk%%[! ]*}"}; ` +
+	`case ${hlnk%% *} in ''|1|*[!0-9]*) ;; *) ( umask 077; rm -f "$1.new"; cp "$1" "$1.new" && touch -c -r "$1" "$1.new" && mv -f "$1.new" "$1" ) 2> /dev/null && return 0; ` +
 	`rm -f "$1.new";; esac; chmod go= "$1" 2> /dev/null || :; }; ` +
 	`hone() { case $1 in *"$hnl"*"$hnl"*) echo "crewlet: a file was not held: its path, or where that leads, holds a line break, so it cannot be held there. ` +
 	`Give it a name without one: $l" >&2; exit 1;; esac; }; ` +
@@ -292,7 +292,9 @@ func homePut() string {
 			`hzlooks "$crh" "$hwt"; if hcut "$hwt"; then hput "$crh" "$crn"; return "$?"; fi; ` +
 			`if [ -e "$hwt" ] && ! hlived "$hwt"; then echo "crewlet: $crl was no longer held by the run and has changed since it was last seen alive, so it stays as it stands" >&2; ` +
 			`hown "stays as it stands"; return "$?"; fi; ` +
-			`if [ -e "$hwt" ] && [ ! -L "$hwt" ]; then haside "$crl was no longer held by the run" || return 1; fi; hzlooks "$crh"; ` +
+			`if [ -e "$hwt" ] && [ ! -L "$hwt" ]; then haside "$crl was no longer held by the run" || return 1; fi; ` +
+			// Set aside by a copy where its directory takes no new name, it still stands, and is held to the look it had.
+			`hhas "$hwt" || hzlooks "$crh"; ` +
 			`hput "$crh" "$crn"; return "$?"; }; ` +
 			heldByAny +
 			`hpriv() { ( b= m= hll=; if [ -z "$hqt" ] && hlcan "$hwt"; then hlock "$hwt" "was not put back"; hll=1; ! hheld "$hwt" || b=-; fi; ` +
@@ -664,7 +666,7 @@ func heldBack() string {
 		// another take has given it back and dropped it, nothing of the file is touched. Whether FILE
 		// is a link is asked before each program that would follow one, and its number BEFORE that question: a
 		// file saved between has another, and is a person's. `hzwrite` holds the file it opens to both ([writeOpened]).
-		`[ -w "$1" ] && hmode "$2" && hbm=$hmo && hmode "$1" && { { [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && ` +
+		`hzready; [ -w "$1" ] && hmode "$2" && hbm=$hmo && hmode "$1" && { { [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && ` +
 		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && hino "$1" && hzshut "$1" "$2" && [ ! -L "$1" ] && hzgive 600 "$1" "$hin" && hbc=$hin hbq=600; } || :; } && { hours || { ! hshut "$1" || hzgive "$hbm" "$1" "$hin"; false; }; } && ` +
 		`{ hino "$1"; hbj=$hin hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && { { hzstill "$1" || { hzn=1; false; }; } && [ ! -L "$1" ] && hzmark "$hbj" && hzwrite "$1" "$hbj" || { [ -z "$hzn" ] || ! hshut "$1" || hzgive "$hmo" "$1" "$hin"; false; }; } && hzmark; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
 		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || { [ "$hbt" = "$1" ] && [ "$hmo" != "$hbq" ]; } || [ -L "$hbt" ] || { ! hshut "$hbt" && ! { hino "$hbt" && hsame "$2" "$hbt"; }; } || [ -L "$hbt" ] || hzgive "$hbm" "$hbt" "$hin" 2> /dev/null || [ "${hzc-}" = 16 ] || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +

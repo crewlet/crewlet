@@ -18,11 +18,11 @@ import (
 // WHAT IS SAVED JUST AS A RUN'S END WRITES THE FILE STAYS, by a rename or in place, and what stands there as a link then is
 // not written through: the helper's look at the file it opened comes after the script's last. As a launch writes it, it is
 // kept beside the file and named, like any save within a launch. A helper stopped as it writes is followed by one more
-// look. Where it does nothing, or knows no such word, the script writes the file whole itself.
+// look. Where it does nothing, the script writes the file whole itself.
 //
 // A launch's write gives the file the time it is made at, as every other program's does.
 //
-// Mutations, each red: write by the path; take any answer of the helper's for a file not touched; go on where it was stopped.
+// Mutations, each red: write by the path; go on where the helper was stopped.
 func TestWhatIsSavedAsTheFileIsWrittenStays(t *testing.T) {
 	t.Parallel()
 	helper := codexHelper(t)
@@ -37,7 +37,7 @@ func TestWhatIsSavedAsTheFileIsWrittenStays(t *testing.T) {
 		"stopped within the text":      {`printf 'own' > AT; kill -9 $$`, personsText},
 		"stopped before the time":      {`cat > AT; kill -9 $$`, personsText},
 		"does nothing":                 {`exit 15`, personsText},
-		"knows no such word":           {`exit 2`, personsText},
+		"crashed once it is cut":       {`: > AT; exit 2`, personsText},
 		"doesn't start":                {`exit 126`, personsText},
 		"a link":                       {`rm -f AT; ln -s ROOT/theirs.toml AT`, personsText},
 	} {
@@ -139,9 +139,10 @@ func newCodexHome(t *testing.T, argv []string, helper, before string) codexHome 
 
 // A WRITE STOPPED MORE THAN ONCE, OR SAVED OVER WHILE IT IS A HALF, LOSES NEITHER TEXT: the person's own stands whole at the end, and a
 // save made of a half, or right behind the write, is beside it and named, or in its place where it was made of the whole. One stopped
-// each time it is tried fails, its hold kept, and is whole at the next end.
+// each time it is tried fails, its hold and the mark of the write kept, and is whole at the next end.
 //
-// Mutations, each red: take a half for a save; look at the file anew where the path has another once it is written.
+// Mutations, each red: take a half for a save; look at the file anew where the path has another once it is written; take a crash
+// or a kill for a helper that did nothing.
 func TestAWriteStoppedOverAndOverLosesNoText(t *testing.T) {
 	t.Parallel()
 	helper := codexHelper(t)
@@ -155,9 +156,11 @@ func TestAWriteStoppedOverAndOverLosesNoText(t *testing.T) {
 	}{
 		"written, then saved over":                      {[]string{`"$HELPER" "$@"; ` + ofWhole + "exit 17"}, personsSave, false},
 		"a half, saved over as it is stopped":           {[]string{half + ofHalf + killed}, "own\nmine = 1\n", false},
+		"a half, saved over as it crashes":              {[]string{half + ofHalf + "exit 2"}, "own\nmine = 1\n", false},
 		"a half, saved over before the next":            {[]string{half + killed, ofHalf}, "own\nmine = 1\n", false},
 		"a half, added to in place before the next":     {[]string{half + killed, `printf '\nmine = 1\n' >> AT; `}, "own\nmine = 1\n", false},
 		"saved over, then stopped within the text":      {[]string{`sed 's/own = 1/own = 2/' AT > AT.mine; mv -f AT.mine AT; `, half + killed}, personsSave, false},
+		"a half, crashed each time it is tried":         {[]string{half + "exit 2", half + "exit 2", half + "exit 2", half + "exit 2", half + "exit 2"}, "", true},
 		"stopped each time it is tried":                 {[]string{cut, cut, cut, cut, cut}, "", true},
 		"stopped with nothing done, then once it's cut": {[]string{killed, cut}, "", false},
 	} {
@@ -180,6 +183,9 @@ func TestAWriteStoppedOverAndOverLosesNoText(t *testing.T) {
 				}
 				h.do(os.Remove(h.root + "/armed"))
 				if c.failed {
+					if _, err := os.Stat(h.live + heldShared + heldGave); err != nil {
+						t.Errorf("nothing says that the file may be a half: %v", err)
+					}
 					said += h.runsWhole(h.back)
 				}
 				got, texts := readAt(h.live), ""
@@ -188,7 +194,7 @@ func TestAWriteStoppedOverAndOverLosesNoText(t *testing.T) {
 						t.Errorf("%s is kept unsaid: %q", at, said)
 					}
 				}
-				if got != personsText && got != c.saved || !strings.Contains(got+texts, c.saved) {
+				if got != personsText && (got != c.saved || got != personsSave) || !strings.Contains(got+texts, c.saved) {
 					t.Errorf("the file reads %q beside %q at the end, want the person's own and %q; said %q", got, texts, c.saved, said)
 				}
 			})
@@ -348,6 +354,66 @@ func (h *placedHome) savesWithin(when, save string, each bool) (saved func() int
 	return func() int { return strings.Count(readAt(armed+".met"), "\n") }
 }
 
+// pastItsHold is a home whose path was a link, its run's end killed once the hold beside the file had gone, saved then saved over that
+// link, and the shell of the end.
+func pastItsHold(t *testing.T, argv []string, saved string) (h *placedHome, back string) {
+	t.Helper()
+	h, launch, back := launchedHome(t, argv, "a link")
+	h.launches(launch)
+	killed := ""
+	for _, step := range h.steps(back) {
+		at := func(path string) bool {
+			_, err := os.Lstat(step.tree + strings.TrimPrefix(path, h.root))
+			return err == nil
+		}
+		if killed == "" && at(h.held+heldLed) && at(h.held+heldPlace) && !at(h.target+heldShared+".d") {
+			killed = step.tree
+		}
+	}
+	if killed == "" {
+		t.Fatal("no kill leaves the place recorded and no hold beside the file")
+	}
+	h.do(os.RemoveAll(h.root))
+	h.do(os.Rename(killed, h.root))
+	h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+	h.savedOver(h.live, saved)
+	return h, back
+}
+
+// A HELPER STOPPED AS IT TAKES THE RUN'S PART OUT LEAVES NOTHING BESIDE THE FILE, the script going on: what it had put there is
+// the text from before, the run's in it, or the only copy of what somebody saved in that moment, which goes back.
+//
+// Mutation, red: don't settle what the stopped one left.
+func TestAHelperStoppedAsItTakesTheRunsPartOutLeavesNothingBeside(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ late, want string }{
+		"nothing saved": {"", "own\nmine\n"}, "saved in that moment": {"echo late >> AT; ", "own\nmine\nlate\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, back := pastItsHold(t, argv, "own\nmine\n"+runsLine)
+				h.savesWithin("nothing", ":", true)
+				// As the exchange leaves it: the two have changed places, the name saying what each read.
+				stopped := strings.NewReplacer("LATE", strings.ReplaceAll(c.late, "AT", shellword.Quote(h.live)), "AT", shellword.Quote(h.live)).Replace(
+					`case "$2 $5" in "settings-swap -number") if [ ! -e AT.did ]; then : > AT.did; cat > AT.next; ` +
+						`was=$(sha256sum < AT | cut -c1-16); put=$(sha256sum < AT.next | cut -c1-16); LATEmv AT AT.crewlet-set-$was-$put-7; mv AT.next AT; kill -9 $$; fi;; esac` + "\n")
+				helper := readAt(h.root + "/helper")
+				writeHostProgram(t, h.root+"/helper", []byte(strings.Replace(helper, "#!/bin/sh\n", "#!/bin/sh\n"+stopped, 1)), 0o700)
+				code, said := h.runs("che=1 chl=1; " + back)
+				if _, err := os.Stat(h.live + ".did"); err != nil {
+					t.Fatalf("the helper was never stopped: %v; the end exited %d saying %q", err, code, said)
+				}
+				beside, err := filepath.Glob(h.live + ".crewlet*")
+				h.do(err)
+				if got := readAt(h.live); code != 0 || got != c.want || len(beside) != 0 {
+					t.Errorf("the file reads %q, want %q, and %q is beside it, want nothing; the end exited %d saying %q", got, c.want, beside, code, said)
+				}
+			})
+		})
+	}
+}
+
 // A FILE SAVED OVER THE LINK ONCE THE HOLD BESIDE ITS FILE HAD GONE, its end killed there, stays where it is, that file there still or
 // gone too. It loses what is the run's in it, and nothing somebody saves as that is taken out: it is looked at anew then. One that keeps
 // changing stays as it was saved last, or is set aside so and named, and what it may still hold is said.
@@ -364,25 +430,7 @@ func TestWhatIsSavedAsTheRunsPartIsTakenOutStays(t *testing.T) {
 			t.Run(name+", "+how, func(t *testing.T) {
 				t.Parallel()
 				underEveryShell(t, func(t *testing.T, argv []string) {
-					h, launch, back := launchedHome(t, argv, "a link")
-					h.launches(launch)
-					killed := ""
-					for _, step := range h.steps(back) {
-						at := func(path string) bool {
-							_, err := os.Lstat(step.tree + strings.TrimPrefix(path, h.root))
-							return err == nil
-						}
-						if killed == "" && at(h.held+heldLed) && at(h.held+heldPlace) && !at(h.target+heldShared+".d") {
-							killed = step.tree
-						}
-					}
-					if killed == "" {
-						t.Fatal("no kill leaves the place recorded and no hold beside the file")
-					}
-					h.do(os.RemoveAll(h.root))
-					h.do(os.Rename(killed, h.root))
-					h.do(os.RemoveAll(h.target + heldShared + ".lock"))
-					h.savedOver(h.live, "own\n"+line+runsLine)
+					h, back := pastItsHold(t, argv, "own\n"+line+runsLine)
 					h.do(os.Chmod(h.live, 0o640)) //nolint:gosec // a mode of the person's
 					if c.gone {
 						h.do(os.Remove(h.target))
@@ -427,6 +475,60 @@ func TestWhatIsSavedAsTheRunsPartIsTakenOutStays(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A FILE WHOSE DIRECTORY IS CLOSED BY NOW IS GIVEN BACK THOUGH ITS SHARED HOLD IS GONE, what stood there set aside by a copy, once;
+// and what is saved behind that copy is somewhere too.
+//
+// Mutation, red: look for nothing at the path however the file was set aside.
+func TestAFileInAClosedDirectoryIsGivenBackFromTheRunsOwnCopy(t *testing.T) {
+	t.Parallel()
+	helper := codexHelper(t)
+	for name, c := range map[string]struct{ saved, clear bool }{
+		"as a run ends": {}, "as it is cleared": {clear: true}, "saved behind the copy": {saved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newCodexHome(t, argv, helper, "")
+				h.runsWhole(h.launch)
+				h.holds, h.theirs = h.live, h.root
+				h.aged()
+				beside, err := filepath.Glob(h.live + heldShared + "*")
+				h.do(err)
+				for _, at := range beside {
+					h.do(os.RemoveAll(at))
+				}
+				h.do(os.Chmod(filepath.Dir(h.live), 0o500))                     //nolint:gosec // the test's own directory
+				t.Cleanup(func() { _ = os.Chmod(filepath.Dir(h.live), 0o700) }) //nolint:gosec // the test's own directory
+				q, met, before := shellword.Quote, h.root+"/met", ""
+				if c.saved {
+					before = `cp() { command cp "$@" || return 1; [ "$1" != ` + q(h.live) + ` ] || [ -e ` + q(met) + ` ] || { : > ` + q(met) +
+						`; printf %s ` + q(personsSave) + ` > ` + q(h.live) + `; }; }; `
+				}
+				if c.clear {
+					before += "che=1 chl=1; "
+				}
+				said := h.runsWhole(before + h.back)
+				if _, err := os.Lstat(met); c.saved && err != nil {
+					t.Fatalf("nothing was saved behind the copy; said %q", said)
+				}
+				got, kept := readAt(h.live), h.kept()
+				if again := h.runsWhole(h.back); len(h.kept()) != len(kept) || readAt(h.live) != got {
+					t.Errorf("the next end leaves %q beside %q, want it as it was: %q; said %q", readAt(h.live), h.kept(), kept, again)
+				}
+				texts := got
+				for text, at := range kept {
+					if texts += text; !strings.Contains(said, at) {
+						t.Errorf("%s is kept unsaid: %q", at, said)
+					}
+				}
+				if c.saved && !strings.Contains(texts, personsSave) || !c.saved && (got != personsText || len(kept) != 1) || strings.Contains(texts, runsServer) {
+					t.Errorf("the file reads %q beside %q; said %q", got, kept, said)
+				}
+			})
+		})
 	}
 }
 

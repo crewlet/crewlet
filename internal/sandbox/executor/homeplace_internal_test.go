@@ -1161,6 +1161,7 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	h.do(err)
 	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	c.Dir, c.Stderr = h.root, said
+	c.Env = append(os.Environ(), "WRITES=stepped") // [writesCut], where cmd says nothing else
 	err = errors.Join(c.Run(), said.Close())
 	if missed := readAt(trees + "/uncopied"); err != nil || missed != "" {
 		h.t.Fatalf("the script ended %v, not copied as programs %q started; it said %q", err, missed, readAt(heard))
