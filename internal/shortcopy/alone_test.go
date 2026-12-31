@@ -37,7 +37,7 @@ func looksFrom(t *testing.T, storeDir string, now time.Time) *mender {
 	t.Helper()
 	m := newMender(&Watch{storeDir: storeDir, record: newRecord("")})
 	m.w.LeaveFree(func() (int64, error) { return 0, nil })
-	if !m.looksAlone(now) {
+	if !m.looksAlone(t.Context(), now) {
 		t.Fatalf("premise: at %s there is nothing left to look after", now)
 	}
 	return m
@@ -115,11 +115,11 @@ func TestWhatANodeAloneKeepsGoesAfterThreeDays(t *testing.T) {
 				t.Errorf("it says that it goes at %s, want %s", got, goes)
 			}
 			for at := noon.Add(c.starts + awayFor/2); at.Before(goes); at = at.Add(awayFor / 2) { //fixedwait:stated the instants the test looks at
-				if !m.looksAlone(at) || len(keptOf(t, storeDir)) != 3 {
+				if !m.looksAlone(t.Context(), at) || len(keptOf(t, storeDir)) != 3 {
 					t.Fatalf("at %s it keeps %q, want all of it until %s", at, keptOf(t, storeDir), goes)
 				}
 			}
-			if m.looksAlone(goes) {
+			if m.looksAlone(t.Context(), goes) {
 				t.Error("it goes on looking after nothing")
 			}
 			if left := keptOf(t, storeDir); len(left) > 0 || m.w.Kept().Streams > 0 {
@@ -142,7 +142,7 @@ func TestWhatANodeAloneKeepsGivesWay(t *testing.T) {
 	_, _, storeDir := startedAlone(t)
 	m := looksFrom(t, storeDir, noon)
 	m.w.LeaveFree(func() (int64, error) { return 1 << 62, nil })
-	if !m.looksAlone(noon.Add(lookEvery)) {
+	if !m.looksAlone(t.Context(), noon.Add(lookEvery)) {
 		t.Error("it no longer says of how many streams it keeps nothing")
 	}
 	if kept := m.w.Kept(); len(keptOf(t, storeDir)) > 0 || kept.Bytes != 0 || kept.GivenUp != 1 {
@@ -296,7 +296,7 @@ func TestAnUnreadableDateRemovesNothing(t *testing.T) {
 	if err = errors.Join(err, os.Remove(at), os.WriteFile(at, body[:len(body)-1], 0o600)); err != nil { // Half of it.
 		t.Fatal(err)
 	}
-	if m.looksAlone(noon.Add(2*keepFor + lookEvery)); len(keptOf(t, storeDir)) != 3 {
+	if m.looksAlone(t.Context(), noon.Add(2*keepFor+lookEvery)); len(keptOf(t, storeDir)) != 3 {
 		t.Errorf("with half a date it keeps %q", keptOf(t, storeDir))
 	}
 }

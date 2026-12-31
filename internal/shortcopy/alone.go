@@ -88,7 +88,7 @@ func StartAlone(ctx context.Context, storeDir string) *Alone {
 	a.looking.Go(func() {
 		tick, m := time.NewTicker(lookEvery), newMender(a.w)
 		defer tick.Stop()
-		for m.looksAlone(time.Now()) {
+		for m.looksAlone(running, time.Now()) {
 			select {
 			case <-running.Done():
 				return
@@ -129,7 +129,7 @@ func (a *Alone) LeaveFree(bytes func() (int64, error)) {
 }
 
 // looksAlone is one look, and answers whether anything is left to look after.
-func (m *mender) looksAlone(now time.Time) bool {
+func (m *mender) looksAlone(ctx context.Context, now time.Time) bool {
 	w, k := m.w, &m.w.wholes
 	var is alone
 	err := readState(w.storeDir, aloneFile, &is)
@@ -147,7 +147,7 @@ func (m *mender) looksAlone(now time.Time) bool {
 	}
 	k.until = is.Since.Add(keepFor)
 	k.weighed, k.counted = time.Time{}, time.Time{} // The last look was a minute ago.
-	err = errors.Join(err, m.settlesByFiles(now))
+	err = errors.Join(err, m.settlesByFiles(ctx, now))
 	untold, unread := untoldIn(w.storeDir)
 	m.untold = map[string][]*aside{}
 	for _, a := range untold {

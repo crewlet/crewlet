@@ -278,10 +278,13 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 	w.marks(now)
 	all := w.record.allWhole(own, k, m.ends, now)
 	w.mu.Unlock()
-	errs = append(errs, m.makesRoom(all, own, now), m.settles(all, now))
+	errs = append(errs, m.makesRoom(all, own, now), m.settles(ctx, all, now))
 	read := w.readersOf(all)
 	var untold Kept
 	for _, stream := range slices.Sorted(maps.Keys(all)) {
+		if ctx.Err() != nil {
+			break // As in [mender.settles].
+		}
 		is := all[stream]
 		live := blocksAt(w.storeDir)(stream)
 		was, kept := k.sets.Of(stream)
@@ -475,15 +478,15 @@ func (r *record) looksOn(stream string) bool {
 
 // looksAtNone is what is left to do for the sets where the server doesn't tell of its streams, as once it has switched them off:
 // they end at their last look, and give way like any time. Both need the files alone.
-func (m *mender) looksAtNone(now time.Time) {
-	m.unreadWholes(m.settlesByFiles(now))
+func (m *mender) looksAtNone(ctx context.Context, now time.Time) {
+	m.unreadWholes(m.settlesByFiles(ctx, now))
 	m.counts(now)
 }
 
-func (m *mender) settlesByFiles(now time.Time) error {
+func (m *mender) settlesByFiles(ctx context.Context, now time.Time) error {
 	k := &m.w.wholes
 	k.open(m.w.storeDir)
-	return errors.Join(m.makesRoom(nil, nil, now), m.settles(nil, now), k.sets.Note())
+	return errors.Join(m.makesRoom(nil, nil, now), m.settles(ctx, nil, now), k.sets.Note())
 }
 
 // says logs once that the sets couldn't be renewed, or their note not written.
@@ -515,10 +518,17 @@ func (m *mender) unreadWholes(err error) {
 const settleAfter = 2 * lookEvery
 
 // settles ends each set that wasn't renewed for settleAfter at its last look, but those in renews.
-func (m *mender) settles(renews map[string]wholeCopy, now time.Time) error {
+//
+// ONCE ITS LOOP IS TO END, A LOOK STOPS BETWEEN TWO STREAMS. The engine's start waits for it ([Watch.Refill]) and so does a node's stop
+// ([Watch.Close]), and up to 8 MiB are copied for one stream, for all of them at the same look. NOTHING SAYS OF THE REST THAT IT WAS
+// DONE, so the next loop does it, or the next start ([lastwhole.BeforeStart]).
+func (m *mender) settles(ctx context.Context, renews map[string]wholeCopy, now time.Time) error {
 	k := &m.w.wholes
 	var errs []error
 	for _, stream := range k.sets.Streams() {
+		if ctx.Err() != nil {
+			break
+		}
 		if _, is := renews[stream]; is || k.settled[stream] || now.Sub(k.at[stream]) < settleAfter {
 			continue
 		}

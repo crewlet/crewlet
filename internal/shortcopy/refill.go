@@ -205,7 +205,7 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	}
 	if err != nil {
 		m.halts(nil, now) // What the others say of a stream still holds.
-		m.looksAtNone(now)
+		m.looksAtNone(ctx, now)
 		return
 	}
 	m.ends.next()
