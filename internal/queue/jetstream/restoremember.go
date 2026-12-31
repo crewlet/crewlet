@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/machine"
@@ -32,9 +34,15 @@ import (
 func OpenRestoreMember(ctx context.Context, cfg Config, anew bool) (*Coordination, error) {
 	cfg.SyncAlways, cfg.restores = false, true
 	if anew {
-		if err := EmptyStore(cfg); err != nil {
+		claim, err := ClaimStore(cfg)
+		if err != nil {
 			return nil, err
 		}
+		defer claim.Release()
+		if err = claim.Empty(); err != nil {
+			return nil, err
+		}
+		cfg.claimed = claim
 	}
 	return startCoordination(ctx, cfg)
 }
@@ -60,27 +68,89 @@ func OpenRestoreWait(ctx context.Context, cfg Config) (*Coordination, error) {
 	return c, nil
 }
 
-// EmptyStore removes the streams in cfg's store directory, and what the last run said of them. No server may run on it.
-func EmptyStore(cfg Config) error {
-	lock, err := takeStore(storeOf(cfg, cfg.StoreDir, true))
-	if err != nil {
-		return err
+// StoreClaim holds the store directory of a node's own broker while none runs there, so that none starts before it is given back, but the one
+// that it is handed to ([OpenRestore]). Nil holds nothing, of a directory in which no broker left anything.
+type StoreClaim struct {
+	dir  string
+	lock *flock.Lock
+}
+
+// ClaimStore claims cfg's store directory. It refuses it as the broker would as it starts: where another one runs on it ([ErrStoreDirHeld]),
+// and where it can't be written ([ErrStoreUnwritable]). WHERE NO BROKER LEFT ANYTHING there is nothing to hold, so the claim is nil and the
+// directory as it was: a restore that is refused leaves nothing on a new node.
+func ClaimStore(cfg Config) (*StoreClaim, error) {
+	if !slices.ContainsFunc([]string{StoreDirLock, server.JetStreamStoreDir, lastwhole.Dir, shortcopy.AsideDir}, func(name string) bool {
+		_, err := os.Lstat(filepath.Join(cfg.StoreDir, name))
+		return !errors.Is(err, fs.ErrNotExist)
+	}) {
+		return nil, ProbeStore(cfg)
 	}
-	defer lock.Release()
-	err = errors.Join(os.RemoveAll(filepath.Join(cfg.StoreDir, server.JetStreamStoreDir)), shortcopy.Forget(cfg.StoreDir))
+	lock, err := takeStore(storeOf(cfg, cfg.StoreDir, cfg.ClusterName != ""))
+	if err != nil {
+		return nil, err
+	}
+	return &StoreClaim{dir: cfg.StoreDir, lock: lock}, nil
+}
+
+// Release gives the directory back. One that was released, or is a server's now, has nothing to give.
+func (c *StoreClaim) Release() { c.handOver().Release() }
+
+// handOver is the directory's lock, which is no longer c's to release. Nil where c holds none.
+func (c *StoreClaim) handOver() *flock.Lock {
+	if c == nil {
+		return nil
+	}
+	lock := c.lock
+	c.lock = nil
+	return lock
+}
+
+// Empty removes all that a broker keeps in the directory ([StoreBytes]): its streams, what it kept of whole copies beside them, and what its
+// last run said of them. WHAT IT KEPT GOES TOO, since those are second names of the same files, whose room the streams alone wouldn't give back.
+func (c *StoreClaim) Empty() error {
+	if c == nil {
+		return nil
+	}
+	err := errors.Join(os.RemoveAll(filepath.Join(c.dir, server.JetStreamStoreDir)), shortcopy.Forget(c.dir))
 	if err == nil {
-		err = hostbox.SyncDir(cfg.StoreDir)
+		err = hostbox.SyncDir(c.dir)
 	}
 	if err != nil {
-		return fmt.Errorf("stream.store_dir %s: remove what an unfinished restore left there: %w", cfg.StoreDir, err)
+		return fmt.Errorf("stream.store_dir %s: remove the streams in it: %w", c.dir, err)
 	}
 	return nil
 }
 
-// StoreBytes is how much a broker keeps in the store directory dir: its streams, and what it kept of whole copies beside them. Nothing of what
-// others have there.
+// EmptyStore is [StoreClaim.Empty] of cfg's store directory, on which no server may run.
+func EmptyStore(cfg Config) error {
+	claim, err := ClaimStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer claim.Release()
+	return claim.Empty()
+}
+
+// StoreBytes is how much a broker keeps in the store directory dir, all of which goes by [StoreClaim.Empty]: nothing of what others have there.
 func StoreBytes(dir string) (int64, error) {
 	return machine.TreeBytes(filepath.Join(dir, server.JetStreamStoreDir), filepath.Join(dir, lastwhole.Dir), filepath.Join(dir, shortcopy.AsideDir))
+}
+
+// ProbeStore refuses cfg's store directory as [ClaimStore] does, AND LEAVES IT AS IT IS: one that isn't there isn't made, and one that no broker
+// has run on gets no lock. Its answer is of that moment.
+func ProbeStore(cfg Config) error {
+	if _, err := os.Stat(cfg.StoreDir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(cfg.StoreDir, StoreDirLock)); errors.Is(err, fs.ErrNotExist) {
+		if err = tryStore(cfg.StoreDir); err != nil {
+			return storeUnwritable(storeOf(cfg, cfg.StoreDir, cfg.ClusterName != ""), err)
+		}
+		return nil
+	}
+	claim, err := ClaimStore(cfg)
+	claim.Release()
+	return err
 }
 
 // AwaitCluster waits until the cluster that this member is in can serve a stream of so many copies.

@@ -104,8 +104,11 @@ func startCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 // stream of a few megabytes stall past that (crewlet/crewlet#2780). Nothing
 // is acknowledged to anybody mid-restore; internal/engine's restore marker
 // stands for an unsealed one. An external broker's sync is its own.
-func OpenRestore(ctx context.Context, cfg Config) (*Coordination, error) {
-	cfg.SyncAlways = false
+//
+// CLAIM is the restore's own on the store directory, which goes to the server that starts
+// there: none starts in between. Nil is that the server takes the directory itself.
+func OpenRestore(ctx context.Context, cfg Config, claim *StoreClaim) (*Coordination, error) {
+	cfg.SyncAlways, cfg.claimed = false, claim
 	return OpenCoordination(ctx, cfg)
 }
 

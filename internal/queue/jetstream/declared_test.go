@@ -179,7 +179,7 @@ var brokerStarts = map[string]func(context.Context, Config) (func(), error){
 		return c.Close, nil
 	},
 	"a broker opened for a restore": func(ctx context.Context, cfg Config) (func(), error) {
-		c, err := OpenRestore(ctx, cfg)
+		c, err := OpenRestore(ctx, cfg, nil)
 		if err != nil {
 			return nil, err
 		}

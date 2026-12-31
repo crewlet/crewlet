@@ -374,8 +374,11 @@ or the marker of an unfinished restore. `-force` replaces them. Which streams a
 forced restore replaces depends on whose broker it is:
 
 - **The node's own broker** (`stream.store_dir`) holds nothing but the
-  replaced company, so every stream on it goes, named by the backup or not:
-  nothing of the replaced timeline survives the restore.
+  replaced company, so every stream in that directory goes before it starts,
+  named by the backup or not: nothing of the replaced timeline survives the
+  restore. So do those of a server that was one of a fleet, which its broker
+  can't open alone, with [what it kept of their last whole
+  copies](deployment.md#the-last-whole-copies) beside them.
 - **An external broker** (`stream.url`) may carry other things. A forced
   restore replaces the streams the backup names and the streams named as this
   engine names its own (`CREWLET_…`, `KV_crewlet_…`, `OBJ_crewlet_…`), and
@@ -403,9 +406,8 @@ before the backup.
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
 that it fits the node, reports what the restore would replace and the streams
 the backup does not name, and fails where the restore would. It writes
-nothing, opens no bucket and restores no stream; to see what the broker holds
-it starts the node's own broker when its store directory holds anything, or
-dials the external one.
+nothing, opens no bucket and restores no stream; what the node's own broker
+holds it reads in `stream.store_dir`, and an external one it dials.
 
 It also refuses while the node's engine runs (the store's and the broker's
 locks), and on a node without the `data` role. A member of a cluster takes a
@@ -414,19 +416,20 @@ backup only [together with the others](#restoring-onto-a-cluster).
 It restores, a line of progress for each step:
 
 1. **The marker** `<store.path>.restore-incomplete` is written once the
-   object store and the broker have been reached, before the first write, so a
-   wrong credential or an unreachable broker refuses with the node untouched.
+   object store and an external broker have been reached, before the first write,
+   so a wrong credential or an unreachable broker refuses with the node untouched.
    While it exists the node is partly restored and `crewlet run` refuses to
    start it, naming `crewlet restore -force`. Any failure from here on says the
    node is partly restored; run the restore again with `-force`. An interrupt
-   (`Ctrl+C`, `SIGTERM`) stops it at its next read or write, the same way.
+   (`Ctrl+C`, `SIGTERM`) stops it at its next read or write, the same way. With
+   `-force`, what the node's own broker holds goes right after it.
 2. **The objects**: every object in `objects/` is written into the configured
    bucket, on `s3` under its prefix, checked against its digest as it goes, and
    one the bucket already holds at that size is left (a key never names other
    bytes). Into the broker's bucket they go once the streams are in. A backup
    without `objects/` has them in its `OBJ_crewlet_files` snapshot.
-3. **The streams**: with `-force`, the streams named above are deleted first;
-   then every snapshot goes into the node's broker (its own on
+3. **The streams**: with `-force`, those named above are deleted on an external
+   broker first; then every snapshot goes into the node's broker (its own on
    `stream.store_dir`, or the external cluster `stream.url` dials), each with
    the configuration it recorded, so every log keeps its identity, and each
    checked to end where its snapshot ended. The node's own broker stores them

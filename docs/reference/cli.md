@@ -1523,7 +1523,7 @@ reports what would be replaced, writing nothing (but the copy it fetched, from a
 address), opening no object store and restoring no stream; it fails wherever the
 restore would.
 
-Once it has reached the object store and the broker it writes a marker beside
+Once it has reached the object store and an external broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into the configured object store, the
 streams, the object store's record (pointed at that store when the backup came

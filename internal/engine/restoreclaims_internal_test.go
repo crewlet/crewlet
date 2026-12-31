@@ -151,7 +151,7 @@ func TestARestoreBesideAClusterHoldsItsStoreToItsLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	broker, err := openRestoreBroker(ctx, target)
+	broker, err := openRestoreBroker(ctx, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

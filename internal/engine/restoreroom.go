@@ -38,7 +38,7 @@ type restoreRoom struct {
 }
 
 // roomOn is what broker has room for once the streams that replace names are gone. No
-// broker is this node's own that holds nothing yet, which isn't started to be asked.
+// broker is this node's own, which starts empty and isn't started to be asked.
 func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, replace []string) (restoreRoom, error) {
 	if broker == nil {
 		return roomOnceStarted(ctx, b, 0), nil
@@ -49,11 +49,11 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 	}
 	room := restoreRoom{limit: budget.Limit, left: budget.Limit, source: budget.Source}
 	if budget.Limit < 0 {
-		free, _ := freeForStreams(ctx, b)
+		free, _ := freeForStreams(ctx, b) // Nothing where the disk doesn't say.
 		room.limit = unstatedLimit(free)
 	}
 	if !broker.External() {
-		return room, nil // EVERY STREAM ON IT GOES ([streamsToReplace]).
+		return room, nil // IT STARTED EMPTY ([openEmptiedBroker]).
 	}
 	stays := budget.Committed
 	for _, name := range replace {
@@ -75,34 +75,35 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 }
 
 // roomOnceStarted is what this node's own broker has room for once it has started, with
-// every stream on it replaced and coming more bytes on its disk by then.
+// everything gone that it holds ([jetstream.StoreClaim.Empty]) and coming more bytes on its
+// disk by then.
 func roomOnceStarted(ctx context.Context, b *config.Bootstrap, coming int64) restoreRoom {
-	free, kept := freeForStreams(ctx, b)
+	free, err := freeForStreams(ctx, b)
+	unstated := restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated} // The broker itself is asked.
 	if b.Stream.URL != "" {
-		return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
+		return unstated
 	}
 	limit := b.Stream.StoreMaxBytes
 	if limit <= 0 {
-		// AS [brokerLimit] AND nats-server DERIVE IT, from what is free and what the broker
-		// holds already. Where neither says anything the broker itself is asked.
-		stored, err := machine.TreeBytes(b.Stream.StoreDir)
-		if err != nil || free <= 0 {
-			return restoreRoom{limit: unstatedLimit(free), left: -1, source: jetstream.BudgetUnstated}
+		// AS [brokerLimit] AND nats-server DERIVE IT ONCE THAT IS GONE. A disk that says nothing leaves it to them.
+		goes, unread := jetstream.StoreBytes(b.Stream.StoreDir)
+		if err != nil || unread != nil {
+			return unstated
 		}
-		limit = unstatedLimit(max(free+stored-kept-coming, 0)) // Both have what is kept of whole copies.
+		limit = unstatedLimit(max(free+goes-coming, 0))
 	}
 	return restoreRoom{limit: limit, left: limit, source: jetstream.BudgetServerStore}
 }
 
-// freeForStreams is what is free on the volume of this node's streams, 0 where it doesn't
-// say, with what gives way there, of which kept is what the broker keeps of whole copies.
-func freeForStreams(ctx context.Context, b *config.Bootstrap) (free, kept int64) {
+// freeForStreams is what is free on the volume of this node's streams, with this node's own
+// backups there, which an engine has give way as it fills. Not with what its broker keeps of
+// whole copies: that goes with the streams ([jetstream.StoreBytes]).
+func freeForStreams(ctx context.Context, b *config.Bootstrap) (int64, error) {
 	free, err := machine.FreeBytes(streamVolume(b))
 	if err != nil {
-		return 0, 0
+		return 0, err
 	}
-	backups, kept := givesWayOn(ctx, b, streamVolume(b))
-	return free + backups + kept, kept
+	return free + backupsOn(ctx, b, streamVolume(b)), nil
 }
 
 // mayHold is how much the stream named name may hold on broker, 0 where there is none.
