@@ -288,7 +288,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	system = homesettings.Instructions(system)
-	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
+	served, err := runServers(ctx, box, paths, serversTaken{helper: paths.CodexNoteHelper()}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
