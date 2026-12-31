@@ -272,13 +272,23 @@ func (l *localEstate) For(ctx context.Context, domain string) (estate.Backend, b
 		return estate.Backend{}, true
 	}
 	v := l.verdict(ctx, c)
-	if !v.serves(domain) {
+	// THE FILE'S OPENINGS ARE COUNTED BEFORE ITS ROWS ARE ASKED WHERE THEY STAND: a file put in
+	// place after that is seen by the count, and one from before it has said so.
+	replaced := replacedSince(l.e.domainEstate())
+	if v = v.unplaced(c.log.running()); !v.serves(domain) {
 		return estate.Backend{}, false
 	}
 	b := l.e.estateBackend(c, l.e.native.Load())
+	b.Replaced = replaced
 	b.Answers = func(context.Context) bool { return v.answers(domain) }
 	b.People.Lacks = v.domains[iamdomain.Domain{}.Name()].deferred
 	return b, true
+}
+
+// replacedSince counts file's openings, and answers whether it was opened again since.
+func replacedSince(file statelog.Opened) func() bool {
+	opening := file.Opening()
+	return func() bool { return file.Opening() != opening }
 }
 
 // serves reports whether this node's copy of domain is in service, waiting
@@ -347,14 +357,14 @@ func (e *Engine) copyOutForEviction(ctx context.Context, domain string) bool {
 //
 // NEVER ON A REQUEST'S PATH, NEVER UNDER THE LOCK: a broker read can take its
 // whole [servingRead], and every seat tool call and peer request asks this
-// first; under one lock each would queue, re-read in turn, and could not leave
-// when its caller gave up. So one read at a time runs off the path
-// ([verdictSlot].reading) while requests answer from the verdict before it;
-// only a request finding the copy never judged waits, up to its own context.
+// first; each would queue, and could not leave when its caller gave up. So one
+// read at a time runs off the path ([verdictSlot].reading) while requests answer
+// from the verdict before it; only one finding the copy never judged waits.
 //
 // A read that did not reach a domain's log changes nothing for that domain
 // ([copyVerdict.carried]): a broker blip must neither send requests away from a
-// sound copy nor restore a wrong one. A copy never judged answers nothing.
+// sound copy nor restore a wrong one. A copy never judged answers nothing, nor do
+// rows that can't say now where they stand ([copyVerdict.unplaced]).
 func (l *localEstate) verdict(ctx context.Context, c *core) copyVerdict {
 	v, known, reading := l.peek(ctx, c)
 	if known {
@@ -365,17 +375,18 @@ func (l *localEstate) verdict(ctx context.Context, c *core) copyVerdict {
 	case <-ctx.Done():
 		// NEVER JUDGED, and the caller would not wait: a copy nobody
 		// has measured answers nothing — and is wrong about nothing.
-		return copyVerdict{}
+		return copyVerdict{}.unplaced(c.log.running())
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.slot.held.copyVerdict
+	return l.slot.held.unplaced(c.log.running())
 }
 
 // peek is the copy's verdict as held NOW, never waiting: the last one read and
 // true, or false where none has been — and it starts a read wherever the
 // verdict held is older than [servingRecheck] and none is in flight. reading
-// is closed when that read lands.
+// is closed when that read lands. Rows that can't say where they stand are out of
+// service in either ([copyVerdict.unplaced]).
 func (l *localEstate) peek(ctx context.Context, c *core) (v copyVerdict, known bool,
 	reading chan struct{}) {
 
@@ -383,7 +394,7 @@ func (l *localEstate) peek(ctx context.Context, c *core) (v copyVerdict, known b
 	defer l.mu.Unlock()
 	slot := &l.slot
 	if slot.known && l.now().Sub(slot.held.at) < servingRecheck {
-		return slot.held.copyVerdict, true, nil
+		return slot.held.unplaced(c.log.running()), true, nil
 	}
 	reading = slot.reading
 	if reading == nil {
@@ -394,7 +405,7 @@ func (l *localEstate) peek(ctx context.Context, c *core) (v copyVerdict, known b
 		// [servingRead], which is the goroutine's whole lifetime.
 		go l.refresh(context.WithoutCancel(ctx), c, reading)
 	}
-	return slot.held.copyVerdict, slot.known, reading
+	return slot.held.unplaced(c.log.running()), slot.known, reading
 }
 
 // servesUnasked reports, WITHOUT WAITING, whether this node answers its SEATS
@@ -409,8 +420,8 @@ func (l *localEstate) servesUnasked(ctx context.Context) bool {
 	if c == nil || c.log == nil {
 		return false
 	}
-	v, known, _ := l.peek(ctx, c)
-	return !known || v.serves(estate.SeatCopy)
+	v, _, _ := l.peek(ctx, c)
+	return v.serves(estate.SeatCopy)
 }
 
 // outOfService is which of domains, in their order, this node's copy holds OUT
@@ -427,10 +438,7 @@ func (l *localEstate) outOfService(ctx context.Context, domains ...string) []str
 	if c == nil || c.log == nil {
 		return nil
 	}
-	v, known, _ := l.peek(ctx, c)
-	if !known {
-		return nil
-	}
+	v, _, _ := l.peek(ctx, c)
 	var out []string
 	for _, domain := range domains {
 		if !v.serves(domain) {
@@ -498,7 +506,7 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	b := estate.Backend{
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
-		Reached: e.WaitReached, Beyond: e.beyondEnd, File: e.domainEstate(),
+		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
 			// IN HALF THE ASKER'S TIME, so that a no reaches it, and leaves time to ask the next
 			// node: one that says nothing is taken for gone, and asked last by every read.
