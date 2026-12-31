@@ -315,3 +315,117 @@ func TestACallsEndCutsAWaitThatHasNoWatch(t *testing.T) {
 		}
 	})
 }
+
+// cutCall is a call that was cut though its wait has not heard so yet: what is so where the
+// wait has already chosen what ends it, a moment no case can time.
+type cutCall struct{ context.Context }
+
+func (cutCall) Err() error { return context.Canceled }
+
+// A CALL CUT AS ITS WAIT ENDS IS ANSWERED NOTHING, whatever ends the wait: nobody reads that
+// answer. So what the wait would have said is there for the next: a message it was handed, as
+// a note; the mail it began with, which it did not use up; the seat's leave; and the close,
+// with the meet still on the run's row for its word to find.
+//
+// Mutation: answer a call by how its wait ended without asking whether it was cut, in any of
+// the ends, or count a cut wait as answered, and a case goes red.
+func TestACallCutAsItsWaitEndsIsAnsweredNothing(t *testing.T) {
+	t.Parallel()
+	nothing := func(*testing.T, *Engine, string, uuid.UUID) {}
+	for name, tc := range map[string]struct {
+		before, during func(t *testing.T, e *Engine, job string, id uuid.UUID)
+		next           meetHold
+	}{
+		"a message":        {nothing, handsMessage, meetOtherMail},
+		"other mail":       {filesMail, nothing, meetOtherMail},
+		"the seat's leave": {sweLeaves, nothing, meetHoldLeft},
+		"the meet's close": {leadCloses, nothing, meetHeard},
+		"its bound":        {nothing, nothing, meetNothingYet},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// THE JOB'S INBOX IS BOUND: what a wait used up is kept with it.
+				e, steers, _, job := mailRig(t, executor.ClaudeCodeName)
+				synctest.Wait()
+				id, left := joinedMeet(t, e), false
+				steers.store = leavingRuns{PendingStore: steers.store, leaving: func() { left = true }}
+				tc.before(t, e, job, id)
+				end := hold(cutCall{t.Context()}, e, job, id, waitBound)
+				synctest.Wait()
+				tc.during(t, e, job, id)
+				if got := <-end; !errors.Is(got.err, context.Canceled) || len(got.heard) != 0 || left {
+					t.Fatalf("the cut wait ended %+v, the meet off the run's row %v; want it cut, answering nothing",
+						got, left)
+				}
+				if got := <-hold(t.Context(), e, job, id, waitBound); got.err != nil || got.ended != tc.next {
+					t.Errorf("the next wait ended %+v; want %s", got, tc.next)
+				}
+			})
+		})
+	}
+}
+
+// A CALL CUT WHILE THE CLOSE IT HEARS IS WRITTEN IS ANSWERED NOTHING either: the close is
+// written on the run's row before the wait stops listening, so the call can end, and a
+// message come, in between. The message is filed for the run's job.
+//
+// Mutation: answer the close whatever became of its call meanwhile, and the message is lost.
+func TestACallCutWhileTheCloseIsWrittenLosesNoMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, steers, job := holdRig(t)
+		id := joinedMeet(t, e)
+		ctx, cut := context.WithCancel(t.Context())
+		steers.store = leavingRuns{PendingStore: steers.store, leaving: func() {
+			handsMessage(t, e, job, id)
+			cut()
+		}}
+		end := hold(ctx, e, job, id, waitBound)
+		synctest.Wait()
+		leadCloses(t, e, job, id)
+		if got := <-end; !errors.Is(got.err, context.Canceled) || len(got.heard) != 0 {
+			t.Fatalf("the cut wait ended %+v; want cut by its call's end, answering nothing", got)
+		}
+		if notes := mustRow(t, steers.store, "run-1").Steer.Notes; len(notes) != 1 || notes[0].Wake == nil ||
+			len(notes[0].Wake.Wakes) != 1 || notes[0].Wake.Wakes[0].ID != "mw-1" {
+			t.Errorf("the run's notes are %+v, want the one message its wait was handed", notes)
+		}
+	})
+}
+
+// askedCall is a call that says when its wait asks whether it still lives.
+type askedCall struct {
+	context.Context
+	asked func()
+}
+
+func (c askedCall) Err() error {
+	c.asked()
+	return c.Context.Err()
+}
+
+// A WAIT THAT ENDS STOPS LISTENING BEFORE IT ASKS AFTER ITS CALL. A message handed to it
+// once it had asked would be in an answer that a call cut since never reads; this one is
+// nobody's yet, and goes on to the later rules.
+//
+// Mutation: ask before the wait stops listening, and the message is handed to it.
+func TestAWaitStopsListeningBeforeItAsksAfterItsCall(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, steers, job := holdRig(t)
+		id, asked := uuid.New(), 0
+		row := mustRow(t, steers.store, "run-1")
+		got := <-hold(askedCall{t.Context(), func() {
+			asked++
+			if _, heard, err := e.heardInMeet(t.Context(), "swe", []sandbox.PendingRun{row}, inMeet(id),
+				meetMessage("mw-1", "ready")); heard || err != nil {
+				t.Errorf("a message that came as the wait asked after its call is heard %v (%v), want it left", heard, err)
+			}
+		}}, e, job, id, waitBound)
+		if got.err != nil || got.ended != meetNothingYet || asked == 0 {
+			t.Fatalf("the wait ended %+v and asked after its call %d times; want %s once it had asked", got, asked,
+				meetNothingYet)
+		}
+	})
+}

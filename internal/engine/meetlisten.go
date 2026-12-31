@@ -198,8 +198,10 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	defer stop()
 	listened, take := e.meetListens.listen(handle, id, turn, job)
 	e.handBackWords(ctx, handle, turn)
-	cut := func(why error, handed ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
-		for _, h := range append(handed, take()...) {
+	// cut is the hold cut for why, its call answered nothing, and what it was handed filed
+	// for its job.
+	cut := func(why error, handed []meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		for _, h := range handed {
 			w := h.wake
 			refused := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
 			if h.msg.Kind == types.MeetKindClosing {
@@ -227,10 +229,16 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	}
 	mail := e.runSteers.mailFor(turn, job)
 	// end is the hold over and its call answered: with what it heard, the
-	// message in hand ahead of the rest, else with how it ended.
+	// message in hand ahead of the rest, else with how it ended. NOBODY READS THE ANSWER
+	// OF A CALL CUT BY THEN: asked once no more messages can be handed to the hold, so
+	// each is answered or filed.
 	end := func(how meetHold, heard ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		heard = append(heard, take()...)
+		if ctx.Err() != nil {
+			return cut(ctx.Err(), heard)
+		}
 		mail.answered()
-		if heard = append(heard, take()...); len(heard) > 0 {
+		if len(heard) > 0 {
 			return heard, meetHeard, nil
 		}
 		return nil, how, nil
@@ -240,8 +248,15 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	// RUN'S ROW BEFORE THE HOLD STOPS LISTENING, so the word on its way is handed to
 	// it or finds the run out of the meet, and is never heard twice.
 	over := func(m meet.Meet) ([]meetHeardMsg, meetHold, error) {
+		if ctx.Err() != nil {
+			// THE RUN HEARS NO CLOSE HERE, so its row keeps the meet for the word to find.
+			return cut(ctx.Err(), take())
+		}
 		e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
-		heard, _, _ := end(meetHeard)
+		heard, _, err := end(meetHeard)
+		if err != nil {
+			return nil, "", err
+		}
 		if !slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Kind == types.MeetKindClosing }) {
 			heard = append(heard, meetHeardMsg{msg: closingWord(m, key)})
 		}
@@ -258,24 +273,16 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	for {
 		select {
 		case first := <-listened.heard:
-			if ctx.Err() != nil {
-				// CUT AS IT WAS HANDED: nobody reads this call's answer.
-				return cut(ctx.Err(), first)
-			}
 			return end(meetHeard, first)
 		case view := <-views:
 			switch {
 			case !view.Found || view.EndingDecided || view.LaunchID != job:
-				return cut(errHoldCut)
+				return cut(errHoldCut, take())
 			case mail.ends(view):
 				return end(meetOtherMail)
 			}
 		case m := <-states:
-			p, in := m.Participant(key)
-			switch {
-			case ctx.Err() != nil:
-				// CUT AS THE RECORD CHANGED: nobody reads this call's answer.
-				return cut(ctx.Err())
+			switch p, in := m.Participant(key); {
 			case !in || p.State != meet.StateJoined:
 				return end(meetHoldLeft)
 			case !m.Open():
@@ -284,7 +291,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 		case <-timer.C:
 			return end(meetNothingYet)
 		case <-ctx.Done():
-			return cut(ctx.Err())
+			return cut(ctx.Err(), take())
 		}
 	}
 }
