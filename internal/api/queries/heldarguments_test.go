@@ -33,16 +33,16 @@ func heldToken(t *testing.T) string {
 	return ""
 }
 
-// heldOn is a run of seat parked on call, its arguments sealed under seal with
-// body, in each of the three states a reader can find it: waiting on its
-// answer, being made, and answered.
+// heldOn is a run of seat parked on call, its arguments args sealed under seal, in
+// each of the three states a reader can find it: waiting on its answer, being made,
+// and answered.
 func heldOn(t *testing.T, seal *sandbox.CallSeal, seat, turn string, call sandbox.HeldCall,
-	body string) (waiting, calling, answered sandbox.PendingRun) {
+	args map[string]any) (waiting, calling, answered sandbox.PendingRun) {
 
 	t.Helper()
 	call.LaunchID, call.HeldAt = "launch-"+turn, time.Now().UTC()
 	var err error
-	if call.Arguments, err = seal.SealArguments(turn, call, map[string]any{"body": body}); err != nil {
+	if call.Arguments, err = seal.SealArguments(turn, call, args); err != nil {
 		t.Fatal(err)
 	}
 	waiting = sandbox.PendingRun{TurnID: turn, LaunchID: call.LaunchID, AgentHandle: seat,
@@ -94,7 +94,7 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 	token, seal := heldToken(t), heldSeal(t)
 	operate := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000c1", Server: "crewlet", Tool: "ssh_operate",
 		Raw: "ssh_operate", Fixed: true, Approvers: sandbox.HeldApproversSSH}
-	waiting, calling, answered := heldOn(t, seal, "swe", "t-op", operate, "deploy --token "+token)
+	waiting, calling, answered := heldOn(t, seal, "swe", "t-op", operate, map[string]any{"command": "deploy --token " + token})
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)})
 	for _, c := range []struct {
@@ -121,8 +121,8 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		}
 		rows := got.(map[string]any)["runs"].([]any)
 		args, _ := rows[0].(map[string]any)["held_arguments"].(map[string]any)
-		body, _ := args["body"].(string)
-		readsAsSent(t, c.name, body, token, kept.Unrecorded, c.sent)
+		command, _ := args["command"].(string)
+		readsAsSent(t, c.name, command, token, kept.Unrecorded, c.sent)
 	}
 }
 
@@ -140,8 +140,8 @@ func TestTheStatusAnswerListsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileI
 	issue := sandbox.HeldCall{Server: "github", Tool: "gh_create_issue", Raw: "create_issue", Digest: "sha256:d1"}
 	waitingCall, answeredCall := issue, issue
 	waitingCall.ID, answeredCall.ID = "0190f3a8-0000-7000-8000-0000000000c2", "0190f3a8-0000-7000-8000-0000000000c3"
-	waiting, _, _ := heldOn(t, seal, "backend-dev", "t-waiting", waitingCall, "token "+token)
-	_, _, answered := heldOn(t, seal, "backend-dev", "t-answered", answeredCall, "token "+token)
+	waiting, _, _ := heldOn(t, seal, "backend-dev", "t-waiting", waitingCall, map[string]any{"body": "token " + token})
+	_, _, answered := heldOn(t, seal, "backend-dev", "t-answered", answeredCall, map[string]any{"body": "token " + token})
 	r := queries.NewRegistry()
 	src := mcpSources(t, mcpFleet(t))
 	src.Sandbox, src.HeldCalls = fixedRuns{waiting, answered}, seal
