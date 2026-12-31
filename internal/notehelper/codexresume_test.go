@@ -23,14 +23,10 @@ func requires(why string) *rpcError {
 // (measured on 0.171.0): so the step names the provider in force and no model,
 // and is done only once Codex took it and reads something of it. Anything else
 // starts nothing, saying why; a question of what it reads that fails, however it
-// does, decides nothing.
+// does, decides nothing. A refusal over a server says which and how.
 //
-// A refusal over a server the thread needs says which and how it failed, in the
-// helper's words.
-//
-// Mutation: name no provider, name a model, pass a refusal or an empty thread
-// over, hand on Codex's words on a server, or end the run on a question refused,
-// unanswered or answered in a form not known, and this goes red.
+// Mutation: name no provider or a model, pass a refusal or an empty thread over,
+// hand on Codex's words, or end the run on a question that fails.
 func TestAContinuedCodexThreadIsLoadedOnTheLaunchsModel(t *testing.T) {
 	t.Parallel()
 	const thread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"

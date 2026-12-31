@@ -692,10 +692,9 @@ const codexFrameLog = "tungstenite=error"
 // request's headers or body (its source).
 //
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
-// opens a record; codexRetryRecord matches any above and any of a tool
-// server's ([codexServerTargets], [codexServerRequired]), which never leave the box;
-// codexLostLine one lost, the client's only where it had connected; and
-// codexRefusedLine the core's of one refused, which bills nothing ([codexCoreRetry]).
+// opens a record; codexRetryRecord matches any above and any of a tool server's
+// ([codexServerTargets]), which never leave the box; codexLostLine one lost, the client's only
+// where it had connected; codexRefusedLine the core's of one refused, unbilled ([codexCoreRetry]).
 const (
 	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug," +
 		"codex_core::post_sampling_token_estimate=trace," + codexServerLog + "," + codexRequestLog
