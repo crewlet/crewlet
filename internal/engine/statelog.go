@@ -4499,9 +4499,17 @@ func (s *stateLog) startPositionHeartbeat() {
 	}()
 }
 
+// verifyAgain is how soon a beat follows one that could not hold a log's rows
+// against it ([runningLog.unverified]): nothing of that log is read or written
+// until one does. A SECOND, about what an election takes: a look asks for
+// [lookTerm] by itself while nobody leads, so the row is written every six
+// seconds then, where it is otherwise every ten.
+const verifyAgain = time.Second
+
 // beat is the heartbeat's loop: publish at once (a node restarted more often
 // than the interval would never appear otherwise), then on every tick of
-// interval and every nudge ([stateLog.heartbeatNudge]), until ctx ends. The
+// interval and every nudge ([stateLog.heartbeatNudge]), and [verifyAgain] after
+// one that left a log's rows held against nothing, until ctx ends. The
 // publish is a parameter so a test can run the schedule under an interval it
 // can wait out. An ended loop holds no clock measure, or an alarm would report
 // its last one (clockskew.go).
@@ -4512,11 +4520,16 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 	defer tick.Stop()
 	for {
 		publish(ctx)
+		var soon <-chan time.Time
+		if slices.ContainsFunc(s.running(), func(log *runningLog) bool { return log.unverified.Load() }) {
+			soon = time.After(verifyAgain)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		case <-s.heartbeatNudge:
+		case <-soon:
 		}
 	}
 }
