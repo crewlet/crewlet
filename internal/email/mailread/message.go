@@ -231,7 +231,8 @@ const (
 	SignMixedLetters SignKind = "mixed_letters"
 	// SignOtherLetters is text in a file that shows other letters than the file says they are.
 	SignOtherLetters SignKind = "other_letters"
-	// SignUnknownSet is text in a character set that nobody knows.
+	// SignUnknownSet is text in a character set that nobody knows, as its header names it or,
+	// where that names none, the page itself.
 	SignUnknownSet SignKind = "unknown_character_set"
 	// SignContradiction is a plain text that says other things than the page beside it.
 	SignContradiction SignKind = "parts_contradict"
