@@ -917,7 +917,7 @@ func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
 	if backups+kept == 0 {
 		return 0
 	}
-	stored, err := machine.TreeBytes(dir) // And with it what is kept of whole copies.
+	stored, err := jetstream.StoreBytes(dir) // And with it what is kept of whole copies.
 	if err == nil {
 		var free int64
 		if free, err = machine.FreeBytes(dir); err == nil {

@@ -14,7 +14,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -73,6 +75,12 @@ func EmptyStore(cfg Config) error {
 		return fmt.Errorf("stream.store_dir %s: remove what an unfinished restore left there: %w", cfg.StoreDir, err)
 	}
 	return nil
+}
+
+// StoreBytes is how much a broker keeps in the store directory dir: its streams, and what it kept of whole copies beside them. Nothing of what
+// others have there.
+func StoreBytes(dir string) (int64, error) {
+	return machine.TreeBytes(filepath.Join(dir, server.JetStreamStoreDir), filepath.Join(dir, lastwhole.Dir), filepath.Join(dir, shortcopy.AsideDir))
 }
 
 // AwaitCluster waits until the cluster that this member is in can serve a stream of so many copies.
