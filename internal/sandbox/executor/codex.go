@@ -587,9 +587,10 @@ func codexServersMissing(paths Paths, servers map[string]sandbox.MCPServer) stri
 }
 
 // codexGivenUpAwk is [codexServersMissing]'s sum, over midnight too: each line's
-// name and the seconds from the time of day in from to its own.
+// name, whole, since one a person's own configuration names may hold a space, and
+// the seconds from the time of day in from to its own.
 const codexGivenUpAwk = `{ split(from, f, " "); d = ($1 - f[1]) * 3600 + ($2 - f[2]) * 60 + $3 - f[3]
-if (d < 0) d += 86400; printf "%s\t%d\n", $4, d }`
+if (d < 0) d += 86400; n = $0; sub(/^[^ ]* [^ ]* [^ ]* /, "", n); printf "%s\t%d\n", n, d }`
 
 // sha256Hex is the SHA-256 of s in hex.
 func sha256Hex(s string) string {

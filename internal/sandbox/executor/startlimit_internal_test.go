@@ -170,7 +170,7 @@ func TestTheProcessIDLeftIsTheServersOwn(t *testing.T) {
 // server the run had. Its error, which may quote what the server printed, is never read.
 //
 // Mutation: read from the log's start or past the first answer, take the name out of the
-// error, or drop either form.
+// error, cut one at a space, or drop either form.
 func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 	t.Parallel()
 	line := func(at, message, name, why string) string {
@@ -181,6 +181,7 @@ func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 	log := line("23:59:58", "MCP server startup failed", "docs", `said \"server_name\":\"`+madeUp+`\"`) +
 		line("23:59:59", "MCP server is slow", "slow", "x") + "a line of no form\n" +
 		line("00:01:09", "MCP server startup failed", "files", "timed out") +
+		line("00:01:09", "MCP server startup failed", "docs  old", "timed out") +
 		`{"timestamp":"2026-12-31T00:01:10.1Z","level":"WARN","fields":{"message":"MCP server unavailable","server_name":"\"web\"","reason":"startup timed out"},"target":"codex_mcp_startup"}` + "\n" +
 		`{"timestamp":"2026-12-31T00:01:20.1Z","level":"TRACE","fields":{"message":"post sampling token estimate"},"target":"x"}` + "\n" +
 		line("00:02:09", "MCP server startup failed", "later", "x")
@@ -198,7 +199,7 @@ func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 			script := codexThreadStarts(p) + "printf %s " + shellword.Quote(log) + " >> " + shellword.Quote(p.CodexServerLog()) +
 				"\nmf='23 59 08'\n" + codexServersMissing(p, servers) + "cat " + shellword.Quote(p.mcpMissing())
 			out, err := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...).CombinedOutput()
-			if want := "docs\t50\nfiles\t121\nweb\t122\n"; err != nil || string(out) != want {
+			if want := "docs\t50\nfiles\t121\ndocs  old\t121\nweb\t122\n"; err != nil || string(out) != want {
 				t.Errorf("Codex's log reads as %q, %v, want %q", out, err, want)
 			}
 		})
