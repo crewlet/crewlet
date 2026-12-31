@@ -247,6 +247,57 @@ func TestTheByteCeilingNeverTrimsAwayTheRootOrTheNewest(t *testing.T) {
 	}
 }
 
+// A TURN KEEPS NO TEXT OF ITS THREAD TWICE, NOR ONE WITHOUT END: the message that woke it
+// is in its task, so the block names it and says so, and one longer than the engine's own
+// chat takes is cut in its middle, saying where it is whole. Both go on counting as shown.
+//
+// Mutations, each red: render the waking message's words; replace a short one too; cut
+// nothing; cut at half the bound; leave the waking message out.
+func TestAThreadRepeatsNoTaskAndCutsWhatHasNoEnd(t *testing.T) {
+	t.Parallel()
+	whole, long := strings.Repeat("x", 32<<10-10), strings.Repeat("word ", 20<<10)
+	at := func(id, who, what string) notify.Message {
+		return notify.Message{ID: id, SenderID: who, Text: what}
+	}
+	for name, tc := range map[string]struct {
+		messages  []notify.Message
+		has, not  []string
+		most, few int
+	}{
+		"the waking message": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", long)},
+			[]string{"Where is it?", "**U2**: (the message that woke you, which your task has)"}, []string{"word"}, 2 << 10, 0},
+		"a short waking message": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", "yes")},
+			[]string{"**U2**: yes"}, []string{"which your task has"}, 2 << 10, 0},
+		"a root without end": {[]notify.Message{at("1", "U1", "ROOT "+long+"END"), at("2", "U2", "yes")},
+			[]string{"**U1**: ROOT word", "word END", "the message is 100 KiB long, and whole in this thread"}, nil, 34 << 10, 31 << 10},
+		"a root as long as a message may be": {[]notify.Message{at("1", "U1", "ROOT "+whole), at("2", "U2", "yes")},
+			[]string{"ROOT " + whole}, []string{"whole in this thread"}, 34 << 10, 32 << 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := threadRequest(t)
+			r.Message = "2"
+			got := fetch(t, prefetch.Sources{Threads: &threads{messages: tc.messages}}, r)
+			for _, want := range tc.has {
+				if !strings.Contains(got.ThreadContext, want) {
+					t.Errorf("the block lacks %.80q", want)
+				}
+			}
+			for _, no := range tc.not {
+				if strings.Contains(got.ThreadContext, no) {
+					t.Errorf("the block has %.80q", no)
+				}
+			}
+			if n := len(got.ThreadContext); n > tc.most || n < tc.few {
+				t.Errorf("the block takes %d bytes, want %d to %d", n, tc.few, tc.most)
+			}
+			if got.ThreadContextPosts != 2 {
+				t.Errorf("the block counts %d messages, want both", got.ThreadContextPosts)
+			}
+		})
+	}
+}
+
 // A THREAD INSIDE BOTH BOUNDS IS HANDED OVER WHOLE, with nothing claimed to
 // be missing: a drop notice on a complete thread would send a seat looking
 // for messages that are already in front of it.
