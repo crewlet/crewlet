@@ -615,11 +615,11 @@ come on top. Measured with 5 GB (1.8 million records of 1 KiB to 128 KiB) on one
 with one disk for all three servers: 42 seconds for the backup, two and a half minutes
 until all three copies were whole. The databases and files in a bucket are not in that.
 Many agents take time too, whatever they have written, as each has a mailbox with readers
-of its own. Measured with 200 agents and three servers sharing four cores, once the 35
-seconds were over: 16 to 27 seconds until all copies were whole, and 29 to 33 with much
-else to do on the same cores. 1,000 agents took 77 seconds there. With much else to do, the
-restore of 1,000 ended after 12 minutes without all of the readers, and said so: give the
-servers more cores then, or nothing else to do meanwhile.
+of its own. Measured with three servers sharing four cores, once the 35 seconds were over,
+until all copies were whole: 19 to 35 seconds with 200 agents, 38 to 78 with 400, and 105
+with 1,000. Servers with much else to do take longer, and a restore can end there without
+all of the readers, and say so: give the servers more cores then, or nothing else to do
+meanwhile.
 
 **Slow or stuck:** once started, a server still applies the logs, which takes longer on a
 small or busy machine. [`crewlet retention status`](replication.md#replication-lag-is-two-positions)
