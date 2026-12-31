@@ -116,6 +116,12 @@
 // A stream's messages ([Leader.Messages]) are a pass held to the same: after an index, and up to
 // that index's end.
 //
+// ONE MESSAGE AT A SEQUENCE, or the next from it, is the same on every copy that has it, so
+// [Leader.At] and [Leader.Next] hold finding none alone to that. An info ([Leader.Info]) is taken
+// from a leader that heard from a majority, as the index is; a start alone goes by any copy's
+// ([Leader.AnyInfo]). Where a stream lets no member answer, the newest on a subject is read as a
+// listing is, by its place ([Leader.NewestOn]).
+//
 // WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
 // successor alone, or whose machine was paused, is believed for about two seconds.
 //

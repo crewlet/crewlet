@@ -79,8 +79,10 @@
 // (authz.RefusalFields); the record's own rule is 403 forbidden with no reason,
 // because told to ask an administrator, an administrator was misled. A bare
 // ErrRefused is an unclassified 500. Every 503 takes its hint from
-// auth.RetryIdentity over its cause, none where no wait clears it; an AST gate
-// refuses a bare 503.
+// auth.RetryIdentity over its cause, none where no wait clears it, or, for a
+// condition of the node that the state log didn't refuse over (a coordination
+// store that didn't answer), from operator.AnswerCondition; an AST gate refuses a
+// bare 503.
 //
 // # A mint's owner is the route's
 //

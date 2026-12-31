@@ -114,6 +114,9 @@ type Leader struct {
 	// lost, and the read beyond the lookup ceiling
 	// ([jsprovision.Timing.Crossing]).
 	handling, crossing time.Duration
+	// quiet is how long a pass of its own waits for a word ([Pass.Quiet]) where the stream's
+	// messages may be large ([Leader.Carrying]), and no more than [PassIdle] elsewhere.
+	quiet time.Duration
 	// timeout bounds a read whose context has no deadline — the client's
 	// OWN default, taken from the client, the bound the read had while it
 	// was one request ([jsprovision.ReadBoundedWith]): a page's and the
@@ -176,7 +179,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 // In process a megabyte reply is still built and decoded ([Handling], #1153).
 func (l *Leader) Carrying(messageBytes int, pace time.Duration) *Leader {
 	c := *l
-	c.handling, c.crossing = Handling(messageBytes), Crossing(messageBytes, pace)
+	c.handling, c.crossing, c.quiet = Handling(messageBytes), Crossing(messageBytes, pace), PassQuiet(messageBytes, pace)
 	return &c
 }
 
@@ -409,16 +412,19 @@ type behind struct {
 	arrival time.Duration
 }
 
-// Ask is [jsprovision.Question]'s: nil once a leader stated its reading ([refused]).
+// Ask is [jsprovision.Question]'s: nil once a leader stated its reading ([led]).
 func (b behind) Ask(ctx context.Context) error {
 	timing := jsprovision.Clustered(false).Timing().Trailing(b.arrival)
-	_, err := askWith(ctx, b.l.conn, b.l.info, nil, timing, timing.Lookup, stated)
+	_, err := askWith(ctx, b.l.conn, b.l.info, nil, timing, timing.Lookup, led)
 	return err
 }
 
 // Last answers the newest message on subject, or [ErrNoMessage]. Subject may
 // be a FILTER — `$O.<bucket>.M.>` — and the answer is then the newest message
 // on any subject it matches, ">" included ([EverySubject]).
+//
+// A MESSAGE IT FINDS IS THE NEWEST OF WHOEVER TAKES ITSELF FOR THE LEADER, for a caller whom an
+// older one costs a look: [Leader.Proven] is the group's newest.
 func (l *Leader) Last(ctx context.Context, subject string) (Message, error) {
 	if subject == ">" {
 		return l.lastOfAll(ctx)
@@ -468,14 +474,57 @@ func (l *Leader) First(ctx context.Context, subject string) (Message, error) {
 }
 
 // Next answers the oldest message on subject at or after the sequence from,
-// or [ErrNoMessage] where the leader holds none there; subject may be a
-// filter, as [Leader.Last]'s may.
+// or [ErrNoMessage] where the group holds none there ([Leader.none]); subject may
+// be a filter, as [Leader.Last]'s may.
 //
 // It is the one question a reader of a REPLICA's copy has to ask before it
 // takes the end of that copy for the end of the stream: a consumer is made on
 // whichever replica the broker places it, one still catching up included, and
 // such a replica says it has nothing more where the leader has.
 func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message, error) {
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	msg, err := l.next(ctx, subject, from)
+	if errors.Is(err, ErrNoMessage) {
+		return l.none(ctx, subject, from)
+	}
+	return msg, err
+}
+
+// none is [Leader.Next] once whoever took itself for the leader found nothing. THE NOTHING ALONE
+// WANTS MORE: a message is what it was on the copy of a leader that was replaced too, and whatever
+// lies before it had been stored by then; what was stored since is what that copy lacks. So the
+// first from there on is looked for on one that shows it reaches the stream's end
+// ([Leader.Messages]), by its headers alone.
+//
+// A MAILBOX IS TAKEN AT ITS LEADER'S WORD, since no pass is made over a stream that its readers empty, and
+// so is a broker of somebody else's that makes none.
+func (l *Leader) none(ctx context.Context, subject string, from uint64) (Message, error) {
+	for {
+		held, err := l.messages(ctx, server.DeliverByStartSequence, Pass{Filters: []string{subject}, HeadersOnly: true,
+			Term: jsprovision.OwnTerm(true), Quiet: max(l.quiet, PassIdle), first: max(from, 1)})
+		switch {
+		case errors.Is(err, ErrOtherCopy), err == nil && len(held) == 0:
+			return Message{}, ErrNoMessage
+		case err != nil:
+			return Message{}, err
+		}
+		msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: held[0].Sequence})
+		if err == nil {
+			return l.on(msg, subject)
+		}
+		if !errors.Is(err, ErrNoMessage) {
+			return Message{}, err
+		}
+		// Removed since, or the leader before this one was asked again.
+		if ended := pause(ctx); ended != nil {
+			return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w (before it: %w)", l.stream, ended, ErrUnread)
+		}
+	}
+}
+
+// next is [Leader.Next] as whoever takes itself for the leader answers it.
+func (l *Leader) next(ctx context.Context, subject string, from uint64) (Message, error) {
 	msg, err := l.confirmed(ctx, server.JSApiMsgGetRequest{Seq: from, NextFor: subject}, func(ctx context.Context) (bool, error) {
 		if from == 0 {
 			return l.Names(ctx, subject)
@@ -624,7 +673,7 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm, stated)
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
 	if err == nil && info.Cluster == nil {
 		err = LeaderlessInfo()
 	}

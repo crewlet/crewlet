@@ -207,6 +207,13 @@ too, and the log says so once a bucket (`coordination_key_read_unproven`).
 
 The moment that is left for a listing (above) is left here too.
 
+**The fleet's other streams are held to the same.** The object a file's name holds is read as a
+key is. The newest record of an object on a state log, which lets no other member answer, is read
+as a listing is. A message at a given place is the same on every copy that has it, so one that is
+found is taken as it comes. Only finding none there, or none after it, is held to a copy that
+reaches the stream's end. What a stream holds and where it ends is the word of a leader that heard
+from a majority within three seconds.
+
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
 last write and clock — and a member that still believes in a leader its group
@@ -487,11 +494,28 @@ needed. So:
   two of the three members that keep a stream are down, it has no leader, and
   the one left answers. Each has the settings from the cluster's metadata, not
   from its copy of the stream. So a node opens a stream that has no leader,
-  though nothing can be written there until one of the two is back. **To come up
-  it still needs a leader** for what it reads and writes as it starts: the
-  `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
-  mailbox's consumer. Where one of them has none, the node ends, or for the
-  secrets [waits](secret-store.md).
+  though nothing can be written there until one of the two is back.
+- **A state log is started from without its leader's word too**, as while it
+  elects one, but only while the node's own reader of that log, a consumer on
+  it, still has a leader. The reader's copies are on the members that keep the
+  log. So where two of those three are down the reader has none either, and the
+  start ends. A member says where the log stands. Its copy may lack the newest
+  records, or still hold some that were trimmed, which the node finds at its
+  first heartbeat with a leader: about a second after one leads, up to seven
+  while another log has none, or twelve while a node's row in
+  `statelog_positions` can't be read as well. Until it could hold its rows
+  against the log it serves nothing of them and applies nothing to them. A read
+  is refused `broker_unreachable`, as on any node while the log has no leader, a
+  write `floor_unknown`, and a reanchor of that log says to run it again. So
+  does going back to the node's own snapshot while any of its logs waits so. All
+  of that clears by itself once each of them has a leader again.
+- **To come up a node still needs a leader** for what it reads and writes as it
+  starts: the `statelog_positions`, `objects`, `sandbox_runs` and `secrets`
+  buckets, its mailbox's consumer, its own reader of each state log, and a state
+  log where a node's row in `statelog_positions` can't be read or stands at a
+  later generation than this node's rows, or where the trim's row is
+  [damaged](../guides/retention.md#an-unreadable-trim-floor). Where one of them
+  has none, the node ends, or for the secrets [waits](secret-store.md).
 - **A changed setting is written back with all the others**, since the broker
   takes no part of them alone. A start changes one where the `duties` bucket
   keeps its records for a shorter time than the node needs, or the file bucket

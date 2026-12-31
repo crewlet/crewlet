@@ -43,6 +43,10 @@
 // a leader read, and ends unserved where the message loads slower than the pull
 // stands ([SlowLoads]).
 //
+// A leader that was REPLACED and goes on answering is staged from what a member
+// held at one moment ([CopyOf], [Copy.Leads]): it gives a stream's first info and
+// its messages from there until the leader of today is asked.
+//
 // It intercepts the ACCOUNT's own API (`$JS.API.>`) of a server with no
 // JetStream domain. A domain's API reaches JetStream through mappings of its
 // own, which the broker consults before any added after them, so a case reads
@@ -71,6 +75,10 @@ func MsgGet(stream string) string { return fmt.Sprintf(server.JSApiMsgGetT, stre
 
 // StreamInfo is the account API subject stream's info is asked on.
 func StreamInfo(stream string) string { return fmt.Sprintf(server.JSApiStreamInfoT, stream) }
+
+// StreamUpdate is the account API subject what stream is set to is changed on: a
+// proposal only the metadata leader takes.
+func StreamUpdate(stream string) string { return fmt.Sprintf(server.JSApiStreamUpdateT, stream) }
 
 // ConsumerInfo is the account API subject the info of stream's consumer is
 // asked on — which only the consumer's own leader answers, as only a stream's
@@ -248,6 +256,149 @@ func (r *Read) Changed(change func(*server.StreamInfo)) error {
 		return fmt.Errorf("jsapitest: encode the info: %w", err)
 	}
 	return r.Say(body)
+}
+
+// Copy is what a member of a stream's group holds, cut off from the others as it was taken
+// ([CopyOf]).
+type Copy struct {
+	srv    *server.Server
+	stream string
+	signIn []nats.Option
+	info   server.StreamInfo
+	held   []*server.StoredMsg
+}
+
+// CopyOf takes one of stream, of a few messages. signIn is [Hold]'s.
+func CopyOf(t testing.TB, srv *server.Server, stream string, signIn ...nats.Option) *Copy {
+	t.Helper()
+	nc, err := nats.Connect("", append([]nats.Option{nats.InProcessServer(srv)}, signIn...)...)
+	if err != nil {
+		t.Fatalf("jsapitest: connect to copy %s: %v", stream, err)
+	}
+	defer nc.Close()
+	asked := func(subject string, req, resp any) {
+		t.Helper()
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("jsapitest: encode %+v: %v", req, err)
+		}
+		reply, err := nc.RequestWithContext(t.Context(), subject, body)
+		if err == nil {
+			err = json.Unmarshal(reply.Data, resp)
+		}
+		if err != nil {
+			t.Fatalf("jsapitest: copy %s: %v", stream, err)
+		}
+	}
+	c := &Copy{srv: srv, stream: stream, signIn: signIn}
+	info := server.JSApiStreamInfoResponse{StreamInfo: &c.info}
+	if asked(StreamInfo(stream), struct{}{}, &info); info.Error != nil {
+		t.Fatalf("jsapitest: copy %s: %v", stream, info.Error)
+	}
+	for next := uint64(1); ; {
+		var resp server.JSApiMsgGetResponse
+		if asked(MsgGet(stream), server.JSApiMsgGetRequest{Seq: next, NextFor: fullWildcard}, &resp); resp.Message == nil {
+			return c
+		}
+		c.held, next = append(c.held, resp.Message), resp.Message.Sequence+1
+	}
+}
+
+// Leads has the copy answer whatever is asked of the stream's leader, as a leader does that was
+// replaced and doesn't know. Its first info ([StreamInfo]) says that no other member was heard
+// from for a minute. The leader of today answers from the second on, so only a reader that asks
+// again gets to hear it. It is over as t ends.
+func (c *Copy) Leads(t testing.TB) {
+	t.Helper()
+	var over atomic.Bool
+	var answering sync.WaitGroup
+	t.Cleanup(answering.Wait) // waited for once the interceptions have ended, as in OwnCopyFirst
+	answered := func(subject string, old func(*Read) error) {
+		h := Hold(t, c.srv, subject, c.signIn...)
+		answering.Go(func() {
+			for {
+				r, err := h.Next(h.done)
+				if err != nil {
+					return
+				}
+				answer := old
+				if over.Load() {
+					answer = (*Read).Pass
+				}
+				if err = answer(r); err != nil && h.done.Err() == nil {
+					t.Errorf("jsapitest: answer a read on %s: %v", subject, err)
+				}
+			}
+		})
+	}
+	answered(StreamInfo(c.stream), func(r *Read) error {
+		if r.N > 1 {
+			over.Store(true)
+			return r.Pass()
+		}
+		return r.say(c.led(r.msg.Data))
+	})
+	answered(MsgGet(c.stream), func(r *Read) error { return r.say(c.message(r.msg.Data)) })
+}
+
+// led is the copy's info as its member gives it that takes itself for the leader.
+func (c *Copy) led(req []byte) (any, error) {
+	var asked server.JSApiStreamInfoRequest
+	if len(req) > 0 {
+		if err := json.Unmarshal(req, &asked); err != nil {
+			return nil, fmt.Errorf("decode %q: %w", req, err)
+		}
+	}
+	info := c.info
+	info.Cluster = &server.ClusterInfo{Name: "jsapitest", Leader: "replaced", Replicas: []*server.PeerInfo{
+		{Name: "b", Active: time.Minute}, {Name: "c", Active: time.Minute}}}
+	resp := server.JSApiStreamInfoResponse{ApiResponse: server.ApiResponse{Type: server.JSApiStreamInfoResponseType},
+		StreamInfo: &info}
+	if filter := asked.SubjectsFilter; filter != "" {
+		info.State.Subjects = map[string]uint64{}
+		for _, msg := range c.held {
+			if server.SubjectMatchesFilter(msg.Subject, filter) {
+				info.State.Subjects[msg.Subject]++
+			}
+		}
+		resp.Total = len(info.State.Subjects)
+	}
+	return resp, nil
+}
+
+// message is what the copy holds of what req, a [MsgGet]'s, asks for.
+func (c *Copy) message(req []byte) (any, error) {
+	var asked server.JSApiMsgGetRequest
+	if err := json.Unmarshal(req, &asked); err != nil {
+		return nil, fmt.Errorf("decode %q: %w", req, err)
+	}
+	resp := server.JSApiMsgGetResponse{ApiResponse: server.ApiResponse{Type: server.JSApiMsgGetResponseType}}
+	for _, msg := range c.held {
+		switch {
+		case asked.LastFor != "" && server.SubjectMatchesFilter(msg.Subject, asked.LastFor):
+			resp.Message = msg
+		case resp.Message != nil:
+		case asked.NextFor != "" && msg.Sequence >= asked.Seq && server.SubjectMatchesFilter(msg.Subject, asked.NextFor),
+			asked.NextFor == "" && asked.LastFor == "" && msg.Sequence == asked.Seq:
+			resp.Message = msg
+		}
+	}
+	if resp.Message == nil {
+		resp.Error = server.NewJSNoMessageFoundError()
+	}
+	return resp, nil
+}
+
+// say answers the read with what, unless err kept it from being told.
+func (r *Read) say(what any, err error) error {
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(what)
+	if err != nil {
+		return fmt.Errorf("jsapitest: encode the answer: %w", err)
+	}
+	return r.h.nc.Publish(r.msg.Reply, body)
 }
 
 // UnledAll has every [StreamInfo] read asked on subject answered by [Read.Unled], until
@@ -454,8 +605,25 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 // consumer.
 func UnservedFirst(t testing.TB, srv *server.Server, subject string, n int, signIn ...nats.Option) *Held {
 	t.Helper()
-	return first(t, srv, subject, n, func(r *Read) error {
-		return r.h.nc.PublishMsg(&nats.Msg{Subject: r.msg.Reply, Header: nats.Header{"Status": {"503"}}})
+	return first(t, srv, subject, n, (*Read).unserved, signIn...)
+}
+
+// unserved answers a request with the status its sender's own server gives where it knows
+// of nobody to serve it.
+func (r *Read) unserved() error {
+	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.msg.Reply, Header: nats.Header{"Status": {"503"}}})
+}
+
+// SetMeanwhile leaves the next change of stream unserved, and has others change it before
+// the one who asked hears that: its request after that is made of what they set, or takes
+// it back. signIn is [Hold]'s.
+func SetMeanwhile(t testing.TB, srv *server.Server, stream string, others func() error, signIn ...nats.Option) *Held {
+	t.Helper()
+	return first(t, srv, StreamUpdate(stream), 1, func(r *Read) error {
+		if err := others(); err != nil {
+			return fmt.Errorf("change %s for the others: %w", stream, err)
+		}
+		return r.unserved()
 	}, signIn...)
 }
 

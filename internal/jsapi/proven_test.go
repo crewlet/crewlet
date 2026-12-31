@@ -523,6 +523,21 @@ func TestAMessageWhoseHeadersDoNotDecodeIsSaidToBeOne(t *testing.T) {
 	}
 }
 
+// AN OLD ONE WHOSE HEADERS DO NOT DECODE IS NO ANSWER where a newer message is there: a leader that was
+// replaced holds what it held, and what was stored since may be what mended it.
+//
+// Mutation: end the read with the first one.
+func TestAnOldMessageWhoseHeadersDoNotDecodeEndsNoRead(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, truly, func(nc *nats.Conn, asked *jsapitest.Read) error {
+		return reply(nc, asked, server.JSApiMsgGetResponse{Message: &server.StoredMsg{Subject: "log.a", Sequence: 1,
+			Header: []byte("NATS/1.0\r\nthis line names no header\r\n\r\n"), Data: []byte("held")}})
+	}, truly, truly)
+	if got, err := p.read(t, jsapi.Reading{}); err != nil || string(got.Data) != "new" {
+		t.Errorf("read %q, %v; want the newer one", got.Data, err)
+	}
+}
+
 // storeRaw stores payload on subject under header as it is, which no client library writes.
 func storeRaw(t *testing.T, srv *server.Server, subject, header, payload string) {
 	t.Helper()
