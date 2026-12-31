@@ -309,6 +309,10 @@ const (
 	restoreLookMost = 5 * time.Second
 )
 
+// restoreAbsent is how long it counts that a consumer isn't there, once nothing more is said of it: two of the longest looks. EVERY RESTORE
+// BEGINS WITH THAT ANSWER, as its servers don't know the consumers yet, so with silence behind it nobody knows whether one was lost.
+const restoreAbsent = 2 * restoreLookMost
+
 // restoreAsks is how many consumers are asked for at once. ONE THAT IS SILENT COSTS ITS WHOLE TERM, so with this many the two thousand of
 // a thousand agents have all been asked for in eight seconds, well within restoreConsumersWait. Neither fewer nor more bring them sooner:
 // 1,000 took 49 to 62 seconds with 16, with 64, with 256 and with hardly a question (three servers, two cores).
@@ -333,7 +337,7 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 	progress Progress) (lost []string, err error) {
 	left := slices.DeleteFunc(slices.Sorted(maps.Keys(readers)), func(one string) bool { return readers[one].over() })
 	all, spoke := len(left), time.Now()
-	missing, turnedUp := map[string]bool{}, new(lastTurn)
+	absent, turnedUp := map[string]time.Time{}, new(lastTurn) // when it was last said of one that it isn't there
 	turnedUp.now()
 	for term := restoreLook; len(left) > 0; {
 		before := turnedUp.at()
@@ -346,10 +350,14 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 		unheard := 0
 		for i, is := range said {
 			one := left[i]
-			switch missing[one] = missing[one] && is.err != nil || errors.Is(is.err, jetstream.ErrConsumerNotFound); {
-			case missing[one] && !readers[one].ends():
+			if errors.Is(is.err, jetstream.ErrConsumerNotFound) {
+				absent[one] = time.Now()
+			}
+			missing := is.err != nil && !absent[one].IsZero() && time.Since(absent[one]) < restoreAbsent
+			switch {
+			case missing && !readers[one].ends():
 				again = append(again, one)
-			case is.err != nil && !missing[one]:
+			case is.err != nil && !missing:
 				again = append(again, one)
 				// AN ANSWER BEFORE SILENCE, since it says more. All of them would be hundreds of lines.
 				if unheard++; silent == nil || errors.Is(silent, context.DeadlineExceeded) && !errors.Is(is.err, context.DeadlineExceeded) {

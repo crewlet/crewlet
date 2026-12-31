@@ -194,9 +194,19 @@ type says struct {
 	jetstream.JetStream
 	silent, missing string
 	refused         map[string]error
+
+	byTurn func(asked int32) error // what is said of "a" as it is asked for the nth time, nil for silence
+	asked  *atomic.Int32
 }
 
 func (s says) Consumer(ctx context.Context, _, name string) (jetstream.Consumer, error) {
+	if name == "a" && s.byTurn != nil {
+		if err := s.byTurn(s.asked.Add(1)); err != nil {
+			return nil, err
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	switch name {
 	case s.silent:
 		<-ctx.Done()
@@ -215,26 +225,56 @@ type standing struct{ jetstream.Consumer }
 func (standing) CachedInfo() *jetstream.ConsumerInfo { return &jetstream.ConsumerInfo{} }
 
 // A BROKER THAT DOESN'T SAY WHERE A READER IS HASN'T LOST IT: the restore ends with that, and doesn't delete a stream which may be right.
-// Whatever it says is missing is looked for as long, since a cluster answers so for one that isn't assigned yet.
+// Whatever it says is missing is looked for as long, since a cluster answers so for one that isn't assigned yet: with nothing but silence
+// after that it hasn't said that one is lost. EITHER WAY IT ENDS once none has turned up for restoreConsumersWait: that one isn't there puts
+// off nothing, however seldom it is said.
 //
-// Mutation: take silence for one that isn't there.
+// Mutations: take silence for one that isn't there; go by such an answer for good; forget it with the first silence;
+// have it put off the end.
 func TestSilenceAboutAReaderIsNoLoss(t *testing.T) {
 	t.Parallel()
 	one := reader{config: server.ConsumerConfig{Durable: "reader"}}
+	said := func(when func(asked int32) bool) says {
+		return says{asked: new(atomic.Int32), byTurn: func(asked int32) error {
+			if when(asked) {
+				return jetstream.ErrConsumerNotFound
+			}
+			return nil
+		}}
+	}
+	seldom := func() func(int32) bool {
+		var last time.Time
+		return func(int32) bool {
+			if !last.IsZero() && time.Since(last) < restoreConsumersWait/2 { //fixedwait:measure the stand-in answers by the bubble's clock: no claim rests on it
+				return false
+			}
+			last = time.Now()
+			return true
+		}
+	}
 	for name, tc := range map[string]struct {
 		says   says
 		lost   []string
 		silent bool
 	}{
-		"all are there":           {},
-		"one is missing":          {says: says{missing: "a"}, lost: []string{"a"}},
-		"nothing is said of one":  {says: says{silent: "a"}, silent: true},
-		"of one, another is gone": {says: says{silent: "a", missing: "b"}, silent: true},
+		"all are there":                                         {},
+		"one is missing":                                        {says: says{missing: "a"}, lost: []string{"a"}},
+		"nothing is said of one":                                {says: says{silent: "a"}, silent: true},
+		"of one, another is gone":                               {says: says{silent: "a", missing: "b"}, silent: true},
+		"one isn't there at first":                              {says: said(func(asked int32) bool { return asked <= 3 }), silent: true},
+		"one is missing, and now and then nothing is said":      {says: said(func(asked int32) bool { return asked%2 == 0 }), lost: []string{"a"}},
+		"every 15 seconds one isn't there, and nothing between": {says: said(seldom()), silent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				lost, err := lostReaders(t.Context(), tc.says, "S", 1, map[string]reader{"a": one, "b": one, "c": one}, nil)
+				ctx, stop := context.WithTimeoutCause(t.Context(), time.Hour, errors.New("it goes on for good"))
+				defer stop()
+				begins := time.Now()
+				lost, err := lostReaders(ctx, tc.says, "S", 1, map[string]reader{"a": one, "b": one, "c": one}, func(string) {})
+				if took := time.Since(begins); took > restoreConsumersWait+time.Second { //fixedwait:measure in the test's bubble, whose clock is its own
+					t.Errorf("it ends after %v, want %v at most", took, restoreConsumersWait+time.Second)
+				}
 				if !slices.Equal(lost, tc.lost) || errors.Is(err, context.DeadlineExceeded) != tc.silent || err != nil != tc.silent {
 					t.Errorf("lost is %v (%v), want %v, and an error for silence alone: %t", lost, err, tc.lost, tc.silent)
 				}
