@@ -1439,7 +1439,7 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		"so, and at the second as at the first since":             {[]step{hold1, {at: near, was: "a = 1", is: "a = 5"}, sets, hold2, {at: far, was: "a = 7", is: "a = 5"}, launch1}, "a = 5\nc = 1\n", ""},
 		"the second alone saved":                                  {[]step{hold1, sets, hold2, launch1}, "a = 7\nc = 1\n", ""},
 		"set back there, a third's hold after the second changed": {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, launch1}, "a = 7\nc = 5\n", "a, c"},
-		// Not d, which no look had taken up as the run launched: the look that would have was cut short.
+		// Not d, which the text saved over the link lacks too: it is in the result, so nothing of it is lost.
 		"so, a look cut short at a save since":       {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, {at: far, was: "c = 5\n", is: "c = 5\nd = 1\n"}, {run: "cut three"}, launch1}, "a = 7\nc = 5\nd = 1\n", "a, c"},
 		"a look cut short at a save set back since":  {[]step{hold1, sets, hold2, {at: far, was: "c = 1", is: "c = 5"}, hold0, {at: far, was: "c = 5", is: "c = 6"}, {run: "cut three"}, {at: far, was: "c = 6", is: "c = 5"}}, "a = 7\nc = 5\n", ""},
 		"so where those times did not read at first": {[]step{hold1, sets, hold2, {at: near, was: "a = 7", is: "a = 1"}, {at: far, was: "c = 1", is: "c = 5"}, hold0, {run: "unread one"}, launch1}, "a = 7\nc = 5\n", "a, c"},
