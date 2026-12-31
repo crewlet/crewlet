@@ -118,7 +118,7 @@ func (s *suite) runMailbox(t *testing.T) {
 		// names a topic no seat has; leave out a letter its group is at work on, and
 		// one that comes back is found by nobody; leave out a namespace of its own.
 		q := s.start(ctx, t)
-		elsewhere := ns(t) + ".listed"
+		const elsewhere = "extension.listed"
 		publish(ctx, t, q, elsewhere, newEvent("d"))
 		unread, laned, held, taken := inbox(), inbox(), inbox(), inbox()
 		publish(ctx, t, q, unread, newEvent("a"))
