@@ -55,13 +55,14 @@ type listedEmail struct {
 		Proof   string `json:"proof"`
 		Doubt   string `json:"doubt"`
 	} `json:"party"`
-	Subject  string    `json:"subject"`
-	At       time.Time `json:"at"`
-	Due      time.Time `json:"due"`
-	Tries    int       `json:"tries"`
-	AnswerBy time.Time `json:"answer_by"`
-	Late     bool      `json:"late"`
-	Size     int64     `json:"size"`
+	Subject    string    `json:"subject"`
+	At         time.Time `json:"at"`
+	Due        time.Time `json:"due"`
+	Tries      int       `json:"tries"`
+	Encryption string    `json:"encryption"`
+	AnswerBy   time.Time `json:"answer_by"`
+	Late       bool      `json:"late"`
+	Size       int64     `json:"size"`
 }
 
 // isNote reports a line that is no letter, an automatic reply or a notice that an email didn't
@@ -98,6 +99,19 @@ func (m listedEmail) with() string {
 	return side
 }
 
+// left is how an email went to the mail server that took it, and empty for one that none has taken.
+func (m listedEmail) left() string {
+	switch m.Encryption {
+	case "to_server":
+		return "encrypted to the other mail server"
+	case "to_relay":
+		return "encrypted to your relay. Nobody here sees how it went on"
+	case "none":
+		return "in the clear: the other mail server offered no encryption that worked"
+	}
+	return ""
+}
+
 // render prints what a list shows of an email.
 func (m listedEmail) render(w io.Writer) {
 	fmt.Fprintf(w, "%s  %s  %s\n", stampOrDash(m.At), printed(m.Agent), printed(m.State))
@@ -120,6 +134,7 @@ func (m listedEmail) render(w io.Writer) {
 	}
 	line("subject", printed(m.Subject))
 	line("why", printed(cmp.Or(m.Said, m.Reason)))
+	line("left", m.left())
 	if m.State == "waiting" && (m.Tries > 0 || m.Reason != "") { // or it may leave at any moment
 		line("next", "a try, not before "+stampOrDash(m.Due))
 	}
