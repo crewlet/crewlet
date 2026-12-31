@@ -132,20 +132,32 @@ func TestAnAnswerIsNeverAReportOnTheSignIn(t *testing.T) {
 
 // NOR IS ONE CUT SHORT. A run whose stdout something still held at its end is
 // refused as unfinished, and the first words of its answer tell nothing of the
-// sign-in, on the one harness whose stdout is read as text at all.
+// sign-in, on the one harness whose stdout is read as text at all. Its harness's
+// stderr does: no answer was handed back, so nothing shows that the run went on past
+// what stands there.
 //
 // Mutation: read all that a plain-text run printed whether or not it was reported
-// failed, and the entry sits out.
+// failed, and hermes's entry sits out; count a run that was not read whole as
+// answered, and copilot's does not.
 func TestAnAnswerCutShortIsNoReportEither(t *testing.T) {
 	t.Parallel()
-	p := shipped(t, "hermes", "anthropic/claude-sonnet-5")
-	_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
-		Stdout: allSentinels(t, "hermes"), HeldStdout: true}}, "")
-	if err == nil || llm.KindOf(err) != llm.KindServer {
-		t.Fatalf("answered %v, want the run refused as unfinished", err)
-	}
-	if err := p.SittingOut(); err != nil {
-		t.Errorf("an answer cut short sat the entry out: %v", err)
+	for agent, tc := range map[string]struct {
+		stdout, stderr string
+		want           llm.ErrorKind
+	}{
+		"hermes": {stdout: allSentinels(t, "hermes"), want: llm.KindServer},
+		"copilot": {stdout: "I read both files.", stderr: "Error: you have hit the rate limit for this model\n",
+			want: llm.KindRateLimit},
+	} {
+		p := shipped(t, agent, "anthropic/claude-sonnet-5")
+		_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+			Stdout: tc.stdout, Stderr: tc.stderr, HeldStdout: true}}, "")
+		if err == nil || llm.KindOf(err) != tc.want {
+			t.Fatalf("%s: answered %v, want %v", agent, err, tc.want)
+		}
+		if sat := p.SittingOut() != nil; sat != (tc.want == llm.KindRateLimit) {
+			t.Errorf("%s: the entry sits out: %v, want it only on its harness's word", agent, sat)
+		}
 	}
 }
 
@@ -312,6 +324,92 @@ func codexFailed(t *testing.T, why string) string {
 		`{"type":"turn.failed","error":{"message":` + inJSON(t, why) + `}}` + "\n"
 }
 
+// codexRetries is what Codex 0.171.0 says in an `error` event of a request it is
+// about to send again.
+const codexRetries = "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-...)"
+
+// A FAILURE EVENT OF A RUN THAT WENT ON IS NO REPORT: Codex names a refused request
+// in one before it sends it again, and a run that then ends well was refused
+// nothing, though its model said nothing at all.
+//
+// Mutation: read a stream's failure events whether or not the run was reported
+// failed, and the entry's sign-in is refused.
+func TestAFailureEventOfARunThatWentOnIsNoReport(t *testing.T) {
+	t.Parallel()
+	p := shipped(t, "codex", "gpt-5.5")
+	_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+		Stdout: `{"type":"error","message":` + inJSON(t, codexRetries) + `}` + "\n" +
+			`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":0}}` + "\n"}}, "")
+	if got := llm.KindOf(err); err == nil || got != llm.KindProfileDrift {
+		t.Errorf("answered %v, want a run with no answer in it", err)
+	}
+}
+
+// WHAT A MODEL MAY HAVE WRITTEN IS SHOWN BY THE SENTINEL ALONE, in the refusal, in
+// why the entry sits out and in the log. A failed run of plain text says why where
+// its answer would be, and a stream may print a line that is no event, so nothing
+// tells whose words the rest of the line are. When the limit lifts and which it is
+// are read off that line all the same.
+//
+// NOT PARALLEL: it reads the process's log, which every parallel case writes to.
+//
+// Mutation: show the line such a sentinel stands on, or read the reset or the window
+// off the sentinel, and every case is red.
+func TestWhatAModelMayHaveWrittenIsShownByTheSentinelAlone(t *testing.T) {
+	logs := captureLogs(t)
+	const sentinel, wrote = "Plan used up", "Here is the page you asked for"
+	const line = wrote + ": " + sentinel + ", by the weekly limit, resets 4:30pm (America/Vancouver)"
+	for name, run := range map[string]func(*testing.T) (*Provider, func() error){
+		"a text function's plain text": func(t *testing.T) (*Provider, func() error) {
+			p := shipped(t, "hermes", "anthropic/claude-sonnet-5")
+			return p, func() error {
+				_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+					Stdout: line + "\n", ExitCode: 2}}, "")
+				return err
+			}
+		},
+		"a phase's plain text": func(t *testing.T) (*Provider, func() error) {
+			p := fakeAs(t, "hermes", fakeScript{Exit: 2, Result: line}, nil)
+			return p, func() error {
+				_, err := p.Complete(t.Context(), phase(newTestHost(t, "search")))
+				return err
+			}
+		},
+		"a line of a stream that is no event": func(t *testing.T) (*Provider, func() error) {
+			p := shipped(t, "codex", "gpt-5.5")
+			return p, func() error {
+				_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+					Stdout: line + "\n", ExitCode: 1}}, "")
+				return err
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs.Reset()
+			p, ask := run(t)
+			p.now = func() time.Time { return reportedAt }
+			p.profile.LimitMarkers = []harnessprofile.LimitMarker{{Sentinel: sentinel,
+				Reset: harnessprofile.ResetReading{Separator: "resets ", Unit: harnessprofile.ResetClock}}}
+			p.profile.LimitWindows = []harnessprofile.LimitWindowWording{{Contains: "weekly limit", Window: llm.LimitWeekly}}
+			err := ask()
+			var refused *llm.Error
+			if !errors.As(err, &refused) || refused.Kind != llm.KindRateLimit {
+				t.Fatalf("answered %v, want a rate limit", err)
+			}
+			if want := time.Date(2026, time.October, 27, 23, 30, 0, 0, time.UTC); !refused.ResetsAt.Equal(want) ||
+				refused.Window != llm.LimitWeekly {
+				t.Errorf("the limit is %q until %v, want the week's until %v", refused.Window, refused.ResetsAt, want)
+			}
+			for where, said := range map[string]string{"the refusal": err.Error(), "why the entry sits out": p.SittingOut().Error(),
+				"the log": logs.String()} {
+				if !strings.Contains(said, sentinel) || strings.Contains(said, wrote) {
+					t.Errorf("%s says %q, want %q and nothing the model may have written", where, said, sentinel)
+				}
+			}
+		})
+	}
+}
+
 // A FAILED RUN IS READ BY ITS HARNESS'S WORDS, NOT ITS MODEL'S. A model may have
 // spelled every sentinel its profile has before its run broke off, and a plan may
 // run out after the first words of an answer: the harness's own failure event, or
@@ -391,17 +489,23 @@ func TestAFailedRunIsReadByItsHarnesssWordsNotItsModels(t *testing.T) {
 
 // A SEAT'S PHASE IS READ THE SAME WAY: what its model said, in a phase that ended
 // well or in one that failed, tells nothing of its sign-in, and what its harness
-// wrote of a failure does.
+// wrote of a failure does: in an event or on stderr, or, of a harness that prints
+// no stream, where the phase's answer would be.
 //
 // Mutation: hand the classification the phase's answer in toolCompletion, and the
 // outage sits its entry out; leave out whether it answered, and the answer whose
-// stderr names a limit does.
+// stderr names a limit does; read the failure events of a phase that did not fail,
+// and one that said nothing is refused; leave out what a phase of plain text
+// printed, and neither of hermes's refusals is recognised.
 func TestAPhaseIsReadByItsHarnesssWordsNotItsModels(t *testing.T) {
 	t.Parallel()
 	claude := func(t *testing.T, script fakeScript) *Provider { return fakeClaude(t, script, nil) }
 	codex := func(t *testing.T, script fakeScript) *Provider { return fakeAs(t, "codex", script, nil) }
+	hermes := func(t *testing.T, script fakeScript) *Provider { return fakeAs(t, "hermes", script, nil) }
 	const banner = "Usage limit reached"
 	const spent = "Quota exceeded. Check your plan and billing details."
+	const exhausted = "Billing or credits exhausted: HTTP 429: You exceeded your current quota, please check your plan " +
+		"and billing details."
 	for name, tc := range map[string]struct {
 		run    func(*testing.T, fakeScript) *Provider
 		script fakeScript
@@ -418,6 +522,14 @@ func TestAPhaseIsReadByItsHarnesssWordsNotItsModels(t *testing.T) {
 		"codex, a budget spent after its first words": {run: codex, script: fakeScript{
 			Responses: []fakeResponse{{Text: "I read both files."}}, Exit: 1, Result: spent},
 			fails: true, want: llm.KindRateLimit},
+		"codex, nothing said after a request it sent again": {run: codex, script: fakeScript{
+			Responses: []fakeResponse{{Calls: []fakeCall{{Name: "search"}}}}, Result: codexRetries}},
+		"hermes, an answer": {run: hermes, script: fakeScript{Responses: []fakeResponse{{Text: exhausted}}}},
+		"hermes, a spent account": {run: hermes, script: fakeScript{Exit: 2, Result: exhausted},
+			fails: true, want: llm.KindRateLimit},
+		"hermes, a refused key": {run: hermes, script: fakeScript{Exit: 2, Result: "OpenRouter rejected your API key, so " +
+			"the model can't be reached. Update it in Settings → Providers, or run `hermes setup` in a terminal."},
+			fails: true, want: llm.KindAuth},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

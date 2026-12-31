@@ -315,15 +315,15 @@ type ErrorMatch struct {
 type MarkerScope string
 
 const (
-	// MarkerScopeStdoutAndStderr searches what the harness itself said on stdout,
-	// and stderr: the default.
+	// MarkerScopeStdoutAndStderr searches stderr and, of a run reported failed (a
+	// non-zero exit, [Profile.ErrorPaths] or [Profile.ErrorMatch]), what the
+	// harness itself said on stdout: the default.
 	//
 	// In a stream whose failure events the profile names ([MCP.FailureEvents])
-	// that is their fields, an event flagged at [Profile.ErrorPaths] and a line
-	// that is no JSON; the model's words are in the other events. Of any other
-	// output it is the whole, and only in a run reported failed (a non-zero exit,
-	// [Profile.ErrorPaths] or [Profile.ErrorMatch]): Hermes prints a refused key
-	// where its answer would be, with exit 2 (0.23.3).
+	// that is their fields, and of a text function's also an event flagged at
+	// [Profile.ErrorPaths] and a line that is no JSON; the model's words are in the
+	// other events. Of any other output it is the whole: Hermes prints a refused
+	// key where its answer would be, with exit 2 (0.23.3).
 	MarkerScopeStdoutAndStderr MarkerScope = "stdout-and-stderr"
 	// MarkerScopeStderr searches stderr only, for a harness that prints text and
 	// says there why a run failed (Copilot, Grok, Pi; measured): stdout is the

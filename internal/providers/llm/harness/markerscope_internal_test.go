@@ -170,9 +170,9 @@ func TestTheHermesSentinelsNameWhatHermesPrints(t *testing.T) {
 		},
 	} {
 		out, failed := extract(p, tc.stdout), tc.exit != 0
+		said, printed := ownWords(p, out, failed, tc.stdout)
 		hit, fired := classifyMarkers(p, harnessOutput{
-			said: ownWords(p, out, failed, tc.stdout), stdout: tc.stdout, stderr: tc.stderr, failed: failed,
-			answered: !failed,
+			said: said, printed: printed, stdout: tc.stdout, stderr: tc.stderr, failed: failed, answered: !failed,
 		})
 		if fired != tc.fires || (fired && hit.Kind != tc.want) {
 			t.Errorf("%s: fired = %v as %v, want fired = %v as %v", name, fired, hit.Kind, tc.fires, tc.want)

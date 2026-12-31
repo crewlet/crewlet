@@ -1022,12 +1022,12 @@ func (p *Provider) completion(
 	// starts the harness to hear it again. All of stdout is handed over beside
 	// them for the harness's structured events, which are decoded and never
 	// searched as text ([classifyEvents], [harnessprofile.MarkerScopeEvents]).
-	said := ownWords(p.profile, out, failed, res.Stdout)
+	said, printed := ownWords(p.profile, out, failed, res.Stdout)
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
-		said: said, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
+		said: said, printed: printed, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
 		answered: res.answered(out.text, failed), at: p.now(), zone: p.zone,
 	}); ok {
-		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, res.Stderr)))
+		return nil, p.classified(ctx, hit, hit.Said)
 	}
 
 	// A RUN THE HARNESS SAYS FAILED, FOR NO REASON A PROFILE RECOGNISES, IS A
@@ -1173,70 +1173,63 @@ func classifyReport(p harnessprofile.Profile, out harnessOutput) (markerHit, boo
 	}
 	haystacks := []haystack{{text: out.stderr, source: sourceStderr}}
 	if scope == harnessprofile.MarkerScopeStdoutAndStderr {
-		haystacks = []haystack{{text: out.said, source: sourceFailedRun},
-			{text: out.stderr, source: sourceStderr}, {text: out.events, source: sourceEvent}}
+		haystacks = []haystack{{text: out.said, source: sourceFailedRun}, {text: out.stderr, source: sourceStderr},
+			{text: out.events, source: sourceEvent}, {text: out.printed, source: sourceFailedRun, mixed: true}}
 	}
 	for _, marker := range p.LimitMarkers {
 		for _, hay := range haystacks {
-			idx := strings.Index(hay.text, marker.Sentinel)
-			if idx < 0 {
-				continue
+			if line, said, ok := hay.find(marker.Sentinel); ok {
+				return markerHit{Kind: llm.KindRateLimit, Reset: resetAt(line, marker.Reset, out.at, out.zone),
+					Window: p.ReadsLimitWindow(line), Said: said, Source: hay.source}, true
 			}
-			return markerHit{
-				Kind:   llm.KindRateLimit,
-				Reset:  resetAt(lineAt(hay.text, idx), marker.Reset, out.at, out.zone),
-				Said:   lineAt(hay.text, idx),
-				Source: hay.source,
-			}, true
 		}
 	}
 	for _, marker := range p.AuthMarkers {
 		for _, hay := range haystacks {
-			if idx := strings.Index(hay.text, marker.Sentinel); idx >= 0 {
-				return markerHit{Kind: llm.KindAuth, Said: lineAt(hay.text, idx), Source: hay.source}, true
+			if _, said, ok := hay.find(marker.Sentinel); ok {
+				return markerHit{Kind: llm.KindAuth, Said: said, Source: hay.source}, true
 			}
 		}
 	}
 	return markerHit{}, false
 }
 
-// ownWords is what the HARNESS said on a text function's stdout, a line for
-// each thing it said, and nothing its model wrote or a web tool returned: the
-// fields of its own failure events ([harnessprofile.MCP.FailureEvents]), an
-// event it flagged failed that the profile does not name, and what it printed
-// that is no JSON.
+// ownWords is what the HARNESS said on a text function's stdout. said is its alone,
+// a line for each thing: the fields of its own failure events
+// ([harnessprofile.MCP.FailureEvents]) and an event it flagged failed that the
+// profile does not name. printed is what its model's words may stand in too: a line
+// of the stream that is no JSON, and all of any other output, which tells no words
+// apart (Hermes 0.23.3 says there why a run failed, on exit 2).
 //
-// ONLY A STREAM WHOSE PROFILE NAMES THOSE EVENTS TELLS ITS WORDS FROM THE
-// MODEL'S. Of any other output all is read, and only in a run the harness
-// reported failed, whose account of why stands where the answer would (Hermes
-// 0.23.3, on exit 2).
-func ownWords(p harnessprofile.Profile, out extracted, failed bool, stdout string) string {
-	if p.EffectiveOutput() != harnessprofile.OutputJSONL || p.MCP == nil || len(p.MCP.FailureEvents) == 0 {
-		if !failed {
-			return ""
-		}
-		return nonEmpty(out.text, stdout)
+// NOTHING OF A RUN IT DID NOT REPORT FAILED: a failure event is then one it went on
+// past, and a harness that no longer takes its format flag prints an answer as text.
+func ownWords(p harnessprofile.Profile, out extracted, failed bool, stdout string) (said, printed string) {
+	if !failed {
+		return "", ""
 	}
-	var said []string
+	if p.EffectiveOutput() != harnessprofile.OutputJSONL || p.MCP == nil || len(p.MCP.FailureEvents) == 0 {
+		return "", nonEmpty(out.text, stdout)
+	}
+	var own, text []string
 	for line := range strings.SplitSeq(stdout, "\n") {
 		line = strings.TrimSpace(line)
 		doc, isEvent := decodeObject(line)
 		if !isEvent {
 			// JSON of a shape this build reads no event in may hold the model's words.
 			if line != "" && !strings.Contains(`{}[]"`, line[:1]) {
-				said = append(said, line)
+				text = append(text, line)
 			}
 			continue
 		}
 		if event := failureEvent(p, doc); event != nil {
 			for _, field := range event.Fields {
-				said = append(said, fieldText(doc, field))
+				own = append(own, fieldText(doc, field))
 			}
 		} else if firstBool(doc, p.ErrorPaths) {
-			said = append(said, line)
+			own = append(own, line)
 		}
 	}
-	return strings.Join(said, "\n")
+	return strings.Join(own, "\n"), strings.Join(text, "\n")
 }
 
 // harnessOutput is what one finished run gives [classifyMarkers] to read.
@@ -1244,6 +1237,9 @@ type harnessOutput struct {
 	// said is what the harness itself said on stdout ([ownWords]): never the
 	// model's answer, nor what a tool returned.
 	said string
+	// printed is what a failed run printed that may be its model's words as well as
+	// its harness's ([ownWords]).
+	printed string
 	// stdout is the whole of it, which only the events scope reads, and only
 	// as decoded events.
 	stdout string
@@ -1274,6 +1270,23 @@ type harnessOutput struct {
 type haystack struct {
 	text   string
 	source markerSource
+	// mixed says that its model's words may stand in it too, so a match is shown by
+	// the sentinel alone: whose the rest of the line is, nothing tells.
+	mixed bool
+}
+
+// find is the line sentinel stands on, which says when a limit lifts and which it
+// is, and what of that line is shown; false where the text does not hold it.
+func (h haystack) find(sentinel string) (line, said string, ok bool) {
+	idx := strings.Index(h.text, sentinel)
+	if idx < 0 {
+		return "", "", false
+	}
+	line = lineAt(h.text, idx)
+	if h.mixed {
+		return line, sentinel, true
+	}
+	return line, line, true
 }
 
 // markerSource is where a sentinel matched — the evidence that the vendor,
@@ -1309,7 +1322,8 @@ type markerHit struct {
 	// instant ([resetAt]).
 	Reset time.Time
 	// Said is the line the sentinel matched on — the vendor's own words,
-	// in the place the vendor put them.
+	// in the place the vendor put them — or the sentinel alone where that line
+	// may be the model's ([haystack.find]).
 	Said string
 	// Source is where it matched, which is why it counts as the vendor's.
 	Source markerSource

@@ -366,7 +366,8 @@ func TestTheMuseProfileReadsOneAnswerOutOfItsEventStream(t *testing.T) {
 		t.Errorf("a failed run resolved a text path (%q), and its reason is no answer", out.text)
 	}
 	// The run EXITS 1, with "run ended with Failed: <reason>" on stderr.
-	hit, matched := classifyMarkers(p, harnessOutput{said: ownWords(p, out, true, failed), stdout: failed, failed: true})
+	said, _ := ownWords(p, out, true, failed)
+	hit, matched := classifyMarkers(p, harnessOutput{said: said, stdout: failed, failed: true})
 	if !matched || hit.Kind != llm.KindRateLimit {
 		t.Errorf("the failure reason classified as %v (matched=%v), want a spent "+
 			"credential — unrecognised, it never sits the entry out", hit.Kind, matched)
@@ -477,7 +478,8 @@ func TestAClassifiedFailureNamesTheLineItMatched(t *testing.T) {
 	}, "\n")
 
 	// A failed run: muse exits 1 on `run.terminal.failed`.
-	hit, ok := classifyMarkers(p, harnessOutput{said: ownWords(p, extract(p, stream), true, stream), stdout: stream, failed: true})
+	said, _ := ownWords(p, extract(p, stream), true, stream)
+	hit, ok := classifyMarkers(p, harnessOutput{said: said, stdout: stream, failed: true})
 	if !ok {
 		t.Fatal("the failure did not classify at all")
 	}

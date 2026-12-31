@@ -575,14 +575,15 @@ func TestNoOutputAtAllIsReportedAsNoOutput(t *testing.T) {
 }
 
 // A drifted profile still yields a real rate limit, read where the harness speaks
-// for itself ([ownWords]): a line it printed that is no event, and an event it
-// flagged failed. And only there: the model's answer is somewhere in that stdout
-// too, so a sentinel in JSON the harness did not flag is the profile drift it
-// looks like, which still moves the chain on and sits nothing out.
+// for itself in a run it reported failed ([ownWords]): a line it printed that is no
+// event, and an event it flagged. And only there: the model's answer is somewhere in
+// that stdout too, all of it where the harness no longer takes the flag that prints
+// events, so any other sentinel is the profile drift it looks like, which still
+// moves the chain on and sits nothing out.
 //
 // Mutation: read the whole of stdout, or any line the stream's reader finds no
 // event in, and a drifted answer sits the entry out; read no such line, and the
-// bare report is drift.
+// bare report is drift; read one on a clean run, and the prose is a spent plan.
 func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 	t.Parallel()
 	p, err := harnessprofile.Load("claude-code", nil)
@@ -591,6 +592,7 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		stdout string
+		exit   int
 		want   llm.ErrorKind
 	}{
 		// Prose where an event should be, and an event with no `result`
@@ -598,7 +600,11 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 		"the report printed where an event should be": {
 			stdout: "Usage limit reached \u00b7 resets 3pm (Europe/Berlin)\n" +
 				`{"type":"result","subtype":"error"}`,
-			want: llm.KindRateLimit,
+			exit: 1, want: llm.KindRateLimit,
+		},
+		"an answer printed where an event should be, on a clean run": {
+			stdout: "The banner reads:\nUsage limit reached \u00b7 resets 3pm (Europe/Berlin)\nShall I go on?\n",
+			want:   llm.KindProfileDrift,
 		},
 		"the sentinel in a run the harness reported failed": {
 			stdout: `{"is_error":true,"note":"Usage limit reached \u00b7 continuing automatically"}`,
@@ -628,7 +634,8 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 			if out := extract(p, tc.stdout); out.located {
 				t.Fatalf("the answer was located (%q) — this case is about one that is not", out.text)
 			}
-			_, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: tc.stdout}}, "")
+			_, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+				Stdout: tc.stdout, ExitCode: tc.exit}}, "")
 			if got := llm.KindOf(err); err == nil || got != tc.want {
 				t.Fatalf("kind = %v (err %v), want %v", got, err, tc.want)
 			}
