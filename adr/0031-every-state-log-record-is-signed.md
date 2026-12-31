@@ -81,6 +81,9 @@
   - `internal/browser/control.TestABatchIsQueuedOnceAndARetryJoinsItsOutcome`
   - `internal/browser/control.TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing`
   - `internal/browser/control.TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead`
+  - `internal/statelog.TestAKeyIsLookedForBeforeARecordUnderItIsJudged`
+  - `internal/statelog.TestWhatWaitedForAKeyIsAppliedOnceItIsThere`
+  - `internal/engine.TestALogLooksForAKeyAmongTheFleets`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -122,11 +125,12 @@ other does not fail as a signature problem — it fails as its own decoder
 rejecting every record in the company.
 
 Two failures, and only one is recoverable. A key this node does not hold is a
-fact about THIS NODE and changes when an operator adds the key, so the record
-is RETAINED and reprocessed — the same disposition a record from a newer build
-gets, because both mean "this build cannot read this yet". A MAC that fails
-under a key the node DOES hold is a fact about the RECORD, no operator action
-makes it true, and the applier stops.
+fact about THIS NODE, which may not have heard of one that came into use a
+moment ago. So it looks for the key in the fleet's store, and a record whose key
+is not there either is RETAINED and applied once it is — the disposition a record
+from a newer build gets, because both mean "this node cannot read this yet". A
+MAC that fails under a key the node DOES hold is a fact about the RECORD, no
+operator action makes it true, and the applier stops.
 
 ## Why the obvious alternative is wrong
 
