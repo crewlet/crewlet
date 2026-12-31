@@ -179,33 +179,46 @@ func TestAGoodSnapshotIsTakenBesideOnePastTheLog(t *testing.T) {
 	}
 }
 
-// A DECLINE SAYS WHY: of a donor that holds a snapshot its log went on without, the joiner says so and counts it as one it
-// refused itself, not as a fleet that has none, after which it would give up usage records. One that holds none, or whose
-// build doesn't say, stays what it was.
+// A DECLINE SAYS WHY: of a peer that holds a snapshot its log went on without, the joiner says so and doesn't count the fleet
+// as one that has none, after which it would give up usage records. One that holds none, or whose build doesn't say, stays
+// what it was. NONE OF IT IS AN OFFER, which this node could have failed to install, and what its own donor answers says
+// nothing of its peers: neither a decline nor a snapshot whose log didn't answer that donor in time.
 //
-// Mutations: say of either that it holds none; count both alike.
+// Mutations: say of either that it holds none; count both alike; count the decline as an artefact that didn't survive; count
+// this node's own, declined or offered.
 func TestAJoinerTellsADonorWhoseSnapshotItsLogLeftFromOneWithNone(t *testing.T) {
 	t.Parallel()
+	const left = "donor: it offers no snapshot, since \"probe\" no longer goes on from the one it holds"
 	for name, c := range map[string]struct {
-		withheld, empty bool
-		says            string
+		withheld, empty, offered, own bool
+		says                          string
+		left                          bool
 	}{
-		"its log left it":     {withheld: true, says: "donor: it offers no snapshot, since \"probe\" no longer goes on from the one it holds"},
-		"it holds none":       {empty: true, says: "donor: it holds no snapshot"},
-		"none, whatever left": {withheld: true, empty: true, says: "donor: it holds no snapshot"},
+		"its log left it":                      {withheld: true, says: left, left: true},
+		"it holds none":                        {empty: true, says: "donor: it holds no snapshot"},
+		"none, whatever left":                  {withheld: true, empty: true, says: "donor: it holds no snapshot"},
+		"this node's own that its log left":    {own: true, withheld: true, says: left},
+		"this node's own that it still offers": {own: true, offered: true, says: "donor: another record"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newJoinHarness(t)
 			h.withheld, h.empty, h.donors = c.withheld, c.empty, []string{"donor"}
+			if c.own {
+				h.self = "donor"
+			}
+			if c.offered {
+				h.weigh = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
+					return nil, errors.New("another record")
+				}
+			}
 			_, err := h.adopter(t).Join(t.Context())
 			var none *statelog.NoOffer
 			if !errors.As(err, &none) {
 				t.Fatalf("the join ends as %v, want no offer", err)
 			}
-			if left := c.withheld && !c.empty; none.Unfit != left || !slices.Equal(none.Unready, []string{"donor"}) ||
-				!strings.Contains(err.Error(), c.says) {
-				t.Errorf("it says %q, unfit %v, unready %v; want %q, unfit %v and the donor", err, none.Unfit, none.Unready, c.says, left)
+			if none.Left != c.left || none.Unfit || !slices.Equal(none.Unready, []string{"donor"}) || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("it says %q, %+v; want %q, left %v, nothing unfit and the donor unready", err, none, c.says, c.left)
 			}
 		})
 	}

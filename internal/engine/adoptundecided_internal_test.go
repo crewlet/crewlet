@@ -38,6 +38,26 @@ import (
 // the pass that asks, on a loaded machine.
 const saidWithin = statelog.WeighBudget + 20*time.Second
 
+// saysItIsKeptOut waits until s says of the tracker's log, stopped by cause, that records keep
+// this node from a peer's snapshot, named as named has them. What it said last instead is told
+// where the wait runs out.
+func saysItIsKeptOut(t *testing.T, s *stateLog, cause statelog.StopCause, what string, named func(kept string) bool) {
+	t.Helper()
+	var halt statelog.Halt
+	var stands bool
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s last said %+v (%v) of why it adopts nothing", s.nodeID, halt, stands)
+		}
+	}()
+	on := s.Domain(worklet.Domain{}.Name()).runner
+	waitUntil(t, saidWithin, what, func() bool {
+		s.publishPositions(t.Context())
+		halt, stands = on.Halted(time.Now())
+		return stands && halt.Cause == cause && named(halt.Kept)
+	})
+}
+
 // A NODE WHOSE ROWS HOLD WHAT ONE LOG LOST KEEPS THEM WHEN A PEER RE-ANCHORS
 // ANOTHER LOG.
 //
@@ -149,21 +169,11 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	}
 
 	// SOMEBODY IS TOLD, on the log the peer re-anchored, and which records keep it out.
-	b.publishPositions(t.Context())
-	on := b.Domain(tracker).runner
-	var halt statelog.Halt
-	var stands bool
-	defer func() {
-		if t.Failed() {
-			t.Logf("B last said %+v (%v) of why it adopts nothing; A re-anchored %v", halt, stands, reanchored)
-		}
-	}()
-	waitUntil(t, saidWithin, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
-		func() bool {
-			halt, stands = on.Halted(time.Now())
-			return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, pagesLog) &&
-				strings.Contains(halt.Kept, advisorLog) == alarmKept && (!alarmKept || strings.Contains(halt.Kept, emailLog))
-		})
+	saysItIsKeptOut(t, b, statelog.StopUndecided, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v, A having re-anchored %v",
+		pagesLog, advisorLog, alarmKept, reanchored), func(kept string) bool {
+		return strings.Contains(kept, pagesLog) && strings.Contains(kept, advisorLog) == alarmKept &&
+			(!alarmKept || strings.Contains(kept, emailLog))
+	})
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of its %d pages once its heartbeat asked", n, written)
 	}
@@ -295,8 +305,12 @@ func streamDir(t *testing.T, root, stream string) string {
 // then, and only somebody who knows of them can give them up: by evicting B, for as long
 // as it stays evicted. Even so they stand until a snapshot is there to replace them.
 //
+// B TOOK A SNAPSHOT OF ITS OWN before the restore, as any node does in time, and its donor
+// answers B's own ask that a log left it. That hides nothing of what A's answer says.
+//
 // Mutations: adopt wherever a peer re-anchored; leave B's standing on the log out; let a
-// readmission give rows up; answer for every copy of the usage days; evict B on one log.
+// readmission give rows up; answer for every copy of the usage days; evict B on one log;
+// take the snapshot that a log left for one that B couldn't install.
 func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -319,6 +333,13 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	// And an alarm, as a node alone for long enough raises by itself, and a read's barrier.
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	readsEndOf(t, eb, emaildomain.Domain{}.Name())
+	ownSnapshot := donatesTo(t, eb.core.Load().log, alone.Store.SnapshotDirFor())
+	waitUntil(t, 30*time.Second, "B to have a snapshot of its own", func() bool {
+		eb.core.Load().log.publishPositions(t.Context())
+		_, err := ownSnapshot.Take(t.Context())
+		why, _ := statelog.Skipped(err)
+		return err == nil || why == statelog.SkipRecent // its own loop took it
+	})
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -339,12 +360,22 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	if got := taskState(t, eb, "t-1").title; got != last {
 		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what only B held, and nobody decided that", got, last)
 	}
-	b.publishPositions(t.Context())
-	waitUntil(t, saidWithin, "B to say what keeps it from adopting", func() bool {
-		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
-		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
+	saysItIsKeptOut(t, b, statelog.StopUndecided, "B to say what keeps it from adopting", func(kept string) bool {
+		return strings.Contains(kept, trackerLog)
 	})
 	quietHeartbeat(b)
+	// ASKED AGAIN, NOW THAT ITS OWN DONOR ANSWERS TOO: the first ask can come before that serves.
+	waitUntil(t, 20*time.Second, "B's own donor to serve a snapshot that the tracker's log left", func() bool {
+		own, have := newestSnapshot(b.snapshotDir)
+		donor := b.donor.Load()
+		return have && donor != nil && donor.Serving() && slices.Contains(b.leftByItsLog(t.Context(), own), tracker)
+	})
+	if err := eb.rejoin(t.Context(), b); !errors.Is(err, errKeptOut) {
+		t.Fatalf("B's ask ends as %v, want it kept from A's snapshot by the rows that only B holds", err)
+	}
+	if halt, stands := b.Domain(tracker).runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopUndecided {
+		t.Fatalf("B says %+v (%v) of why it adopts nothing, want its records named", halt, stands)
+	}
 	asks := func() statelog.AskedRecord {
 		t.Helper()
 		need, err := b.replayable(t.Context(), b.openLogs())

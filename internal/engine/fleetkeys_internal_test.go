@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -76,8 +77,18 @@ func comesIntoUse(t *testing.T, records coord.FleetKeyRecords, b *config.Bootstr
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
-	is := coord.FleetKey{ID: id, Rank: number, MadeAt: now, By: "node-z", Use: number, UsedSince: now, Sealed: []string{sealed}}
+	held, err := records.FleetKeys(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := ""
+	for _, is := range held {
+		if is.Use == 1 {
+			named = is.Store
+		}
+	}
+	now := fleettime.New(nil, nil).Started()
+	is := coord.FleetKey{ID: id, Rank: number, MadeAt: now, By: "node-z", Use: number, UsedSince: now, Store: named, Sealed: []string{sealed}}
 	if _, ok, err := records.CreateFleetKey(t.Context(), is); err != nil || !ok {
 		t.Fatalf("CreateFleetKey(%s) = (%v, %v)", is.Name(), ok, err)
 	}

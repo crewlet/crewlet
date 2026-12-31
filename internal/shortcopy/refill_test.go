@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -18,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -478,6 +480,69 @@ func TestTheMemberToRestartIsOneThatMayStop(t *testing.T) {
 	}
 }
 
+// loweredCopy is an [ownCopy] of a stream that a member lowered to take its copy anew.
+type loweredCopy struct{ ownCopyNow }
+
+func (c loweredCopy) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
+	info, err := c.ownCopyNow.Jsz(opts)
+	if err == nil {
+		info.AccountDetails[0].Streams[0].Config.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+	}
+	return info, err
+}
+
+// shortSince is member a's watch, under storeDir, over a copy that b and c showed to lack 69 messages for as long as it takes to refill it,
+// of a stream that somebody lowered.
+//
+//fixedwait:bubble
+func shortSince(t *testing.T, storeDir string) *Watch {
+	t.Helper()
+	three := func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") }
+	mine := with(leader(held("a", 197, 70, 266)), three)
+	whole := func(name string) map[string]streamCopy { return copies(with(held(name, 266, 1, 266), three), false) }
+	w := answering(t, func(time.Duration) streamCopy { return mine }, func(time.Duration) map[string]report {
+		return map[string]report{"b": {copies: whole("b")}, "c": {copies: whole("c")}}
+	})
+	w.storeDir, w.ns = storeDir, loweredCopy{w.ns.(ownCopyNow)}
+	w.record.differs[pair{"S", idOf("b")}] = difference{since: time.Now().Add(-lookEvery), last: time.Now(), missing: 69}
+	return w
+}
+
+// NO COPY IS TAKEN ANEW, AND NO STREAM'S COUNT RAISED, BEFORE THE ENGINE HAS IT REFILL, though the loop that would do so runs from the
+// watch's start on: both change a stream's settings. The alarm stands from the first look on. ONCE THE ENGINE HAS IT, IT DOES.
+//
+// Mutation: do either from the start on; or have the loop that takes the first one's place refill nothing either.
+func TestNothingIsRefilledBeforeTheEngineHasIt(t *testing.T) {
+	t.Parallel()
+	for _, refills := range []bool{false, true} {
+		storeDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			m := newMender(shortSince(t, storeDir))
+			m.refills = refills
+			m.mend(t.Context(), time.Now())
+			if got := m.w.Short(); len(got) != 1 || (got[0].Refill != "") != refills || (len(m.lowered) == 1) != refills {
+				t.Errorf("a member that may refill %t reports %+v, and has seen %d streams to raise", refills, got, len(m.lowered))
+			}
+		})
+	}
+	storeDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		w := shortSince(t, storeDir)
+		w.mends(t.Context(), false)
+		defer func() { w.stopMending(); w.mending.Wait() }()
+		for _, refills := range []bool{false, true} {
+			if refills {
+				w.Refill(t.Context(), 0)
+			}
+			time.Sleep(relookEvery + relookEvery/2)
+			synctest.Wait()
+			if got := w.Short(); len(got) != 1 || (got[0].Refill != "") != refills {
+				t.Errorf("the engine has it refill %t, and it reports %+v", refills, got)
+			}
+		}
+	})
+}
+
 // A stream deleted while its copy was taken anew, or while old blocks of it are kept, has no
 // copy left to become whole: it counts as whole, or no other stream would be refilled again.
 // Nobody holding it says so only where others answered and the broker confirms it.
@@ -506,21 +571,20 @@ func TestADeletedStreamLacksNothing(t *testing.T) {
 }
 
 // Everyone is asked anew for what a judgement needs: at each look while a copy is short or
-// filling, once a minute while old blocks are kept, and never for nothing.
+// filling, and once a minute for what is kept of whole copies.
 func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		short, keeping bool
-		after          time.Duration
-		want           bool
+		short bool
+		after time.Duration
+		want  bool
 	}{
-		"nothing to judge":    {after: time.Hour},
-		"short":               {short: true, want: true},
-		"keeping, just asked": {keeping: true, after: lookEvery - time.Second},
-		"keeping":             {keeping: true, after: lookEvery, want: true},
+		"short":        {short: true, want: true},
+		"just asked":   {after: lookEvery - time.Second},
+		"a minute ago": {after: lookEvery, want: true},
 	} {
 		m := newMender(nil)
-		m.heard, m.keeping = noon, c.keeping
+		m.heard = noon
 		if got := m.asks(c.short, noon.Add(c.after)); got != c.want {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
@@ -555,8 +619,8 @@ func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 		m.ends.next()
 		kept, _ := m.keep(t.Context(), own, noon.Add(at))
 		_, err := os.Stat(a.dir)
-		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want || m.keeping != want {
-			t.Fatalf("after %s: there %t, reported %t, keeping %t; want %t", at, err == nil, kept["S"] != nil, m.keeping, want)
+		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want {
+			t.Fatalf("after %s: there %t, reported %t; want %t", at, err == nil, kept["S"] != nil, want)
 		}
 		if said := m.w.SetAside(); (len(said) == 1 && said[0].Dir == a.dir) != (kept["S"] != nil) {
 			t.Fatalf("after %s: %+v is said to be kept, and %t is", at, said, kept["S"] != nil)
@@ -664,7 +728,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 		if filling := m.filling(); filling != "" {
 			t.Errorf("%s: %s still holds up the next refill", name, filling)
 		}
-		if again, err := setAsideIn(storeDir, never, at(2*time.Hour)); err != nil || len(again) != 1 || again[0].Outcome != c.want {
+		if again, err := setAsideIn(storeDir, nil, never, at(2*time.Hour)); err != nil || len(again) != 1 || again[0].Outcome != c.want {
 			t.Errorf("%s: the note in %s says %+v (%v), want %q", name, a.dir, again, err, c.want)
 		}
 	}

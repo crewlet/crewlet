@@ -1422,15 +1422,17 @@ func TestRetentionStatusSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 		}
 		return stdout
 	}
-	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "NOT COMPARED") {
+	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "LAST WHOLE") || strings.Contains(out, "NOT COMPARED") {
 		t.Errorf("a node that has nothing to say of its broker's copies says it:\n%s", out)
 	}
 	at := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
-	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: at}}
+	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: &at}, {Stream: "OLD", Dir: "/data/set-aside/OLD/1"}}
 	node.report.Uncompared = []statelog.UncomparedReport{{Stream: "POST", Beside: "node-2", Since: at, Why: "member node-2 is stopped"}}
+	node.report.LastWhole = &statelog.LastWholeReport{Streams: 2, Bytes: 3 << 30, Dirs: []string{"/data/last-whole", "/data/set-aside"}, KeptUntil: &at, GivenUp: 1}
 	out := strings.Join(strings.Fields(status()), " ")
-	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z",
-		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped"} {
+	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z OLD /data/set-aside/OLD/1 - LAST WHOLE",
+		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped",
+		"KEPT AT LEAST UNTIL 2 stream(s) 3.0 GiB 1 /data/last-whole, /data/set-aside 2031-04-02T03:14:00Z"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it doesn't say %q:\n%s", want, out)
 		}

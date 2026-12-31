@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -146,7 +147,7 @@ func inUse(held []coord.FleetKey) []string {
 // sealedUnder is a key of that rank, sealed under those of a node's file alone.
 func sealedUnder(t *testing.T, id string, rank int, names ...string) coord.FleetKey {
 	t.Helper()
-	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: time.Now(), By: "node-z"}
+	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: now(), By: "node-z"}
 	key := sha256.Sum256([]byte("the fleet's key " + id))
 	for _, name := range names {
 		cipher, err := secrets.NewCipher(file(name))
@@ -169,7 +170,7 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	is := sealedUnder(t, id, rank, names...)
 	entries := []coord.FleetKey{is}
 	if use > 0 {
-		is.Use, is.UsedSince = use, time.Now()
+		is.Use, is.UsedSince, is.Store = use, now(), storeIn(t, store)
 		entries = append(entries, is)
 	}
 	for _, is := range entries {
@@ -179,10 +180,35 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	}
 }
 
-// Two of the fleet's keys, by the order of their ranks, and when they were made.
+// comes has a key that is there come into use under that number, by an entry that is sealed under those of a node's file alone.
+func comes(t *testing.T, store fleetkeys.Records, id string, rank, use int, names ...string) {
+	t.Helper()
+	is := sealedUnder(t, id, rank, names...)
+	is.Use, is.UsedSince, is.Store = use, now(), storeIn(t, store)
+	if _, ok, err := store.CreateFleetKey(t.Context(), is); err != nil || !ok {
+		t.Fatalf("CreateFleetKey(%s) = (%v, %v)", is.Name(), ok, err)
+	}
+}
+
+// Two of the fleet's keys, by the order of their ranks.
 const second, third = "222222222222", "333333333333"
 
-var madeAt = time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+// aStore names a store whose first use a test brings.
+const aStore = "5107e5107e51"
+
+// storeIn is the name of the store that store is, as a use that is brought there has it.
+func storeIn(t *testing.T, store fleetkeys.Records) string {
+	t.Helper()
+	for _, is := range stands(t, store) {
+		if is.Use == 1 {
+			return is.Store
+		}
+	}
+	return aStore
+}
+
+// now is this instant, as a node that knows no fleet's time stamps it.
+func now() fleettime.Started { return fleettime.New(nil, nil).Started() }
 
 // A NEW FLEET'S FIRST NODE MAKES ITS FIRST KEY, brings it into use and keeps it. Whoever starts after that reads it, and writes
 // nothing.
@@ -306,7 +332,7 @@ func TestAKeyIsSealedAsAnyOfItsEntriesHasIt(t *testing.T) {
 	t.Parallel()
 	store, used := coordmemory.NewFleet(), sealedUnder(t, second, 2, "k1", "k2")
 	brings(t, store, second, 2, 0, "k1")
-	used.Use, used.UsedSince = 1, time.Now()
+	used.Use, used.UsedSince, used.Store = 1, now(), aStore
 	if _, ok, err := store.CreateFleetKey(t.Context(), used); err != nil || !ok {
 		t.Fatalf("CreateFleetKey of the use = (%v, %v)", ok, err)
 	}
@@ -362,6 +388,37 @@ func TestANodeThatCantOpenTheFleetsKeysDoesNotStart(t *testing.T) {
 	}
 }
 
+// A START IS REFUSED OVER A KEY THAT SOMETHING MAY BE UNDER, and over no other: the next one waits for the node, and one that another
+// came into use before never does. Which were in use before the first of a store that took a lost one's place, it doesn't say.
+func TestAStartIsRefusedOverAKeyThatSomethingMayBeUnder(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		uses    [3]int // the number under which each came into use, 0 where it hasn't
+		shut    int    // the one that the node can't open
+		refused bool
+	}{
+		"the one in use":                        {[3]int{1, 2, 0}, 1, true},
+		"one that was":                          {[3]int{1, 2, 0}, 0, true},
+		"one that may have been":                {[3]int{0, 1, 0}, 0, true},
+		"one of those of which none is":         {[3]int{}, 2, true},
+		"the next one":                          {[3]int{1, 0, 0}, 2, false},
+		"one that another came into use before": {[3]int{1, 0, 2}, 1, false},
+	} {
+		store := coordmemory.NewFleet()
+		for i, id := range []string{"111111111111", second, third} {
+			under := "k1"
+			if i == c.shut {
+				under = "k9"
+			}
+			brings(t, store, id, 1+i, c.uses[i], under)
+		}
+		_, err := fleetkeys.Open(t.Context(), node("node-a", store, &disk{}, "k1"))
+		if refused := errors.Is(err, fleetkeys.ErrShut); refused != c.refused || err != nil && !refused {
+			t.Errorf("a node that can't open %s starts with %v, want it refused: %v", what, err, c.refused)
+		}
+	}
+}
+
 // THE KEY IN THE FILES CHANGES, AND THE FLEET'S STAY. A node with the new one beside the old one seals them under both, and from
 // then on either opens them.
 func TestTheKeyInTheFilesChangesWithoutTheFleets(t *testing.T) {
@@ -379,6 +436,29 @@ func TestTheKeyInTheFilesChangesWithoutTheFleets(t *testing.T) {
 	if want := map[string]int{first: 2, second: 2, "use-1": 1, "use-2": 1}; !maps.Equal(sealed, want) {
 		t.Errorf("the entries are sealed so often: %v, want each key's own once under each of the two, and the others as they were: %v",
 			sealed, want)
+	}
+}
+
+// IT CHANGES ANY NUMBER OF TIMES, though an entry has room for so many seals alone: today's key opens the fleet's, and so does the
+// active one of a file that has more keys than there is room for.
+func TestTheKeyInTheFilesChangesAnyNumberOfTimes(t *testing.T) {
+	t.Parallel()
+	names := make([]string, 2*coord.MaxFleetKeySeals)
+	for i := range names {
+		names[i] = fmt.Sprintf("k%d", i)
+	}
+	store, own := coordmemory.NewFleet(), &disk{}
+	first := active(opens(t, node("node-a", store, own, names[0])))
+	for i, name := range names[1:] {
+		opens(t, node("node-a", store, own, name, names[i]))
+		goesBy(t, opens(t, node("node-a", store, own, name)), first)
+	}
+
+	full := coordmemory.NewFleet()
+	first = active(opens(t, node("node-a", full, nil, names...)))
+	for _, name := range []string{names[0], names[len(names)-1]} {
+		opens(t, node("node-a", full, nil, append([]string{name}, names...)...))
+		goesBy(t, opens(t, node("node-b", full, nil, name)), first)
 	}
 }
 
@@ -407,7 +487,7 @@ func TestWhatTheStoreLostIsPutBack(t *testing.T) {
 	goesBy(t, opens(t, emptied), second, first, third)
 	held := stands(t, emptied.Records)
 	if len(held) != 3 || !slices.Equal(inUse(held), []string{second}) || held[2].Use != 1 || !held[2].UsedSince.Equal(since) {
-		t.Errorf("the store has\n%+v\nwant the three keys, and %s alone in use, as the first and since %s", held, second, since)
+		t.Errorf("the store has\n%+v\nwant the three keys, and %s alone in use, as the first and since %s", held, second, since.Shown())
 	}
 
 	older := coordmemory.NewFleet()

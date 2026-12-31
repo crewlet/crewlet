@@ -53,9 +53,9 @@ type Join func(ctx context.Context) (system *nats.Conn, leave func(), err error)
 
 // BeforeStart empties the copies known to be short, for a member called self whose server
 // starts right after: the stream's leader then fills them (the package doc has the rule).
-// Where a copy stays as it is, the alarm says why. It fails no start, and answers whether the
-// store's last run ended with a clean stop, which that server tells the others ([Begun]).
-func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean bool) {
+// Where a copy stays as it is, the alarm says why. It fails no start, and answers how the
+// store's last run ended, which that server tells the others ([Begun]).
+func BeforeStart(ctx context.Context, storeDir, self string, join Join) (last Ended) {
 	log := logging.Get("shortcopy")
 	unread := func(err error) {
 		if err != nil {
@@ -63,8 +63,10 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 				"detail", "what this member knew of its short copies can't be read or cleaned up; they are found again within a minute of its start")
 		}
 	}
+	copiesBlocks(storeDir, roomLeft) // What others need there, nobody knows yet.
+	unread(removeState(storeDir, aloneFile))
 	unread(finishHalves(storeDir))
-	kept, err := setAsideIn(storeDir, func(string) bool { return true }, time.Now())
+	kept, err := setAsideIn(storeDir, nil, func(string) bool { return true }, time.Now())
 	unread(err)
 	short, err := readKnown(storeDir)
 	unread(err)
@@ -81,8 +83,12 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 	}
 	stopped, err := readList(storeDir)
 	unread(err)
-	if clean = endedCleanly(storeDir, stopped); stopped == nil {
+	if last.Clean = endedCleanly(storeDir, stopped); stopped == nil {
 		stopped = &stopList{}
+	}
+	if last.Clean {
+		last.Run = stopped.Run
+		last.Differed = strings.Join(slices.DeleteFunc(slices.Sorted(maps.Keys(stopped.Copies)), func(stream string) bool { return !stopped.Copies[stream].Differs }), " ")
 	}
 	for stream, was := range stopped.Copies {
 		k, isKnown := short[stream]
@@ -108,11 +114,11 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 		unnoted(writeKnown(storeDir, short))
 	}
 	if len(short) == 0 {
-		return clean
+		return last
 	}
 	left := fill(storeDir, idOf(self), short, kept, ask(ctx, idOf(self), short, join), time.Now())
 	unnoted(writeKnown(storeDir, left))
-	return clean
+	return last
 }
 
 // found is what asking the others said of one short copy.
@@ -502,7 +508,7 @@ func (a answers) take(m *nats.Msg) {
 			a.copies[member] = held
 		}
 		now := time.Now()
-		is := runOf(from.Server.Metadata, from.Server.Time, now)
+		is := runOf(from.Server.ID, from.Server.Metadata, from.Server.Time, now)
 		a.settling[member] = is.crashed && now.Sub(is.began) < settledFor || is.crashed && is.began.IsZero()
 	}
 }

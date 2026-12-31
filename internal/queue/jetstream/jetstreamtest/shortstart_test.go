@@ -421,9 +421,7 @@ func TestNoCopyIsEmptiedThatHoldsMoreThanTheLeaders(t *testing.T) {
 				brokertest.LoseBlock(t, dir(member), stream, block+1)
 			}
 		}
-		if err := shortcopy.Forget(dir(member)); err != nil {
-			t.Fatal(err)
-		}
+		forgetsItsStop(t, dir(member))
 		// A clean stop's list, but for what was lost: nobody empties a copy for a leader that has just crashed.
 		if err := os.WriteFile(filepath.Join(dir(member), "stream-blocks.json"), []byte(`{"settled":true}`), 0o600); err != nil {
 			t.Fatal(err)
