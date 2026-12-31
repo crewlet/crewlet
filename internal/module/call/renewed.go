@@ -71,10 +71,16 @@ func (k kept) serves(key fetchKey, refused string, now time.Time, needs Needs) b
 		(k.Text != refused || now.Sub(k.From) < fresh)
 }
 
-// unkept is what came and could not be kept, in place of which version.
-type unkept struct {
-	kept    kept
+// stood is what was under a name, and which version of it.
+type stood struct {
+	text    string
 	version uint64
+}
+
+// unkept is what came and could not be kept, in place of what.
+type unkept struct {
+	kept kept
+	over string
 }
 
 // renewed is the credential i brings by using up what it asks with, and the key it is for.
@@ -114,11 +120,11 @@ func (c *Caller) renew(
 		return Credential{}, key, err
 	}
 	name := strings.TrimPrefix(place, "company.")
-	last, version, err := c.lastKept(asking, name)
+	last, over, err := c.lastKept(asking, name)
 	if err != nil {
 		return Credential{}, key, err
 	}
-	left := c.leftOver(name, version)
+	left := c.leftOver(name, over.text)
 	if left != nil {
 		last = *left
 	}
@@ -132,25 +138,25 @@ func (c *Caller) renew(
 	}
 	keeping, stop := context.WithTimeout(ctx, renewKeeps)
 	defer stop()
-	there, err := c.keep(keeping, name, last, version)
+	there, err := c.keep(keeping, name, last, over)
 	if err == nil && there.Text != last.Text && !there.serves(key, refused, c.now(), by.needs) {
 		err = errOvertaken
 	}
 	return there.credential(), key, err
 }
 
-// lastKept is what is kept under name, and which version that is. A text this build cannot
+// lastKept is what is kept under name, and what stands there for it. A text this build cannot
 // read is as good as none: what a person pastes then begins anew, in its place.
-func (c *Caller) lastKept(ctx context.Context, name string) (kept, uint64, error) {
+func (c *Caller) lastKept(ctx context.Context, name string) (kept, stood, error) {
 	text, version, err := c.keeper.Held(ctx, name)
 	if err != nil {
-		return kept{}, 0, fmt.Errorf("reading what is kept: %w", err)
+		return kept{}, stood{}, fmt.Errorf("reading what is kept: %w", err)
 	}
 	var last kept
 	if json.Unmarshal([]byte(text), &last) != nil {
 		last = kept{}
 	}
-	return last, version, nil
+	return last, stood{text: text, version: version}, nil
 }
 
 // spend asks for the next credential after last, or for the first with what a person pasted
@@ -194,26 +200,35 @@ func (c *Caller) spend(ctx context.Context, to For, i *module.Issued, key fetchK
 // something else than this one needs.
 var errOvertaken = errors.New("another one was kept meanwhile")
 
-// keep keeps k under name in place of that version, and answers what is kept there then. ONE
-// THAT CANNOT BE KEPT IS LEFT OVER for whoever asks next here, and nothing goes out with it
-// before it is.
-func (c *Caller) keep(ctx context.Context, name string, k kept, version uint64) (kept, error) {
+// errMoved is that what a credential is kept in place of was sealed anew at every try.
+var errMoved = errors.New("what it takes the place of was sealed anew each time")
+
+// keep keeps k under name in place of over, and answers what is kept there then. A REKEY SEALS
+// ANEW what stands there, and that is still what was used up for k. ONE THAT CANNOT BE KEPT IS
+// LEFT OVER for whoever asks next here, and nothing goes out with it before it is.
+func (c *Caller) keep(ctx context.Context, name string, k kept, over stood) (kept, error) {
 	text, bad := json.Marshal(k)
 	if bad != nil {
 		return kept{}, bad
 	}
 	c.leave(name, nil)
 	for {
-		put, err := c.keeper.Put(ctx, name, string(text), version)
-		switch {
-		case put && err == nil:
+		put, err := c.keeper.Put(ctx, name, string(text), over.version)
+		if put && err == nil {
 			return k, nil
-		case err == nil:
-			// Another node's, or this one's own, of a try whose answer was lost.
-			there, _, unread := c.lastKept(ctx, name)
-			return there, unread
-		case c.pause(ctx, renewPause) != nil:
-			c.leave(name, &unkept{kept: k, version: version})
+		}
+		if err == nil {
+			there, now, unread := c.lastKept(ctx, name)
+			if unread == nil && now.text != over.text {
+				// Another node's, or this one's own, of a try whose answer was lost.
+				return there, nil
+			}
+			if err = unread; err == nil {
+				over, err = now, errMoved
+			}
+		}
+		if c.pause(ctx, renewPause) != nil {
+			c.leave(name, &unkept{kept: k, over: over.text})
 			return kept{}, fmt.Errorf("keeping what came: %w", err)
 		}
 	}
@@ -229,11 +244,11 @@ func (c *Caller) leave(name string, u *unkept) {
 	c.unkept[name] = u
 }
 
-// leftOver is what could not be kept under name in place of that version, nil for nothing.
-func (c *Caller) leftOver(name string, version uint64) *kept {
+// leftOver is what could not be kept under name in place of over, nil for nothing.
+func (c *Caller) leftOver(name, over string) *kept {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if u := c.unkept[name]; u != nil && u.version == version {
+	if u := c.unkept[name]; u != nil && u.over == over {
 		return &u.kept
 	}
 	return nil
