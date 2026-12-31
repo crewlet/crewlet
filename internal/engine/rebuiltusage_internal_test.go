@@ -376,6 +376,11 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
 		t.Fatalf("publish the floor: %v", err)
 	}
+	// NOR A NUMBER WITHOUT AN INSTANT for what a trim removed: records that were only replaced raise that one too.
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !errors.Is(in.LacksUnread, statelog.ErrRemovedUnstated) || in.Lacks {
+		t.Errorf("under a number without an instant a reanchor reads lacking %v, unread %v (%v), want that nobody can tell",
+			in.Lacks, in.LacksUnread, err)
+	}
 	waitUntil(t, 20*time.Second, "B to ask for a snapshot once records are gone", beat)
 	quietHeartbeat(s)
 
@@ -415,6 +420,57 @@ func TestANodeBackOnARebuiltUsageLogReanchorsWithoutTheFlag(t *testing.T) {
 				t.Errorf("re-anchored, B holds %d of its %d days and %d of A's %d", own, daysOfB, peers, daysOfA)
 			}
 		})
+	}
+}
+
+// WITHOUT A ROW A NODE'S OWN SNAPSHOT IS NO HELP on a usage log that came back from an older copy: its rows would ask for a
+// peer's again from there on. Where a row says that nothing was removed, it helps. And a log that was built again and lost
+// nothing yet asks a reanchor for no force, with or without a row.
+//
+// Mutations: take the doubt for a read that failed; take the snapshot for a help beside it; ask for force on a log that has
+// all its records.
+func TestWithoutARowOnlyAWholeUsageLogIsTakenForComplete(t *testing.T) {
+	t.Parallel()
+	e, js := aRunningNode(t)
+	quietRetention(t, e)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running := s.Domain(usageName)
+	for turns := 1; turns <= 3; turns++ {
+		putDay(t, e, "node-gone", turns)
+	}
+	stats, err := running.log.Stats(t.Context())
+	if err != nil || stats.FirstSeq <= 1 {
+		t.Fatalf("the premise: the log starts at %d (%v), want its first records replaced", stats.FirstSeq, err)
+	}
+	// ROWS OF BEFORE THE RESTORE: as far as the log's first record by number, and older than it by the broker's instant.
+	older := statelog.DomainPosition{Stream: running.spec.Name, Generation: running.runner.Committed().Generation,
+		StreamCreatedAt: stats.CreatedAt, Seq: stats.FirstSeq, NewestStoredAt: stats.CreatedAt}
+	asks := func() (string, error) {
+		floors, _ := s.readFloors(t.Context()).unsaid()
+		return s.asksFrom(t.Context(), running, older, joinNeed{}, floors)
+	}
+	removesRow(t, e.backends, usageName)
+	if why, err := asks(); err != nil || !strings.Contains(why, "lacks too") {
+		t.Errorf("without a row the snapshot is asked past with %q (%v), want that it lacks the records too", why, err)
+	}
+	if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: usageName, Floor: stats.FirstSeq,
+		RemovedFrom: stats.CreatedAt.UTC(), At: time.Now().UTC(), By: "node-t"}); err != nil {
+		t.Fatalf("publish a row that says nothing was removed: %v", err)
+	}
+	if why, err := asks(); err != nil || why != "" {
+		t.Errorf("where nothing was removed the snapshot is asked past with %q (%v), want it to help", why, err)
+	}
+
+	rebuildLog(t, js, usage.Domain{}.Stream())
+	waitUntil(t, 30*time.Second, "the node to find its usage log rebuilt", func() bool {
+		s.publishPositions(t.Context())
+		return errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
+	})
+	removesRow(t, e.backends, usageName)
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread != nil || in.Lacks {
+		t.Errorf("of a rebuilt log that has all its records a reanchor reads lacking %v, unread %v (%v), want neither",
+			in.Lacks, in.LacksUnread, err)
 	}
 }
 
