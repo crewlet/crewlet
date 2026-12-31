@@ -1778,6 +1778,7 @@ type Fleet interface {
 	OperatorLimitsRecords
 	OperatorLimitsWatch
 	EmailStops
+	RestoresOver
 	NodesAwayRecords
 	FleetSettingsRecords
 	FleetKeyRecords

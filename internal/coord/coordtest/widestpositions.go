@@ -731,6 +731,20 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	over := coord.RestoreOver{Restore: uuid.Max, At: widestAt, Streams: map[string]uint64{}}
+	for i := range coord.MaxRestoredStreams {
+		over.Streams[fmt.Sprintf("%0*d", coord.MaxRestoredStreamName, i)] = math.MaxUint64
+	}
+	add(PositionsWidest{Class: coord.RestoreOverClass, Key: coord.RestoreOverKey(), Bound: coord.SmallValueBytes,
+		Record: over,
+		Write:  func(ctx context.Context, f coord.Fleet) error { return f.SetRestoreOver(ctx, over) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := over
+			past.Streams = maps.Clone(over.Streams)
+			past.Streams["one-more"] = 1
+			return f.SetRestoreOver(ctx, past)
+		}})
+
 	losses := coord.EmailLosses{Runs: slices.Repeat([]coord.EmailLoss{lost}, coord.MaxEmailLosses)}
 	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailLossKey(), Bound: coord.SmallValueBytes,
 		Record: losses,
