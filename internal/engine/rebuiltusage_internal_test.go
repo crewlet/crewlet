@@ -38,6 +38,18 @@ const (
 	daysOfA = 5
 )
 
+// rebuiltRow is which trim's row the fleet has once its usage log was built again.
+type rebuiltRow string
+
+const (
+	// rowOfTheDeleted is the one a trim wrote of the log since deleted, which any fleet has whose trim ran once.
+	rowOfTheDeleted rebuiltRow = "the deleted log's row"
+	// rowOfTheNext is what the first tick over the new log makes of that.
+	rowOfTheNext rebuiltRow = "the next tick's row"
+	// noRowLeft is none. B then holds one day more, written once A had stopped for good on the deleted log.
+	noRowLeft rebuiltRow = "no row"
+)
+
 // usageDays counts the days of node that e's rows hold.
 func usageDays(t *testing.T, e *Engine, node string) int {
 	t.Helper()
@@ -47,7 +59,7 @@ func usageDays(t *testing.T, e *Engine, node string) int {
 // stageRebuiltUsage stages it. Where trimmed is set B is evicted on every log
 // meanwhile, the trim removes A's first days, and B is readmitted; else every record
 // of A's is published twice, so the log starts as far in and lacks nothing.
-func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
+func stageRebuiltUsage(t *testing.T, trimmed bool, left rebuiltRow) rebuiltUsage {
 	t.Helper()
 	base := brokertest.TempDir(t)
 	d := rebuiltUsage{a: testBootstrap(t)}
@@ -91,6 +103,23 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 	// THE LOG IS DELETED, and A builds it again at its next boot.
 	e, back = bootNode(t, &d.a, d.cfg)
 	waitApplied(t, e.core.Load().log.Domain(days))
+	if left == noRowLeft {
+		stop(e, back)
+		e, back = bootNode(t, &d.b, d.cfg)
+		running = e.core.Load().log.Domain(days)
+		publishTurns(t, running, d.b.Node.ID, dayBack(daysOfB), 1+daysOfB)
+		waitApplied(t, running)
+		d.place = running.runner.Committed().Seq
+		e.core.Load().log.publishPositions(t.Context())
+	}
+	quietRetention(t, e)
+	if err := ticksOne(t, trimsAs(e, "node-t"), e.core.Load().log.Domain(days)); err != nil {
+		t.Fatalf("the trim's tick over the log that is deleted next: %v", err)
+	}
+	deleted, found, err := back.Fleet.Floor(t.Context(), days)
+	if err != nil || !found || deleted.Removed != 0 || deleted.RemovedFrom.IsZero() {
+		t.Fatalf("the premise: the first log's row is %+v (found %v, %v), want one that names its log and no removal", deleted, found, err)
+	}
 	js := jetStreamOn(t, back)
 	e.Stop(context.Background())
 	if err := js.DeleteStream(t.Context(), running.spec.Name); err != nil {
@@ -127,6 +156,17 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 	}
 	publishTurns(t, running, d.a.Node.ID, dayBack(daysOfA-1), 31)
 	waitApplied(t, running)
+	switch {
+	case trimmed:
+	case left == rowOfTheNext:
+		if err := ticksOne(t, trimsAs(e, "node-t"), running); err != nil {
+			t.Fatalf("the trim's tick over the log built again: %v", err)
+		}
+	default:
+		if err := back.Fleet.PutFloor(t.Context(), deleted); err != nil {
+			t.Fatalf("leave the deleted log's row: %v", err)
+		}
+	}
 
 	stats, err := running.log.Stats(t.Context())
 	if err != nil || stats.FirstSeq <= 1 || !statelog.Replayable(d.place, stats.FirstSeq) {
@@ -143,6 +183,12 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 		t.Fatalf("A needs a snapshot of %v (%v), whose rows hold all the log was given", need.behind, err)
 	}
 	d.offered = snapshotOf(t, e, d.a.Node.ID)
+	if left == noRowLeft {
+		if held := usageDays(t, e, d.b.Node.ID); held != daysOfB {
+			t.Fatalf("the premise: A's snapshot holds %d of B's days, want all %d but the last", held, daysOfB)
+		}
+		removesRow(t, back, days)
+	}
 	stop(e, back)
 	return d
 }
@@ -205,7 +251,7 @@ func trimWithoutOver(t *testing.T, e *Engine, running *runningLog, node string, 
 // Mutation: the tick states no instant of what it removes, which the stage finds.
 func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 	t.Parallel()
-	d := stageRebuiltUsage(t, true)
+	d := stageRebuiltUsage(t, true, rowOfTheDeleted)
 	days := usage.Domain{}.Name()
 
 	// WITH NO DONOR it is never left waiting: it comes up on its own rows, and a
@@ -256,7 +302,7 @@ func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 // does, and asks for a snapshot once a trim has removed records.
 func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T) {
 	t.Parallel()
-	d := stageRebuiltUsage(t, false)
+	d := stageRebuiltUsage(t, false, rowOfTheDeleted)
 	days := usage.Domain{}.Name()
 	e, back := bootNodeWith(t, &d.b, d.cfg, d.offered)
 	s := e.core.Load().log
@@ -343,6 +389,67 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	}
 }
 
+// AND A PLAIN REANCHOR ENDS IT, by the deleted log's row as by the one that the next tick makes of it: neither counts what
+// the new log's first records were replaced by as removed.
+//
+// Mutations: take a row of another stream for one that doesn't say; have the next tick count what was replaced.
+func TestANodeBackOnARebuiltUsageLogReanchorsWithoutTheFlag(t *testing.T) {
+	t.Parallel()
+	for _, left := range []rebuiltRow{rowOfTheDeleted, rowOfTheNext} {
+		t.Run(string(left), func(t *testing.T) {
+			t.Parallel()
+			d := stageRebuiltUsage(t, false, left)
+			days := usage.Domain{}.Name()
+			e, _ := bootNodeWith(t, &d.b, d.cfg, d.offered)
+			quietHeartbeat(e.core.Load().log)
+			running := e.core.Load().log.Domain(days)
+			if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) || adoptions(t, e.backends) != 0 {
+				t.Fatalf("B came back with %v and took %d snapshot(s), want its own rows and the rebuild named", err, adoptions(t, e.backends))
+			}
+			if did := reanchorWhatItIsAheadOn(t, e); !slices.Equal(did, []string{days}) {
+				t.Fatalf("B re-anchored %v, want its usage days", did)
+			}
+			waitApplied(t, running)
+			if own, peers := usageDays(t, e, d.b.Node.ID), usageDays(t, e, d.a.Node.ID); own != daysOfB || peers != daysOfA {
+				t.Errorf("re-anchored, B holds %d of its %d days and %d of A's %d", own, daysOfB, peers, daysOfA)
+			}
+		})
+	}
+}
+
+// WITH NO ROW NOBODY CAN TELL, so B takes A's snapshot by itself, and loses no day of its own by that: the one that only its
+// rows held is kept before the install and back on the log afterwards, where A reads it too.
+//
+// Mutation: no save before the install.
+func TestANodeBackOnARebuiltUsageLogWithoutARowAdoptsAndKeepsItsDays(t *testing.T) {
+	t.Parallel()
+	d := stageRebuiltUsage(t, false, noRowLeft)
+	days := usage.Domain{}.Name()
+	e, back := adoptsAtBoot(t, &d.b, d.cfg, d.offered)
+	waitUntil(t, 60*time.Second, "B to put its day back", func() bool {
+		if p := e.core.Load().log.usagePublisher.Load(); p != nil {
+			p.Nudge()
+		}
+		return len(owedDays(t, e.backends.Store)) == 0
+	})
+	running := e.core.Load().log.Domain(days)
+	waitApplied(t, running)
+	if err := running.runner.StreamIdentity(); err != nil {
+		t.Errorf("B's usage days are %v after the adoption, want them in service", err)
+	}
+	if own, peers := usageDays(t, e, d.b.Node.ID), usageDays(t, e, d.a.Node.ID); own != daysOfB+1 || peers != daysOfA {
+		t.Errorf("B holds %d of its %d days and %d of A's %d", own, daysOfB+1, peers, daysOfA)
+	}
+	e.Stop(context.Background())
+	back.Close(context.Background())
+
+	e, _ = bootNode(t, &d.a, d.cfg)
+	waitApplied(t, e.core.Load().log.Domain(days))
+	if held := usageDays(t, e, d.b.Node.ID); held != daysOfB+1 {
+		t.Errorf("A holds %d of B's %d days, want the one that only B had, off the log", held, daysOfB+1)
+	}
+}
+
 // WHICH ROWS LACK WHAT A LOG NO LONGER HOLDS, by what each kind of log can say of it.
 func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 	t.Parallel()
@@ -367,6 +474,8 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 		"a rebuilt log that starts past 1":       {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4},
 		"a rebuilt log that starts past the old place": {domain: usage.Domain{}, keyed: made.Add(-time.Hour),
 			created: made, at: 6, first: 40},
+		"a rebuilt log, nobody says which": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4,
+			unsaid: true, want: true},
 		"a rebuilt log the trim removed from": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6,
 			first: 4, removed: 4, want: true},
 		"a rebuilt log older than its records are kept": {domain: usage.Domain{}, keyed: made.Add(-400 * 24 * time.Hour),
