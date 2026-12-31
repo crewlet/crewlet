@@ -272,8 +272,8 @@ func webLines(row memoryStore) map[string]bool {
 // Mutation: take the space out of a mark of Hermes's, and nothing it writes is marked.
 func TestAWebMarkIsSpelledAsItsHarnessSpellsATool(t *testing.T) {
 	t.Parallel()
-	recorded := map[string]string{AntigravityCLIName: "agy", ClaudeCodeName: "claude", GrokName: "grok", HermesName: "hermes",
-		MuseName: "muse", QwenCodeName: "qwen"}
+	recorded := map[string]string{AntigravityCLIName: "agy", ClaudeCodeName: "claude", CodexName: "codex", GrokName: "grok",
+		HermesName: "hermes", MuseName: "muse", QwenCodeName: "qwen"}
 	for _, h := range Registered() {
 		row, on := memoryOf(h.Name())
 		if !on {

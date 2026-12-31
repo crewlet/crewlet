@@ -1,0 +1,9 @@
+{"type":"thread.started","thread_id":"0b5e0000-0000-4000-8000-000000000001"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-test` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.","severity":"warning"}}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"0b5e0000-0000-4000-8000-000000000001","receiver_thread_ids":[],"prompt":"SCENARIO:web:child","agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"0b5e0000-0000-4000-8000-000000000001","receiver_thread_ids":["0b5e0000-0000-4000-8000-000000000002"],"prompt":"SCENARIO:web:child","agents_states":{"0b5e0000-0000-4000-8000-000000000002":{"status":"pending_init","message":null}},"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/usr/bin/bash -lc 'sleep 3; echo waited'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/usr/bin/bash -lc 'sleep 3; echo waited'","aggregated_output":"waited\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"SPAWN-DONE tool=multi_agent_v1/spawn_agent"}}
+{"type":"turn.completed","usage":{"input_tokens":3702,"cached_input_tokens":3000,"cache_write_input_tokens":0,"output_tokens":168,"reasoning_output_tokens":21}}
