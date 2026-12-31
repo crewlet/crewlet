@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -377,6 +378,29 @@ const trustsTries = 5
 // Copilot takes no lock, so what it saves is told by what the rename displaced
 // ([replaceUnchanged]); Crewlet's own writers take one ([editTrusts]).
 func (rc *launchRepoConfig) setTrusts(ctx context.Context, r copilottrust.Run,
+	replace func(file string, was, next []byte) (bool, error), stderr io.Writer) (d copilottrust.Decision, err error) {
+	err = whileRelinked(func() error {
+		d, err = rc.setTrustsOnce(ctx, r, replace, stderr)
+		return err
+	})
+	return d, err
+}
+
+// whileRelinked has edit, which finds where a path leads and edits the file there, done anew where somebody put a link in that
+// file's place in between: THE LINK STAYS THE ONE IT IS, and the file it leads to is edited, or refused as [launchRepoConfig.trustsFile]
+// refuses it. [trustsTries] times at most.
+func whileRelinked(edit func() error) error {
+	var err error
+	for range trustsTries {
+		if err = edit(); !errors.Is(err, errLink) && !errors.Is(err, syscall.ELOOP) {
+			return err
+		}
+	}
+	return fmt.Errorf("a link was put in the file's place each of the %d times its folders were set: %w", trustsTries, err)
+}
+
+// setTrustsOnce is one round of [launchRepoConfig.setTrusts], for the file its links lead to by now.
+func (rc *launchRepoConfig) setTrustsOnce(ctx context.Context, r copilottrust.Run,
 	replace func(file string, was, next []byte) (bool, error), stderr io.Writer) (copilottrust.Decision, error) {
 	var none copilottrust.Decision
 	if err := untrust(ctx, rc.Trusts.Added, rc.Trusts.Lock, stderr); err != nil {
@@ -528,16 +552,19 @@ func untrust(ctx context.Context, record, lock string, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "notehelper: the record of the folder a run trusted, %s, does not read and is dropped: %v\n", record, err)
 		return os.Remove(record)
 	}
-	file, err := filepath.EvalSymlinks(added.File)
-	if err == nil {
-		err = editTrusts(ctx, file, lock, func(raw []byte) ([]byte, bool, error) {
+	err = whileRelinked(func() error {
+		file, lerr := filepath.EvalSymlinks(added.File)
+		if lerr != nil {
+			return lerr
+		}
+		return editTrusts(ctx, file, lock, func(raw []byte) ([]byte, bool, error) {
 			next, changed, eerr := copilottrust.Edit(raw, []string{added.Folder}, "")
 			if eerr != nil {
 				eerr = fmt.Errorf("%s %w", file, eerr)
 			}
 			return next, changed, eerr
 		}, replaceUnchanged, stderr)
-	}
+	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
