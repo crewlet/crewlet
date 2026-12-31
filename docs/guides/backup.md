@@ -394,6 +394,9 @@ leader holds, and another server may still be fetching its copy. Before one of t
 compare what each server counts itself, with the system account:
 `nats server request jetstream --all`. A stream has the same messages and last sequence on
 every server that keeps it.
+**Don't empty or replace one of its servers in the first five minutes after a restore**:
+until then one that comes back empty can hand out messages again that were confirmed
+before the backup.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
 that it fits the node, reports what the restore would replace and the streams
