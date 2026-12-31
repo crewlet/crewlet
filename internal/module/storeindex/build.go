@@ -68,10 +68,10 @@ func (u *Unfetched) Error() string {
 
 func (u *Unfetched) Unwrap() error { return u.Why }
 
-// patience is how long a build waits before it asks a registry that did not
-// answer again. ONE PATIENCE FOR THE WHOLE BUILD: a registry that is away is
-// away for every version, and waiting anew for each would take a long list an hour
-// to say so. A minute outlasts a restart; an outage is for whoever runs it again.
+// patience is how long a build waits before it asks a registry again that did not
+// answer, or had no such package. ONE PATIENCE FOR THE WHOLE BUILD: a registry that
+// is away is away for every version, and waiting anew for each would take a long list
+// an hour to say so. A minute outlasts a restart; an outage is for whoever runs it again.
 func patience() []time.Duration {
 	return []time.Duration{5 * time.Second, 15 * time.Second, 40 * time.Second}
 }
@@ -166,8 +166,12 @@ func (b *builder) version(ctx context.Context, at registry.Reference, name, vers
 	archive, err := b.fetch(ctx, at, digest)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		return pack.Files{}, nil, fmt.Errorf("version %s: %w with the digest %s: correct the digest (crewlet module push prints it), "+
-			"or make the package public", version, err, digest)
+		var answered string
+		if no := (*registry.NotFound)(nil); errors.As(err, &no) {
+			answered = " (it answered " + no.Answer + ")"
+		}
+		return pack.Files{}, nil, fmt.Errorf("version %s: %w with the digest %s%s: correct the digest (crewlet module push prints it), "+
+			"or make the package public", version, err, digest, answered)
 	case errors.Is(err, registry.ErrOtherBytes):
 		return pack.Files{}, nil, fmt.Errorf("version %s: %w", version, err)
 	case err != nil:
@@ -194,12 +198,13 @@ func (b *builder) version(ctx context.Context, at registry.Reference, name, vers
 	return files, d, nil
 }
 
-// fetch asks again while a registry doesn't answer and patience is left. One that has
-// no such package, or other bytes, has answered, and would answer the same again.
+// fetch asks again while a registry doesn't hand the package over and patience is
+// left. NOT FOUND IS ASKED AGAIN TOO: a registry can say it for a moment of a package
+// it has. One with other bytes has answered, and would answer the same again.
 func (b *builder) fetch(ctx context.Context, at registry.Reference, digest string) ([]byte, error) {
 	for {
 		archive, err := b.from.Fetch(ctx, at, digest)
-		if err == nil || errors.Is(err, registry.ErrNotFound) || errors.Is(err, registry.ErrOtherBytes) || len(b.waits) == 0 {
+		if err == nil || errors.Is(err, registry.ErrOtherBytes) || len(b.waits) == 0 {
 			return archive, err
 		}
 		wait := time.NewTimer(b.waits[0])
