@@ -1,6 +1,9 @@
 package jsapi
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ProvenFor is how long the end of a stream is gone by.
 const ProvenFor = provenFor
@@ -18,3 +21,6 @@ func (l *Leader) Patient(wait time.Duration) *Leader {
 	c.patience = wait
 	return &c
 }
+
+// Spoken returns once a word of the leader has arrived behind all that it had sent.
+func (l *Leader) Spoken(ctx context.Context) error { return l.spoken(ctx) }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -29,17 +30,17 @@ func (q *Queue) Peer(ctx context.Context, opts ...queue.Option) (*Queue, error) 
 }
 
 // Backlog reads the mail a subscription holds without consuming it
-// ([queue.EventQueue.Backlog]): each mailbox from its group's ack floor
-// ([Queue.peek]), the lane's first, at most limit.
+// ([queue.EventQueue.Backlog]): each mailbox from its group's ack floor through
+// a throwaway ack-none consumer ([Queue.peek]), the lane's first, at most limit.
 // From the ack floor, so it can return mail above the floor already acked, or
 // past what the consumer delivered where all it has unacknowledged is aside
 // here: aside mail pins the floor for hours, read past ([asideHeld]).
 //
-// READ FROM THE STREAM, NEVER SIZED BY THE GROUP'S CONSUMER: the stream stores and
+// SIZED FROM THE STREAM, NEVER FROM THE GROUP'S CONSUMER: the stream stores and
 // acks a publish before that consumer's pending count catches up, so a read
-// sized from it answers "no mail" for mail that is there. The conformance suite
-// asserts absences with no wait, so a lagging view would blame the operation
-// under test.
+// sized from it answers "no mail" for mail that is there; the peek's own
+// consumer counts the store as it is made. The conformance suite asserts
+// absences with no wait, so a lagging view would blame the operation under test.
 func (q *Queue) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
 	if err := queue.CheckBacklogLimit(limit); err != nil {
 		return nil, err
@@ -170,11 +171,17 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 		}
 		return nil, fmt.Errorf("consumer info: %w", err)
 	}
+	stored, lastSeq, err := q.storedOn(ctx, stream, topic)
+	if err != nil {
+		return nil, err
+	}
 
-	// FROM WHAT THIS GROUP HAS FINISHED WITH, which can only err wide: the ack
-	// floor lags backwards. Read wider, a message this group acked that another
-	// still holds comes along; narrower, mail is lost. Never from the head: under
-	// interest retention the first N on a shared subject are another group's.
+	// The window is (what this GROUP has finished with, what the STREAM
+	// still holds]. Each bound can only err wide: the stream's counts are
+	// synchronous with the publish ack, and the ack floor lags backwards. A
+	// wider window costs a message this group acked that another still
+	// holds; a narrower one loses mail. From the ack floor, not the head: under interest retention
+	// the first N on a shared subject are another group's.
 	from := info.AckFloor.Stream + 1
 	if inHand >= 0 && inHand >= info.NumAckPending && info.Delivered.Stream >= from {
 		// NOTHING UNACKNOWLEDGED WAITS FOR A REDELIVERY: what the consumer
@@ -182,7 +189,12 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 		// yet is waiting.
 		from = info.Delivered.Stream + 1
 	}
-	evs, err := q.peek(ctx, stream, []string{topic}, from, most+len(aside.ids))
+	above := int(lastSeq) - int(from) + 1
+	limit := min(stored, above, most+len(aside.ids))
+	if limit <= 0 {
+		return nil, nil
+	}
+	evs, err := q.peek(ctx, stream, []string{topic}, from, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -198,56 +210,118 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 // ([queue.RetiredTo]), in the order the stream kept them.
 func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events.Event, error) {
 	subjects := []string{topics.DeadLetter(topic, group), topics.Unhandled(topic, group)}
-	stream, err := q.streamFor(ctx, subjects[0])
-	if err != nil {
+	if _, err := q.streamFor(ctx, subjects[0]); err != nil {
 		return nil, err
 	}
-	return q.peek(ctx, stream, subjects, 1, 0)
-}
-
-// peek reads the events on subjects from a stream sequence on, limit of them at
-// the most (0 is all), in the stream's order and WITHOUT consuming them
-// ([Queue.fromLeader]): inspecting a backlog must never change it.
-func (q *Queue) peek(ctx context.Context, stream string, subjects []string, from uint64, limit int) (
-	[]*events.Event, error) {
-
-	held, err := q.fromLeader(ctx, stream, subjects, from, limit, false)
+	held, err := q.fromLeader(ctx, subjects, false)
 	if err != nil {
-		return nil, fmt.Errorf("peek %s: %w", strings.Join(subjects, ", "), err)
+		return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
 	}
 	var out []*events.Event
 	for _, d := range held {
-		var ev events.Event
-		if err := json.Unmarshal(d.Data, &ev); err != nil {
-			// REPORTED, never skipped: "this build cannot read the mail"
-			// and "there is no mail" are different facts, and the
-			// conformance suite's absence assertions read through here.
-			return nil, fmt.Errorf("peek %s: decode: %w", strings.Join(subjects, ", "), err)
+		ev, err := peeked(d.Data)
+		if err != nil {
+			return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
 		}
-		out = append(out, &ev)
+		out = append(out, ev)
 	}
 	return out, nil
 }
 
-// fromLeader is every message on subjects from sequence from on, most of them at the
-// most (0 is all), by their headers alone where headers says so: one pass over the
-// stream leader's own copy ([jsapi.Leader.Messages]). NEVER THROUGH AN ORDINARY
-// CONSUMER, which the broker puts on any member's copy: one that is behind, or that a
-// failed disk stopped, reads as fewer messages than there are, without an error.
-//
-// It acknowledges nothing, writes nothing to the broker's list of consumers, and holds
-// back what others are done with for no longer than a pass's end ([jsapi.Leader.Messages]).
-func (q *Queue) fromLeader(ctx context.Context, stream string, subjects []string, from uint64, most int,
-	headers bool) ([]jsapi.Delivery, error) {
+// peeked is the event in the message data. One that does not decode is REPORTED, never skipped: "this
+// build cannot read the mail" and "there is no mail" are different facts, and the conformance suite's
+// absence assertions read through here.
+func peeked(data []byte) (*events.Event, error) {
+	var ev events.Event
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return nil, fmt.Errorf("decode: %w", err)
+	}
+	return &ev, nil
+}
 
+// storedOn reports how many messages the stream still holds on one subject,
+// and the stream's last sequence: synchronous with a publish, since the server
+// stores before it acks, which nothing derived from a consumer is (Backlog).
+func (q *Queue) storedOn(ctx context.Context, stream, subject string) (int, uint64, error) {
+	timing := q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
 	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
-		return nil, err
+		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
 	}
-	timing := q.provisioning()
-	held, err := leader.Within(timing.Lookup).Messages(ctx, jsapi.Pass{Filters: subjects, HeadersOnly: headers,
-		Term: timing.OwnTerm, Quiet: jsapi.PassQuiet(int(q.nc.MaxPayload()), q.link.pace)}, from, most)
-	return held, q.brokerFailed(ctx, err)
+	held := 0
+	last, err := leader.SubjectsSince(ctx, subject, func(page map[string]uint64) error {
+		held += int(page[subject])
+		return nil
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
+	}
+	return held, last, nil
+}
+
+// peekPage bounds ONE pull, so a long list is paged rather than silently cut.
+const peekPage = 256
+
+// peekBackstop reaps a throwaway consumer whose peek never returned.
+//
+// A BACKSTOP, NOT A LIFETIME: every peek deletes its own consumer, so this
+// covers only a reader that died mid-walk; a live one pulls again every
+// [letterQuiet]. Kept short because a leaked ack-none consumer holds INTEREST,
+// and on an interest-retention stream keeps messages the real subscription
+// acked: an inspection that changes what the stream retains.
+const peekBackstop = 30 * time.Second
+
+// peek reads up to limit messages from subjects, in the stream's order,
+// starting at a stream sequence, WITHOUT consuming them — through a throwaway
+// ack-none consumer. Inspecting a backlog must never change it.
+//
+// To the consumer's end ([walk]), never to a quiet pull: one the broker held
+// past a client's wait read as fewer messages than it holds. limit only caps
+// the read: the stream-sized count includes mail below a group's ack floor.
+func (q *Queue) peek(
+	ctx context.Context,
+	stream string,
+	subjects []string,
+	from uint64,
+	limit int,
+) ([]*events.Event, error) {
+	subject := strings.Join(subjects, ", ")
+	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
+		FilterSubjects: subjects,
+		// By sequence, so a caller can skip what it has finished with. A
+		// filtered consumer starts at the first MATCHING message at or after
+		// it, so a floor on another subject's message is harmless.
+		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:   from,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("peek consumer: %w", err)
+	}
+	defer drop()
+	pending := cons.CachedInfo().NumPending
+	if pending == 0 {
+		return nil, nil
+	}
+	p, err := q.pulls(stream, cons)
+	if err != nil {
+		return nil, fmt.Errorf("peek %s: %w", subject, err)
+	}
+	defer p.Stop()
+
+	var out []*events.Event
+	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
+		ev, decodeErr := peeked(d.Msg.Data)
+		if decodeErr == nil {
+			out = append(out, ev)
+		}
+		return decodeErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("peek %s: %w", subject, err)
+	}
+	return out, nil
 }
 
 // Attachments reports every (topic, group) pair THIS client is attached to.

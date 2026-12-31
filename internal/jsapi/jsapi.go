@@ -113,8 +113,8 @@
 // a leader that states less until it does so again after [lessFor], and against no other stream of
 // the name, told by when the broker made it ([Index.Made]).
 //
-// A stream's messages from a sequence on ([Leader.Messages]) are a pass held to the same: after
-// an index, and up to that index's end.
+// A stream's messages ([Leader.Messages]) are a pass held to the same: after an index, and up to
+// that index's end.
 //
 // ONE MESSAGE AT A SEQUENCE, or the next from it, is the same on every copy that has it, so
 // [Leader.At] and [Leader.Next] hold finding none alone to that. An info ([Leader.Info]) is taken

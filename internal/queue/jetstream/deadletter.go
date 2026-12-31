@@ -33,6 +33,18 @@ import (
 // the stream the keep expects (`Nats-Expected-Stream`).
 const letterHeader = "Crewlet-Dead-Letter"
 
+// letterQuiet is how long a reader of a throwaway consumer (a peek or a
+// [copyRead]) hears nothing from its pull before it asks the consumer about
+// itself ([jsapi.Pulls.Quiet]); a pull the consumer says it is answering, a
+// whole message crossing a link among them, is waited on past it.
+//
+// One second, for internal/objstore/natsobj's quietWait reason: a cluster
+// routinely drops a new consumer's first pull (sent before the reader's member
+// hears who serves it), and a read that waited out a long pull would wait
+// for every such drop. Asked after a quiet second, the consumer says it
+// delivered nothing, and the next pull reaches it.
+const letterQuiet = time.Second
+
 // KeepDeadLetter implements queue.EventQueue: body stored on subject in the
 // dead-letter stream with header beside it, the broker's acknowledgement the
 // proof it is durable — and a duplicate's acknowledgement, of a keep of id
@@ -117,7 +129,7 @@ func (q *Queue) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept
 	if err != nil {
 		return nil, err
 	}
-	held, err := q.fromLeader(ctx, letters.stream, []string{subject}, 1, 0, true)
+	held, err := q.fromLeader(ctx, []string{subject}, true)
 	if err != nil {
 		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, err)
 	}
@@ -126,6 +138,27 @@ func (q *Queue) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept
 		kept = append(kept, letters.kept(d.Sequence, d.Time, d.Header))
 	}
 	return kept, nil
+}
+
+// fromLeader is every dead letter on subjects, oldest first, by their headers alone where headers
+// says so: one pass over the stream leader's own copy ([jsapi.Leader.Messages]). NEVER THROUGH AN
+// ORDINARY CONSUMER, which the broker puts on any member's copy: one that is behind, or that a failed
+// disk stopped, reads as fewer entries than there are, without an error.
+//
+// OF THE DEAD LETTERS' STREAM AND NO OTHER: it is kept by age, and such a pass over a mailbox would
+// leave the leader's copy short of what is acknowledged meanwhile.
+func (q *Queue) fromLeader(ctx context.Context, subjects []string, headers bool) ([]jsapi.Delivery, error) {
+	leader, err := jsapi.NewLeader(q.js, streamDeadLetter)
+	if err != nil {
+		return nil, err
+	}
+	timing, largest := q.provisioning(), int(q.nc.MaxPayload())
+	held, err := leader.Within(timing.Lookup).Messages(ctx, jsapi.Pass{Filters: subjects, HeadersOnly: headers,
+		Term: timing.OwnTerm, Quiet: jsapi.PassQuiet(largest, q.link.pace)})
+	if errors.Is(err, jsapi.ErrPassLost) {
+		err = fmt.Errorf("a dead letter may be %d bytes large, and may still be crossing: %w", largest, err)
+	}
+	return held, q.brokerFailed(ctx, err)
 }
 
 // DeadLetterFrame implements queue.EventQueue: the payload of the entry seq,

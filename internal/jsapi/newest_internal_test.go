@@ -141,21 +141,19 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	}
 }
 
-// question is a [jsprovision.Question] that a case answers.
-type question func(context.Context) error
-
-func (q question) Ask(ctx context.Context) error { return q(ctx) }
-
-// A WORD IS WAITED FOR AS LONG AS A LINK CAN BE CARRYING IT, for minutes where the largest message
-// takes that long, AND NO LONGER ONCE THE LEADER SHOWS THAT NOTHING IS ON ITS WAY: a consumer that a
-// link lost is found out in seconds. In process five seconds are all there is to wait, and nobody is
-// asked.
+// A CONSUMER THAT SAYS NOTHING IS GONE ONCE THE LEADER SHOWS THAT NOTHING IS ON ITS WAY, and no
+// sooner: across a link, and between two members too, a message of megabytes can take longer than any
+// silence means. A consumer that is gone is found out in five seconds where the leader answers at
+// once. Where it never does, the wait has an end. A pass whose messages are all small waits five
+// seconds, and nobody is asked.
 //
-// Mutations: in word wait the whole crossing whatever the leader answers; take its answer for the
-// consumer's end at once; give up while the leader has not answered; ask in process too.
-func TestAWordIsWaitedForAsLongAsALinkCanBeCarryingIt(t *testing.T) {
+// Mutations: in word wait the whole time whatever the leader answers; take its answer for the
+// consumer's end at once; give up while the leader has not answered; ask it before anything is
+// late, or where nothing large may be crossing.
+func TestAConsumerIsGoneOnceNothingIsOnItsWay(t *testing.T) {
 	t.Parallel()
 	const crossing = PassIdle + 4*time.Minute
+	const late = PassIdle - jsprovision.ReadTerm
 	for _, tc := range []struct {
 		name   string
 		quiet  time.Duration
@@ -164,14 +162,14 @@ func TestAWordIsWaitedForAsLongAsALinkCanBeCarryingIt(t *testing.T) {
 		asked  bool
 		took   time.Duration
 	}{
-		{"in process, soon", PassIdle, time.Second, time.Second, false, time.Second},
-		{"in process, never", PassIdle, 0, time.Second, false, PassIdle},
-		{"across a link, soon", crossing, 4 * time.Second, time.Second, false, 4 * time.Second},
+		{"soon", PassIdle, time.Second, time.Second, false, time.Second},
+		{"soon, where a large one may be crossing", crossing, late - time.Second, time.Second, false, late - time.Second},
 		{"a large one crossing, the answer behind it", crossing, 3 * time.Minute, 3 * time.Minute, true, 3 * time.Minute},
-		{"a beat just behind the answer", crossing, PassIdle + 1500*time.Millisecond, time.Second, true,
-			PassIdle + 1500*time.Millisecond},
-		{"its consumer gone", crossing, 0, 2 * time.Second, true, PassIdle + 3*time.Second},
+		{"a beat just behind the answer", crossing, late + 1500*time.Millisecond, time.Second, true, late + 1500*time.Millisecond},
+		{"its consumer gone", crossing, 0, time.Millisecond, true, PassIdle + time.Millisecond},
+		{"its consumer gone, the leader slower to answer", crossing, 0, 2 * time.Second, true, PassIdle + 2*time.Second},
 		{"nobody answers", crossing, 0, 0, true, crossing},
+		{"nothing large, never", PassIdle, 0, time.Second, false, PassIdle},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			want, put, began := &nats.Msg{}, false, time.Now()
@@ -186,7 +184,7 @@ func TestAWordIsWaitedForAsLongAsALinkCanBeCarryingIt(t *testing.T) {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
-			}, question(func(ctx context.Context) error {
+			}, func(ctx context.Context) error {
 				put = true
 				var answered <-chan time.Time
 				if tc.answer > 0 {
@@ -198,9 +196,12 @@ func TestAWordIsWaitedForAsLongAsALinkCanBeCarryingIt(t *testing.T) {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-			}))
+			})
 			if took := time.Since(began); took != tc.took || put != tc.asked {
 				t.Errorf("%s: it took %v and asked %t, want %v and %t", tc.name, took, put, tc.took, tc.asked)
+			}
+			if ended := err != nil && strings.Contains(err.Error(), "nothing arrived for"); ended != (tc.took == crossing) {
+				t.Errorf("%s: %v, want it said that nothing came in all that time: %t", tc.name, err, tc.took == crossing)
 			}
 			if tc.at > 0 && (got != want || err != nil) || tc.at == 0 && err == nil {
 				t.Errorf("%s: got %v, %v", tc.name, got, err)

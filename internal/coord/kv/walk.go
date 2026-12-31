@@ -462,7 +462,7 @@ func (r *leaderReader) anew(ctx context.Context, key string) (jetstream.KeyValue
 }
 
 func (r *leaderReader) proven(ctx context.Context, key string, how jsapi.Reading) (jetstream.KeyValueEntry, error) {
-	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.quiet(key)
+	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.passQuiet([]string{key})
 	how.Unproven = func(err error) {
 		r.of.said.unproven.Do(func() {
 			slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)
