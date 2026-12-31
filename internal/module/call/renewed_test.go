@@ -89,6 +89,18 @@ func (f *fleet) row(t *testing.T) kept {
 	return k
 }
 
+// rekey seals what the fleet keeps anew, as it is.
+func (f *fleet) rekey(t *testing.T) {
+	t.Helper()
+	text, version, err := f.keeper.Held(t.Context(), "access")
+	if err == nil {
+		_, err = f.keeper.Put(t.Context(), "access", text, version)
+	}
+	if err != nil {
+		t.Errorf("the rekey: %v", err)
+	}
+}
+
 // WHAT WORKS ONCE IS USED ONCE IN A FLEET, however many of its nodes want what it brings, and
 // the next one is asked with what the last answer brought.
 func TestOneNodeFetchesForAll(t *testing.T) {
@@ -246,6 +258,54 @@ func TestAStoresLostAnswerLosesNothing(t *testing.T) {
 		}
 		f.asks(t, "pasted-1")
 	})
+}
+
+// WHAT A REKEY SEALS ANEW IS STILL WHAT WAS USED UP, so what came of it takes its place, at once
+// or with the next request. Taken for another node's, what came would be nowhere, and the depot
+// asked with a refresh token that has worked already.
+//
+// Mutations: take what stands there for another's; tell what is left over by its version.
+func TestARekeyMeanwhileLosesNothing(t *testing.T) {
+	t.Parallel()
+	for name, away := range map[string]time.Duration{"at once": 0, "with the next request": time.Minute} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFleet(t)
+			by := f.node(t, false)
+			if err := f.list(t.Context(), by); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(moduletest.TokenLasts)
+			back := time.Now().Add(away)
+			f.keeper.Fails = func(step string) error {
+				if step == "put" && time.Now().Before(back) {
+					return errors.New("no leader")
+				}
+				return nil
+			}
+			if away == 0 {
+				f.Rotate = func(http.ResponseWriter, string) bool { f.rekey(t); return false }
+			}
+			if err := f.list(t.Context(), by); (err != nil) != (away > 0) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if away > 0 {
+				time.Sleep(time.Until(back))
+				f.rekey(t)
+				if err := f.list(t.Context(), by); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			f.asks(t, "pasted-1", "refresh-001")
+			if k := f.row(t); k.Next != "refresh-002" {
+				t.Errorf("%s: the fleet keeps %+v", name, k)
+			}
+			time.Sleep(moduletest.TokenLasts)
+			if err := f.list(t.Context(), by); err != nil {
+				t.Errorf("%s, and the next one: %v", name, err)
+			}
+			f.asks(t, "pasted-1", "refresh-001", "refresh-002")
+		})
+	}
 }
 
 // WHERE ANOTHER NODE KEPT ONE MEANWHILE, its turn having come before this one was done, that one

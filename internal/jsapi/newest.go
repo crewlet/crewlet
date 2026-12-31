@@ -25,9 +25,10 @@ import (
 // and by the check a message read passes (JetStreamIsStreamLeader). It proposes and stores nothing,
 // so nobody removes it: the leader drops it once unheard for [passStays].
 //
-// NEVER OVER A STREAM KEPT BY INTEREST. The leader alone counts it as a reader that wants the rest:
-// a message acknowledged while it stands goes from the leader's copy when it goes, and stays on the
-// others' where an older one lies before it (measured on v2.15.4).
+// NEVER OVER A STREAM THAT DROPS WHAT WAS READ: a work queue, as every mailbox stream is, or one kept
+// by interest. The leader alone counts the pass as a reader (measured on v2.15.4). One without
+// acknowledgements deletes what no other reader is to have. With them, what others acknowledge while it
+// stands goes from the leader's copy alone (by interest) or stays for good (a work queue of one copy).
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.

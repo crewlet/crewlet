@@ -58,6 +58,9 @@ func (s *FleetSettings) GiveUp(ctx context.Context, store string, check bool) (S
 		if check || out.Again {
 			return out, nil
 		}
+		if err = stillAsks(ctx); err != nil {
+			return out, err
+		}
 		if _, ok, err := fleet.SetObjectBackends(ctx, without); err != nil {
 			return out, fmt.Errorf("%w: %w", ErrFleetSettingsUnanswered, err)
 		} else if ok {

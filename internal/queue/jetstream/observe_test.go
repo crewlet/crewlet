@@ -134,8 +134,11 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 		mutate func(*jetstream.StreamConfig)
 		field  string
 	}{
-		"subjects":             {func(c *jetstream.StreamConfig) { c.Subjects = []string{"crewlet.other.>"} }, "subjects"},
-		"retention":            {func(c *jetstream.StreamConfig) { c.Retention = jetstream.InterestPolicy }, "retention"},
+		"subjects":  {func(c *jetstream.StreamConfig) { c.Subjects = []string{"crewlet.other.>"} }, "subjects"},
+		"retention": {func(c *jetstream.StreamConfig) { c.Retention = jetstream.InterestPolicy }, "retention"},
+		"republish": {func(c *jetstream.StreamConfig) {
+			c.RePublish = &jetstream.RePublish{Source: ">", Destination: "heard.>", HeadersOnly: true}
+		}, "republish"},
 		"discard":              {func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }, "discard"},
 		"deny_delete":          {func(c *jetstream.StreamConfig) { c.DenyDelete = false }, "deny_delete"},
 		"allow_rollup":         {func(c *jetstream.StreamConfig) { c.AllowRollup = true }, "allow_rollup"},
@@ -162,6 +165,27 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 					"operator has to know which value to change", err, tc.field)
 			}
 		})
+	}
+}
+
+// A REFUSAL NAMES WHAT HELPS: a stream that is a work queue on one side only has
+// to be deleted, with what it holds, and any other difference is a setting's.
+//
+// Mutation: give every difference the advice to change the stream.
+func TestARefusedStreamIsToldWhatHelps(t *testing.T) {
+	t.Parallel()
+	q := domainQueue(t, probeDomain())
+	live, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, probeDomain().Name)
+	if err != nil {
+		t.Fatalf("read the created stream: %v", err)
+	}
+	for want, deleted := range map[jetstream.RetentionPolicy]bool{jetstream.WorkQueuePolicy: true, jetstream.InterestPolicy: false} {
+		config := live.Config
+		config.Retention = want
+		err := q.observeStream(probeDomain().spec(), config, live)
+		if err == nil || strings.Contains(err.Error(), "delete this one, with every message it still holds") != deleted {
+			t.Errorf("a stream to be kept by %s is refused with %v; that it has to be deleted is said: want %t", want, err, deleted)
+		}
 	}
 }
 

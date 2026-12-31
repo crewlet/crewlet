@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // NodeScanner answers a bucket range out of the tables this process holds.
@@ -51,12 +52,8 @@ func (n NodeScanner) Scan(ctx context.Context, q FanQuery, shards Assignment) (S
 	// does not, so it is the truer reason a range went unscanned. PER
 	// SOURCE, for the reason building is — a query naming only the corpus
 	// whose copy serves is answered normally.
-	if n.Copies != nil {
-		for _, src := range n.Index.covered(q.Sources...) {
-			if !n.Copies.Serves(ctx, src) {
-				return Slice{Shards: shards, OutOfService: true}, nil
-			}
-		}
+	if !n.serves(ctx, q) {
+		return Slice{Shards: shards, OutOfService: true}, nil
 	}
 	// BEFORE THE SCAN, because a scan over an index that has not finished
 	// its first lap answers almost nothing and is indistinguishable from a
@@ -85,5 +82,16 @@ func (n NodeScanner) Scan(ctx context.Context, q FanQuery, shards Assignment) (S
 	if err != nil {
 		return Slice{}, err
 	}
+	// AND ONCE MORE: a file put in place meanwhile may not say where its rows stand.
+	if !n.serves(ctx, q) {
+		return Slice{Shards: shards, OutOfService: true}, nil
+	}
 	return Slice{Shards: shards, Hits: hits}, nil
+}
+
+// serves reports whether every copy that q reads is in service.
+func (n NodeScanner) serves(ctx context.Context, q FanQuery) bool {
+	return n.Copies == nil || !slices.ContainsFunc(n.Index.covered(q.Sources...), func(src Source) bool {
+		return !n.Copies.Serves(ctx, src)
+	})
 }

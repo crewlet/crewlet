@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -229,6 +230,95 @@ func TestALoginThatMayNotBeKeptLeavesNothing(t *testing.T) {
 			for _, left := range []string{written, filepath.Join(p.ws.Root(), loginGenerationFile)} {
 				if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("%s is left (%v): the next command carries that login out", left, err)
+				}
+			}
+		})
+	}
+}
+
+// NOR DOES ONE THAT NOBODY HAD SAID YES TO as its process was killed: the next command finds it
+// in the login home and drops it. One that somebody had said yes to is carried out then.
+//
+// Mutations: carry out whatever is found; have the record say nothing of it; leave the record as
+// it was after the yes.
+func TestALoginLeftBeforeAnybodyAllowedItIsDropped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		allowed bool
+		want    string
+	}{
+		"killed before the yes": {want: `{"token":"k-held"}`},
+		"killed after the yes":  {allowed: true, want: `{"token":"k-new"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := deviceProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-held"})
+			p.profile.StatusArgs = []string{"-test.run=TestFakeHarness", "store-list"}
+			signsIn := func(keep func(context.Context) error) error {
+				return DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { approve(t, p) }, keep)
+			}
+			if err := signsIn(wanted); err != nil {
+				t.Fatalf("sign the entry in: %v", err)
+			}
+			p.env["FAKE_LOGIN_KEY"] = "k-new"
+			written, record := filepath.Join(p.ws.loginHome(), ".fake", "creds.json"), filepath.Join(p.ws.Root(), loginGenerationFile)
+			// left is what a process that is killed now leaves on disk.
+			left, killed := map[string][]byte{}, make(chan struct{})
+			kill := func() {
+				defer close(killed)
+				for _, path := range []string{written, record} {
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Error(err)
+					}
+					left[path] = raw
+				}
+			}
+			err := signsIn(func(ctx context.Context) error {
+				if !tc.allowed {
+					kill()
+					return errors.New("its process is gone")
+				}
+				// The carry waits for this lock, so it is killed after the yes and before that.
+				unlock, err := p.ws.lockShared(ctx)
+				go func() {
+					defer unlock()
+					defer kill()
+					for limit := time.After(20 * time.Second); ; { //fixedwait:liveness
+						if gen, open, err := readGeneration(record); err == nil && open && !gen.Asks {
+							return
+						}
+						select {
+						case <-time.After(5 * time.Millisecond): //fixedwait:liveness
+						case <-limit:
+							t.Error("the record of the home never said that the login may be kept")
+							return
+						}
+					}
+				}()
+				return err
+			})
+			if <-killed; (err == nil) != tc.allowed {
+				t.Fatalf("DeviceLogin = %v", err)
+			}
+			writeCreds(t, p, `{"token":"k-held"}`)
+			if err := os.MkdirAll(filepath.Dir(written), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for path, raw := range left {
+				if err := os.WriteFile(path, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.Status(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+				t.Fatalf("Status: %v", err)
+			}
+			if creds := readCreds(t, p); creds != tc.want {
+				t.Errorf("the entry's login is %q once a later command ran, want %q", creds, tc.want)
+			}
+			for _, path := range []string{written, record} {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is still there (%v)", path, err)
 				}
 			}
 		})

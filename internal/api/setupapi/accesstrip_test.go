@@ -83,7 +83,7 @@ func TestAPersonMakesAnAgentsAccountThemselves(t *testing.T) {
 	s.access.landed = connection.Landed{Then: "approve", Brought: true}
 	if res := s.lands(t, who, state); res.Code != http.StatusSeeOther ||
 		!strings.HasPrefix(res.Header().Get("Location"), fixtureExternalBase+"/trips/robots/go?state=") ||
-		!slices.Equal(s.access.cameBack, []string{"sre-lead@robots create made by ada.admin"}) {
+		!slices.Equal(s.access.cameBack, []string{"sre-lead@robots create made by ada.admin in " + who.Via}) {
 		t.Fatalf("landing answers %d %v, and the program is asked %q", res.Code, res.Header(), s.access.cameBack)
 	}
 	synced := func(brought bool) {

@@ -17,8 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// HOW MANY AGENTS A COMPANY HAS IS NOT THE BROKER'S TO DECIDE: each has two consumers on one
-// stream, its inbox and its lane, and the embedded broker holds that stream to no number of them.
+// HOW MANY AGENTS A COMPANY HAS IS NOT THE BROKER'S TO DECIDE: each has three consumers on one
+// stream, two of them its mailbox's (the inbox and its lane), and the embedded broker holds that
+// stream to no number of them.
 //
 // Mutation: leave the limit to nats-server, and the agent past half of it has no mailbox.
 func TestAnEmbeddedBrokerHoldsTheMailboxesOfAnyCompany(t *testing.T) {

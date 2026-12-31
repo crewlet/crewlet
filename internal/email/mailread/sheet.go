@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -28,6 +29,7 @@ type sheet struct {
 	length int // of the texts of all lines
 
 	now    []byte    // the line that is being written
+	judged int       // how much of it has no link that a bracket could still be added to ([sheet.touches])
 	blank  bool      // whether a blank is due before what comes next on it
 	gap    bool      // whether an empty line is due before the next line
 	item   string    // the bullet or the number of an item, due at the beginning of the next line
@@ -85,7 +87,7 @@ func (s *sheet) mark(text string) {
 
 // put writes a word behind what stands on the line.
 func (s *sheet) put(word string) {
-	if s.begin(); s.blank {
+	if s.begin(); s.blank || s.touches(word) {
 		s.write(" ")
 	}
 	s.write(word)
@@ -98,7 +100,9 @@ func (s *sheet) keep(text string) {
 		return
 	}
 	s.checkHosts(text)
-	s.begin()
+	if s.begin(); s.touches(text) {
+		s.write(" ")
+	}
 	run := 0
 	s.write(strings.Map(func(c rune) rune {
 		if c != ' ' {
@@ -110,6 +114,17 @@ func (s *sheet) keep(text string) {
 	}, text))
 	s.seen++
 	s.spoken++
+}
+
+// touches is whether text begins with a bracket that would pass for a part of the link which the line ends in: a
+// page ends the link before it, and [cleaned] knows one text at a time.
+func (s *sheet) touches(text string) bool {
+	if !strings.HasPrefix(text, "[") {
+		return false
+	}
+	before := string(s.now[s.judged:])
+	s.judged = len(s.now)
+	return mailtext.GoesOver(before, '[')
 }
 
 // begin begins a line, if none was begun.
@@ -160,7 +175,7 @@ func (s *sheet) newline() {
 		s.now = append(append(s.now, ' '), marks...)
 	}
 	s.add(line{text: string(s.now)})
-	s.now = s.now[:0]
+	s.now, s.judged = s.now[:0], 0
 }
 
 // add adds a line behind the others.

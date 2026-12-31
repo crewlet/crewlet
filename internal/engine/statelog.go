@@ -1740,7 +1740,8 @@ func (p publishedFloors) unsaid() (said publishedFloors, damaged map[string]erro
 	said, damaged = publishedFloors{domains: maps.Clone(p.domains), at: p.at}, map[string]error{}
 	for domain, got := range p.domains {
 		if errors.Is(got.err, coord.ErrFloorUnreadable) {
-			said.domains[domain], damaged[domain] = domainFloor{row: coord.TrimFloor{Domain: domain}, found: true}, got.err
+			row := coord.TrimFloor{Domain: domain, Version: got.row.Version}
+			said.domains[domain], damaged[domain] = domainFloor{row: row, found: true}, got.err
 		}
 	}
 	return said, damaged

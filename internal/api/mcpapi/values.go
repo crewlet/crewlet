@@ -141,7 +141,8 @@ func (s *Service) serveValue(w http.ResponseWriter, r *http.Request, rec *types.
 	}
 	if test {
 		check, ok := s.testValue(w, r, company, slot, value, by)
-		if !ok {
+		// SIGNED OUT DURING THE TEST, they leave nothing behind.
+		if !ok || !auth.StillIn(w, r) {
 			return
 		}
 		answer.Check = &check

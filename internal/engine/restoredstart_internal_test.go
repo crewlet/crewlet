@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -184,7 +185,7 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 		}
 		row.Domain, row.Floor, row.At = usageName, max(row.Floor, d.since+1), time.Now().UTC()
 		row.RemovedFrom = stats.CreatedAt.UTC()
-		if err := b.fleet.PutFloor(t.Context(), row); err != nil {
+		if err := coordtest.SetFloor(t.Context(), b.fleet, row); err != nil {
 			t.Fatalf("leave the tail's floor on the usage log: %v", err)
 		}
 	}
@@ -853,7 +854,7 @@ func TestAHealthIsWeighedByTheStreamItsPositionIsOn(t *testing.T) {
 	// Past the log's age limit, so what was consumed as it was made has aged out.
 	made := time.Now().UTC().Truncate(time.Second).Add(-days.Stream().MaxAge - 48*time.Hour)
 	fleet := coordmem.NewFleet()
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days.Name(), At: made,
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{Domain: days.Name(), At: made,
 		Floor: 40, Removed: 40, RemovedFrom: made}); err != nil {
 		t.Fatalf("publish the row: %v", err)
 	}
@@ -908,7 +909,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 			fleet := coordmem.NewFleet()
 			if tc.row != nil {
 				tc.row.Domain, tc.row.At = days.Name(), made
-				if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+				if err := coordtest.SetFloor(t.Context(), fleet, *tc.row); err != nil {
 					t.Fatalf("publish the row: %v", err)
 				}
 			}
@@ -929,7 +930,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		t.Errorf("under a row nobody could read the rows are compared with %+v (%v), want nothing", gone, err)
 	}
 	// ON A LOG THAT CLAIMS AN IDENTITY the row's instant is the last removed record's alone.
-	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: worklet.Domain{}.Name(), TrimTo: 40, Floor: 40, Removed: 40,
+	if err := coordtest.SetFloor(t.Context(), s.fleet, coord.TrimFloor{Domain: worklet.Domain{}.Name(), TrimTo: 40, Floor: 40, Removed: 40,
 		RemovedFrom: made, RemovedAt: made.Add(time.Minute), At: made.Add(time.Hour), By: "node-a"}); err != nil {
 		t.Fatalf("publish the tracker's floor: %v", err)
 	}

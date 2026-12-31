@@ -330,8 +330,8 @@ children each, 21 in all. Serving first means the dashboard,
 REST API and every webhook route answer in that window, and `/health`
 says honestly that the node holds no seats yet: its `seats` list is the seats
 claimed so far, which is none. `/ready` carries no seats. Webhooks
-arriving in the window are retained, because a seat's
-mailbox is created before any claiming.
+arriving in the window wait: a mailbox keeps a letter whether or not anything
+reads there yet.
 
 ---
 
@@ -428,8 +428,10 @@ most of a fleet's mail.
 
 **The mailbox exists whether or not the seat is running.** A seat's inbox is a
 durable consumer created with nothing attached; it retains what is
-published while no node holds the seat. So a rolling upgrade, a seat moving between nodes and a node still booting lose nothing. Every node creates a mailbox for *every* seat in the company, not only for those it runs: the mailbox streams use interest retention, so a
-publish to a subject no durable consumer covers is dropped silently.
+published while no node holds the seat. So a rolling upgrade, a seat moving
+between nodes and a node still booting lose nothing. Every node creates a
+mailbox for *every* seat in the company, not only for those it runs, and what
+is published to a seat before its mailbox exists waits for it.
 
 **One trace covers the whole path.** The webhook edge starts the span, the wake
 event carries `trace_id` and `parent_span_id` forward, and every event the turn
@@ -703,8 +705,8 @@ Every key of every bucket is of a class its bucket declares, held to the class's
 | **`CREWLET_NOTIFICATIONS`** | `crewlet.notifications.>` |
 | **`CREWLET_EVENTS`** | `crewlet.events.>` |
 | **`CREWLET_CONFIG`** | `crewlet.config.>` |
-| **`CREWLET_DLQ`** | `dlq.>` — *deliberately outside* `crewlet.*`. Kept by the event stream's age, never by interest: a subscription's poison for an operator to read, and a wake feed's dead letters on `dlq.changefeed.>` — a record no node could read in the hour its feed handed it back, kept whole with its sealed frame — which the first node whose feed starts able to read one replays and drops, or an operator who has given its wake up discards (`crewlet feeds discard`) ([Dead letters](event-system.md#dead-letters)) |
-| **`CREWLET_CUSTODY`** | `crewlet.custody.>` — the events of nodes without `data`, in batches, until one data node keeps each; a mailbox (interest retention) aged at the event log's horizon. *Outside* `crewlet.events.*`, whose broadcast every dashboard streams |
+| **`CREWLET_DLQ`** | `dlq.>` — *deliberately outside* `crewlet.*`. Kept by the event stream's age: a subscription's poison for an operator to read, and a wake feed's dead letters on `dlq.changefeed.>` — a record no node could read in the hour its feed handed it back, kept whole with its sealed frame — which the first node whose feed starts able to read one replays and drops, or an operator who has given its wake up discards (`crewlet feeds discard`) ([Dead letters](event-system.md#dead-letters)) |
+| **`CREWLET_CUSTODY`** | `crewlet.custody.>` — the events of nodes without `data`, in batches, until one data node keeps each; a mailbox aged at the event log's horizon. *Outside* `crewlet.events.*`, whose broadcast every dashboard streams |
 | **`CREWLET_FAILED`** | `failed.>` — *one message per subject*: an empty mark for each subscription message a delivery failed **as itself**, written by the member that failed it and read by whichever member's return spends the message's budget, so a message one member failed is kept with the poison though another member handed its last delivery back ([Dead letters](event-system.md#dead-letters)). Deleted once the message is settled, and kept no longer than the event stream's age |
 | **`CREWLET_TRACKER_LOG`** | `crewlet.tracker.log.>` — **the write-ahead log the replicated estate's tracker tables are derived from.** One subject per object, which is what makes the subject the unit two writers contend on; retention is bounded by durability rather than by age. Two of its subjects carry no object at all: **`…log.barrier`**, which every `linearizable` read appends one record to and then waits through what precedes it — every record that writes a row committed, and no barrier's commit waited for, since a barrier writes no row on any node; the acknowledgement is what proves a quorum agrees on a position, where a field read can be served by an isolated former leader; and **`…log.rankorder.<PROJECT>`**, which is where a board drag is arbitrated, so two people reordering one project's board contend and two reordering different ones never do |
 | **`CREWLET_PAGES_LOG`** | `crewlet.pages.log.>`, **the ordered log the replicated estate's knowledge base is derived from**. The same shape as the tracker's: one subject per object, so two writers saving one page contend at the broker and two saving different pages never do. Retention is bounded by what every data node has already applied rather than by age, because a page is a fact for the life of the deployment and removing one is a decision somebody takes rather than a horizon that reaps it while a person is still reading it |
@@ -741,10 +743,10 @@ duty, which deletes the objects no row names, abandons uploads that never
 finished, and audits that every object a live row names is there and whole. See
 [Object Store](object-store.md).
 
-**Mailboxes and event history are different kinds of stream.** The two
-mailbox streams use *interest* retention — a message lives until its durable
-consumer acks it, which is what makes a seat's inbox a mailbox rather than a
-log. The event, config and dead-letter streams use *limits* retention: events
+**Mailboxes and event history are different kinds of stream.** The three
+mailbox streams are *work queues* — a message lives until the one group that
+reads its topic acks it, which is what makes a seat's inbox a mailbox rather
+than a log. The event, config and dead-letter streams use *limits* retention: events
 and dead letters age out, and config nudges age out within the hour because
 losing one costs a poll interval and never a revision.
 

@@ -31,6 +31,8 @@ const (
 	pluginWord   = "knot-from-the-plugin"
 	staleWord    = "ruff-from-the-old-plugin"
 	farWord      = "lapwing-from-the-installed-plugin"
+	nearWord     = "pipit-from-the-written-plugin"
+	vendorSkill  = "dotterel-the-vendors-skill" // its name
 	importedWord = "godwit-in-the-import"
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"

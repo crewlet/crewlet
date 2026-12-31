@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -289,6 +292,29 @@ func TestARequestsGrantThatCannotBeSavedWritesNothing(t *testing.T) {
 					revision, s.sreGrants(t))
 			}
 		})
+	}
+}
+
+// A REQUEST'S GRANT IS SAVED ONLY FOR WHOEVER IS STILL SIGNED IN once the vendor has said what
+// it offers, and whoever isn't is told so. The CONTROL is one who stays.
+//
+// Mutations: ask nothing before the save; tell where nobody knows that they were signed out; tell
+// whoever was that what they chose can't be granted.
+func TestARequestsGrantIsSavedOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	for state, now := range meanwhiles {
+		s, person := newGrantsSurface(t), authtest.SignIn(t)
+		s.access.requests = map[string]seataccess.GrantRequest{"abcde12345": logsRequest("abcde12345", "sre")}
+		s.access.asked = func() { now.is(person) }
+		err := errors.New("nobody was let in")
+		person.Through(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			err = s.setup.SaveRequestedGrant(r.Context(), "sre", "abcde12345", false, func(bool) error { return nil })
+		})).ServeHTTP(httptest.NewRecorder(), request(http.MethodPost, "/setup/integrations/robots/access", "", nil))
+		out, stays := now.answers == http.StatusUnauthorized, now.answers == http.StatusOK
+		if (err == nil) != stays || errors.Is(err, builtin.ErrUnauthenticated) != out ||
+			errors.Is(err, builtin.ErrUndecidable) == (out || stays) || len(s.sreGrants(t)) == 1 != stays {
+			t.Errorf("%s by then: the save answers %v, and the agent holds %+v", state, err, s.sreGrants(t))
+		}
 	}
 }
 

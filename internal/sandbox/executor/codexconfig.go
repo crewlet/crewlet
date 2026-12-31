@@ -309,6 +309,13 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = box.WriteFile(ctx, paths.CodexStartTrusted(), []byte(guarded.trusts)); err != nil {
 		return "", fmt.Errorf("executor: writing whether the run's Codex trusts the directory it starts in: %w", err)
 	}
+	plugins, err := codexPluginsConfig(paths, guarded.plugins)
+	if err == nil {
+		err = box.WriteFile(ctx, paths.CodexPlugins(), plugins)
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: writing which plugins the run's settings switch on: %w", err)
+	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
 		if fresh, err = codexConfigOver(home, codexConfigTOML(freshServers(f.MCPServers, served), system), guarded.layers, handed); err != nil {

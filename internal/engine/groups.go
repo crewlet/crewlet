@@ -45,7 +45,8 @@ var fleetGroups = []fleetGroup{
 		Name: observe.CustodyGroup,
 		Data: true,
 		Why: "writes a stateless node's events into this node's event log, which " +
-			"a node without data deletes at every boot",
+			"a node without data deletes at every boot, and its letters may be too large to " +
+			"cross such a node's link ([queue.LargestMessage])",
 	},
 }
 

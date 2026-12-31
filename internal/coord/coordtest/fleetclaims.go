@@ -338,6 +338,43 @@ var spendClaimCases = []fleetCase{{
 		}
 	},
 }, {
+	// LOOKED UP AS IT STANDS, AND NOT MADE BY THAT: whoever asks after a claim that nobody made
+	// is told so however often, and it can be made afterwards.
+	name: "a spend claim is looked up without being made",
+	fn: func(h *fleetHarness) {
+		looks := func(when string, want bool) {
+			h.t.Helper()
+			for range 2 {
+				if stands, err := h.f.SpendClaimed(h.ctx, "trip|out"); err != nil || stands != want {
+					h.t.Fatalf("%s: SpendClaimed = (%v, %v), want %v", when, stands, err, want)
+				}
+			}
+		}
+		claims := func(when string, ttl time.Duration) {
+			h.t.Helper()
+			if won, err := h.f.ClaimSpend(h.ctx, "trip|out", ttl); err != nil || !won {
+				h.t.Fatalf("%s: ClaimSpend = (%v, %v), want a win", when, won, err)
+			}
+		}
+		if !h.claim("trip|out", 10*time.Minute) {
+			h.t.Fatal("the delivery claim was refused")
+		}
+		looks("only a delivery was claimed", false)
+		claims("once it was looked up", time.Minute)
+		looks("claimed", true)
+		h.jump(2 * time.Minute)
+		looks("lapsed", false)
+		claims("once it lapsed", 10*time.Minute) // past the jump: [StoreClockJumper]
+		looks("claimed again", true)
+		if err := h.f.ReleaseSpend(h.ctx, "trip|out"); err != nil {
+			h.t.Fatalf("ReleaseSpend: %v", err)
+		}
+		looks("released", false)
+		if stands, err := h.f.SpendClaimed(h.ctx, ""); err == nil {
+			h.t.Fatalf("SpendClaimed of no key answered %v with no error", stands)
+		}
+	},
+}, {
 	name: "a released spend claim can be made again, and an unnamed one is an error",
 	fn: func(h *fleetHarness) {
 		if won, err := h.f.ClaimSpend(h.ctx, "trip|issued", time.Minute); err != nil || !won {

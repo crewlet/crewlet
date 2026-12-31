@@ -68,6 +68,8 @@ type codexGuarded struct {
 	// trusts is the setting by which the run's Codex trusts the start directory
 	// ([codexTrusts]), "" where the launch does not say so ([codexStartAsked.keptOut]).
 	trusts string
+	// plugins is the marketplaces of the plugins the run's settings switch on.
+	plugins []codexPluginMarket
 }
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
@@ -163,6 +165,9 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	out.layers.read = out.layers.read && !unread
 	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
 	out.hooksOff = codexHooksSwitchedOff(read, answered.requirements, paths.CodexHome()+"/config.toml")
+	if out.plugins, err = read.plugins(paths.Home); err != nil {
+		return codexGuarded{}, err
+	}
 	return out, nil
 }
 
@@ -292,19 +297,30 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths, start bool) string {
 // (measured, 0.180.0). So "$gt/box" stands for what that directory lies in, and there and in its
 // `.codex` is each of the real one's whose name the settings hold. BUT NOTHING CODEX WRITES THERE
 // ITSELF: its databases and its own skills it writes as it starts, and a sign-in it renewed there
-// would be gone with the directory. also is another file whose names count, in the shell's words.
+// would be gone with the directory. So a directory it shares with the seat, the skills' or the
+// plugins', is one of its own there. also is another file whose names count, in the shell's words.
 func codexAside(paths Paths, also string) string {
-	own := []string{`"$gh"/skills/.system`}
+	own, shared := []string{`"$gh"/skills/.system`}, []string{"skills"}
 	for _, name := range slices.Concat(codexFolderScope.Folder.Own, codexDotNames) {
-		if name != ".*" && !strings.Contains(name, "/") {
-			own = append(own, `"$gh"/`+name)
+		dir, _, below := strings.Cut(name, "/")
+		if name == ".*" || dir == "**" {
+			continue
+		}
+		own = append(own, `"$gh"/`+name)
+		if below && !slices.Contains(shared, dir) {
+			shared = append(shared, dir)
 		}
 	}
 	home := shellword.Quote(paths.CodexHome())
-	return `gh=$gt/box/.codex; mkdir -p "$gh/skills" && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml"` + also + `) || exit 1
+	made, filled := "", ""
+	for _, dir := range shared {
+		made += ` "$gh/` + dir + `"`
+		filled += `; beside ` + home + `/` + dir + ` "$gh/` + dir + `"`
+	}
+	return `gh=$gt/box/.codex; mkdir -p` + made + ` && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml"` + also + `) || exit 1
 beside() { for be in "$1"/* "$1"/.[!.]*; do bn=${be##*/}; case $2/$bn in ` + strings.Join(own, "|") + `) continue ;; esac
   case $bt in *"$bn"*) [ ! -e "$be" ] || [ -e "$2/$bn" ] || ln -s "$be" "$2/$bn" ;; esac; done; }
-beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"; beside ` + home + `/skills "$gh/skills"
+beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"` + filled + `
 `
 }
 
@@ -317,7 +333,8 @@ const codexConfigFile = "out"
 // codexConfigAsk is the shell asking Codex, as an app-server of its own over
 // stdio, for the configuration it settles on in the start directory and every
 // layer of it (`config/read` with its layers): under env (assignments, each
-// followed by a space) and req's `-c` posture, waiting at most wait. The
+// followed by a space) and req's `-c` posture, fetching nothing
+// ([codexPluginsUnfetched]), waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
 // what the server said in [codexConfigFile], and last there the exit status of
 // one that ended with no answer inside wait ([codexConfigRead.Ended]). flags is
@@ -332,7 +349,7 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration, flag
 	line(codexHere)
 	// Made before Codex starts, as [copilotPointScript] makes Copilot's.
 	line(`: > "$gt/%s" || exit 1`, codexConfigFile)
-	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(append(codexPosture(req), flags...), " "),
+	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(append(append(codexPosture(req), codexPluginsUnfetched), flags...), " "),
 		codexConfigFile)
 	line(`gp=$!`)
 	line(`trap '' PIPE`)
@@ -383,32 +400,56 @@ type codexConfigLayer struct {
 		DotCodexFolder string `json:"dotCodexFolder"`
 	} `json:"name"`
 	Config struct {
-		MCPServers map[string]json.RawMessage `json:"mcp_servers"`
+		MCPServers codexTable `json:"mcp_servers"`
 		// The two the run's copy of the home's is written knowing
-		// ([codexLayers]), decoded apart: a disabled layer may hold any shape.
+		// ([codexLayers]).
 		ShellPolicy json.RawMessage `json:"shell_environment_policy"`
 		Analytics   json.RawMessage `json:"analytics"`
 		// What a layer over the home's has in the place of the run's own.
 		Instructions json.RawMessage `json:"developer_instructions"`
+		// The plugins it switches on or off, and the marketplaces it adds ([codexConfigRead.plugins]).
+		Plugins codexTable `json:"plugins"`
+		Markets codexTable `json:"marketplaces"`
 		codexSettled
 	} `json:"config"`
 	DisabledReason string `json:"disabledReason"`
 }
 
 // codexSettled is the settings the guard reads both as one layer has them and
-// as Codex settles them: how much of a repository's instructions it takes, any
-// shape of which decodes, and what can switch the run's nested hook off, the
-// two names of the hooks feature and each hook's state.
+// as Codex settles them: how much of a repository's instructions it takes, and
+// what can switch the run's nested hook off, the two names of the hooks feature
+// and each hook's state.
 type codexSettled struct {
-	DocLimit json.RawMessage            `json:"project_doc_max_bytes"`
-	DocNames json.RawMessage            `json:"project_doc_fallback_filenames"`
-	Features map[string]json.RawMessage `json:"features"`
-	Hooks    struct {
-		State map[string]struct {
-			Enabled *bool `json:"enabled"`
-		} `json:"state"`
-	} `json:"hooks"`
+	DocLimit json.RawMessage `json:"project_doc_max_bytes"`
+	DocNames json.RawMessage `json:"project_doc_fallback_filenames"`
+	Features codexTable      `json:"features"`
+	Hooks    codexTable      `json:"hooks"`
 }
+
+// codexTable is a table of Codex's settings by its keys, empty where what stands
+// there is none: A LAYER CODEX DOES NOT LOAD MAY HOLD ANYTHING, and comes with the
+// answer as it is written (measured on 0.180.0).
+type codexTable map[string]json.RawMessage
+
+// UnmarshalJSON never fails, so no layer costs the guard the answer.
+func (t *codexTable) UnmarshalJSON(raw []byte) error {
+	var held map[string]json.RawMessage
+	if json.Unmarshal(raw, &held) != nil {
+		held = nil
+	}
+	*t = held
+	return nil
+}
+
+// table is the table t holds at key.
+func (t codexTable) table(key string) codexTable {
+	var held codexTable
+	_ = held.UnmarshalJSON(t[key])
+	return held
+}
+
+// says reports whether t sets key to anything.
+func (t codexTable) says(key string) bool { return len(t[key]) > 0 && string(t[key]) != "null" }
 
 // codexRequirementsFile is the machine's requirements Codex 0.171.0 reads,
 // its top-level `allow_managed_hooks_only` running managed hooks alone (read
@@ -486,15 +527,15 @@ func codexHooksSwitchedOff(read codexConfigRead, requirements, home string) []st
 			continue
 		}
 		for i, layer := range read.Result.Layers {
-			if v, ok := layer.Config.Features[feature]; ok && layer.DisabledReason == "" && string(v) != "null" {
+			if layer.DisabledReason == "" && layer.Config.Features.says(feature) {
 				said = append(said, fmt.Sprintf("%s sets features.%s = false", file(i), feature))
 				break
 			}
 		}
 	}
 	for i, layer := range read.Result.Layers {
-		state, ok := layer.Config.Hooks.State[codexNestedHookKey]
-		if ok && state.Enabled != nil && !*state.Enabled && layer.DisabledReason == "" && layer.Name.Type != "project" {
+		enabled := layer.Config.Hooks.table("state").table(codexNestedHookKey)["enabled"]
+		if string(enabled) == "false" && layer.DisabledReason == "" && layer.Name.Type != "project" {
 			said = append(said, fmt.Sprintf("%s sets hooks.state.%q.enabled = false", file(i), codexNestedHookKey))
 		}
 	}
@@ -529,8 +570,8 @@ func codexGuardVerdict(read codexConfigRead, servers []string) error {
 		}
 		file := layer.file()
 		for _, name := range servers {
-			raw, ok := layer.Config.MCPServers[name]
-			if !ok || string(raw) == "null" {
+			raw := layer.Config.MCPServers[name]
+			if !layer.Config.MCPServers.says(name) {
 				continue
 			}
 			entry := words.Said("[mcp_servers." + name + "]")

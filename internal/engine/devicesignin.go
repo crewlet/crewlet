@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -66,15 +65,6 @@ const deviceFinalWriteBudget = 10 * time.Second
 // ([Engine.rebuildForSealedSecrets]), since the apply rebuilding every entry
 // dwarfs the export and the seal.
 const deviceApproveBudget = setup.RecordDeadline
-
-// deviceAskBudget bounds one question of whether an approved login may be kept
-// ([Engine.awaitStarter]): this node's wait for its rows ([requestReadBudget]),
-// and as long for the broker to say how far they must be.
-const deviceAskBudget = 2 * requestReadBudget
-
-// deviceAskPause is between two of them where this node can't tell: a replay or
-// a broker's election takes seconds, and a node without rows answers at once.
-const deviceAskPause = time.Second
 
 var (
 	// ErrSignInInProgress is a start for an entry whose session is running.
@@ -121,10 +111,8 @@ type deviceSignIns struct {
 	// wait that has begun.
 	stopping bool
 
-	// login is harness.DeviceLogin outside a test, and asks
-	// [Engine.starterStands].
+	// login is harness.DeviceLogin outside a test.
 	login deviceLogin
-	asks  func(ctx context.Context, name string) error
 
 	// approveBudget and finalBudget are [deviceApproveBudget] and
 	// [deviceFinalWriteBudget] outside a test.
@@ -283,7 +271,13 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 			case codes <- coded{record: pending, err: werr}:
 			default:
 			}
-		}, func(ctx context.Context) error { return e.awaitStarter(ctx, through) })
+		}, func(ctx context.Context) error {
+			//nolint:govet // shadow: scoped to this block; see .golangci.yml
+			if err := e.awaitStarter(ctx, through); err != nil {
+				return fmt.Errorf("%w; start it again", err)
+			}
+			return nil
+		})
 		final := e.endDeviceSignIn(sessionCtx, key, stored.ID, agent, by, loginErr)
 		e.unreserveDeviceSession(session.deviceSession, true)
 		ended <- final
@@ -369,36 +363,6 @@ func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSessio
 		login = harness.DeviceLogin
 	}
 	return reservedSession{deviceSession: session, ctx: ctx}, login, nil
-}
-
-// awaitStarter is [Engine.starterStands] for a login that somebody approved at its
-// vendor, and would have to approve again: asked until this node can tell, for as
-// long as a node may be behind before that is anybody's concern ([statelog.StallGrace]),
-// and ONCE where run is over, since a person's cancel or the node's stop waits for it.
-func (e *Engine) awaitStarter(run context.Context, name string) error {
-	asks := e.signIns.asks
-	if asks == nil {
-		asks = e.starterStands
-	}
-	long := time.NewTimer(statelog.StallGrace)
-	defer long.Stop()
-	for {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(run), deviceAskBudget)
-		err := asks(ctx, name)
-		cancel()
-		if errors.Is(err, errStarterUnknown) {
-			select {
-			case <-time.After(deviceAskPause):
-				continue
-			case <-long.C:
-			case <-run.Done():
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("%w; start it again", err)
-		}
-		return nil
-	}
 }
 
 // budget is a test's budget where it set one, else the constant.

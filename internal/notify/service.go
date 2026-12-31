@@ -821,13 +821,13 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// that reads the trigger moves those fences onto its own token.
 	r.Fence = provenance.NewBoundary()
 	r.SentFor = s.sentFor(ctx, reg, r, party, ev.Timestamp)
-	// CUT HERE, ahead of both copies the wake carries, where no turn could hold it
-	// ([MaxWakeText]). Everything else reads the text as it came.
+	// CUT HERE, ahead of both copies the wake carries, where it would leave its turn too
+	// little room ([MaxWakeText]). Everything else reads the text as it came.
 	salient, body := boundText(r.Inbound, func(n Inbound) string { return Render(prompt, n, reg) })
 	if salient != r.Body {
 		log.WarnContext(ctx, "notification_text_cut", "source", r.Source, "handle", party.Handle,
 			"text_bytes", len(r.Body), "kept_bytes", len(salient),
-			"detail", "the text is longer than a turn can hold, so the agent is given its start and its end, "+
+			"detail", "the text is longer than a turn has room for, so the agent is given its start and its end, "+
 				"and told where the whole is")
 	}
 

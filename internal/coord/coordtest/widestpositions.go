@@ -152,11 +152,11 @@ func WidestPositionsRecords() []PositionsWidest {
 	}
 	add(PositionsWidest{Class: coord.FloorClass, Key: coord.FloorKey(floor.Domain), Bound: coord.SmallValueBytes,
 		Record: floor,
-		Write:  func(ctx context.Context, f coord.Fleet) error { return f.PutFloor(ctx, floor) },
+		Write:  func(ctx context.Context, f coord.Fleet) error { return SetFloor(ctx, f, floor) },
 		Past: func(ctx context.Context, f coord.Fleet) error {
 			past := floor
 			past.Terms = append(append([]coord.TrimTerm{}, floor.Terms...), floor.Terms[0])
-			return f.PutFloor(ctx, past)
+			return SetFloor(ctx, f, past)
 		}})
 
 	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: provedAt(widestAt), Streams: widestStreams(),

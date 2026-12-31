@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
@@ -880,6 +881,30 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s.answersAt(t, known)
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
 		t.Errorf("a token with the level that it is turned on with answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// WHOEVER IS SIGNED OUT WHILE THE VENDOR IS ASKED LEAVES NO TOKEN BEHIND, though the vendor
+// knows it, and turns nobody on. The CONTROL is one who stays signed in.
+//
+// Mutation: ask nothing once the vendor has answered.
+func TestAnAgentsTokenIsKeptOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	for _, leaves := range []bool{true, false} {
+		s, person := staffedBy(t, levelledDigest, "false"), authtest.SignIn(t)
+		s.answersAt(t, func(token string) string {
+			if token == "pat-read" && leaves {
+				person.SignOut()
+			}
+			return `{"id": "U1", "role": "read"}`
+		})
+		res := httptest.NewRecorder()
+		person.Through(s.mux).ServeHTTP(res, request(http.MethodPost, "/setup/integrations/desk/inputs",
+			`{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil))
+		_, kept := s.vault.get("MODULE_DESK__TOKEN__SRE_LEAD")
+		if kept == leaves || (res.Code == http.StatusUnauthorized) != leaves || leadAt(t, s, "desk").Enabled == leaves {
+			t.Errorf("signed out meanwhile = %v: answered %d %s and kept = %v", leaves, res.Code, res.Body, kept)
+		}
 	}
 }
 

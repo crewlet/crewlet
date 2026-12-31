@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -198,7 +199,7 @@ func TestATrimBeforeTheSnapshotsHoldStopsIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			trims := func() {
-				failed := register.PutFloor(ctx, coord.TrimFloor{Domain: other, Floor: to, Generation: at.Generation, Removed: to,
+				failed := coordtest.SetFloor(ctx, register, coord.TrimFloor{Domain: other, Floor: to, Generation: at.Generation, Removed: to,
 					RemovedFrom: stats.CreatedAt, At: time.Now().UTC()})
 				if failed == nil && purged {
 					failed = s.Domain(other).log.Purge(ctx, to)

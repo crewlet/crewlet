@@ -2,10 +2,13 @@ package mailcheck
 
 import (
 	"fmt"
+	"hash/maphash"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/unseen"
@@ -22,15 +25,15 @@ const (
 // the engine's, and no control character, which some models refuse a question for. What nobody
 // sees is gone too, since it parts a word, a price or a host that a person reads whole.
 func plain(text string) string {
-	return strings.Map(func(c rune) rune {
+	return mailtext.WithoutMarks(strings.Map(func(c rune) rune {
 		switch {
 		case unseen.Is(c):
 			return -1
 		case unicode.IsControl(c) && c != '\n' && c != '\t':
 			return ' '
 		}
-		return mailtext.Unmarked(c)
-	}, strings.ToValidUTF8(text, "\ufffd"))
+		return c
+	}, strings.ToValidUTF8(text, "\ufffd")))
 }
 
 // unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing. IN
@@ -59,6 +62,36 @@ func unseenIn(text string) string {
 func legible(text string) (shown string, linked []mailtext.Link) {
 	shown, linked = mailtext.Shown(text)
 	return plain(shown), linked
+}
+
+// beginnings are the links that a longer one begins with, each by its digest and how long its key is, and last
+// that one itself. Another may end before a sign that parts it from what comes next, as the comma in a line of
+// a table does, and before a word of another script that touches it, as in Korean. Before / ? # & and a port
+// the address itself goes on.
+//
+// One digest grows with them, or a link of nothing but commas would cost the square of its length.
+func beginnings(key string) iter.Seq2[uint64, int] {
+	return func(yield func(uint64, int) bool) {
+		var digest maphash.Hash
+		digest.SetSeed(digests)
+		written, hasPath, before := 0, false, '/'
+		for at, c := range key {
+			parts := strings.ContainsRune("!'()*,;[]", c) ||
+				c == ':' && (hasPath || at+1 < len(key) && (key[at+1] < '0' || '9' < key[at+1])) ||
+				c >= utf8.RuneSelf && before < utf8.RuneSelf && !strings.ContainsRune("/?#&=", before)
+			hasPath, before = hasPath || c == '/', c
+			if !parts {
+				continue
+			}
+			end := len(strings.TrimRight(key[:at], "/")) // as a [mailtext.Link].Key ends
+			digest.WriteString(key[written:end])
+			if written = end; !yield(digest.Sum64(), end) {
+				return
+			}
+		}
+		digest.WriteString(key[written:])
+		yield(digest.Sum64(), len(key))
+	}
 }
 
 // span is a part of a text.

@@ -226,12 +226,20 @@ func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResul
 		{"EnsureSubscription", func() error { return second(q.EnsureSubscription(ctx, topic, "ensure")) }},
 		{"DeleteSubscription", func() error { return second(q.DeleteSubscription(ctx, topic, "delete")) }},
 		{"ListSubscriptions", func() error { return listErr(q.ListSubscriptions(ctx, ns+".>")) }},
+		{"ListMail", func() error { return topicsErr(q.ListMail(ctx, ns+".>")) }},
 		{"Backlog", func() error { return mailErr(q.Backlog(ctx, topic, "g", backlogRead)) }},
 		{"Waiting", func() error { return waitingErr(q.Waiting(ctx, topic, "g")) }},
 		{"SubscribeStream", func() error {
-			unsub, err := q.SubscribeStream(ctx, ns+".>", func(context.Context, string, *events.Event) {})
+			unsub, err := q.SubscribeStream(ctx, topics.EventsPrefix+ns+".>", func(context.Context, string, *events.Event) {})
 			if unsub != nil {
 				_ = unsub(context.WithoutCancel(ctx))
+			}
+			return err
+		}},
+		{"Hear", func() error {
+			stop, err := q.Hear(ctx, topic, func() {})
+			if stop != nil {
+				_ = stop(context.WithoutCancel(ctx))
 			}
 			return err
 		}},

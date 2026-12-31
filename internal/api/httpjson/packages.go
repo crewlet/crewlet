@@ -23,7 +23,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"approval": true, "approvaltest": true, "assistant": true, "assistantapi": true, "assistantdomain": true,
 		"assistanttest": true, "capability": true, "cards": true, "catalog": true, "evals": true, "exec": true,
 		"live": true, "proposal": true, "tabular": true, "wire": true, "wiretest": true,
-		"appgate": true, "atlaswake": true, "auth": true, "authapi": true,
+		"appgate": true, "atlaswake": true, "auth": true, "authapi": true, "authtest": true,
 		"authevents": true, "authz": true, "auxspend": true, "backoff": true,
 		"backup": true, "backupschedule": true, "book": true, "booktest": true, "boxhelper": true, "boxhelpertest": true, "boxhome": true, "boxrun": true, "brandformat": true, "brokergate": true, "brokerleave": true, "brokerleavetest": true, "brokertest": true, "browser": true, "browserapi": true, "builtin": true, "cache": true, "cachetest": true, "chain": true, "changefeed": true, "childpipe": true, "childrun": true,
 		"canon": true, "canvasformat": true, "catalogue": true, "caveat": true, "caveattest": true, "cdp": true, "chatlet": true, "check": true, "checkrun": true, "chromiumtest": true, "claudesettings": true, "commentanchor": true, "edits": true,
