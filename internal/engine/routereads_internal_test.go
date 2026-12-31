@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -155,21 +154,18 @@ func TestARouterThatWaitsForItsSeatHoldsNoPlace(t *testing.T) {
 	}
 }
 
-// errSilent is what a part of the fleet that doesn't answer says.
-var errSilent = errors.New("it did not answer")
-
-// silentRuns, silentLedger and silentInbox are the parts a router's read asks, each
+// quietRuns, quietLedger and quietInbox are the parts a router's read asks, each
 // silent while the part it is asked for is the one that is.
 type (
-	silentRuns struct {
+	quietRuns struct {
 		sandbox.PendingStore
 		part *atomic.Value
 	}
-	silentLedger struct {
+	quietLedger struct {
 		ledgerstore.Completions
 		part *atomic.Value
 	}
-	silentInbox struct {
+	quietInbox struct {
 		queue.EventQueue
 		part *atomic.Value
 	}
@@ -183,35 +179,35 @@ const (
 	partRecord = "the run's record"
 )
 
-func (s silentRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+func (s quietRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
 	if s.part.Load() == partRuns {
 		return nil, errSilent
 	}
 	return s.PendingStore.ListActiveForSeat(ctx, handle)
 }
 
-func (s silentRuns) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbox.BridgeLog, error) {
+func (s quietRuns) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbox.BridgeLog, error) {
 	if s.part.Load() == partLog {
 		return sandbox.BridgeLog{}, errSilent
 	}
 	return s.PendingStore.TurnLog(ctx, run)
 }
 
-func (s silentRuns) FileWake(ctx context.Context, turn string, w sandbox.WakeFiling) (sandbox.RunNote, error) {
+func (s quietRuns) FileWake(ctx context.Context, turn string, w sandbox.WakeFiling) (sandbox.RunNote, error) {
 	if s.part.Load() == partRecord {
 		return sandbox.RunNote{}, errSilent
 	}
 	return s.PendingStore.FileWake(ctx, turn, w)
 }
 
-func (s silentLedger) WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error) {
+func (s quietLedger) WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error) {
 	if s.part.Load() == partLedger {
 		return nil, errSilent
 	}
 	return s.Completions.WorkedBy(ctx, handle, keys)
 }
 
-func (s silentInbox) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+func (s quietInbox) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
 	if s.part.Load() == partInbox {
 		return nil, errSilent
 	}
@@ -223,9 +219,9 @@ func (s silentInbox) Backlog(ctx context.Context, topic, group string, limit int
 func (r *routerRig) silence() *atomic.Value {
 	part := &atomic.Value{}
 	part.Store("")
-	r.e.backends.Queue = silentInbox{r.q, part}
-	r.runs.store = silentRuns{r.runs.store, part}
-	r.runs.completions = silentLedger{r.runs.completions, part}
+	r.e.backends.Queue = quietInbox{r.q, part}
+	r.runs.store = quietRuns{r.runs.store, part}
+	r.runs.completions = quietLedger{r.runs.completions, part}
 	return part
 }
 
