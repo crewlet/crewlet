@@ -218,6 +218,7 @@
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
 | `whsec` | The Standard Webhooks signing-secret format, decided in one place for minting and verifying. |
+| `api/auth/authtest` | TEST-ONLY: somebody signed in at a surface's own tests, let in by the real guard until the test signs them out. |
 | `api/authapi` | `/auth`: how a person becomes a principal (sign-in, second factor, step-up, invitation and reset links, password change, token exchange, sign-out); owns the HTTP shape and the refusals. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |
 | `api/workapi` | The human write surface over Worklet, Doclet and Chatlet: `/worklet/*`, `/doclet/pages`, `/chatlet/channels`, as adapters over the same tools a seat holds. |

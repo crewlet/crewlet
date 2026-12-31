@@ -1196,7 +1196,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		return
 	}
 
-	if !s.vetted(w, r, state, req.Seat, values, against) {
+	// SIGNED OUT WHILE THE VENDOR ANSWERED, they leave nothing behind.
+	if !s.vetted(w, r, state, req.Seat, values, against) || !auth.StillIn(w, r) {
 		return
 	}
 	summary := auditSummary(kind, req.Summary)

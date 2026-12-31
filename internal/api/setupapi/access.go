@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/trips"
@@ -454,6 +455,9 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 			Warnings: checked.Warnings})
 		return
 	}
+	if !auth.StillIn(w, r) { // the vendor said in its own time what it offers
+		return
+	}
 	applied, err := s.config.ApplySeats(r.Context(), req)
 	if err != nil {
 		s.refuse(w, r, err, setup.Result{}, changed...)
@@ -615,6 +619,9 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	sync := AccessSync{Kind: kind, Revision: q.Revision,
 		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r)}
 	sync.Then = s.recheckAfter(sync)
+	if !auth.StillIn(w, r) { // as for a save
+		return
+	}
 	err := s.access.Sync(r.Context(), sync)
 	if errors.Is(err, seataccess.ErrStillOn) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeSeatStillOn, map[string]string{
@@ -675,6 +682,9 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	}
 	change := accessChange{handle: seat.Handle, name: seat.Name, lane: lane,
 		before: held.Desired, after: kept}
+	if !auth.StillIn(w, r) { // as for a save
+		return
+	}
 	applied, err := s.config.ApplySeats(r.Context(), configapi.ApplySeatsRequest{
 		Seats: []configapi.SeatEdit{{Handle: seat.Handle, Edit: func(role *config.Role) error {
 			return seataccess.SetDesired(role, lane, kept)

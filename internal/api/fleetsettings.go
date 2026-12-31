@@ -215,7 +215,26 @@ func renderFleetSettingsRefusal(err error, trusted authz.Decision) FleetRefusal 
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "the store gave no answer to the change, which "+
 			"may have been made all the same", "read the settings before you ask again")
 	}
+	if out, gone := renderAskerGone(err); gone {
+		return out
+	}
 	return refusedFor(http.StatusInternalServerError, httpjson.CodeFleetSettingsFailed, err.Error(), "look at this node's log")
+}
+
+// renderAskerGone renders err where a change of what the whole fleet has wasn't made because whoever asked for it isn't let in
+// any more, in the words of what they are refused with now, or nobody can tell.
+func renderAskerGone(err error) (FleetRefusal, bool) {
+	switch ended, gone := errors.AsType[*auth.Ended](err); {
+	case !gone:
+		return FleetRefusal{}, false
+	case ended.Refusal == nil:
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "whether whoever asked for this is still signed in "+
+			"can't be read now, so nothing was changed", "send it again in a moment"), true
+	case ended.Refusal.Status == http.StatusUnauthorized:
+		return refusedFor(ended.Refusal.Status, ended.Refusal.Code, ended.Refusal.Detail, "sign in and send it again; nothing was changed"), true
+	default:
+		return refusedFor(ended.Refusal.Status, ended.Refusal.Code, ended.Refusal.Detail, "nothing was changed; send it again once that is put right"), true
+	}
 }
 
 // auditFleetSettings puts on record what became of a change by by of what the whole fleet has, which names settings and
