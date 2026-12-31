@@ -813,7 +813,7 @@ func (d *DB) recorded(ctx context.Context, recs []EventRecord) {
 // `agent_id`, each seat a participant tag names and each of handles (a meet's
 // row's seats, [meetSeats]), resolved through seats. [seatTagKeys] name seats
 // on every event; `sender` never resolves here: on an external notification
-// it is a vendor-side name that, resolved as a handle, would file a stranger's
+// it is a vendor-side id that, resolved as a handle, would file a stranger's
 // message under whichever seat shares it, and a meet's sender is among its
 // row's seats already.
 func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []string {

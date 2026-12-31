@@ -517,7 +517,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	}
 	held := map[objstore.Key]bool{}
 	for range harnessRounds {
-		reached := w.publisher.Reached()
+		opening, reached := w.db.Opening(), w.publisher.Reached()
 		snap, err := w.harnessSnapshot(ctx, handle, harness, turnID, write.launch)
 		if err != nil {
 			return HarnessResult{}, err
@@ -548,8 +548,8 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			switch covered, err = w.publisher.Covers(ctx, subject.framework(), c.OpID, reached); {
 			case err != nil:
 				return HarnessResult{}, err
-			case !covered:
-				continue
+			case !covered, w.db.Opening() != opening:
+				continue // or these rows may be a snapshot's, which end before what was reached
 			}
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil

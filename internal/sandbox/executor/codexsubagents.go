@@ -96,8 +96,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // asks first: `end` leaves the loop (a server stopped takes the rest, measured),
 // `say` is the next turn's brief ([noteTurnEvent]), heard (sn) once it is over, a
 // beat (bp) meanwhile; [holdLostStatus], or a note's turn said over running work
-// (tk) failing with the server gone, fails the run ([holdLostEvent]). The last turn
-// not failed gives the status, then [codexPasses] waits for its memory.
+// (tk) failing with the server gone, fails the run ([holdLostEvent]). A turn a hook
+// stopped failed ([codexHooksKept]). The last turn not failed gives the status, then
+// [codexPasses] waits for its memory.
 func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
@@ -116,11 +117,12 @@ func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
 		lost = codexTurnLost(paths)
 	}
+	b.WriteString(codexHooksKept)
 	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
 	line(`exec 3<&0`)
 	line(`%scodex exec --json --remote %s "$@" - <&3 3<&- & cp=$!`, codexTurnDue(paths, wait), sock)
 	line(`exec 3<&-`)
-	line(`wait "$cp"; c=$?; nt=1`)
+	line(`wait "$cp"; c=$?; nt=1; if kept && [ "$c" = 0 ]; then c=1; fi`)
 	if hold {
 		line(`bp=; sn=0`)
 	}
@@ -149,7 +151,7 @@ func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 	if hold {
 		line(`bf=%s; te=%s; tf=%s; tk=0; ts=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
 	}
-	line(`%s; %s%scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
+	line(`turned; kb=$tn; %s; %s%scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s; ! kept || fc=1`,
 		turn, beat, codexTurnDue(paths, wait), sock, brief, beaten)
 	line(`[ "$fc" = 0 ] || { %sprintf '{"type":"%%s"}\n' %s; break; }%s`, lost, failed, given)
 	line(`done`)

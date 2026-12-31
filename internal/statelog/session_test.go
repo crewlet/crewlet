@@ -1,10 +1,12 @@
 package statelog_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -83,6 +85,151 @@ func TestASessionMarkIsWaitedForBeforeAnySnapshotOpens(t *testing.T) {
 				"for a mark the node is already past")
 		}
 	})
+}
+
+// formerLeader is a log whose word on where it ends is from before what the others have
+// written since, as a leader's that was cut off is.
+type formerLeader struct {
+	statelog.StandingReads
+	ended uint64
+}
+
+func (l formerLeader) Span(ctx context.Context) (created time.Time, first, last uint64, err error) {
+	created, first, _, err = l.StandingReads.Span(ctx)
+	return created, first, l.ended, err
+}
+
+// provedBy is h's publisher with the log's end proved by barriers that go to log, nil
+// for none.
+func provedBy(t *testing.T, h *harness, log statelog.Appender) *statelog.Publisher {
+	t.Helper()
+	deps := h.deps
+	if log != nil {
+		index, err := statelog.NewReadIndex(probeDomain{}, specOf(probeDomain{}), log, members(1),
+			testSigner(t, probeDomain{}), noCeiling(t), probeEncode, h.gen.Load, nil)
+		if err != nil {
+			t.Fatalf("NewReadIndex: %v", err)
+		}
+		deps.Index = index
+	}
+	pub, err := statelog.NewPublisher(deps)
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	return pub
+}
+
+var errBrokerAway = errors.New("the broker is away")
+
+// A WRITE THAT HANGS ON ANOTHER OBJECT THAN ITS OWN IS DECIDED ON THE WHOLE LOG: a peer's
+// record about that one, which these rows lack, raises no conflict at the broker, so the
+// decision would miss it. A BARRIER SAYS HOW FAR THE LOG GOES: the broker's word on it is
+// old in every case here. Where this node doesn't get that far, or no barrier lands,
+// nothing is decided. The CONTROL is a write that doesn't ask for it.
+//
+// Mutations: wait for nothing; take the broker's word; decide where no barrier landed.
+func TestAWriteDecidedOnTheWholeLogWaitsForAllOfIt(t *testing.T) {
+	t.Parallel()
+	its := func(h *harness) statelog.Appender { return h.log }
+	refusedFor := func(reason statelog.Reason, err error) (at uint64, ok bool) {
+		var refusal *statelog.Unavailable
+		if !errors.As(err, &refusal) || refusal.Reason != reason || refusal.OpID != "op-2" {
+			return 0, false
+		}
+		return refusal.Position.Seq, true
+	}
+	for name, tc := range map[string]struct {
+		whole, stalled bool
+		barriers       func(h *harness) statelog.Appender
+		refused        func(err error, end uint64) bool // nil where it is decided
+	}{
+		"it doesn't ask":       {barriers: its},
+		"these rows get there": {whole: true, barriers: its},
+		"these rows don't": {whole: true, stalled: true, barriers: its, refused: func(err error, end uint64) bool {
+			at, ok := refusedFor(statelog.ReasonBehind, err)
+			return ok && at == end
+		}},
+		"no barrier lands": {whole: true, barriers: func(*harness) statelog.Appender { return refusingAppender{err: errBrokerAway} },
+			refused: func(err error, _ uint64) bool {
+				at, ok := refusedFor(statelog.ReasonBehind, err)
+				return ok && at == 0 && errors.Is(err, errBrokerAway)
+			}},
+		"the log is full": {whole: true, barriers: func(*harness) statelog.Appender { return fullLog() },
+			refused: func(err error, _ uint64) bool {
+				_, ok := refusedFor(statelog.ReasonLogFull, err)
+				return ok
+			}},
+		"its publisher appends none": {whole: true, barriers: func(*harness) statelog.Appender { return nil },
+			refused: func(err error, _ uint64) bool {
+				return err != nil && strings.Contains(err.Error(), "appends no barrier")
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			if _, err := h.write(probeSubject("a"), "op-1", "hello"); err != nil {
+				t.Fatalf("the first write: %v", err)
+			}
+			other := probeSubject("b")
+			end, _, err := h.log.Append(t.Context(), probePrefix+"."+other.String(), "peer-op", nil,
+				signedByPeer(t, h, probeRecord(statelog.Stamp{Gen: h.gen.Load(), Writer: "node-b"}, other,
+					statelog.ScopeSet{Paths: []string{other.String()}}, "peer-op", "peer")))
+			if err != nil {
+				t.Fatalf("the peer's write: %v", err)
+			}
+			h.applier.mu.Lock()
+			h.applier.stalled = tc.stalled
+			h.applier.mu.Unlock()
+			h.deps.Standings = formerLeader{StandingReads: h.log, ended: end - 1}
+			var rowsAt []uint64
+			write := sessionWrite(probeSubject("a"), "op-2", statelog.Position{}, func() {
+				rowsAt = append(rowsAt, h.applier.Reached().Seq)
+			})
+			write.WholeLog = tc.whole
+			_, err = provedBy(t, h, tc.barriers(h)).Publish(t.Context(), write)
+			if tc.refused != nil {
+				if !tc.refused(err, end) || len(rowsAt) != 0 {
+					t.Errorf("the write = %v, decided on rows at %v; want it refused before, of a log that ends at %d", err, rowsAt, end)
+				}
+				return
+			}
+			if err != nil || len(rowsAt) != 1 || (rowsAt[0] >= end) != tc.whole {
+				t.Errorf("the write = %v, decided on rows at %v of a log that ends at %d", err, rowsAt, end)
+			}
+		})
+	}
+}
+
+// EACH WRITE THAT ONE BARRIER FAILED NAMES ITSELF: those that wait together are handed one
+// refusal, and a caller asks again under the id it reads there.
+//
+// Mutation: write the id on the refusal as it came.
+func TestEachWriteThatOneBarrierFailedNamesItself(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	gate := &gatedBarrier{inner: fullLog(), started: make(chan struct{}), release: make(chan struct{})}
+	pub := provedBy(t, h, gate)
+	waits := make(chan struct{}, 8)
+	answers := map[string]chan error{"op-a": make(chan error, 1), "op-b": make(chan error, 1)}
+	for opID, answer := range answers {
+		write := sessionWrite(probeSubject("a"), opID, statelog.Position{}, func() {})
+		write.WholeLog = true
+		go func() {
+			_, err := pub.Publish(&waitReporter{Context: t.Context(), waits: waits}, write)
+			answer <- err
+		}()
+	}
+	<-gate.started
+	for range answers {
+		<-waits // both are waiting on the one barrier
+	}
+	gate.release <- struct{}{}
+	for opID, answer := range answers {
+		var refusal *statelog.Unavailable
+		if err := <-answer; !errors.As(err, &refusal) || refusal.Reason != statelog.ReasonLogFull || refusal.OpID != opID {
+			t.Errorf("the write %s = %+v, want it refused by its own name", opID, err)
+		}
+	}
 }
 
 // sessionWrite is one arbitrated write carrying a session mark, counting every

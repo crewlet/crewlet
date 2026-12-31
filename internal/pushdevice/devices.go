@@ -107,6 +107,9 @@ type Options struct {
 	Records Records
 	// Identity is this node's identity rows (iamdomain.Reader).
 	Identity session.Directory
+	// KeyCounts is whether the key with that tag, which a session's bearer was signed
+	// under, still lets people in, and whether this node has it ([session.Signer.KeyCounts]).
+	KeyCounts func(tag string) (counts, known bool)
 	// Cipher is the fleet keyring.
 	Cipher secrets.Cipher
 	// Secret answers the company's push secret ([SecretName]), minting it where
@@ -145,9 +148,9 @@ type sending struct {
 
 // New builds the devices over the fleet's records.
 func New(o Options) (*Devices, error) {
-	if o.Records == nil || o.Identity == nil || o.Cipher == nil || o.Secret == nil {
-		return nil, errors.New("pushdevice: devices need their records, the identity rows, a keyring and the " +
-			"company's secret")
+	if o.Records == nil || o.Identity == nil || o.KeyCounts == nil || o.Cipher == nil || o.Secret == nil {
+		return nil, errors.New("pushdevice: devices need their records, the identity rows, the keys that let people in, " +
+			"a keyring and the company's secret")
 	}
 	probe, err := o.Cipher.Encrypt("", "push_device/probe")
 	if err != nil {

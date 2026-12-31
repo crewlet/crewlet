@@ -813,6 +813,10 @@ const (
 	// holds every record the store copy needs. 503 with a Retry-After: the next take
 	// stands past them.
 	CodeLogGap Code = "log_gap"
+	// CodeLogGapUnknown is a backup refused because nobody can tell whether the usage
+	// log lost a record the store copy needs or only holds newer ones: the trim's row on
+	// it is missing or damaged. 503 with a Retry-After, as [CodeLogGap].
+	CodeLogGapUnknown Code = "log_gap_unknown"
 	// CodePositionRequired is a backup acknowledgement naming no stream or
 	// sequence: it moves the floor the trim deletes against, so no default.
 	CodePositionRequired Code = "position_required"
@@ -1597,6 +1601,9 @@ var codes = map[Code]string{
 	CodeLogGap: "The backup did not finish because a log no longer holds " +
 		"every record its copy needs, so nothing in that directory counts as " +
 		"a backup. Take it again: the next copy stands past them.",
+	CodeLogGapUnknown: "The backup did not finish because nothing says whether " +
+		"the usage log lost records its copy needs or only holds newer ones, so " +
+		"nothing in that directory counts as a backup. Take it again.",
 	CodePositionRequired: "Name the stream and the sequence your copy reaches. " +
 		"An acknowledgement moves what the trim may delete, so neither has a " +
 		"default.",
@@ -2200,11 +2207,11 @@ func plainWord(s string) bool {
 // cap does not stop 25 bytes a minute, which would hold a handler and connection
 // slot against a surface an unauthenticated caller reaches. NOT the server's
 // ReadTimeout (unset): that covers the exchange from the first header byte, so
-// one big enough for a 25 MiB webhook on a slow link bounds nothing on a small
+// one big enough for a module's archive on a slow link bounds nothing on a small
 // one. A deadline taken HERE starts when the handler asks for the body.
 //
-// THIRTY SECONDS: webhooks.MaxBodyBytes is 25 MiB, about 7 Mbit/s sustained, far
-// below any CI runner or forge and far above the trickle cut off.
+// THIRTY SECONDS: that archive has at most 32 MiB (pack.MaxArchive), about 9 Mbit/s
+// sustained, and a webhook 6, far above the trickle cut off.
 // ReadHeaderTimeout (10 s) and IdleTimeout (60 s) bound the other phases.
 const BodyReadTimeout = 30 * time.Second
 
@@ -2239,13 +2246,34 @@ func ReadBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, error)
 }
 
 // Refuse answers a [ReadBody] failure with the status it deserves: 413 for a
-// body over the cap, 400 for one that could not be read.
+// body over the cap, its own answer for one that brings it ([Answering]), 400 for one
+// that could not be read.
 func Refuse(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrTooLarge) {
+	switch {
+	case Answered(w, err):
+	case errors.Is(err, ErrTooLarge):
 		Fail(w, http.StatusRequestEntityTooLarge, CodeBodyTooLarge)
-		return
+	default:
+		Fail(w, http.StatusBadRequest, CodeUnreadableBody)
 	}
-	Fail(w, http.StatusBadRequest, CodeUnreadableBody)
+}
+
+// Answering is a body's failure that brings the answer of its request: whoever sent it
+// was signed out while it was coming in (internal/api/auth).
+type Answering interface {
+	error
+	Answer(w http.ResponseWriter)
+}
+
+// Answered writes the answer err brings ([Answering]), and reports whether it brings
+// one. For a surface that reads a body without [ReadBody].
+func Answered(w http.ResponseWriter, err error) bool {
+	var own Answering
+	if !errors.As(err, &own) {
+		return false
+	}
+	own.Answer(w)
+	return true
 }
 
 // EngineHeader is the header every answer the engine's API writes carries, with

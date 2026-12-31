@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -479,5 +480,41 @@ func TestAHeldCallIsRecordedWithoutItsArgumentsOrTheirDigest(t *testing.T) {
 	if entries := f.ledger.entries(); len(entries) != 1 || entries[0].Name != "close_issue" ||
 		entries[0].Digest != "" {
 		t.Errorf("the call's entry, written ahead of it, is %+v, want its identity with no digest", entries)
+	}
+}
+
+// A RUN'S LOG HOLDS NO COMMAND FOR A SERVER, NOR WHAT WOULD CONFIRM A GUESS AT
+// ONE: the call is on it with the server, how it ended and its place, its other
+// arguments left out and its identity with them, on the entry written ahead of it
+// and on its one update. Any other call keeps both.
+//
+// Mutation: record the call as it came, or write its entry with a digest.
+func TestARunsLogHoldsNoCommandForAServer(t *testing.T) {
+	t.Parallel()
+	reg := tools.NewRegistry()
+	for _, name := range []string{toolname.SSHRead, "read_page"} {
+		if err := reg.Register(&stubTool{name: name}, tools.OriginBuiltin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := openServers(t, tools.NewSurface("execute", reg.Snapshot(), []string{toolname.SSHRead, "read_page"}).
+		ForTurn(seatTurn()))
+	sess := dial(t, f.endpoint)
+	given := map[string]any{"host": "api-1", "command": "mysql -popen-sesame-7"}
+	callTool(t, sess, toolname.SSHRead, given)
+	callTool(t, sess, "read_page", given)
+
+	rows, entries := f.ledger.rows(), f.ledger.entries()
+	if len(rows) != 2 || len(entries) != 2 {
+		t.Fatalf("the run's log holds %d calls and %d entries, want 2 of each", len(rows), len(entries))
+	}
+	if row := rows[0]; row.Failed || row.Args["host"] != "api-1" || row.Args["command"] != kept.Unrecorded ||
+		row.Digest != "" || entries[0].Digest != "" {
+		t.Errorf("the command for a server is recorded with arguments %v and the identities %q and %q, want its "+
+			"server and none of the rest", row.Args, row.Digest, entries[0].Digest)
+	}
+	if row := rows[1]; row.Args["command"] != given["command"] || row.Digest == "" || entries[1].Digest == "" {
+		t.Errorf("another call is recorded with arguments %v and the identities %q and %q, want it whole", row.Args,
+			row.Digest, entries[1].Digest)
 	}
 }

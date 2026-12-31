@@ -845,9 +845,9 @@ func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.Turn
 func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
 		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending, Emails: tel.emails}
-	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: tel.handle,
-		WorkItem: tel.workItem, WorkingFor: tel.workingFor, Requester: tel.requester,
-		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps})
+	run := tel.asRun()
+	run.WorkItem = tel.workItem
+	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(run)
 	return end
 }
 

@@ -133,6 +133,18 @@ func TestALostRecordDoesntResetALeasesNumber(t *testing.T) {
 					t.Fatalf("write the record at %d: %v", epoch, err)
 				}
 			}
+			// A CLAIM OVER A LOST RECORD COMES ONCE THE BROKER'S CLOCK IS PAST THE LAST NUMBER: the next is made of that clock
+			// alone then, and within one millisecond it would be the last one again, which the leases refuse.
+			passes := func(number int64) {
+				t.Helper()
+				for at := int64(0); at <= number; {
+					now, err := streamClock(t.Context(), js, bucketStream(counter.kv))
+					if err != nil {
+						t.Fatalf("ask the broker for the time: %v", err)
+					}
+					at = now.UnixMilli()
+				}
+			}
 			first := claim("the first", 0)
 			if at := time.UnixMilli(first); at.After(time.Now().Add(year / 2)) { //fixedwait:stated the number's own instant, by the broker's clock and not the node's
 				t.Errorf("a node that runs a year ahead makes the number of %s", at)
@@ -140,9 +152,11 @@ func TestALostRecordDoesntResetALeasesNumber(t *testing.T) {
 			if err := purgeStream(t.Context(), js, bucketStream(counter.kv)); err != nil {
 				t.Fatalf("lose the record: %v", err)
 			}
-			claim("once its record was lost", first)
+			passes(first)
+			second := claim("once its record was lost", first)
 			record(12)
-			claim("over an older build's count", max(first, 12))
+			passes(second)
+			claim("over an older build's count", second)
 			far := time.Now().Add(year).UnixMilli()
 			record(far)
 			if next := claim("over a clock that was ahead", far); next != far+1 {

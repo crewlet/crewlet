@@ -227,6 +227,8 @@ func (w laggingWaiter) count(ctx context.Context) {
 // untouchedDB is a database no read may open a transaction on.
 type untouchedDB struct{ t *testing.T }
 
+func (untouchedDB) Opening() uint64 { return 0 }
+
 func (d untouchedDB) Read(context.Context, func(*sql.Tx) error) error {
 	d.t.Error("a read refused before its transaction opened one")
 	return errors.New("no transaction here")

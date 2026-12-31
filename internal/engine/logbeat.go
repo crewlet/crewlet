@@ -70,6 +70,13 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	name, at, rows := running.domain.Name(), look.stance.At, by.register.judged()
 	var refusedOver []string // the peers whose rows show a generation this node's was passed by
 	of.unanswered, of.generations = look.err != nil, by.rowsErr
+	if look.stance.Unread != nil {
+		// NOTHING IS JUDGED BY A PLACE NOBODY KNOWS: the row names the log's beginning, which
+		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]). WORK IS OWED,
+		// so the lag grows as over a frozen checkpoint: the last one read would say caught up.
+		of.pos, of.behind = positionOf(running, look.stance), true
+		return of
+	}
 	if by.rowsErr == nil {
 		// The fleet's generation, for the one way a node falls out of step that
 		// its own log cannot show: a peer re-anchored past it. An evicted peer's

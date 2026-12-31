@@ -102,19 +102,32 @@ func cannotJudge(why string) error {
 func (c peopleChanges) author(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor,
 	enrolling bool) (iam.Principal, error) {
 
-	lineages, err := auth.LineagesOver(judgedRows{rows}, auth.LineageSettings{Admin: by.Admin, StepUp: by.StepUp,
+	p, err := standsFor(ctx, rows, by.Credential, auth.LineageSettings{Admin: by.Admin, StepUp: by.StepUp,
 		Token: config.APIToken{ID: by.Token, Grants: by.TokenGrants}, Enrolling: enrolling}, c.fleet)
+	var over *authz.Refused
+	if errors.As(err, &over) {
+		return iam.Principal{}, onRows(over, by, rows)
+	}
+	return p, err
+}
+
+// standsFor is whom the credential called name stands for on rows, under settings,
+// or a refusal ([authz.Refused.Over]) where it stands for nobody any more.
+func standsFor(ctx context.Context, rows *iamdomain.Reader, name string, settings auth.LineageSettings,
+	fleet fleettime.Clock) (iam.Principal, error) {
+
+	lineages, err := auth.LineagesOver(judgedRows{rows}, settings, fleet)
 	if err != nil {
 		return iam.Principal{}, err
 	}
-	p, how := lineages.PrincipalFor(ctx, by.Credential, session.NeedWrite)
+	p, how := lineages.PrincipalFor(ctx, name, session.NeedWrite)
 	switch how {
 	case iam.Resolved:
 		return p, nil
 	case iam.Anonymous:
-		return iam.Principal{}, onRows(&authz.Refused{Over: true}, by, rows)
+		return iam.Principal{}, &authz.Refused{Over: true}
 	}
-	return iam.Principal{}, cannotJudge("this node can't say whom the credential " + by.Credential + " stands for")
+	return iam.Principal{}, cannotJudge("this node can't say whom the credential " + name + " stands for")
 }
 
 // judge is the authority table's answer for p on g.
@@ -380,9 +393,10 @@ func (c peopleChanges) MintToken(ctx context.Context, by estate.ChangeAuthor, in
 // use it: this node's own writer, and while its identity copy is out of service,
 // another data node's for the changes that take access away or give it.
 type PeopleWriter struct {
-	// Writer is this node's, as the caller. A CHANGE NOT OVERRIDDEN BELOW is its own,
-	// on whatever this node's copy allows, so each one the people pages make is: put to
-	// another node while the copy is out of service, or refused.
+	// Writer is this node's, as the caller while they are signed in ([Engine.whileSignedIn]).
+	// A CHANGE NOT OVERRIDDEN BELOW is its own, on whatever this node's copy allows, so each
+	// one the people pages make is: put to another node while the copy is out of service, or
+	// refused.
 	*iamdomain.Writer
 
 	engine   *Engine
@@ -397,8 +411,38 @@ type PeopleWriter struct {
 // PeopleWriter is p's, under the settings this node's guard admitted them by.
 func (e *Engine) PeopleWriter(own *iamdomain.Writer, p iam.Principal,
 	settings func(context.Context) auth.LineageSettings) PeopleWriter {
-	return PeopleWriter{Writer: own.As(p), engine: e, caller: p, settings: settings,
-		rows: e.IAM(), out: e.identityOut}
+	return PeopleWriter{Writer: e.whileSignedIn(own.As(p), p, settings, false), engine: e, caller: p,
+		settings: settings, rows: e.IAM(), out: e.identityOut}
+}
+
+// whileSignedIn is own making a change of p's only while the credential they ask
+// through stands on the rows its record is formed from; enrolling is
+// [auth.LineageSettings.Enrolling].
+//
+// THEIR REQUEST WAS LET IN ON EARLIER ONES, before it had come in whole, which its
+// sender may draw out: signed out meanwhile, they would be given a token or a
+// permission that outlasts their end.
+func (e *Engine) whileSignedIn(own *iamdomain.Writer, p iam.Principal, settings func(context.Context) auth.LineageSettings,
+	enrolling bool) *iamdomain.Writer {
+
+	name, ends := endedByRows(p)
+	if !ends {
+		return own
+	}
+	return own.Judged(e.IAM(), func(ctx context.Context, rows *iamdomain.Reader) error {
+		mine := settings(ctx)
+		mine.Enrolling = enrolling
+		_, err := standsFor(ctx, rows, name, mine, e.FleetTime())
+		return err
+	})
+}
+
+// endedByRows is the credential p asks through where identity rows say whether it
+// stands. They say nothing of a grant of the Dashboard Assistant's, which only this
+// process presents and with its request whole, of a development principal, or of none.
+func endedByRows(p iam.Principal) (name string, ends bool) {
+	name, err := auth.LineageOf(p)
+	return name, err == nil && !iam.ValidAssistName(name) && !strings.HasPrefix(name, auth.DevPrincipalLoginPrefix)
 }
 
 // PeopleChangedElsewhere reports that this node's identity copy is out of
@@ -407,12 +451,11 @@ func (e *Engine) PeopleWriter(own *iamdomain.Writer, p iam.Principal,
 func (e *Engine) PeopleChangedElsewhere(ctx context.Context) bool { return e.identityOut(ctx) }
 
 // author is the caller as another node judges them, or
-// [iamdomain.ErrOwnCopyNeeded] for one whose credential no other node's rows can
-// answer for: a grant of the Dashboard Assistant's, a development principal, or
-// none.
+// [iamdomain.ErrOwnCopyNeeded] for one whose credential no rows answer for
+// ([endedByRows]).
 func (w PeopleWriter) author(ctx context.Context) (estate.ChangeAuthor, error) {
-	name, err := auth.LineageOf(w.caller)
-	if err != nil || iam.ValidAssistName(name) || strings.HasPrefix(name, auth.DevPrincipalLoginPrefix) {
+	name, ends := endedByRows(w.caller)
+	if !ends {
 		return estate.ChangeAuthor{}, fmt.Errorf("%w (acting through %q)", iamdomain.ErrOwnCopyNeeded, w.caller.Via)
 	}
 	mine := w.settings(ctx)

@@ -175,15 +175,17 @@ func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 }
 
 // A HAND-ON CARRIES WHOEVER THE HANDING TURN WORKS FOR, from the call's own
-// ceiling ([workingForOf]): a person's turn hands on for the person at the
-// grants it holds them to, a credential's for the credential at the apps it is
-// held to here, a turn a hand-on woke for whoever that carried, within what it
-// pinned (so a chain never widens, and a grant gained since never reaches it), an
-// outsider's for them, whoever handed it on, and a turn nobody woke for nobody
-// beyond its seat. The words that came with the work go on with it, through as many hands.
+// ceiling: an ask and a follow-up ([workingForOf]) as every write on an item, a
+// page, in chat or on a change ([writtenForTurn]). A person's turn hands on for the
+// person at the grants it holds them to, a credential's for the credential at the
+// apps it is held to here, a turn a hand-on woke for whoever that carried, within
+// what it pinned (so a chain never widens, and a grant gained since never reaches
+// it), an outsider's for them, whoever handed it on, one that somebody the company
+// doesn't know woke for a stranger, and a turn nobody woke for nobody beyond its
+// seat. The words that came with the work go on with it, through as many hands.
 //
-// Mutation: leave a seat's grants off, and the turn pinned to nothing for lena
-// hands on for her Worklet.
+// Mutations, each red: leave a seat's grants off, and the turn pinned to nothing for
+// lena hands on for her Worklet; or read a stranger's turn as one nobody woke.
 func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
@@ -214,6 +216,11 @@ func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 	withWords, ownWithWords := turnOf("cto"), turnOf("cto")
 	withWords.WorkingFor = types.WithWords(chained.WorkingFor, "", words)
 	ownWithWords.WorkingFor = types.WithWords(nil, "ops-bot", words)
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	unknown := turnOf("")
+	unknown.Senders = []types.CanonicalIdentity{{ExternalID: "U0NOBODY", Platform: "slack"}}
+	strangersOn := turnOf("cto")
+	strangersOn.WorkingFor = types.WithWords(stranger, "", words)
 	lenaHeld := func(grants ...iam.Grant) *types.WorkingFor {
 		held := append([]iam.Grant{}, grants...)
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena", Grants: &held}
@@ -230,6 +237,8 @@ func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 		"a turn for an outsider":                {outsiders, types.OutsiderOf(outsidersThread)},
 		"lena's, with an outsider's words":      {withWords, types.WithWords(lenaHeld(iam.GrantWorklet), "", words)},
 		"its own, with an outsider's words":     {ownWithWords, types.WithWords(nil, "ops-bot", words)},
+		"a turn a stranger woke":                {unknown, stranger},
+		"a stranger's, with those words":        {strangersOn, types.WithWords(stranger, "", words)},
 		"a turn nobody woke":                    {turnOf(""), nil},
 	} {
 		ceiling, err := composeCeiling(t.Context(), tc.turn, "ops-bot", r)
@@ -239,6 +248,10 @@ func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 		}
 		if got := workingForOf(ceiling); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the hand-on carries %+v, want %+v", name, got, tc.want)
+		}
+		if got, err := writtenForTurn(t.Context(), tc.turn, "ops-bot", r); err != nil || !got.Stated() ||
+			!reflect.DeepEqual(got.Carrier(), tc.want) {
+			t.Errorf("%s: a write in it carries %+v (%v), want %+v, stated", name, got.Carrier(), err, tc.want)
 		}
 	}
 }

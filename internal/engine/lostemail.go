@@ -182,6 +182,9 @@ func (s *stateLog) registerWentBack(rows []coord.NodePositions) bool {
 func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord.NodePositions, stats jetstream.LogStats) error {
 	l := &s.lostEmail
 	stance := running.runner.Stance()
+	if stance.Unread != nil {
+		return stance.Unread
+	}
 	own := coord.DomainPosition{Seq: stance.At.Seq, StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: stance.StoredAt,
 		OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt}
 	read := recordsRead(rows, own, s.nodeID)

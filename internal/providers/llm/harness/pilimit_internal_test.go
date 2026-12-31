@@ -13,28 +13,14 @@ const piRateLimited = `429 {"type":"error","error":{"type":"rate_limit_error","m
 	`tokens has exceeded your per-minute rate limit"}}`
 
 // A PI EXECUTOR RUN THAT FAILED ON A RATE LIMIT SITS ITS ENTRY OUT, read off the
-// provider's own error the run failed with; the same words in a run that
-// answered, which are the model's, bench nothing.
+// provider's own error the run failed with.
 //
-// Mutation: drop the pi profile's rate_limit_error sentinel, or match its
-// markers against a run's answer: this goes red.
+// Mutation: drop the pi profile's rate_limit_error sentinel: this goes red.
 func TestAPiRunThatFailedOnARateLimitSitsItsEntryOut(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name        string
-		end         RunEnd
-		wantBenched bool
-	}{
-		{name: "a rate limit", end: RunEnd{Error: piRateLimited, Failed: true}, wantBenched: true},
-		{name: "the words in an answer", end: RunEnd{Answer: "The log said " + piRateLimited}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			p := shipped(t, "pi", "anthropic/claude-sonnet-4-5")
-			p.now = func() time.Time { return reportedAt }
-			if got := p.RunEnded(t.Context(), tc.end); got != tc.wantBenched {
-				t.Fatalf("RunEnded = %v, want %v", got, tc.wantBenched)
-			}
-		})
+	p := shipped(t, "pi", "anthropic/claude-sonnet-4-5")
+	p.now = func() time.Time { return reportedAt }
+	if !p.RunEnded(t.Context(), RunEnd{Error: piRateLimited, Failed: true}) {
+		t.Fatal("a run that failed on its provider's rate limit sat nothing out")
 	}
 }

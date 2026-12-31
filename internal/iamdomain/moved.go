@@ -55,8 +55,8 @@ type Moved struct {
 
 	// Recheck names nobody and ends nothing: every credential held open is
 	// decided again from the rows. No record sets it; the engine does, on a
-	// clock while this node's identity copy is out of service, and as it
-	// comes back.
+	// clock while this node's identity copy is out of service, as it comes
+	// back, and once this node goes by other keys.
 	Recheck bool
 }
 

@@ -611,11 +611,12 @@ func quoteEnd[T textual](s T, i int) int {
 }
 
 // keyedKeyIn reports whether s holds a keyed rule's key, every rule's with a
-// value ([rules]): the line then is that rule's to decide, not a run's.
+// key of its own ([rule.keyHead]): the line then is that rule's to decide, not
+// a run's.
 func keyedKeyIn[T textual](s T) bool {
 	for _, r := range rules() {
 		switch {
-		case r.value == nil:
+		case r.keyHead == nil:
 		case r.keyed != nil:
 			if keyedIndex(r.keyed, s) >= 0 {
 				return true
@@ -644,7 +645,7 @@ func keyedKeyBefore[T textual](s T, by int) bool {
 	}
 	for _, r := range rules() {
 		switch {
-		case r.value == nil:
+		case r.keyHead == nil:
 		case r.keyed != nil:
 			if k := keyedIndex(r.keyed, s); k >= 0 && k < by {
 				return true

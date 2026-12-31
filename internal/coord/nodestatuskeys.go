@@ -7,15 +7,21 @@ import (
 )
 
 // KeysStatus is what a node says of the fleet's keys, which whoever renews them goes by: a key
-// comes into use once every node that runs says that it has it (internal/fleetkeys). Its own row
-// says so ([NodeStatusOwn]), and while it takes no work its entry among the nodes away
-// ([NodeAway.Keys]).
+// comes into use once every node that runs says that it has it, and everybody is signed out once
+// each says that it goes by the use of the one that does so (internal/fleetkeys). Its own row says
+// so ([NodeStatusOwn]), and while it takes no work its entry among the nodes away ([NodeAway.Keys]).
 //
 // EVERY NODE WRITES ONE, so that one whose record has none is known for a node that says nothing
 // of them, and is waited for.
 type KeysStatus struct {
-	// Newest names the newest of them that the node has, on its own disk too.
+	// Newest names the newest that the node has, on its own disk too, of those that are in use or
+	// may still come to be. It is empty where the node has none of them.
 	Newest string `json:"newest"`
+
+	// Store and Use are the last use that it goes by, as [FleetKey.Store] and [FleetKey.Use] name
+	// it. A NUMBER ALONE WOULD SAY NOTHING once another store took the place of a lost one.
+	Store string `json:"store,omitempty"`
+	Use   int    `json:"use,omitempty"`
 
 	// Shut names those that nothing in its file opens, of the one in use and the next one.
 	Shut []string `json:"shut,omitempty"`
@@ -38,6 +44,9 @@ func fitKeys(k KeysStatus) KeysStatus {
 	}
 	if !ValidFleetKeyID(k.Newest) {
 		k.Newest = ""
+	}
+	if !ValidFleetKeyID(k.Store) {
+		k.Store = ""
 	}
 	return k
 }

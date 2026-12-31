@@ -26,7 +26,7 @@ import (
 // narrowed by filter.
 func seatRead(t *testing.T, raw []byte, from int, filter executor.TranscriptFilter) executor.Transcript {
 	t.Helper()
-	got, err := executor.ReadTranscriptAs(t.Context(), executor.ReadBySeat, filter, executor.OpenCodeName,
+	got, err := executor.ReadTranscriptAs(t.Context(), executor.ReadBySeat, filter, "", executor.OpenCodeName,
 		executor.OpenCodeArchiveFormat, opener(bytes.NewReader(raw)), from)
 	if err != nil {
 		t.Fatalf("a seat's read from %d: %v", from, err)
@@ -576,7 +576,7 @@ func seatReadOf(ctx context.Context, raw []byte, gate <-chan struct{}, err *erro
 	opened, done = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		_, *err = executor.ReadTranscriptAs(ctx, executor.ReadBySeat, executor.TranscriptFilter{},
+		_, *err = executor.ReadTranscriptAs(ctx, executor.ReadBySeat, executor.TranscriptFilter{}, "",
 			executor.OpenCodeName, executor.OpenCodeArchiveFormat, func(context.Context) (io.ReadCloser, error) {
 				close(opened)
 				if gate != nil {

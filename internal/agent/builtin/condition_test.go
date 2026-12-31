@@ -52,6 +52,8 @@ func everyCondition() map[string]error {
 			&estate.ErrUnknownKeys{Op: "tracker.create_task", Keys: []string{"args.Task.went_on"},
 				Nodes: []string{"data-b"}, Unserved: &estate.ErrUnserved{Detail: unservedDetail}}),
 		"an estate held closed": fmt.Errorf("worklet: %w", store.ErrNoEstate),
+		"rows of no known place": fmt.Errorf("iamdomain: %w: %w", statelog.ErrStoreUnreadable,
+			errors.New("sql: Scan error on column index 0")),
 		"a busy store": fmt.Errorf("worklet: %w: %w", store.ErrBusy,
 			errors.New("turso: error: database is locked")),
 		"a queue not live": fmt.Errorf("publish: %w", queue.ErrNotLive),

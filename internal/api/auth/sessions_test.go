@@ -196,6 +196,9 @@ type fakeDirectory struct {
 	identity session.Identity
 	err      error
 
+	// shares is whether each decision so far was one that open connections share.
+	shares []bool
+
 	// caughtUp is what this node's rows become once its applier reaches
 	// the position a wait asked for, and nil for a node that never gets
 	// there. waitedFor is every position a wait asked for.
@@ -215,9 +218,11 @@ func (d *fakeDirectory) AwaitApplied(_ context.Context, position uint64) error {
 	return nil
 }
 
-func (d *fakeDirectory) Resolve(context.Context, string, string) (
+func (d *fakeDirectory) Resolve(ctx context.Context, _, _ string) (
 	session.Identity, error) {
 
+	_, open := iam.OpenConnection(ctx)
+	d.shares = append(d.shares, open)
 	if d.err != nil {
 		return session.Identity{}, d.err
 	}

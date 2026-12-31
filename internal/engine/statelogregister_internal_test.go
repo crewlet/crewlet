@@ -726,7 +726,7 @@ func TestEveryRegisteredDomainsSeamsAreComplete(t *testing.T) {
 				"reads go on serving rows the fleet has abandoned", name)
 		}
 		if _, _, err := s.publisherFrom(entry, seamsSpec(entry), noLog, nil, runner,
-			seamsReserve(t, entry)); err != nil {
+			seamsReserve(t, entry), nil); err != nil {
 			t.Errorf("%s's write authority is refused at boot: %v", name, err)
 		}
 	}
@@ -764,7 +764,7 @@ func TestAnEntryShortOfASeamFailsItsDomainsStart(t *testing.T) {
 			return seams, err
 		}
 		_, _, err := s.publisherFrom(short, seamsSpec(short), noLog, nil,
-			seamsRunner(t, s, short), seamsReserve(t, short))
+			seamsRunner(t, s, short), seamsReserve(t, short), nil)
 		if err == nil || !strings.Contains(err.Error(), c.names) {
 			t.Errorf("an entry whose seams have no %s starts as %v, want a refusal "+
 				"naming it (%q)", c.field, err, c.names)
@@ -773,7 +773,7 @@ func TestAnEntryShortOfASeamFailsItsDomainsStart(t *testing.T) {
 	// THE CONTROL: the same entry, unmodified, starts — so the refusals
 	// above are about the dropped seam and not about the rig.
 	if _, _, err := s.publisherFrom(entry, seamsSpec(entry), noLog, nil,
-		seamsRunner(t, s, entry), seamsReserve(t, entry)); err != nil {
+		seamsRunner(t, s, entry), seamsReserve(t, entry), nil); err != nil {
 		t.Fatalf("the unmodified tracker entry is refused on this rig: %v", err)
 	}
 }

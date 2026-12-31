@@ -27,7 +27,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
@@ -291,9 +291,7 @@ func (r *Receiver) serving(w http.ResponseWriter, source, event string) bool {
 type delivery struct {
 	summary string
 
-	// body is what the provider SENT, parsed, nil where that is no object.
-	body map[string]any
-
+	// raw is what the provider SENT, one JSON value to its last byte ([deliver.Delivery.Doc]).
 	raw []byte
 
 	// key is the provider's own delivery id, empty when it sends none.
@@ -376,7 +374,6 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 
 	trace := tracing.TraceOf(ctx)
 	ev := events.New(types.RawWebhook{
-		Body:       d.body,
 		Headers:    d.headers,
 		Query:      d.query,
 		BodyRaw:    d.raw,
@@ -491,9 +488,26 @@ func (r *Receiver) record(ctx context.Context, d filed) {
 	// is answered would otherwise cancel the publish and leave the delivery
 	// invisible in the feed — work happening with no record of why.
 	ctx = context.WithoutCancel(ctx)
-	ev := events.New(deliveryRecord(d), tracing.TraceOf(ctx))
-	ev.Source = d.source
-	if err := r.publisher.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
+	row := deliveryRecord(d)
+	publish := func() error {
+		ev := events.New(row, tracing.TraceOf(ctx))
+		ev.Source = d.source
+		return r.publisher.Publish(ctx, topics.Event(ev.Type), ev)
+	}
+	err := publish()
+	if errors.Is(err, queue.ErrTooLarge) {
+		// THE ROW STILL SAYS THAT IT CAME. A row's payload is JSON, which writes `<`, `>`
+		// and `&` in six bytes each, so one whose wake fits may not fit here.
+		log.WarnContext(ctx, "webhook_payload_unrecorded", "source", d.source,
+			"event", d.label(), "body_bytes", len(d.raw), "error", err,
+			"detail", "the delivery was queued and will wake its seat; its row in the "+
+				"event log stands without the payload, which is too large for one")
+		row.Body = nil
+		row.Text += fmt.Sprintf(" (its payload of %s is left out, too large for a row of the event log)",
+			textcut.Size(len(d.raw)))
+		err = publish()
+	}
+	if err != nil {
 		log.WarnContext(ctx, "webhook_delivery_unrecorded", "source", d.source,
 			"event", d.label(), "error", err,
 			"detail", "the delivery was queued and will wake its seat; only its "+
@@ -508,13 +522,8 @@ func (r *Receiver) record(ctx context.Context, d filed) {
 // id and indexes as a PARTY, so `events?agent=<handle>` returns what reached
 // that seat from outside. The HANDLE travels; the store maps it to the id.
 //
-// THE BODY is the provider's exact bytes; the parsed body re-encoded is the
-// fallback only for bytes that are not JSON, which no route admits today.
+// THE BODY is the provider's exact bytes.
 func deliveryRecord(d filed) types.InboundDelivery {
-	body := json.RawMessage(d.raw)
-	if !json.Valid(body) {
-		body, _ = json.Marshal(d.body)
-	}
 	return types.InboundDelivery{
 		Label: d.label(), Text: d.summary,
 		Recipient: d.handle,
@@ -524,7 +533,7 @@ func deliveryRecord(d filed) types.InboundDelivery {
 		// that send none — a body hash is this edge's dedupe key, not
 		// the provider's identity for anything.
 		DeliveryKey: providerKey(d.delivery),
-		Body:        body,
+		Body:        d.raw,
 	}
 }
 

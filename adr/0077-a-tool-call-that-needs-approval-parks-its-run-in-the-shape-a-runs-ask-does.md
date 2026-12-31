@@ -65,7 +65,8 @@ other tool at `approve`, one that declares nothing included (`mcp.RiskOf`,
    it. Every view opens them by one rule (`CallSeal.OpenArgumentsFor`: an
    administrator's `approvals`, the seat's trail on the executors board,
    `GET /mcp-approvals/{id}`), and shows every other reader, and every reader
-   once the call is answered, them redacted with no digest.
+   once the call is answered, them redacted with no digest, and a command for a
+   server not at all ([ADR-0107](0107-an-agent-reads-a-server-for-the-company-and-operates-it-only-as-a-person-approved.md)).
 3. **Only its approval route answers it**: `POST /mcp-approvals/{id}`,
    `tools.approve`, an administrator or a lead of the seat, a person and
    never the assistant. A chat reply never answers a held call,
@@ -159,9 +160,9 @@ only where its decide proves that no agent but the writer may start a turn, and 
 delivers nothing.
 
 Otherwise what the reply carries must name the run's principal, read in the order the run's ceiling
-is composed: its `WorkingFor`, else its requester where that is not the run's own seat, else its
-requesting credential, else the run's own work. Both sides are read as the ceiling reads them
-before it asks the directory:
+is composed: its `WorkingFor`, else a stranger where the kind of its ceiling says so, else its
+requester where that is not the run's own seat, else its requesting credential, else the run's own
+work. Both sides are read as the ceiling reads them before it asks the directory:
 - a seat naming the run's own seat is its own work;
 - a seat with no handle, a kind this build does not know, and a credential carrying no apps are a
   stranger.

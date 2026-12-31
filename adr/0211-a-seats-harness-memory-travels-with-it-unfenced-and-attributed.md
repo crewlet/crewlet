@@ -198,6 +198,9 @@
   - `internal/sandbox/executor.TestWhatALaunchGivesItsCodexRunNoSettingDecides`
   - `internal/sandbox/executor.TestASettingCodexCannotReadIsWithheldFromARunAndStands`
   - `internal/sandbox/executor.TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain`
+  - `internal/sandbox/executor.TestWhatAHookKeepsFromACodexRunsModelIsNamed`
+  - `internal/sandbox/executor.TestCodexTrustsWhereARunStartsUnlessItCostsTheRun`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -840,6 +843,24 @@ give the seat the run's own server, its address and its instructions as settings
 seat's. So a take reads the home's own, what the run changed merged into it, puts it back
 first where a run was killed, and takes nothing of it while a run still has it.
 
+**A kept hook runs, though nobody confirmed it.** Codex runs a hook only once a person has
+trusted it on its own screens, and says nothing of one it leaves out. A run has nobody
+there, and Claude Code runs a seat's kept hooks unasked. So each launch has Codex trust every
+hook it finds, the image's too, for its run alone, and a person finds the seat's under
+**Memory**. One of them may refuse a brief or a note, or stop the run. Codex tells that to a
+client of the thread alone, so the run has one there, and its failure or its report names the
+hook.
+
+**So is the directory a run starts in trusted by its launch.** Codex loads the settings,
+subagents, hooks and command rules of a directory once a person said they trust it. Claude
+Code loads the same with nobody asked in a run, and what lies in a box's workspace is the
+seat's or its image's. So the launch says it, for its run alone, and only where that costs the
+run nothing: not where Codex can't read what lies there, nor where a setting there stands in
+the place of the run's own instructions or changes a server it is given, since Codex ranks
+that file over the one its launch writes into. A repository's checkout is not the launch's to
+vouch for ([ADR-0215](0215-a-repositorys-harness-config-loads-only-at-the-digest-its-seat-trusted.md)),
+and what the box's home says of a directory stands.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -866,6 +887,9 @@ first where a run was killed, and takes nothing of it while a run still has it.
   something else in the next run.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
+- **Writing the trust into the home's settings.** It would be the seat's from then on,
+  for a hook that a later run may have changed, whose hash is another, and for a directory
+  that may be a repository's checkout by then.
 
 ## Amendment: a kept text names no box's home by its path
 

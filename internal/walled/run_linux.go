@@ -81,7 +81,7 @@ func (on terms) run(name string, args []string, job Job) error {
 		}
 		// Its engine holds it to its memory, before there is anything to read
 		// ([Process.limit]).
-		return failed(StartAgain(Keep{Must: on.must}, func(string) []string {
+		return failed(StartAgain(Keep{Must: on.must}, func(string, string) []string {
 			s.again = true
 			return append([]string{name}, s.args()...)
 		}))

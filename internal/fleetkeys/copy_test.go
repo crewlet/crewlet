@@ -119,7 +119,8 @@ func TestACommandIsRefusedWhereItHasNoKey(t *testing.T) {
 func TestTheCopyIsWhatWasKeptLast(t *testing.T) {
 	t.Parallel()
 	own := copyIn(t)
-	a, b := sealedUnder(t, second, 2, "k1"), sealedUnder(t, third, 3, "k1", "k2")
+	a := sealedUnder(t, second, 2, "k1")
+	b := sealedAs(t, coord.FleetKey{ID: third, Rank: 3, SignsOut: "an-operation", After: second}, "k1", "k2")
 	at := fleettime.New(func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) }, nil).Started()
 	a.MadeAt, b.MadeAt = at, at
 	a.Extra = map[string]json.RawMessage{"weather": json.RawMessage(`{"is":"mild"}`)}

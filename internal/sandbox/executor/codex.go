@@ -162,7 +162,6 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	threadNext := q(paths.CodexThread() + ".next")
 	runStart, runStartNext := q(paths.CodexRunStart()), q(paths.CodexRunStart()+".next")
 	serverLog := q(paths.CodexServerLog())
-	helped := codexHelped(req)
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -236,17 +235,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`rm -f %s %s %s %s %s`, sock, thread, threadNext, runStart, q(paths.CodexHelperJoined()))
 	// THE REPOSITORIES' INSTRUCTIONS AND SKILLS, none of their configuration
 	// ([Codex.checkoutHome]), and the nested hook that hands a later checkout's
-	// where the box holds the helper it runs ([codexNestedHookFlags]).
+	// where the box holds the helper it runs ([codexNestedHook]).
 	line(`[ ! -s %[1]s ] || cat %[1]s >&2`, q(paths.CodexGuardSaid()))
 	h := Codex{}.checkoutHome(paths)
 	b.WriteString(h.gate())
-	// A BOX THAT SWITCHES HOOKS OFF starts Codex without the nested hook, the
+	// A BOX THAT SWITCHES THE NESTED HOOK OFF starts Codex without it, the
 	// skip log saying so once Codex has stopped ([Paths.CodexHooksOffBy]).
 	line(`if [ -n "$hk" ] && [ -s %[1]s ]; then hk=; printf 'crewlet: checkouts cloned during the run are not `+
-		`handed their instructions and skills: %%s, so Codex runs no hook of this run\n' "$(cat %[1]s)" >> %[2]s; fi`,
+		`handed their instructions and skills: %%s, so Codex does not run the hook that hands them\n' "$(cat %[1]s)" >> %[2]s; fi`,
 		q(paths.CodexHooksOffBy()), q(h.skipped()))
-	hook, state := codexNestedHookFlags(paths)
-	line(`hp=%s; hs=%s`, q(hook), q(state))
+	line(`hp=%s; hj=%s`, q(codexNestedHook(paths)), q(codexJoinHook(paths)))
 	// THE RUN'S FILE IN THE START DIRECTORY NAMED, where the gate wrote it
 	// ([codexStartDocs]). A bound of more digits than a sum holds ([countHeld]) is past
 	// any file as it is.
@@ -263,10 +261,12 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// where the person's own policy lets it through ([codexLogHandedBack]).
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
+	line(`mt=$(cat %s); tv=$(cat %s)`, q(paths.CodexMemoryPin()), q(paths.CodexStartTrusted()))
 	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
-	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	line(`set -- %s ${mt:+-c "$mt"} ${tv:+-c "$tv"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"}`, strings.Join(codexPosture(req), " "))
+	b.WriteString(codexHooksAsk(h.skipped(), times.listen))
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s "$@" ${hk:+-c "$hp"} ${hj:+-c "$hj"} ${hs:+-c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -294,9 +294,13 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexSpawnedPointer(paths))
 	b.WriteString(watch)
 
-	if helped {
-		b.WriteString(codexStartHelper(req, session, paths))
+	// BESIDE EVERY RUN IT DOES SOMETHING FOR, one whose model a hook can keep something
+	// from among them ([codexHooksAsk]'s hr).
+	helper := codexStartHelper(req, session, paths)
+	if !codexHelped(req) {
+		helper = "if [ -n \"$hr\" ]; then\n" + helper + "fi\n"
 	}
+	b.WriteString(helper)
 
 	if session.Continues {
 		line(`set --; [ "$k" != yes ] || set -- resume "$sid"`)
@@ -309,12 +313,10 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != "", times.memory))
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
-	if helped {
-		// The guard first, so a helper stopped below is never taken for lost.
-		line(`end "$gpid"; gpid=`)
-		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
-			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
-	}
+	// The guard first, so a helper stopped below is never taken for lost.
+	line(`end "$gpid"; gpid=`)
+	line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
+		q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	// The watcher over before the last read ([watcher]), so no two writers race
 	// on a staging file; the rollout read too, for the count of a run whose
 	// first turn failed and never reached the loop that reads it.
@@ -434,14 +436,16 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 		flags += fmt.Sprintf(" -step-cap %d -cap-marker %s", limit, q(paths.CodexCapFired()))
 	}
 	named, joined := "", ""
+	// THE JOIN SAID, which a new thread waits for where a hook can keep something
+	// from the model ([codexJoinHook]), and what hooks kept ([codexHooksKept]).
+	mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
+	flags += " -joined " + mark + " ${hr:+-hooks-kept " + codexHooksKeptFile + "}"
 	if session.Continues {
 		// THE THREAD NAMED FIRST, AND THE HELPER JOINED BEFORE ITS TURN, or
 		// ended, which the guard judges: Codex can leave a continued thread's
 		// running turn out of its list (internal/notehelper's listed), so a
 		// helper that joined later would hand it no note and count none of its
 		// rounds. The helper bounds its join, so the wait needs no bound.
-		mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
-		flags += " -joined " + mark
 		named = fmt.Sprintf(`[ "$k" != yes ] || { printf '%%s\n' "$sid" > %[1]s && mv -f %[1]s %[2]s; } || { printf 'crewlet: the Codex session this run continues could not be written to %%s, which its note helper reads\n' %[2]s >&2; exit 1; }
 `, next, thread)
 		joined = fmt.Sprintf(`while [ "$k" = yes ] && [ ! -e %s ] && ! gone "$hpid"; do [ -z "$endasked" ] || endbefore; sleep 0.1; done
@@ -531,10 +535,8 @@ func codexAsk(adapter string, config map[string]any, why string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
 "$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
-cpid=$!
-while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
-wait "$cpid" || { echo %[3]s >&2; exit 1; }
-`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"))
+%[4]swait "$cpid" || { echo %[3]s >&2; exit 1; }
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"), codexAwaited)
 }
 
 // codexAskWait bounds each answer [codexAsk] waits for: a tool listing starts
@@ -965,7 +967,7 @@ func (Codex) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
-		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
+		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexStartTrusted(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.codexAskedConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its

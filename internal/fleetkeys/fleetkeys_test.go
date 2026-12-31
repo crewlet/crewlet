@@ -98,6 +98,30 @@ func active(k *fleetkeys.Keys) string {
 // goesBy fails the test unless each ring of k is made of those keys, and seals and signs under the first of them.
 func goesBy(t *testing.T, k *fleetkeys.Keys, first string, more ...string) {
 	t.Helper()
+	sealsBy(t, k, first, more...)
+	letsIn(t, k, first, more...)
+}
+
+// letsIn fails the test unless k signs people in under the first of those keys, and what each of them signed counts, and nothing else does.
+func letsIn(t *testing.T, k *fleetkeys.Keys, first string, more ...string) {
+	t.Helper()
+	ring, _ := k.SignIns().Ring()
+	every, _ := k.Tokens().Ring()
+	var counts []string
+	for _, key := range ring.Keys {
+		if counts = append(counts, key.ID); !slices.Contains(every.Keys, key) {
+			t.Errorf("it lets people in under a key called %s that nothing else is signed under", key.ID)
+		}
+	}
+	slices.Sort(counts)
+	if want := slices.Sorted(slices.Values(append([]string{first}, more...))); ring.ActiveID != first || !slices.Equal(counts, want) {
+		t.Errorf("it signs people in under %q, and what %v signed counts, want %q and %v", ring.ActiveID, counts, first, want)
+	}
+}
+
+// sealsBy is goesBy for the rings that nobody is let in by.
+func sealsBy(t *testing.T, k *fleetkeys.Keys, first string, more ...string) {
+	t.Helper()
 	want := slices.Sorted(slices.Values(append([]string{first}, more...)))
 	sealing, _ := k.Sealing().Ring()
 	if has := slices.Sorted(maps.Keys(sealing.Keys)); sealing.ActiveID != first || !slices.Equal(has, want) {
@@ -147,14 +171,27 @@ func inUse(held []coord.FleetKey) []string {
 // sealedUnder is a key of that rank, sealed under those of a node's file alone.
 func sealedUnder(t *testing.T, id string, rank int, names ...string) coord.FleetKey {
 	t.Helper()
-	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: now(), By: "node-z"}
-	key := sha256.Sum256([]byte("the fleet's key " + id))
+	return sealedAs(t, coord.FleetKey{ID: id, Rank: rank}, names...)
+}
+
+// sealedAs is one of that name, that rank and what else it says, as node-z made it.
+func sealedAs(t *testing.T, is coord.FleetKey, names ...string) coord.FleetKey {
+	t.Helper()
+	is.MadeAt, is.By = now(), "node-z"
+	about := fmt.Sprintf("fleet key %s %d", is.ID, is.Rank)
+	if is.After != "" {
+		about += " after " + is.After
+	}
+	if is.SignsOut != "" {
+		about += " signs out for " + is.SignsOut
+	}
+	key := sha256.Sum256([]byte("the fleet's key " + is.ID))
 	for _, name := range names {
 		cipher, err := secrets.NewCipher(file(name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealed, err := cipher.Encrypt(secrets.EncodeKey(key[:]), fmt.Sprintf("fleet key %s %d", id, rank))
+		sealed, err := cipher.Encrypt(secrets.EncodeKey(key[:]), about)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +204,12 @@ func sealedUnder(t *testing.T, id string, rank int, names ...string) coord.Fleet
 // where that isn't 0.
 func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, names ...string) {
 	t.Helper()
-	is := sealedUnder(t, id, rank, names...)
+	puts(t, store, sealedUnder(t, id, rank, names...), use)
+}
+
+// puts is brings for any key.
+func puts(t *testing.T, store fleetkeys.Records, is coord.FleetKey, use int) {
+	t.Helper()
 	entries := []coord.FleetKey{is}
 	if use > 0 {
 		is.Use, is.UsedSince, is.Store = use, now(), storeIn(t, store)

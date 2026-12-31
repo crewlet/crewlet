@@ -70,7 +70,7 @@
 // protocol's one encoding (internal/assistant/wire): a frame per event, a
 // keepalive comment every fifteen seconds, and resumption by Last-Event-ID.
 // A client that falls 512 frames behind is disconnected rather than dropped
-// from, and resumes.
+// from, and resumes. It ends with the session it was opened in ([Hold]).
 package assistantapi
 
 import (
@@ -194,9 +194,13 @@ func New(opts Options) (*Surface, error) {
 		now: now, clock: opts.Clock, log: logging.Get("assistantapi")}, nil
 }
 
-// Routes mounts every route through the authority table with its verb. A
-// route mounted without one fails the boot.
-func (s *Surface) Routes(mux authz.Mux) error {
+// Hold is r's context, which ends too once the session that let r in has, and what
+// lets go of it (stream.Service.While): a stream follows a turn for as long as it runs.
+type Hold func(r *http.Request) (ctx context.Context, release func())
+
+// Routes mounts every route through the authority table with its verb, a stream held
+// to its session by hold. A route mounted without a verb fails the boot.
+func (s *Surface) Routes(mux authz.Mux, hold Hold) error {
 	router := authz.NewRouter(mux, s.guard, s.clock)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
@@ -212,7 +216,9 @@ func (s *Surface) Routes(mux authz.Mux) error {
 	mount("DELETE /assistant/conversations/{id}", converse, s.clear)
 	mount("PATCH /assistant/conversations/{id}", converse, s.rename)
 	mount("POST /assistant/conversations/{id}/turns", converse, s.ask)
-	mount("GET /assistant/conversations/{id}/stream", read, s.stream)
+	mount("GET /assistant/conversations/{id}/stream", read, func(w http.ResponseWriter, r *http.Request) {
+		s.stream(w, r, hold)
+	})
 	mount("POST /assistant/turns/{id}/stop", converse, s.stop)
 	mount("GET /assistant/cards/{id}/export.csv", read, s.exportCSV)
 	mount("GET /assistant/cards/{id}/export.xlsx", read, s.exportXLSX)

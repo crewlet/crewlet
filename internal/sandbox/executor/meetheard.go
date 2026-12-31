@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -41,15 +40,12 @@ var meetTools = []meetTool{
 	{name: toolname.AnswerMeetOutcome, says: "missing", hears: true},
 }
 
-// meetToolOf is which of [meetTools] tool is, as a harness names it, the zero one for
-// any other: each harness joins the name of its server ([config.ToolServerName], some
-// with a word of the run's own after it) and the tool's in its own way.
+// meetToolOf is which of [meetTools] tool is, as a harness names it ([engineTool]), the
+// zero one for any other.
 func meetToolOf(tool string) meetTool {
-	if strings.Contains(tool, config.ToolServerName) {
-		for _, t := range meetTools {
-			if strings.HasSuffix(tool, t.name) {
-				return t
-			}
+	for _, t := range meetTools {
+		if engineTool(tool, t.name) {
+			return t
 		}
 	}
 	return meetTool{}

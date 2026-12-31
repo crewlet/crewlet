@@ -63,7 +63,7 @@ const (
 // answers, as [Runner.CheckCarry]'s: a point, a mark, and an error where the
 // box could not be asked.
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
 	return openCodePointWithin(ctx, box, ask, openCodePointWait)
 }
@@ -236,6 +236,15 @@ type openCodeAnswers struct {
 // pointMarked is no point, for mark, why redacted.
 func pointMarked(mark sandbox.PointMark, why string) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Mark: mark, Why: redact.Secrets(why)}
+}
+
+// pointRelease opens the line a harness's question prints of the box's release
+// where the launch had none, by [pointReleaseShell].
+const pointRelease = "release "
+
+// pointReleaseShell prints that line of what command, its `--version`, prints.
+func pointReleaseShell(command string) string {
+	return fmt.Sprintf(`printf '%s%%s\n' "$(%s 2> /dev/null | tr '\n' ' ')"`, pointRelease, command)
 }
 
 // releaseMarked is no point where release is none this build reads, or one that

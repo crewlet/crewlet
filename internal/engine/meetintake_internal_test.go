@@ -387,13 +387,13 @@ func TestASeatSomethingElseSettlesIsNotAsked(t *testing.T) {
 }
 
 // A CALL IS PUT TO THE SEAT AS WHAT IT IS: who calls and whether they lead it,
-// whom that run works for and on what, whether it meets nobody without the
-// seat, what the meet is for in the caller's fence, redacted as its record will
-// hold it, and what the seat works on, with each run that may join by its name and
-// one whose ending is decided by none.
+// whom that run works for, never whoever handed it the work, and on what, whether
+// it meets nobody without the seat, what the meet is for in the caller's fence,
+// redacted as its record will hold it, and what the seat works on, with each run that
+// may join by its name and one whose ending is decided by none.
 //
-// Mutation: weigh the call as new work, leave out any of them, or offer the call to a
-// run that takes no more in, and this goes red.
+// Mutation: weigh the call as new work, leave out any of them, name dev as whom the
+// caller works for, or offer the call to a run that takes no more in, and this goes red.
 func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 	t.Parallel()
 	model := &llmtest.Script{Runs: []llmtest.Run{intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst)}}
@@ -406,7 +406,8 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 		t.Fatalf("decide t3's ending: %v, %v", decided, err)
 	}
 	if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "lead-item", AgentHandle: "lead",
-		Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:c9", Requester: "ceo", CreatedAt: time.Now().UTC(),
+		Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:c9", Requester: "dev",
+		WorkingFor: forSeat("ceo"), CreatedAt: time.Now().UTC(),
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "7c1e", Key: "ENG-7"}}, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch lead-item: %v", err)
 	}

@@ -35,9 +35,14 @@ import (
 // it was sent in the case's record directory (codexStandInRecord). A process
 // of its own, because the run's script waits for a socket its server made and
 // stops that server with it.
+//
+// codexStandInHooks set, to the record directory, it is the app-server over stdio that the
+// helper asks for Codex's hooks, whose first line codexStandInFirst holds ([listCodexStandInHooks]).
 const (
 	codexStandInSocket = "CREWLET_TEST_CODEX_SOCKET"
 	codexStandInRecord = "CREWLET_TEST_CODEX_RECORD"
+	codexStandInHooks  = "CREWLET_TEST_CODEX_HOOKS"
+	codexStandInFirst  = "CREWLET_TEST_CODEX_FIRST"
 )
 
 // TestMain runs this test binary as what a case re-ran it as: a stand-in
@@ -49,6 +54,9 @@ func TestMain(m *testing.M) {
 	kubetest.RunReaper()
 	if socket := os.Getenv(codexStandInSocket); socket != "" {
 		os.Exit(serveCodexStandIn(socket, os.Getenv(codexStandInRecord)))
+	}
+	if record := os.Getenv(codexStandInHooks); record != "" {
+		os.Exit(listCodexStandInHooks(record, os.Args[1:]))
 	}
 	// Every launch here writes the note helper, which a test binary finds
 	// only where helperbuild names it (go doc ./internal/notehelper/helperbuild).
@@ -77,6 +85,11 @@ func serveCodexStandIn(socket, record string) int {
 			"other users from replacing socket entries")
 		return 1
 	}
+	clients := &codexStandInClients{}
+	if err := clients.tellWhatIsSaid(record); err != nil {
+		fmt.Fprintln(os.Stderr, "stand-in app-server:", err)
+		return 1
+	}
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "stand-in app-server:", err)
@@ -91,24 +104,23 @@ func serveCodexStandIn(socket, record string) int {
 		_ = ln.Close()
 	}()
 	server := &http.Server{ReadHeaderTimeout: time.Minute,
-		Handler: websocket.Handler(func(ws *websocket.Conn) { answerCodexStandIn(ws, record) })}
+		Handler: websocket.Handler(func(ws *websocket.Conn) { answerCodexStandIn(ws, record, clients) })}
 	_ = server.Serve(ln)
 	return 0
 }
 
-// answerCodexStandIn answers one client, each method called recorded to
-// record/methods: the threads record/threads holds ([standInThreads]), each listed
-// and read; initialize; account/login/start ([standInSignIn]); thread/resume,
-// recorded to record/resumes, refused in record/resume-refused's words;
-// thread/items/list, a thread it reads nothing of where record/reads-nothing exists;
-// thread/turns/list with a turn in flight, then as many token-usage updates as
-// record/steps says (each a model response); turn/steer, recorded to record/steers;
-// turn/interrupt, recorded to record/interrupted. Where record/server-dies exists,
-// the first thread/backgroundTerminals/list ends the server, as a crash would.
-// Where record/idle exists no turn is in flight, where record/final does the turn
-// ended before the interrupt reached it: either way it is refused as of no turn, to
-// record/interrupt-refused. record/shells-<id> is a thread's commands left running.
-func answerCodexStandIn(ws *websocket.Conn, record string) {
+// answerCodexStandIn answers one client, each method called recorded to record/methods: the threads
+// record/threads holds ([standInThreads]), each listed and read; initialize; account/login/start
+// ([standInSignIn]); thread/resume, recorded to record/resumes, refused in record/resume-refused's
+// words; thread/items/list, a thread it reads nothing of where record/reads-nothing exists;
+// thread/turns/list with a turn in flight, then as many token-usage updates as record/steps says (each
+// a model response); turn/steer, recorded to record/steers; turn/interrupt, recorded to
+// record/interrupted. Where record/server-dies exists, the first thread/backgroundTerminals/list ends
+// the server, as a crash would. Where record/idle exists no turn is in flight, where record/final does
+// the turn ended before the interrupt reached it: either way it is refused as of no turn, to
+// record/interrupt-refused. record/shells-<id> is a thread's commands left running. A client that
+// resumed a thread is told what happens on it ([codexStandInClients]).
+func answerCodexStandIn(ws *websocket.Conn, record string, clients *codexStandInClients) {
 	dec := json.NewDecoder(ws)
 	thread := ""
 	_, idleErr := os.Stat(filepath.Join(record, "idle"))
@@ -231,6 +243,7 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 		if call.Method != "thread/turns/list" {
 			continue
 		}
+		clients.join(ws)
 		raw, _ := os.ReadFile(filepath.Join(record, "steps")) //nolint:gosec // the case's own file
 		steps, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
 		if steps == 0 || idle {
@@ -369,18 +382,17 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 // session it starts.
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
-// codexStandIn is a box's stand-in `codex`: `--version` prints release; `features list` ends with 1 for
-// settings that hold record/unreadable's text, else 0; `app-server` over stdio (the guard) records argv,
-// directory, home, environment and requests (none under the box's own home) and prints record/config-read, else
-// the run's layers; `--listen` records argv and runs this binary as the server; `exec` appends its argv to
-// record/execs and its environment to record/env-every, the first records argv,
-// stdin and environment, clones ([codexStandInClone]), answers `done` on its
-// thread (or [codexStandInThread]), appends one turn's rollout (300 in, 200
-// cached, 40 out, a 258400 window, two plan windows; else record/turn-lines) and
-// record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
-// for record/wait-steer's steer or record/final's refused interrupt; record/block
-// works until interrupted (exit 1, turn_aborted), its server stops or SIGTERM,
-// once (record/order), or stand-one's second. Later: [codexSubAgentBox].
+// codexStandIn is a box's stand-in `codex`: `--version` prints release; `features list` ends with 1 for settings
+// that hold record/unreadable's text, else 0; `app-server` over stdio (the guard) records argv, directory, home,
+// environment and requests (none under the box's own home) and prints record/config-read, else the run's layers,
+// each of those names ending in `-trusted` where it is told to trust a directory; `--listen` records argv and runs
+// this binary as the server; `exec` appends its argv to record/execs and its environment to record/env-every, the
+// first records argv, stdin and environment, clones ([codexStandInClone]), answers `done` on its thread (or
+// [codexStandInThread]), appends one turn's rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows;
+// else record/turn-lines) and record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
+// for record/wait-steer's steer or record/final's refused interrupt; record/block works until interrupted (exit 1,
+// turn_aborted), its server stops or SIGTERM, once (record/order), or stand-one's second. Its turns' hooks:
+// [codexStandInHooked]. Later: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -393,23 +405,26 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 		`{"timestamp":"2026-11-22T09:00:01.000Z","ordinal":91,"type":"token_usage_record","payload":{"turn_id":"t9","response_id":"resp_1","usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340},"turn_token_usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340}}}`,
 		`{"timestamp":"2026-11-22T09:00:02.000Z","ordinal":92,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400},"rate_limits":{"limit_id":"codex","primary":{"used_percent":37.5,"window_minutes":300,"resets_at":1795287240},"secondary":{"used_percent":12,"window_minutes":10080,"resets_at":1795372440}}}}`,
 	}, "\n")
-	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s
+	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s; nh=%[17]s
 joined() { [ -s "$rec/resumes" ]; }; gone() { ! kill -0 "$sp" 2> /dev/null; }; marked() { [ -e %[10]s ] || [ -e %[11]s ]; }
 beaten() { [ -e "$rec/beat" ]; }; steered() { [ -s "$rec/steers" ]; }; refused() { [ -s "$rec/interrupt-refused" ]; }
 await() { echo "$1" > "$rec/awaits"; until "$1" || [ ! -d "$rec" ]; do sleep 0.05; done; }
+%[16]s
 dies() { [ ! -e "$rec/await-guard" ] || await joined; sp=$(cat "$rec/server-pid"); kill -9 "$sp"; await gone; [ ! -e "$rec/await-guard" ] || await marked; }
 if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; then
-  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
+  IFS= read -r l; case "$l" in *crewlet-notehelper*) %[14]s="$rec" %[15]s="$l" exec %[5]s "$@";; esac
+  i=1; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
   printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; exit 0
 fi
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
-  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"; env > "$rec/guard-env"
-  cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
-  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin"; i=$((i+1)); done
-  if [ -e "$rec/config-read" ]; then cat "$rec/config-read"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
+  as=; case "$*" in *trust_level*) as=-trusted;; esac
+  printf '%%s\n' "$@" > "$rec/guard-argv$as"; pwd -P > "$rec/guard-cwd$as"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home$as"; env > "$rec/guard-env$as"
+  cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml$as" 2> /dev/null
+  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin$as"; i=$((i+1)); done
+  if [ -e "$rec/config-read$as" ]; then cat "$rec/config-read$as"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
 fi
 case "$1" in
---version) echo 'codex-cli %[2]s'; exit 0;;
+--version) helped; echo 'codex-cli %[2]s'; exit 0;;
 features) ! grep -q "$(cat "$rec/unreadable" 2> /dev/null || echo ^$rec)" "$CODEX_HOME/config.toml"; exit;;
 app-server)
   printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
@@ -418,14 +433,14 @@ app-server)
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
   printf '%%s\n' "$*" >> "$rec/execs"; env >> "$rec/env-every"; cat > "$rec/stdin.in"
-  if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
+  if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"; hooked "$6" resume
     [ ! -e "$rec/await-beat" ] || await beaten
     if [ -e "$rec/note-server-dies" ]; then dies; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/note-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1)
     [ -z "$f" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:06.000Z","ordinal":96,"type":"token_usage_record","payload":{"turn_id":"tn","response_id":"resp_n","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$f"
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-note"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
-  if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
+  if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"; hooked "$6" resume
     if [ -e "$rec/follow-server-dies" ]; then dies; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/follow-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/follow-silent" ]; then
@@ -439,7 +454,7 @@ exec)
   [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
-  printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"
+  printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"; hooked "$tid" "$5"
   [ ! -e "$rec/wait-steer" ] || await steered
   [ ! -e "$rec/final" ] || await refused
   f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$tid.jsonl" | head -n 1)
@@ -468,7 +483,8 @@ exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
 		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()),
-		shellword.Quote(executor.CodexMetaLine("%s", "%s")))
+		shellword.Quote(executor.CodexMetaLine("%s", "%s")), codexStandInHooks, codexStandInFirst, codexStandInHooked,
+		shellword.Quote(p.CodexNoteHelper()))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 

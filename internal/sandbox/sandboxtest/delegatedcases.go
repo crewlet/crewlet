@@ -38,7 +38,8 @@ func DelegatedParked(t *testing.T, s sandbox.PendingStore, turnID string, delega
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000d1", LaunchID: launch,
 		Server: "crewlet", Tool: "ssh_operate", Raw: "ssh_operate", Digest: "sha256:op", HeldAt: heldAt,
 		HeldClock: HoldingClock, Fixed: true, Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate),
-		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: strings.Repeat("ab", 32)}}
+		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: strings.Repeat("ab", 32),
+			Code: "KRRJAWRR3VQFQPYIXAFM6ZOPVE"}}
 	sealed, err := heldSeal(t).SealArguments(turnID, held, map[string]any{"host": "api-1",
 		"command": "sudo systemctl restart api", "reason": "the release needs it"})
 	if err != nil {

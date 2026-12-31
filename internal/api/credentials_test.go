@@ -147,8 +147,9 @@ type socketNode struct {
 }
 
 // newSocketNode builds a node whose signer and session arm read now — the
-// fixed clock, or a moving one for a case about a deadline.
-func newSocketNode(t *testing.T, now func() time.Time) *socketNode {
+// fixed clock, or a moving one for a case about a deadline — its app's options
+// finished by more.
+func newSocketNode(t *testing.T, now func() time.Time, more ...func(*api.Options)) *socketNode {
 	t.Helper()
 	b := closedPosture()
 	b.API.ExternalURL = "http://127.0.0.1:8080"
@@ -175,8 +176,12 @@ func newSocketNode(t *testing.T, now func() time.Time) *socketNode {
 	// ended months ago by the timer's reading, which re-decided every socket
 	// once a second — and a tab the case had not named closed between two
 	// steps of it, now and then.
-	app := newApp(t, api.Options{Bootstrap: &b, Sessions: arm, Credentials: feed,
-		Now: now, Dictation: speech.NewFake("Every word stays in memory.")})
+	opts := api.Options{Bootstrap: &b, Sessions: arm, Credentials: feed,
+		Now: now, Dictation: speech.NewFake("Every word stays in memory.")}
+	for _, finish := range more {
+		finish(&opts)
+	}
+	app := newApp(t, opts)
 	srv := httptest.NewServer(app)
 	t.Cleanup(srv.Close)
 	return &socketNode{b: b, signer: signer, rows: rows, feed: feed, srv: srv,
@@ -192,6 +197,27 @@ func (n *socketNode) tab(t *testing.T, login string, absolute time.Time) signedI
 
 // tabOn is [socketNode.tab] opening the socket at path.
 func (n *socketNode) tabOn(t *testing.T, login string, absolute time.Time, path string) signedInTab {
+	t.Helper()
+	tab := n.signIn(t, login, absolute)
+	conn, _, err := websocket.Dial(t.Context(),
+		"ws"+strings.TrimPrefix(n.srv.URL, "http")+path,
+		&websocket.DialOptions{HTTPHeader: http.Header{
+			"Cookie": {tab.cookie.String()},
+			"Origin": {n.b.API.ExternalURL},
+		}})
+	if err != nil {
+		t.Fatalf("a live session's handshake was refused: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	// THE HANDSHAKE AND THE DECISION THE SOCKET TAKES AS IT STARTS
+	// LISTENING: both have read the rows before the case moves them.
+	n.rows.readAtLeast(t, tab.person, 2)
+	tab.conn = conn
+	return tab
+}
+
+// signIn signs a person in as [socketNode.tab] does, opening nothing yet.
+func (n *socketNode) signIn(t *testing.T, login string, absolute time.Time) signedInTab {
 	t.Helper()
 	at := n.now()
 	lineage := uuid.Must(uuid.NewV7())
@@ -215,22 +241,8 @@ func (n *socketNode) tabOn(t *testing.T, login string, absolute time.Time, path 
 			Login: login, Grants: []iam.Grant{iam.GrantWorklet}},
 	}
 	n.rows.mu.Unlock()
-	cookie := &http.Cookie{Name: session.CookieName(n.b.API.ExternalBase()), Value: bearer}
-	conn, _, err := websocket.Dial(t.Context(),
-		"ws"+strings.TrimPrefix(n.srv.URL, "http")+path,
-		&websocket.DialOptions{HTTPHeader: http.Header{
-			"Cookie": {cookie.String()},
-			"Origin": {n.b.API.ExternalURL},
-		}})
-	if err != nil {
-		t.Fatalf("a live session's handshake was refused: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	// THE HANDSHAKE AND THE DECISION THE SOCKET TAKES AS IT STARTS
-	// LISTENING: both have read the rows before the case moves them.
-	n.rows.readAtLeast(t, person, 2)
-	return signedInTab{person: person, lineage: lineage.String(), cookie: cookie,
-		conn: conn}
+	return signedInTab{person: person, lineage: lineage.String(),
+		cookie: &http.Cookie{Name: session.CookieName(n.b.API.ExternalBase()), Value: bearer}}
 }
 
 // probe is the plain GET a dashboard re-asks the socket's path with, presenting

@@ -308,6 +308,52 @@ func TestAHeldRequestIsDecidedByWhatDecidesASocket(t *testing.T) {
 	})
 }
 
+// WHAT IS CUT WITH A CREDENTIAL GOES ON FOR AS LONG AS IT STANDS: through a decision that
+// keeps it, until one that doesn't, until its request ends, or until it is let go of,
+// after which nothing of it is left.
+//
+// Mutations: never end it; end it with the first decision; let go of nothing.
+func TestAContextGoesOnForAsLongAsItsCredentialStands(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := config.DefaultBootstrap()
+		b.API.Auth.Tokens = []config.APIToken{{ID: "ci", Token: "a-tier-a-token-long-enough",
+			Grants: []iam.Grant{iam.GrantWorklet}}}
+		b.API.Auth.Admin = iam.AdminServe
+		guard := auth.New(&b, fleettime.New(nil, nil))
+		svc := newDecidingService(t, authz.NoChart{})
+		for name, ends := range map[string]func(leave context.CancelFunc){
+			"its credential": func(context.CancelFunc) { svc.CredentialsMoved(Moved{Everyone: true}) },
+			"its request":    func(leave context.CancelFunc) { leave() },
+			"nothing yet":    nil,
+		} {
+			asked, leave := context.WithCancel(t.Context())
+			t.Cleanup(leave)
+			r := httptest.NewRequestWithContext(asked, http.MethodGet, "/assistant/conversations/c/stream", nil)
+			r.Header.Set("Authorization", "Bearer a-tier-a-token-long-enough")
+			r, _ = guard.Resolve(httptest.NewRecorder(), r)
+			ctx, release := svc.While(guard, r)
+			svc.CredentialsMoved(Moved{Logins: []string{iam.TokenLogin("ci")}})
+			synctest.Wait()
+			if ctx.Err() != nil || registered(svc) != 1 {
+				t.Errorf("%s: the token still stands, and its context ended (%v) or isn't held (%d)", name,
+					ctx.Err(), registered(svc))
+			}
+			if ends != nil {
+				ends(leave)
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Errorf("%s has ended, and the context goes on", name)
+				}
+			}
+			release()
+			if ctx.Err() == nil || registered(svc) != 0 {
+				t.Errorf("%s has ended: let go of, the context goes on (%v) or is held still (%d)", name, ctx.Err(), registered(svc))
+			}
+		}
+	})
+}
+
 // A REQUEST ITS ROUTE DID NOT RESOLVE IS NEVER HELD.
 //
 // A surface holds only what its guard admitted, so a request that presented no

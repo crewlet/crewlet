@@ -65,7 +65,7 @@ func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 		"question":         runQuestion,
 		"questions":        runQuestion,
 		"held_call":        runQuestion,
-		"held_arguments":   runBody,
+		"held_arguments":   runConsent,
 		"work_item":        runTracker,
 		"provider_key":     runConfig,
 	} {

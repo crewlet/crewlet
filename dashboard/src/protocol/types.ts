@@ -1213,11 +1213,11 @@ export interface ExecutorRow {
    */
   held_call?: McpHeldCall;
   /**
-   * What that call would send, opened from its seal: the seat's trail, sent
-   * to an administrator and the seat's lead, as sent to one who may answer
-   * the call while it waits and redacted to every other; null where its seal
-   * does not open on the answering node. Absent for every other reader, and
-   * on a run that holds no call.
+   * What that call would send, opened from its seal: sent as it stands to
+   * whoever may answer the call while it waits, and to any other reader of the
+   * seat's trail redacted, a command for a server left out of it
+   * (`kept.Unrecorded`); null where its seal does not open on the answering
+   * node. Absent for every other reader, and on a run that holds no call.
    */
   held_arguments?: Record<string, unknown> | null;
 
@@ -6609,6 +6609,24 @@ export interface SetupListing {
      */
     loopback: boolean;
   };
+}
+
+/** A node that the next encryption key waits for (`fleetkeys.Waiting`). */
+export interface KeyWaiting {
+  node: string;
+  /** The keys, by name, that its file lacks and the other nodes have. Empty for one that
+   *  just hasn't said yet that it has the new key. */
+  needs: string[];
+}
+
+/** How the company's encryption key stands, as `GET /secrets` says it and as whoever asks
+ *  for another one is answered (`secretsapi.Renewal`). */
+export interface KeyRenewal {
+  in_use_since: string;
+  /** When the next one comes by itself. */
+  due_at: string;
+  /** The one that is made and comes into use once every node has it, null where none is. */
+  next: { waits_for: KeyWaiting[] } | null;
 }
 
 export interface SecretRow {

@@ -49,7 +49,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 
 // codexConfigOver is the configuration a run installs: the home's own with
 // the run's over it ([codexConfigTOML]), as a person's session loads the home's
-// MCP servers, profiles and hook trust. The run's servers replace any of the
+// MCP servers, hooks and other settings. The run's servers replace any of the
 // home's by the same name; the run's standing instructions follow the home's
 // own, both kept; its shell policy goes into the home's, with handed set
 // ([codexShellPolicyOver]); and what Crewlet only prefers fills in below what
@@ -93,7 +93,7 @@ func codexConfigOver(home, run string, layers codexLayers, handed map[string]str
 				servers[name] = s
 			}
 			base[key] = servers
-		case "developer_instructions":
+		case codexInstructionsKey:
 			mine, ok := base[key].(string)
 			if !ok && base[key] != nil {
 				return "", codexHomeHolds(key, base[key], "text", "the run's instructions")

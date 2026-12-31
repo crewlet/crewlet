@@ -600,6 +600,8 @@ func (w *Writer) request(ctx context.Context, rec *MutationRecord, opID string,
 		Scope:   rec.Scope.Resolve(rec.Subject),
 		OpID:    opID,
 		Pattern: pattern,
+		// WHAT THE JUDGE GOES BY is another person's row than the one that is changed.
+		WholeLog: w.judge != nil,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			// BEFORE ANYTHING ELSE IS SAID OF THESE ROWS.
 			if w.judge != nil {

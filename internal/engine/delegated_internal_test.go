@@ -19,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -381,6 +383,78 @@ func TestADelegatedReviewIsReadAgainEachTimeItsWakeComesBack(t *testing.T) {
 	}
 	if left := e.readDelegatedRequests(ctx, "security-a", wake); len(left) != 0 {
 		t.Fatal("a review its delegate had answered came back as work")
+	}
+}
+
+// THE COMMAND PUT TO A DELEGATE, and what the command is given, are whole in its
+// prompt and stand there under the source no record of its turn keeps; what a
+// record does keep says who asks, for which server and why.
+//
+// Mutation: put the standard input, or the command, among the request's other
+// words, or tell the size or the digest of either beside them, and this is red.
+func TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps(t *testing.T) {
+	t.Parallel()
+	const mark = "(left out)"
+	b := provenance.NewBoundary()
+	briefOf := func(command, stdin string) (brief, recorded string) {
+		args := map[string]any{"host": "db-1", "command": command, "stdin": stdin, "reason": "rotate the login"}
+		digest, err := sandbox.HeldArgumentsDigest(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{Act: string(delegated.KindSSHOperate),
+			Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}, Digest: digest, Code: "C1"}}}
+		brief = types.DelegatedReviewRead{DelegatedReview: types.DelegatedReview{Requester: "sre", Rule: 1,
+			Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.FencedBrief(b)
+		return brief, provenance.Without(brief, b, provenance.SourceServerCommand, mark)
+	}
+	brief, recorded := briefOf("mysql -popen-sesame-7", "open-sesame-8\n")
+	for _, words := range []string{"mysql -popen-sesame-7", "open-sesame-8", "14 bytes"} {
+		if !strings.Contains(brief, words) || strings.Contains(recorded, words) {
+			t.Errorf("%q: in the prompt %v, on the record %v; want it in the prompt alone", words,
+				strings.Contains(brief, words), strings.Contains(recorded, words))
+		}
+	}
+	for _, words := range []string{"sre asks to run a command", "db-1", "rotate the login", "C1", mark} {
+		if !strings.Contains(recorded, words) {
+			t.Errorf("the record does not say %q:\n%s", words, recorded)
+		}
+	}
+	// NOTHING OF THEM IS TOLD BY THE REST: a size or a digest confirms a guess.
+	if _, other := briefOf("uptime", "y"); other != recorded {
+		t.Errorf("two commands for one server and reason are recorded apart:\n%s\n%s", recorded, other)
+	}
+}
+
+// A DELEGATE DECIDES IN ITS REQUEST'S OWN CONVERSATION, which says what is decided in
+// it, so whoever reads a run of it back knows whether it was handed a command.
+//
+// Mutation: put every request in a conversation of one name, or leave the kind out of it.
+func TestADelegateDecidesInItsRequestsOwnConversation(t *testing.T) {
+	t.Parallel()
+	q := &keptQueue{}
+	e := &Engine{backends: &Backends{Queue: q}}
+	e.epoch.current.Store(companyWith(t, `
+name: Nimbus
+providers:
+  sandbox: {fake: true}
+  llm:
+    scripted: {model: claude-x}
+roles:
+  - {name: Security, handle: security, llm: scripted}
+`))
+	for _, kind := range delegated.DelegableKinds() {
+		q.took = nil
+		e.wakeDelegates(t.Context(), sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{ID: "req-1",
+			Act: string(kind), Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}}}})
+		if len(q.took) != 1 {
+			t.Fatalf("%d wakes for a %s request, want its delegate's", len(q.took), kind)
+		}
+		of := notify.ConversationIdentityOf(q.took[0])
+		if of != kind.Conversation("req-1") || notify.KeyOf(q.took[0]) != of ||
+			delegated.DecidesCommand(of) != (kind == delegated.KindSSHOperate) {
+			t.Errorf("a %s request is decided in %q, want its own conversation, named by its kind", kind, of)
+		}
 	}
 }
 
