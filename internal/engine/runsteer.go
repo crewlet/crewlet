@@ -2774,7 +2774,8 @@ const (
 // the state as it stands, nothing written meanwhile is missed. The pause grows while
 // watches end or can't begin, though each brought a state first, and starts over after one
 // that lasted the ceiling. refused is told why a watch could not begin, and answers whether
-// another may.
+// another may. CTX ALONE SAYS THAT NOBODY WATCHES ANY MORE: a store begins a watch under a
+// context of its own, so a `context canceled` it answers may be no word of ctx.
 func rewatch[T any](ctx context.Context, watch func(context.Context) (<-chan T, error),
 	refused func(error) bool, take func(T)) {
 

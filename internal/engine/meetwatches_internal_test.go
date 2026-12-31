@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -241,11 +242,13 @@ func TestAHeldWaitWatchesAgainEverLater(t *testing.T) {
 	}
 }
 
-// A WAIT'S WATCH THAT CAN'T BEGIN IS TRIED AGAIN. The meet's messages reach the wait in this
-// process meanwhile, so a store that is away for a moment ends none; what was there before
-// it answered ends the wait then.
+// A WAIT'S WATCH THAT CAN'T BEGIN IS TRIED AGAIN, whatever it is answered: `context canceled`
+// is no word of the wait's own call, which lives on. The meet's messages reach the wait in
+// this process meanwhile, so a store that is away for a moment ends none; what was there
+// before it answered ends the wait then.
 //
-// Mutation: end the wait, or do without the watch, once it could not begin.
+// Mutation: end the wait, or do without the watch, once it could not begin, or once it was
+// answered a cancellation.
 func TestAWaitsWatchThatCantBeginIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -256,21 +259,25 @@ func TestAWaitsWatchThatCantBeginIsTriedAgain(t *testing.T) {
 		"its run's notes":   {3, 0, filesMail, meetOtherMail},
 		"its meet's record": {0, 3, leadCloses, meetHeard},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				notes, records := &watchBreaks{refuses: tc.notes}, &watchBreaks{refuses: tc.records}
-				e, _, job := brokenHoldRig(t, notes, records)
-				id := joinedMeet(t, e)
-				tc.there(t, e, job, id)
-				if got := <-hold(t.Context(), e, job, id, waitBound); got.err != nil || got.ended != tc.ended {
-					t.Fatalf("the wait ended %+v; want %s", got, tc.ended)
-				}
-				if n := len(notes.times()) + len(records.times()); n != 5 {
-					t.Errorf("%d watches were begun, want one that heard at once and one that did at its fourth", n)
-				}
+		for answered, why := range map[string]error{"unavailable": coord.ErrUnavailable,
+			"cancelled": fmt.Errorf("the watch ended as it was begun: %w", context.Canceled)} {
+			t.Run(name+" "+answered, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					notes := &watchBreaks{refuses: tc.notes, why: why}
+					records := &watchBreaks{refuses: tc.records, why: why}
+					e, _, job := brokenHoldRig(t, notes, records)
+					id := joinedMeet(t, e)
+					tc.there(t, e, job, id)
+					if got := <-hold(t.Context(), e, job, id, waitBound); got.err != nil || got.ended != tc.ended {
+						t.Fatalf("the wait ended %+v; want %s", got, tc.ended)
+					}
+					if n := len(notes.times()) + len(records.times()); n != 5 {
+						t.Errorf("%d watches were begun, want one that heard at once and one that did at its fourth", n)
+					}
+				})
 			})
-		})
+		}
 	}
 }
 

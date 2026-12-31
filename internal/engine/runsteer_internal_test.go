@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -917,6 +918,8 @@ func TestANotesInboxIDIsItsJobs(t *testing.T) {
 // (a broker that went away, a store put back from an older copy). The zero value breaks none.
 type watchBreaks struct {
 	refuses, drops int
+	// why is what a watch that can't begin is answered, [coord.ErrUnavailable] for nil.
+	why error
 	// dropped is closed once the first watch to be dropped has ended, nil where no case asks.
 	dropped chan struct{}
 
@@ -964,7 +967,7 @@ func breakingWatch[T any](ctx context.Context, b *watchBreaks,
 	b.mu.Unlock()
 	switch {
 	case n <= 0:
-		return nil, coord.ErrUnavailable
+		return nil, cmp.Or(b.why, coord.ErrUnavailable)
 	case n > b.drops:
 		states, err := watch(ctx)
 		if err == nil {
