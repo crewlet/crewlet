@@ -4745,9 +4745,9 @@ hermes:
   # label before them, which is why they start mid-sentence. Measured on
   # 0.23.3: a spent account, "Billing or credits exhausted: HTTP 429: …"; a
   # rate limit its own retries and fallbacks could not wait out,
-  # "<provider> rate-limited every one of <n> attempts — …" (after three), and
-  # "<provider> is rate-limiting requests right now — …" where the home allows
-  # one attempt (agent.api_max_retries: 1; measured on 1.1.1); a
+  # "<provider> rate-limited every one of <n> attempts — …" (after three), or
+  # "<provider> is rate-limiting requests right now — …" after the one attempt a
+  # home's agent.api_max_retries: 1 allows (recorded on 1.1.1); a
   # refused key, "<provider> rejected your API key, so the model can't be
   # reached. …"; and no credential at all, "It looks like Hermes isn't
   # configured yet -- no API keys or providers found." Read from 0.23.3's

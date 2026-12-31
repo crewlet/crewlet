@@ -1148,8 +1148,8 @@ func (p *Provider) completion(
 // what it wrote on stderr it went on past, and every vendor measured fails the
 // run its plan refuses (docs/concepts/llm-backends.md, "What a sentinel may
 // be"). Of a run that gave none, only what the harness itself said counts
-// ([harnessOutput.said]). Structured reports ([classifyEvents]) come first and
-// THE RUN'S LAST WORD DECIDES. A limit is then dated ([dateLimit]).
+// ([ownWords]). Structured reports ([classifyEvents]) come first and THE RUN'S
+// LAST WORD DECIDES. A limit is then dated ([dateLimit]).
 func classifyMarkers(p harnessprofile.Profile, out harnessOutput) (markerHit, bool) {
 	hit, ok := classifyEvents(p, out)
 	if !ok {
@@ -1294,8 +1294,8 @@ func (h haystack) find(sentinel string) (line, said string, ok bool) {
 type markerSource string
 
 const (
-	// sourceFailedRun is what the harness itself said on stdout of a text
-	// function's run that failed ([ownWords]).
+	// sourceFailedRun is the stdout of a run that failed, as far as it is the
+	// harness's own ([harnessOutput.said], [harnessOutput.printed]).
 	sourceFailedRun markerSource = "failed-run"
 	// sourceStderr is the harness's stderr.
 	sourceStderr markerSource = "stderr"

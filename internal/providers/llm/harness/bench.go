@@ -34,7 +34,9 @@ import (
 // stderr, its log), so a seat writing about the GitHub rate limit, or a page
 // that spells "Usage limit reached", starts none however its run ended. That
 // rule makes the generic, unmeasured sentinels (Copilot's "rate limit") safe to
-// bench on.
+// bench on. The one exception is plain text on the stdout of a run that failed
+// (all of Hermes's, a stream's line that is no JSON): it tells no words apart, so
+// it is read, and shown by the sentinel alone ([ownWords]).
 
 // The bench ends at the reset instant the vendor named ([harnessprofile.ResetReading]),
 // however far: the plan's status read ([Provider.ReadPlan]) brings it back sooner

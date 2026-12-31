@@ -3230,7 +3230,8 @@ setting to bound it (about 86 seconds, measured), so a transient one holds the
 seat until then, or until `timeout_seconds`, before the sentinel can hand it on.
 
 **Check where it prints it.** A sentinel only matches what the harness puts on
-stderr, a failure event the profile names, or its own lines on stdout. The `muse-code` profile
+stderr and, of a run it reports failed, a failure event the profile names or its
+own lines on stdout. The `muse-code` profile
 reads the reason of `muse exec`'s `run.terminal.failed` event by field
 (`--json`), and Muse Code 1.4.25 also prints it on stderr after `run ended with
 Failed:`. A reason printed nowhere a sentinel looks leaves a spent plan a bare

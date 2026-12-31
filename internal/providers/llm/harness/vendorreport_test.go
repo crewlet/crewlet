@@ -386,12 +386,12 @@ func TestWhatAModelMayHaveWrittenIsShownByTheSentinelAlone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs.Reset()
-			p, ask := run(t)
+			p, call := run(t)
 			p.now = func() time.Time { return reportedAt }
 			p.profile.LimitMarkers = []harnessprofile.LimitMarker{{Sentinel: sentinel,
 				Reset: harnessprofile.ResetReading{Separator: "resets ", Unit: harnessprofile.ResetClock}}}
 			p.profile.LimitWindows = []harnessprofile.LimitWindowWording{{Contains: "weekly limit", Window: llm.LimitWeekly}}
-			err := ask()
+			err := call()
 			var refused *llm.Error
 			if !errors.As(err, &refused) || refused.Kind != llm.KindRateLimit {
 				t.Fatalf("answered %v, want a rate limit", err)
