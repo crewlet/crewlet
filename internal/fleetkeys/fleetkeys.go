@@ -465,12 +465,24 @@ func (k *Keys) firstUse(is coord.FleetKey, entries []coord.FleetKey) (coord.Flee
 }
 
 // sealed is one that the node has opened, sealed under each key in its file, and whether it wasn't.
+//
+// WHERE THERE IS NO ROOM FOR MORE, the oldest seal goes that no key in the file opens: as many keys have joined the files since. Of
+// a file with more keys than there is room for, the active one is always there.
 func (k *Keys) sealed(is coord.FleetKey) (_ coord.FleetKey, more bool, err error) {
 	is = is.Clone()
-	under := sealers(is)
 	for _, name := range slices.Sorted(maps.Keys(k.under)) {
-		if slices.Contains(under, name) {
+		if slices.Contains(sealers(is), name) {
 			continue
+		}
+		if len(is.Sealed) >= coord.MaxFleetKeySeals {
+			i := slices.IndexFunc(is.Sealed, func(sealed string) bool {
+				by, _ := secrets.EnvelopeKeyID(sealed)
+				return k.under[by] == nil
+			})
+			if i < 0 && name != k.cfg.File.ActiveID {
+				continue
+			}
+			is.Sealed = slices.Delete(is.Sealed, max(i, 0), max(i, 0)+1)
 		}
 		sealed, err := k.under[name].Encrypt(secrets.EncodeKey(k.opened[is.ID]), about(is))
 		if err != nil {
@@ -534,7 +546,7 @@ func each(entries []coord.FleetKey) []coord.FleetKey {
 	return out
 }
 
-// sealsOf is is's seals, and those under other keys that any of entries has of the same key.
+// sealsOf is is's seals, and those under other keys that any of entries has of the same key, for as long as there is room.
 func sealsOf(is coord.FleetKey, entries []coord.FleetKey) []string {
 	is = is.Clone()
 	for _, other := range entries {
@@ -542,7 +554,8 @@ func sealsOf(is coord.FleetKey, entries []coord.FleetKey) []string {
 			continue
 		}
 		for _, sealed := range other.Sealed {
-			if name, ok := secrets.EnvelopeKeyID(sealed); ok && !slices.Contains(sealers(is), name) {
+			name, ok := secrets.EnvelopeKeyID(sealed)
+			if ok && !slices.Contains(sealers(is), name) && len(is.Sealed) < coord.MaxFleetKeySeals {
 				is.Sealed = append(is.Sealed, sealed)
 			}
 		}

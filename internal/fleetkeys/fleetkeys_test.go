@@ -382,6 +382,29 @@ func TestTheKeyInTheFilesChangesWithoutTheFleets(t *testing.T) {
 	}
 }
 
+// IT CHANGES ANY NUMBER OF TIMES, though an entry has room for so many seals alone: today's key opens the fleet's, and so does the
+// active one of a file that has more keys than there is room for.
+func TestTheKeyInTheFilesChangesAnyNumberOfTimes(t *testing.T) {
+	t.Parallel()
+	names := make([]string, 2*coord.MaxFleetKeySeals)
+	for i := range names {
+		names[i] = fmt.Sprintf("k%d", i)
+	}
+	store, own := coordmemory.NewFleet(), &disk{}
+	first := active(opens(t, node("node-a", store, own, names[0])))
+	for i, name := range names[1:] {
+		opens(t, node("node-a", store, own, name, names[i]))
+		goesBy(t, opens(t, node("node-a", store, own, name)), first)
+	}
+
+	full := coordmemory.NewFleet()
+	first = active(opens(t, node("node-a", full, nil, names...)))
+	for _, name := range []string{names[0], names[len(names)-1]} {
+		opens(t, node("node-a", full, nil, append([]string{name}, names...)...))
+		goesBy(t, opens(t, node("node-b", full, nil, name)), first)
+	}
+}
+
 // A KEY WITH THE LONGEST NAME THAT A FILE TAKES seals the fleet's too: the record has room for it.
 func TestAKeyOfTheLongestNameSealsTheFleets(t *testing.T) {
 	t.Parallel()
