@@ -1524,6 +1524,19 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 						}
 						does(runs[box].putBack())
 					}
+					for _, dir := range []string{filepath.Dir(far(h)), filepath.Dir(h.target)} {
+						entries, err := os.ReadDir(dir)
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, one := range entries {
+							// The settings files, the times this test states of them, and what is kept for the person.
+							if name := one.Name(); !slices.Contains([]string{"config.toml", "tool.toml"}, strings.TrimSuffix(name, ".times")) &&
+								!strings.HasPrefix(name, "config.toml"+heldAside) && !strings.HasPrefix(name, "tool.toml"+heldAside) {
+								t.Errorf("%q stands in %q after the last end", name, dir)
+							}
+						}
+					}
 					lines := strings.SplitAfter(readAt(h.target), "\n")
 					slices.Sort(lines)
 					got, aside := strings.Join(lines, ""), ""

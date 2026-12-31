@@ -1535,6 +1535,32 @@ func TestAnOlderSaveChangedAgainAtItsPathIsNotNamed(t *testing.T) {
 	}
 }
 
+// A RECORD THAT CAN'T BE READ IS NEVER "nobody changed it": the file is left as it stands, for the next to look.
+// Mutation: pass over the error.
+func TestARecordOfWhatAPathLedToThatDoesNotReadLeavesTheFile(t *testing.T) {
+	t.Parallel()
+	for _, unread := range []string{"launched", "from", "when"} {
+		dir := t.TempDir()
+		base := filepath.Join(dir, "base")
+		over := base + settingsRan + "/" + settingsOver + "1/"
+		before := over + settingsBefore + "/"
+		const file, first = "a = 7\n", "a = 1\n"
+		for path, text := range map[string]string{base: file, over + "path": dir + "/path\n", over + "text": first + "b = 1\n", over + settingsWhen: "1\n100 100\n",
+			over + "launched": file, over + "from": file, before + "launched": first, before + "from": first, before + "when": "200 200\n"} {
+			if path == before+unread {
+				path += "/directory"
+			}
+			writeSettings(t, path, text)
+		}
+		var stderr bytes.Buffer
+		code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+			"-base", base, "-kept", base, "-none", base + ".none", "-now", "", "-file", filepath.Join(dir, "config.toml"), "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+		if _, err := os.Stat(base + ".out"); code != exitSettingsHeld || !errors.Is(err, os.ErrNotExist) || !strings.Contains(stderr.String(), before+unread) {
+			t.Errorf("%s: it answered %d (%v), saying %q, want %d, nothing written and that record named", unread, code, err, stderr.String(), exitSettingsHeld)
+		}
+	}
+}
+
 // A TEXT THAT GOES BY A LATER SAVE HAS TO STAND SOMEWHERE FIRST: with no place for it nothing is put back, and that is said.
 // Mutation: go on without keeping it.
 func TestALaterSaveWaitsWhereTheOtherTextFindsNoPlace(t *testing.T) {
