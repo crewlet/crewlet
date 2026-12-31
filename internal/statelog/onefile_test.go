@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // replacedStore is a read store whose file is replaced right before a read of it opens: what a
@@ -301,5 +304,33 @@ func TestACopyIsNotVouchedForByAFileThatIsGone(t *testing.T) {
 	res, err := h.write(probeSubject("a"), "op-1", "mine")
 	if err != nil || res.Outcome != statelog.OutcomeUnknown {
 		t.Fatalf("collapsed onto the copy at %s = %+v (%v), want unknown", at, res, err)
+	}
+}
+
+// THE ROWS A WRITE IS DECIDED ON COUNT THE FILE ITSELF, so a decision is held to the one its
+// caller's own last write was waited for in.
+//
+// Mutation: count nothing in [statelog.SnapshotRows].
+func TestTheRowsOfADecisionCountTheFilesOpenings(t *testing.T) {
+	t.Parallel()
+	node, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() {
+		if err := node.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	rows, err := statelog.NewRows(estate.Reader(), probeDomain{}, specOf(probeDomain{}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := rows.Opening()
+	if err := node.CloseReplicated(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.OpenReplicated(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if after := rows.Opening(); after != before+1 {
+		t.Errorf("the rows count opening %d after a swap, and %d before it", after, before)
 	}
 }
