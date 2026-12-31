@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -54,6 +55,34 @@ func TestWhatElseGoesWithALossIsSaidBeforeItIsConfirmed(t *testing.T) {
 			if strings.Contains(said, "lost its first records (1 to 4)") != tc.begun {
 				t.Errorf("%s: says %q, want it to name what is gone: %v", name, said, tc.begun)
 			}
+		}
+	}
+}
+
+// A DAMAGED TRIM ROW IS NAMED ONCE IN WHAT THE OPERATOR IS SHOWN: a refusal is shown alone, so one that another part of the status names
+// is said beside it all the same.
+//
+// Mutations: go by every part of the status, whichever is shown; say it beside a part that names it.
+func TestADamagedRowIsSaidBesideWhatIsShown(t *testing.T) {
+	t.Parallel()
+	in := statelog.ReanchorInputs{Stream: "CREWLET_X_LOG", FloorUnread: coord.ErrFloorUnreadable, Damaged: []string{"CREWLET_X_LOG"}}
+	const names = "The trim's row for CREWLET_X_LOG is damaged and stays so"
+	for name, tc := range map[string]struct {
+		view ReanchorView
+		said bool
+	}{
+		"nothing is asked":                      {ReanchorView{Case: statelog.ReanchorRestored}, true},
+		"what it asks names it":                 {ReanchorView{Case: statelog.ReanchorRestored, Lacking: names}, false},
+		"what comes first names it":             {ReanchorView{Case: statelog.ReanchorRestored, ReadElsewhere: names}, false},
+		"what it gives up names it":             {ReanchorView{Case: statelog.ReanchorRestored, Discarding: names}, false},
+		"the refusal names it":                  {ReanchorView{Refusal: names}, false},
+		"the split names it":                    {ReanchorView{Case: statelog.ReanchorRestored, Splitting: names}, false},
+		"only what the refusal hides names it":  {ReanchorView{Refusal: "nothing", Lacking: names, Splitting: names}, true},
+		"only what the split would hide has it": {ReanchorView{Case: statelog.ReanchorRestored, Splitting: "evict it", Lacking: names}, true},
+	} {
+		tc.view.sayFirst(in)
+		if (tc.view.DamagedRows != "") != tc.said {
+			t.Errorf("%s: says %q, want something: %v", name, tc.view.DamagedRows, tc.said)
 		}
 	}
 }

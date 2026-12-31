@@ -326,16 +326,23 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 		"gives up what only their rows hold, and what they were told is applied%s", in.Stream, holds, wrote)
 }
 
-// rowsStand refuses a node its own rows hold evicted.
+// rowsStand refuses a node its own rows hold evicted. A DOMAIN THAT KEEPS NO GATES keeps no evictions either, so its Evicted is nil:
+// whoever this refuses is readmitted by a record on the log.
 func (d ReanchorDeps) rowsStand(ctx context.Context) error {
 	if d.Evicted == nil {
 		return nil
 	}
 	evicted, err := d.Evicted(ctx)
-	if refusal := evictionRefusal(ctx, evicted, err); refusal != nil {
-		return fmt.Errorf("%w: %s: %w", ErrReanchorRefused, d.Domain.Name(), refusal)
+	refusal := evictionRefusal(ctx, evicted, err)
+	if refusal == nil || err != nil && ctx.Err() != nil {
+		return refusal // nothing refuses, or the caller has gone
 	}
-	return nil
+	say := fmt.Sprintf("whether this node is evicted couldn't be read from its rows of %s, and every node drops what an evicted one "+
+		"writes. Nothing was committed; re-run the reanchor", d.Spec.Name)
+	if err == nil {
+		say = readmitFirst(d.NodeID, "this node is evicted by its own rows of "+d.Spec.Name, "", "")
+	}
+	return &Telling{Say: say, Err: fmt.Errorf("%w: %s: %w", ErrReanchorRefused, d.Domain.Name(), refusal)}
 }
 
 // evictions is what the rows hold of a gated domain's.
@@ -401,12 +408,17 @@ func unreadStanding(err error, d ReanchorDeps, stream string) error {
 // what it says besides once the record is on the log, and alone what is left to do where no node
 // that counts is, "" for a new one.
 func evictedOnLog(node, stream string, self standingRecord, open, alone string) error {
+	said := self.saidOf(stream)
+	return &Telling{Say: readmitFirst(node, said, open, alone),
+		Err: fmt.Errorf("%w: %w", ErrReanchorRefused, &Unavailable{Reason: ReasonEvicted, Detail: said})}
+}
+
+// readmitFirst is what node, evicted as said says, is told: open and alone as [evictedOnLog] has them.
+func readmitFirst(node, said, open, alone string) string {
 	if alone == "" {
 		alone = "If there's none, start a data node under another id with an empty database and do it there. What " +
 			"only this node's rows hold is lost if that one has to re-anchor the log first"
 	}
-	said := self.saidOf(stream)
-	return &Telling{Say: fmt.Sprintf("%s, so every node would drop what this one writes there.%s Readmit it first, "+
-		"on a node that isn't evicted there (`crewlet retention readmit %s -confirm %s`), and re-run. %s", said, open,
-		node, node, alone), Err: fmt.Errorf("%w: %w", ErrReanchorRefused, &Unavailable{Reason: ReasonEvicted, Detail: said})}
+	return fmt.Sprintf("%s, so every node would drop what this one writes there.%s Readmit it first, on a node that isn't "+
+		"evicted there (`crewlet retention readmit %s -confirm %s`), and re-run. %s", said, open, node, node, alone)
 }

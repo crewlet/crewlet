@@ -281,8 +281,9 @@ type ReanchorInputs struct {
 	// OwnTail.
 	TailGivenUp RowsGivenUp
 
-	// Others is every other node's row, one that stands evicted included.
-	Others []RegisterRow
+	// Others is every other node's row, one that stands evicted included, and OwnEvicted whether this node does.
+	Others     []RegisterRow
+	OwnEvicted bool
 
 	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([OnceEvicted]), and EachWay the nodes whose
 	// rows would give up what the log holds ([EachWay]).
@@ -786,8 +787,8 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 			here, where = "", ". That takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
 			if in.FirstSeq <= 1 {
 				where += "start a data node under another id with an empty database for it"
-			} else { // an empty one can't read on either
-				where += "those rows can't go on, so keep a copy of that database"
+			} else { // an empty one can't read on, and the log no longer says who counts ([ReanchorDeps.stood])
+				where += fmt.Sprintf("run the verb on %s all the same: the answer there says whether the force flag takes those rows on", it)
 			}
 			up = fmt.Sprintf("stop %s and re-run with the force flag", all) // which goes past none that runs
 		}
@@ -1746,37 +1747,96 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	if err := ConfirmsStream(guard.Confirm, in.Stream, in.StreamCreatedAt); err != nil {
 		return ReanchorPlan{}, err
 	}
-	plan, err := in.weigh(guard)
-	return plan, in.besideDamage(err)
+	return in.weigh(guard)
+}
+
+// told is refusal with what this node says beside every one: [ReanchorInputs.OutFirst] BEFORE it, since an operator who evicts another
+// node from an evicted one has two that are, and [ReanchorInputs.DamagedRows] after. It stands on all that refusal does, and one that
+// tells nobody anything stays as it is.
+func (in ReanchorInputs) told(refusal error) error {
+	said, tells := Tell(refusal)
+	first, damaged := in.OutFirst(said), in.DamagedRows(said)
+	if !tells || first == "" && damaged == "" {
+		return refusal
+	}
+	if first != "" {
+		said = first + ". " + said
+	}
+	if damaged != "" {
+		said = strings.TrimSuffix(said, ".") + ". " + damaged
+	}
+	stands := refusal
+	if own, itself := refusal.(*Telling); itself { //nolint:errorlint // one inside another error keeps what that adds
+		stands = own.Err
+	}
+	return &Telling{Say: said, Err: stands}
+}
+
+// OutFirst says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts. "" for any other,
+// where shown, what else the operator reads, says how, and where nobody is evicted or outlasted: it follows the log, or takes up a
+// generation that is there, or gives up what its own database asks about.
+func (in ReanchorInputs) OutFirst(shown ...string) string {
+	readmit := fmt.Sprintf("`crewlet retention readmit %s -confirm %s`", in.Node, in.Node)
+	if !in.OwnEvicted || strings.Contains(strings.Join(shown, "\n"), readmit) {
+		return ""
+	}
+	if in.apart() == nil {
+		switch which, _, err := in.Case(); {
+		case err != nil && len(in.ReanchoredPeers) == 0, which == ReanchorServed, which == ReanchorReplaced && !in.opensOver():
+			return ""
+		}
+	}
+	var runs, away []string
+	for _, peer := range in.Peers { // none of them is evicted
+		if peer.Serves || peer.Evicts {
+			if peer.Runs {
+				runs = append(runs, peer.Node)
+			} else {
+				away = append(away, peer.Node)
+			}
+		}
+	}
+	const out = "This node is evicted, so no node applies what it writes: no eviction made here, and no reanchor of its rows. To go on " +
+		"with its rows, "
+	switch {
+	case len(runs) > 0:
+		return fmt.Sprintf(out+"readmit it FIRST on %s (%s), and ask here again", words.Or(runs), readmit)
+	case len(away) > 0:
+		return fmt.Sprintf(out+"start %s and readmit it there FIRST (%s), and ask here again", words.Or(away), readmit)
+	}
+	none := "Its rows can't go on otherwise, so keep a copy of its database"
+	if in.FirstSeq <= 1 {
+		none = "If there's none, start a data node under another id with an empty database for it"
+	} else if in.goesOn() { // [ReanchorDeps.stood]: the log no longer says who counts
+		none = "If there's none, the force flag takes them on all the same"
+	}
+	return fmt.Sprintf(out+"readmit it FIRST (%s) on a node that isn't evicted and follows the log, and ask here again. The register "+
+		"shows no such node. %s", readmit, none)
 }
 
 // noneStarts is what a damaged trim row keeps from happening, on whichever log it is, and trimRowOf how one is named.
 const noneStarts, trimRowOf = "no data node starts while it's there", "The trim's row for "
 
-// besideDamage is refusal, which may be nil, naming each damaged trim row that it doesn't name itself: no node starts beside one. EVERY
-// REFUSAL, since nearly all have somebody start a node, or stop one that has to start again.
-func (in ReanchorInputs) besideDamage(refusal error) error {
+// DamagedRows says of each damaged trim row that shown, what else the operator reads, doesn't name: no node starts beside one. "" where
+// none is left. A status says it too, since it's what somebody reads before stopping a node.
+func (in ReanchorInputs) DamagedRows(shown ...string) string {
 	damaged := damagedFloor(in.Stream, in.FloorUnread)
 	for _, stream := range in.Damaged {
 		if log := words.Said(stream); !slices.Contains(damaged, log) {
 			damaged = append(damaged, log)
 		}
 	}
-	var told *Telling
-	if !errors.As(refusal, &told) {
-		return refusal
+	var named []string
+	for _, said := range strings.Split(strings.Join(shown, "\n"), trimRowOf)[1:] { // by [askAgain]
+		if logs, _, is := strings.Cut(said, " is damaged"); is {
+			named = append(named, strings.FieldsFunc(logs, func(r rune) bool { return r == ' ' || r == ',' })...)
+		}
 	}
-	named := ""
-	for _, said := range strings.Split(told.Say, trimRowOf)[1:] { // by [askAgain]
-		logs, _, _ := strings.Cut(said, " is damaged")
-		named += logs + "\n"
+	if damaged = slices.DeleteFunc(damaged, func(log words.Said) bool { return slices.Contains(named, string(log)) }); len(damaged) == 0 {
+		return ""
 	}
-	if damaged = slices.DeleteFunc(damaged, func(log words.Said) bool { return strings.Contains(named, string(log)) }); len(damaged) == 0 {
-		return refusal
-	}
-	return &Telling{Err: told.Err, Say: fmt.Sprintf("%s. "+trimRowOf+"%s is damaged, and %s, this one neither, so stop none before "+
-		"it's gone: \"An unreadable trim floor\" in docs/guides/retention.md says how to remove it, and where nobody can",
-		strings.TrimSuffix(told.Say, "."), words.And(damaged), noneStarts)}
+	return fmt.Sprintf(trimRowOf+"%s is damaged, and %s, this one neither, so stop none before it's gone: \"An unreadable trim floor\" in "+
+		"docs/guides/retention.md says how to remove it, and where nobody can", words.And(damaged), noneStarts)
 }
 
 // weigh is permit once the stream is confirmed.
@@ -2329,8 +2389,21 @@ func (d ReanchorDeps) resolved() ReanchorDeps {
 // beside the checkpoint, where no replay could reproduce it. Object versions
 // are not rewritten: the broker arbitrates on the ANCHOR, and one below the
 // current generation is already "no anchor" under the floor theorem.
-func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
-	guard ReanchorGuard) (ReanchorPlan, error) {
+func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error) {
+	plan, err := reanchor(ctx, d, in, guard)
+	// EVERY REFUSAL LEAVES BY HERE, so what each has to say beside its own reason ([ReanchorInputs.told]) is added once, and one that
+	// comes to be can't miss it.
+	if !errors.Is(err, ErrReanchorRefused) {
+		return plan, err
+	}
+	in.ClaimsIdentity, in.Node = d.Domain.ClaimsIdentity(), d.NodeID // as it was judged
+	if guard.Force {
+		in = in.goingPast()
+	}
+	return plan, in.told(err)
+}
+
+func reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error) {
 
 	switch {
 	case d.Domain == nil:

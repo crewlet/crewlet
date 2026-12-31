@@ -964,6 +964,16 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["gives_back"] != node.view.GivesBack {
 		t.Fatalf("a reanchor that gives access back answered %v, want its word", body)
 	}
+	// AND THAT THE NODE IS EVICTED, before it evicts another.
+	node.view.Evicted = "This node is evicted"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["own_eviction"] != node.view.Evicted {
+		t.Fatalf("a reanchor on an evicted node answered %v, want its word", body)
+	}
+	// AND THAT NO NODE STARTS NOW, before anybody stops one.
+	node.view.DamagedRows = "The trim's row for CREWLET_CHAT_LOG is damaged"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["damaged_rows"] != node.view.DamagedRows {
+		t.Fatalf("a reanchor beside a damaged trim row answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {

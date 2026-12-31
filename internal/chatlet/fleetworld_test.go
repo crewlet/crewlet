@@ -875,12 +875,12 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 }
 
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
-func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, err error) {
+func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, own bool, err error) {
 	w := n.w
 	nodes := slices.Sorted(maps.Keys(register))
-	evicted, err := n.evictedOn(ctx, append(slices.Clone(w.damaged), nodes...)...)
+	evicted, err := n.evictedOn(ctx, slices.Concat(w.damaged, nodes, []string{n.id})...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
@@ -893,7 +893,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 			out = append(out, statelog.RegisterRow{Node: id, Unread: true, Evicted: evicted[id]})
 		}
 	}
-	return out, nil
+	return out, evicted[n.id], nil
 }
 
 // goneOn is internal/engine's stateLog.goneOn.
@@ -1379,7 +1379,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
 		return in, err
 	}
-	said, err := n.registerRows(ctx, register)
+	said, own, err := n.registerRows(ctx, register)
+	in.OwnEvicted = own
 	if err != nil {
 		return in, err
 	}

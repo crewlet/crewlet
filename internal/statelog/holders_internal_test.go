@@ -189,7 +189,7 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 	}
 	ahead := []AheadPeer{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold},
 		{GivenUp: GivenUp{Node: "node-c", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold}}
-	for first, none := range map[uint64]string{1: "start a data node under another id", 5: "those rows can't go on"} {
+	for first, none := range map[uint64]string{1: "start a data node under another id", 5: "run the verb on it all the same"} {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
 			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
 			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}}
@@ -199,6 +199,60 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 			if !strings.Contains(said, want) {
 				t.Errorf("where the log begins at %d: %s, want it to say %q", first, said, want)
 			}
+		}
+	}
+}
+
+// A NODE THAT IS EVICTED SAYS SO BEFORE ANYTHING ELSE, and who readmits it: whoever follows an answer that has it evict another node
+// first has two that are. Nothing is said where its rows needn't be readmitted, or where the rest says how.
+//
+// Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
+// followed; of one that only gives up what its own database asks about; send to an empty node that can't read on.
+func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	const readmits = "`crewlet retention readmit node-a -confirm node-a`"
+	peer := func(node string, serves, evicts, runs bool) PeerStanding {
+		return PeerStanding{GivenUp: GivenUp{Node: node}, Serves: serves, Evicts: evicts, Runs: runs}
+	}
+	for name, tc := range map[string]struct {
+		alters func(*ReanchorInputs)
+		says   string // "" where nothing is said
+	}{
+		"one that runs readmits it": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{peer("node-b", false, false, true), peer("node-c", false, true, true), peer("node-d", false, true, false)}
+		}, `readmit it FIRST on "node-c" (` + readmits + "), and ask here again"},
+		"so does one that serves the log": {func(in *ReanchorInputs) { in.Peers = []PeerStanding{peer("node-c", true, false, true)} }, `FIRST on "node-c" (`},
+		"one has to be started for it": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{peer("node-c", false, true, false), peer("node-d", true, false, false)}
+		}, `start "node-c" or "node-d" and readmit it there FIRST (` + readmits},
+		"nobody is known to": {func(*ReanchorInputs) {}, "The register shows no such node. If there's none, start a data node under another id"},
+		"nor can a new one": {func(in *ReanchorInputs) { in.FirstSeq = 4 },
+			"The register shows no such node. If there's none, the force flag takes them on all the same"},
+		"nor does the flag": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.Elsewhere = 4, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
+		}, "The register shows no such node. Its rows can't go on otherwise, so keep a copy of its database"},
+		"it isn't evicted":                      {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
+		"it follows the log":                    {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
+		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true}
+		tc.alters(&in)
+		const rest = `Evict "node-b" here`
+		said := in.told(refuseReanchor(rest)).Error()
+		if tc.says == "" {
+			if !strings.HasPrefix(said, rest) || in.OutFirst() != "" {
+				t.Errorf("where %s it says %q, want nothing of an eviction", name, said)
+			}
+			continue
+		}
+		if !strings.HasPrefix(said, "This node is evicted, so no node applies what it writes") || !strings.Contains(said, tc.says) ||
+			strings.Index(said, tc.says) > strings.Index(said, rest) {
+			t.Errorf("where %s it says %q, want %q before %q", name, said, tc.says, rest)
+		}
+		if told := in.OutFirst("Readmit it first (" + readmits + ")"); told != "" {
+			t.Errorf("where %s it says %q beside an answer that says how", name, told)
 		}
 	}
 }

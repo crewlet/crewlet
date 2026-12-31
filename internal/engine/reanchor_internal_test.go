@@ -202,7 +202,9 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 
 // A DAMAGED TRIM ROW OF ANOTHER LOG KEEPS NODES FROM STARTING TOO, so the verb about this one knows of it.
 //
-// Mutation: read this log's row alone.
+// ITS STATUS SAYS SO, since that's what somebody reads before stopping a node, whichever way it goes on.
+//
+// Mutations: read this log's row alone; say it only with a confirmation; leave it out where the time was up.
 func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
 	t.Parallel()
 	front := &floorsUnreadAtTimes{}
@@ -218,6 +220,48 @@ func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
 	in, err := e.reanchorInputs(t.Context(), tracker)
 	if err != nil || in.FloorUnread != nil || !slices.Equal(in.Damaged, []string{pages.spec.Name}) {
 		t.Errorf("beside a damaged row of %s the tracker's own is unread %v and %v are damaged (%v)", pages.spec.Name, in.FloorUnread, in.Damaged, err)
+	}
+	for name, within := range map[string]time.Duration{"whole": 0, "with no time to read anything": time.Nanosecond} {
+		view, err := e.ReanchorStatusWithin(t.Context(), tracker.spec.Name, within)
+		if err != nil || !strings.HasPrefix(view.DamagedRows, "The trim's row for "+pages.spec.Name+" is damaged, and no data node starts") {
+			t.Errorf("read %s, the status says %q of the damaged row (%v), and that %q", name, view.DamagedRows, err, view.Uncounted)
+		}
+	}
+}
+
+// A NODE KNOWS THAT IT IS EVICTED, by the log and, once that was built again and holds no word of it, by its own rows. Its status says so
+// where a reanchor is due, and not of a log that it follows.
+//
+// Mutations: read the others' evictions alone; go by the log alone; say it whatever is due.
+func TestAReanchorKnowsThatItsOwnNodeIsEvicted(t *testing.T) {
+	t.Parallel()
+	e, js := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(*Backends) {})
+	quietRetention(t, e)
+	tracker, self := e.core.Load().log.Domain(worklet.Domain{}.Name()), e.core.Load().nodeID
+	reads := func() (statelog.ReanchorInputs, ReanchorView) {
+		t.Helper()
+		in, err := e.reanchorInputs(t.Context(), tracker)
+		if err != nil {
+			t.Fatalf("read what a reanchor is decided from: %v", err)
+		}
+		view, err := e.ReanchorStatus(t.Context(), tracker.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus: %v", err)
+		}
+		return in, view
+	}
+	if in, view := reads(); in.OwnEvicted || view.Evicted != "" {
+		t.Errorf("a node that counts is said to be evicted: %v, %q", in.OwnEvicted, view.Evicted)
+	}
+	evictedAt(t, e, self, "out", tracker.domain)
+	if in, view := reads(); !in.OwnEvicted || view.Evicted != "" {
+		t.Errorf("a node that follows the log and was evicted on it: evicted %v, and it says %q, want nothing", in.OwnEvicted, view.Evicted)
+	}
+	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, self)) == 0 })
+	rebuildLog(t, js, tracker.spec)
+	if in, view := reads(); !in.OwnEvicted || view.Case != statelog.ReanchorRecreated ||
+		!strings.HasPrefix(view.Evicted, "This node is evicted, so no node applies what it writes") {
+		t.Errorf("over a log built again: evicted %v, case %q, and it says %q", in.OwnEvicted, view.Case, view.Evicted)
 	}
 }
 

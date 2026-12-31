@@ -811,53 +811,138 @@ func TestRowsRightBelowTheLogArePromisedNothing(t *testing.T) {
 	}
 }
 
-// NO NODE STARTS BESIDE A DAMAGED TRIM ROW, of whichever log, and nearly every refusal has somebody start one. So each says it, once.
+// NO NODE STARTS BESIDE A DAMAGED TRIM ROW, of whichever log, and nearly every refusal has somebody start one. So each says it, once:
+// as the reanchor is decided, before that over the confirmation, and after it over what the log holds by then. One without a
+// sentinel of its own can't be listed, so this has one of every place that refuses.
 //
-// Mutations: say it of the asked log alone; say it twice; say it where every row reads.
+// Mutations: say it of what [statelog.PermitReanchor] refuses alone; of the asked log alone; say it twice; say it where every row reads;
+// say it of a fault; lose what the refusal stands on.
 func TestEveryRefusalSaysThatNoNodeStartsBesideADamagedRow(t *testing.T) {
 	t.Parallel()
-	const starts = "no data node starts while it's there"
-	names := regexp.MustCompile(`The trim's row for (.*?) is damaged`)
-	for name, tc := range map[string]struct {
-		unread  error
-		damaged []string
-	}{
-		"every row reads":     {},
-		"the store is silent": {unread: errNoAnswer},
-		"this log's":          {coord.ErrFloorUnreadable, []string{probeStream}},
-		"another log's":       {nil, []string{"OTHER"}},
-		"both":                {coord.ErrFloorUnreadable, []string{"OTHER", probeStream}},
-	} {
-		for what, refuses := range map[string]func(*statelog.ReanchorInputs){
-			"a peer is further on": func(in *statelog.ReanchorInputs) {
-				in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: in.Generation, Seq: in.Position + 5}}}
-			},
-			"a peer re-anchored it":        func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-b"} },
-			"the next number may be taken": func(*statelog.ReanchorInputs) {},
-		} {
-			in := reanchorInputs()
-			in.FloorUnread, in.Damaged = tc.unread, tc.damaged
-			refuses(&in)
-			_, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)})
-			if err == nil {
-				if what == "the next number may be taken" && tc.unread == nil {
-					continue // nothing is in doubt
-				}
-				t.Fatalf("%s, %s: nothing is refused", name, what)
-			}
-			said, named := err.Error(), ""
-			for _, row := range names.FindAllStringSubmatch(err.Error(), -1) {
-				named += row[1] + "\n"
-			}
-			if strings.Contains(said, starts) != (len(tc.damaged) > 0) {
-				t.Errorf("%s, %s: %s, want a word on starting beside a damaged row alone", name, what, said)
-			}
-			for _, stream := range []string{probeStream, "OTHER"} {
-				if want := slices.Contains(tc.damaged, stream); strings.Count(named, stream) != map[bool]int{true: 1}[want] {
-					t.Errorf("%s, %s: %s, want %s named as damaged once: %v", name, what, said, stream, want)
-				}
-			}
+	names := regexp.MustCompile(`The trim's row for (.*?) is damaged, and no data node starts while it's there`)
+	type run struct {
+		f     *reanchorFixture
+		deps  statelog.ReanchorDeps
+		in    statelog.ReanchorInputs
+		guard statelog.ReanchorGuard
+	}
+	gated := func(r *run, evicted string) {
+		r.deps = r.f.deps(evictingProbe{})
+		r.deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+		if evicted != "" {
+			r.f.log.put(probePrefix+".eviction."+evicted, "evict-it", []byte(`{"gen":1,"writer":"node-c","evicts":true}`))
 		}
+	}
+	reads := func(r *run, readers statelog.LogReaders) {
+		r.deps = r.f.deps(needingDomain{})
+		r.deps.Readers = func(context.Context) (statelog.LogReaders, error) { return readers, nil }
+	}
+	refusals := map[string]struct {
+		on   func(*run)
+		says string
+	}{
+		"it isn't confirmed":           {func(r *run) { r.guard.Confirm = "" }, "confirm the live stream's creation instant"},
+		"another instant is confirmed": {func(r *run) { r.guard.Confirm = "2001-01-01T00:00:00Z" }, "the confirmation names"},
+		"a peer is further on": {func(r *run) {
+			r.in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9}}}
+		}, "node-b"},
+		"a peer re-anchored it": {func(r *run) { r.in.ReanchoredPeers = []string{"node-b"} }, "node-b"},
+		"its rows hold its own eviction": {func(r *run) { r.deps.Evicted = func(context.Context) (bool, error) { return true, nil } },
+			"this node is evicted by its own rows of " + probeStream + ", so every node would drop what this one writes there. Readmit it first"},
+		"whether its rows do can't be read": {func(r *run) { r.deps.Evicted = func(context.Context) (bool, error) { return false, errNoAnswer } },
+			"whether this node is evicted couldn't be read from its rows of " + probeStream},
+		"the log holds its own eviction": {func(r *run) { gated(r, "node-a"); r.in.LastSeq = 1 }, "node-c evicted this node"},
+		"another build can't read it":    {func(r *run) { reads(r, statelog.LogReaders{"node-b": {}}) }, "node-b runs an older build"},
+		"another build hasn't said":      {func(r *run) { reads(r, statelog.LogReaders{"node-b": nil}) }, "node-b hasn't said"},
+		"the log is built again meanwhile": {func(r *run) {
+			r.f.log = newReanchorLog(&r.f.order, reanchorCreated.Add(time.Minute))
+			r.deps = r.f.deps(probeDomain{})
+		}, "rebuilt again while the reanchor ran"},
+		"an eviction may be lost": {func(r *run) {
+			gated(r, "node-y")
+			r.f.log.put(probePrefix+".eviction.node-x", "gone", []byte(`{"gen":0,"writer":"node-b","evicts":true}`))
+			r.f.log.forget(1)
+			r.in.Trimmed, r.in.FirstSeq, r.in.LastSeq = true, 2, 2
+		}, "let this one take its snapshot"},
+		"another node opened one meanwhile": {func(r *run) {
+			r.in.Abandoned = 2
+			openedBy(t, r.f, 2, "node-b")
+		}, "opened generation 2 of " + probeStream + " while this node re-anchored it"},
+		"it was evicted as its record opened": {func(r *run) {
+			gated(r, "")
+			gate := func(evicts bool) func() {
+				return func() {
+					r.f.log.put(probePrefix+".eviction.node-a", fmt.Sprintf("gate-%t", evicts),
+						[]byte(fmt.Sprintf(`{"writer":"node-c","evicts":%t}`, evicts)))
+				}
+			}
+			r.in.Through = []uint32{0}
+			r.deps.Stream = landsBefore{landsAfter{r.f.log, gate(false)}, sync.OnceFunc(gate(true))}
+		}, "readmitted since"},
+		"a fault": {func(r *run) { r.f.log.refuse = errNoAnswer }, ""},
+	}
+	for name, tc := range refusals {
+		for rows, damaged := range map[string][]string{"every row reads": nil, "another log's": {"OTHER"}, "both": {"OTHER", probeStream}} {
+			t.Run(name+", "+rows, func(t *testing.T) {
+				t.Parallel()
+				r := &run{f: newReanchorFixture(t), in: reanchorInputs(), guard: confirmed()}
+				seedCursor(t, r.f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+				r.in.Position, r.in.Highest = 4, 4
+				r.deps = r.f.deps(probeDomain{})
+				tc.on(r)
+				if r.in.Damaged = damaged; slices.Contains(damaged, probeStream) {
+					r.in.FloorUnread, r.guard.Force = coord.ErrFloorUnreadable, name != "a peer is further on" && name != "a peer re-anchored it"
+				}
+				_, err := statelog.Reanchor(t.Context(), r.deps, r.in, r.guard)
+				if err == nil && r.guard.Force {
+					return // the flag accepts that
+				}
+				told, _ := statelog.Tell(err)
+				if tc.says == "" {
+					if err == nil || errors.Is(err, statelog.ErrReanchorRefused) || !errors.Is(err, errNoAnswer) || names.MatchString(told) {
+						t.Fatalf("a fault = %v, want it as it was", err)
+					}
+					return
+				}
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(told, tc.says) {
+					t.Fatalf("Reanchor = %v, want a refusal that says %q", err, tc.says)
+				}
+				named := ""
+				for _, row := range names.FindAllStringSubmatch(told, -1) {
+					named += row[1] + "\n"
+				}
+				for _, stream := range []string{probeStream, "OTHER"} {
+					if want := slices.Contains(damaged, stream); strings.Count(named, stream) != map[bool]int{true: 1}[want] {
+						t.Errorf("it says %q, want %s named as damaged once: %v", told, stream, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A DAMAGED ROW IS NAMED BESIDE WHATEVER ELSE IS SHOWN, unless that names it: by its whole name, also in a list, since one log's name can
+// be part of another's.
+//
+// Mutations: compare parts of names; take a log for named that the rest mentions in another matter; leave out one of a list.
+func TestADamagedRowIsNamedUnlessWhatIsShownNamesIt(t *testing.T) {
+	t.Parallel()
+	in := statelog.ReanchorInputs{Stream: "A_LOG", Damaged: []string{"A_LOG", "A_LOG_OLD", "OTHER"}, FloorUnread: coord.ErrFloorUnreadable}
+	const row = "The trim's row for "
+	for shown, want := range map[string]string{
+		"": "A_LOG, A_LOG_OLD and OTHER",
+		"Start node-b. A_LOG_OLD holds more, and OTHER too":        "A_LOG, A_LOG_OLD and OTHER",
+		row + "A_LOG_OLD is damaged and stays so":                  "A_LOG and OTHER",
+		row + "A_LOG is damaged and stays so":                      "A_LOG_OLD and OTHER",
+		row + "A_LOG, A_LOG_OLD and OTHER is damaged and stays so": "",
+	} {
+		said := in.DamagedRows("Something else", shown)
+		if want == "" && said != "" || want != "" && !strings.HasPrefix(said, row+want+" is damaged, and no data node starts while it's there") {
+			t.Errorf("beside %q it says %q, want %q named", shown, said, want)
+		}
+	}
+	if said := (statelog.ReanchorInputs{Stream: "A_LOG", FloorUnread: errNoAnswer}).DamagedRows(); said != "" {
+		t.Errorf("where the store didn't answer it says %q, want nothing", said)
 	}
 }
 

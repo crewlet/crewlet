@@ -443,6 +443,12 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.GivesBack != "" {
 		answer["gives_back"] = view.GivesBack
 	}
+	if view.Evicted != "" {
+		answer["own_eviction"] = view.Evicted
+	}
+	if view.DamagedRows != "" {
+		answer["damaged_rows"] = view.DamagedRows
+	}
 	if view.OwnCopy {
 		answer["own_copy"] = true
 	}

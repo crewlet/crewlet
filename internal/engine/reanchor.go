@@ -713,7 +713,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
 	}
-	others, err := c.log.othersOn(ctx, running, register, self, runs)
+	others, out, err := c.log.othersOn(ctx, running, register, self, runs)
+	in.OwnEvicted = out
 	if err == nil {
 		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
 			statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others,
@@ -763,14 +764,13 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 	return peers
 }
 
-// othersOn is the row of every node but self on running's log, one that stands evicted included. ONE THAT CAN'T BE READ IS THERE BY
-// ITS NAME ALONE, though its node last said where it stood: it may have read more since, and nobody can tell what.
+// othersOn is the row of every node but self on running's log, one that stands evicted included, and whether self does. ONE THAT CAN'T BE
+// READ IS THERE BY ITS NAME ALONE, though its node last said where it stood: it may have read more since, and nobody can tell what.
 func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register registerRows, self string,
-	runs func(coord.NodePositions) bool) ([]statelog.RegisterRow, error) {
+	runs func(coord.NodePositions) bool) (out []statelog.RegisterRow, own bool, err error) {
 
-	var out []statelog.RegisterRow
 	unread := register.hidden(self)
-	nodes := slices.Clone(unread)
+	nodes := append(slices.Clone(unread), self)
 	for _, row := range register.read {
 		at, holds := row.Domains[running.domain.Name()]
 		if !holds || row.NodeID == self {
@@ -787,13 +787,13 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	}
 	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range out {
 		out[i].Evicted = evicted[out[i].Node]
 	}
 	slices.SortFunc(out, func(a, b statelog.RegisterRow) int { return strings.Compare(a.Node, b.Node) })
-	return out, nil
+	return out, evicted[self], nil
 }
 
 // runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).
@@ -1185,6 +1185,14 @@ type ReanchorView struct {
 	// up, or on a log whose domain names nothing.
 	GivesBack string
 
+	// Evicted says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts, so that
+	// nobody evicts another one first ([statelog.ReanchorInputs.OutFirst]). Empty for any other, or where the answer says how.
+	Evicted string
+
+	// DamagedRows says that no node starts while a trim row is damaged, whichever log's it is, so that nobody stops one before it's
+	// removed ([statelog.ReanchorInputs.DamagedRows]). Empty where every row reads, or where the answer above names it.
+	DamagedRows string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1226,6 +1234,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if left == countedNone {
 		view.Uncounted = fmt.Sprintf("the time was up before %s was read, so what a reanchor would do isn't known. "+
 			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
+		view.sayFirst(in)
 		return view, nil
 	}
 	if in.ClaimsIdentity { // BEFORE ANY REFUSAL IS WORDED, as for the verb: one says what isn't known of the other logs
@@ -1272,7 +1281,20 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	back, _ := running.domain.(givesBack)
 	view.sayWhatElseGoes(in, running.runner.LeavesOut(), back)
+	view.sayFirst(in)
 	return view, nil
+}
+
+// sayFirst sets [ReanchorView.Evicted] and [ReanchorView.DamagedRows], which an operator needs before doing what the rest of the view
+// says, once that is there: BY WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
+func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
+	shown := []string{v.Discarding, v.Lacking, v.ReadElsewhere}
+	if v.Case == "" {
+		shown = []string{v.Refusal}
+	} else if v.Splitting != "" {
+		shown = []string{v.Splitting}
+	}
+	v.Evicted, v.DamagedRows = in.OutFirst(shown...), in.DamagedRows(shown...)
 }
 
 // givesBack is a domain some of whose records take something away from somebody, so that giving one up
