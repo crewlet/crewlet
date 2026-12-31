@@ -3424,14 +3424,14 @@ type restoredStart struct {
 	// start is the first sequence to read ([statelog.StartAfter]).
 	start uint64
 
-	// lacks is whether records written since the restore may be gone from below it, and
-	// removedAt the newest instant of those the trim removed.
+	// lacks is whether records written since the restore may be gone from below it, also where
+	// nothing says so any more ([statelog.ErrRemovedUnstated]), and removedAt the newest instant of those the trim removed.
 	lacks     bool
 	removedAt time.Time
 }
 
 // restoredFrom finds it for rows at cp. An error with a start is one about what the trim
-// removed alone.
+// removed alone, and [statelog.ErrRemovedUnstated] where no row says it: such rows count as lacking.
 //
 // THE RULE OF [statelog.PlaceCopy], but for a log that lost its older records only to
 // newer ones of their subjects: refusing a copy costs an offer, and refusing these rows
@@ -3453,20 +3453,23 @@ func (s *stateLog) restoredFrom(ctx context.Context, running *runningLog, cp sta
 	if first <= 1 || start > first {
 		return from, nil
 	}
-	name := running.domain.Name()
-	gone, err := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, created, last)
+	gone, err := s.removedOf(running.domain)(ctx, created, last)
 	if err != nil {
 		return from, err
 	}
 	kept := running.domain.Stream().MaxAge
 	from.removedAt = gone.NewestAt
 	from.lacks = gone.Newer(cp.NewestAt) || kept > 0 && time.Since(cp.NewestAt) > kept
+	if !from.lacks && !gone.Told() {
+		from.lacks = true
+		return from, statelog.ErrRemovedUnstated
+	}
 	return from, nil
 }
 
 // observeLacking keeps [runningLog.lacksSince]: whether this node's rows, on a log that
 // came back from an older copy, lack records the trim removed since. Asked only while the
-// log is another history than the rows, and unread it stays as it was. at is the checkpoint
+// log is another history than the rows, and it stays as it was where the store didn't answer. at is the checkpoint
 // as it was read before stats, or a busy log's next record makes it look past the end.
 func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at statelog.Position,
 	stats jetstream.LogStats) bool {
@@ -3479,7 +3482,7 @@ func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at s
 		if err == nil && statelog.IdentityOf(cp.KeyedTo, stats.CreatedAt, true) == statelog.StreamSame {
 			from, err = s.restoredFrom(ctx, running, cp, stats.CreatedAt)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, statelog.ErrRemovedUnstated) {
 			return running.lacksSince.Load()
 		}
 		lacks = from.lacks

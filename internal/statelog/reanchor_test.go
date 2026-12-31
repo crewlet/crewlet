@@ -809,7 +809,8 @@ func TestRowsRightBelowTheLogArePromisedNothing(t *testing.T) {
 	}
 }
 
-// WAITING IS SAID ONLY WHERE IT HELPS, on a log each node re-anchors for itself too: a damaged row of the trim's stays.
+// WAITING IS SAID ONLY WHERE IT HELPS, on a log each node re-anchors for itself too: a row that a trim writes anew says no
+// more of what an earlier one removed.
 //
 // Mutation: ask for another try whatever kept it from being read.
 func TestWhatATrimRemovedIsWaitedForOnlyWhereThatHelps(t *testing.T) {
@@ -819,8 +820,8 @@ func TestWhatATrimRemovedIsWaitedForOnlyWhereThatHelps(t *testing.T) {
 		says, no string
 	}{
 		"the store didn't answer": {errNoAnswer, "couldn't be read. Ask again in a minute, or re-run with the force flag", "damaged"},
-		"a damaged row": {coord.ErrFloorUnreadable, "is damaged until a trim has written it anew: see " +
-			"\"An unreadable trim floor\" in docs/guides/retention.md. Ask again after that, or re-run with the force flag", "in a minute"},
+		"no row says it": {statelog.ErrRemovedUnstated, "isn't known: no trim's row says any more what was removed. This node " +
+			"adopts a peer's snapshot by itself", "in a minute"},
 	} {
 		in := reanchorInputs()
 		in.ClaimsIdentity, in.LacksUnread = false, tc.unread

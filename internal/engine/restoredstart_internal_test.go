@@ -537,6 +537,122 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	reanchorForced(t, a, running)
 }
 
+// WITHOUT THE TRIM'S OWN WORD A RESTORED LOG COUNTS AS TRIMMED, where it starts at the first record since: what stood below
+// may have been replaced or removed, and nobody can tell. A row that a trim wrote anew says no more: its number is the log's
+// start and has no instant. So the node asks a peer for a snapshot, and a reanchor goes on only on the operator's word.
+//
+// Mutations: take no row, or one without an instant, for "nothing newer was removed"; keep the beat's last answer there.
+func TestARestoredLogWithoutTheTrimsWordCountsAsTrimmed(t *testing.T) {
+	t.Parallel()
+	for name, loses := range map[string]func(t *testing.T, e *Engine, back *Backends, running *runningLog){
+		"the key is removed": func(t *testing.T, _ *Engine, back *Backends, _ *runningLog) { removesRow(t, back, usageName) },
+		"the row is damaged": func(t *testing.T, _ *Engine, back *Backends, _ *runningLog) {
+			damagesRow(t, back, usageName, `{"domain":`)
+		},
+		"a trim wrote it anew": func(t *testing.T, e *Engine, back *Backends, running *runningLog) {
+			removesRow(t, back, usageName)
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := trimsAs(e, "node-t").publish(t.Context(), running.domain, 0, statelog.TrimDecision{},
+				statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{},
+				fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredUsage(t, true, true, false)
+			a, back := bootNode(t, &d.a, d.cfg)
+			quietRetention(t, a)
+			s := a.core.Load().log
+			quietHeartbeat(s)
+			running := s.Domain(usageName)
+			trimBelow(t, back, running, d.since+2)
+			loses(t, a, back, running)
+			waitUntil(t, 10*time.Second, "node A to find its usage days on another history", func() bool {
+				s.publishPositions(t.Context())
+				return running.runner.StreamIdentity() != nil
+			})
+			s.publishPositions(t.Context())
+			if !running.lacksSince.Load() {
+				t.Error("the beat says that node A's rows lack nothing, so it asks for no snapshot")
+			}
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, usageName) {
+				t.Errorf("a join finds %v behind (%v), want %s among them", need.behind, err, usageName)
+			}
+			view, err := a.ReanchorStatus(t.Context(), running.spec.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(view.Lacking, "isn't known") || strings.Contains(view.Lacking, "Ask again") {
+				t.Errorf("the reanchor's status says %q, want that nobody knows, and no promise that asking again helps", view.Lacking)
+			}
+			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+			if _, err = a.Reanchor(t.Context(), ask); err == nil {
+				t.Errorf("a reanchor goes on without a word: of 3 turns on both-sides it holds %d rows, of since-only %d",
+					countRows(t, a, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'both-sides' AND turns = ?`, restoredDay, turnsSince),
+					countRows(t, a, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'since-only'`, restoredDay))
+				return
+			} else if !errors.Is(err, statelog.ErrReanchorRefused) {
+				t.Fatal(err)
+			}
+			ask.Force = true
+			if _, err = a.Reanchor(t.Context(), ask); err != nil {
+				t.Fatalf("the reanchor the operator accepted: %v", err)
+			}
+			waitUntil(t, 10*time.Second, "node A to follow the log to its end", func() bool {
+				s.publishPositions(t.Context())
+				_, last, err := running.log.Bounds(t.Context())
+				return err == nil && running.runner.StreamIdentity() == nil && running.runner.Committed().Seq >= last
+			})
+			if running.lacksSince.Load() {
+				t.Error("re-anchored, it asks for a snapshot over the same records again")
+			}
+		})
+	}
+}
+
+// A LOG THAT NOBODY RESTORED IS READ ON WITHOUT A ROW, where age alone took its beginning and no trim ever wrote one: the
+// rows hold all below its start, so they lack nothing, before a trim's first row and after it.
+//
+// Mutation: count every log without a row as one that lost records.
+func TestALogThatLostItsStartWithoutARowIsReadOn(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, false, true, false)
+	a, back := bootNode(t, &d.a, d.cfg)
+	quietRetention(t, a)
+	s := a.core.Load().log
+	quietHeartbeat(s)
+	running := s.Domain(usageName)
+	waitUntil(t, 10*time.Second, "node A to read the log to its end", func() bool {
+		_, last, err := running.log.Bounds(t.Context())
+		return err == nil && running.runner.Committed().Seq >= last
+	})
+	removesRow(t, back, usageName)
+	if err := running.log.Purge(t.Context(), d.checkpoint+1); err != nil {
+		t.Fatal(err)
+	}
+	readsOn := func(when string) {
+		t.Helper()
+		s.publishPositions(t.Context())
+		need, err := s.replayable(t.Context(), s.openLogs())
+		if err != nil || slices.Contains(need.behind, usageName) || running.lacksSince.Load() || running.runner.StreamIdentity() != nil {
+			t.Errorf("%s: a join finds %v behind (%v), the beat says that the rows lack some: %v, their log is %v; want neither, and theirs",
+				when, need.behind, err, running.lacksSince.Load(), running.runner.StreamIdentity())
+		}
+		seq := putDay(t, a, "after-"+when, turnsAgain)
+		waitUntil(t, 10*time.Second, "node A to read a record written "+when, func() bool { return running.runner.Committed().Seq >= seq })
+	}
+	readsOn("without-a-row")
+	if err := ticksOne(t, trimsAs(a, "node-t"), running); err != nil {
+		t.Fatal(err)
+	}
+	readsOn("after-a-trim")
+}
+
 // A LOG RESTORED, WRITTEN PAST A NODE'S ROWS AND TRIMMED PAST THEM AGAIN IS STILL
 // ANOTHER HISTORY, though it holds no record of it down there any more: it starts one past
 // the checkpoint, as a log does whose trim removed only what the node had consumed. By the

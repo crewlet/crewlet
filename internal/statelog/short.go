@@ -115,7 +115,7 @@ func (r *Runner) holdsShort(ctx context.Context, run []Record) (bool, error) {
 	switch {
 	case over:
 		lost := "what they said is missing here for good"
-		if !gone.told() {
+		if !gone.Told() {
 			lost = "what they said may be missing here, since nothing says any more whether a trim " +
 				"removed them or newer records only replaced them"
 		}

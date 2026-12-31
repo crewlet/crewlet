@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -55,10 +56,14 @@ func (r Removed) GoneBelow(first uint64, consumed, created time.Time, kept time.
 	return min(r.Below, first)
 }
 
-// told reports whether the trim itself says what it removed of a log that claims no identity.
+// ErrRemovedUnstated is that nothing says any more what a trim removed of a log ([Removed.Told]). No time ends it: the row
+// that the next trim writes has the log's start as its number, until a purge dates one.
+var ErrRemovedUnstated = errors.New("statelog: no trim's row says what was removed of this log")
+
+// Told reports whether the trim itself says what it removed of a log that claims no identity.
 // NOT WHERE A NUMBER CARRIES NO INSTANT: the trim took that one from the log's first record,
 // as the row before didn't say, and replaced records raise that too. Only a purge dates one.
-func (r Removed) told() bool {
+func (r Removed) Told() bool {
 	return !r.Unstated && (r.Below == 0 || !r.NewestAt.IsZero())
 }
 

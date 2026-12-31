@@ -30,6 +30,14 @@ func damagesRow(t *testing.T, back *Backends, domain, body string) {
 	}
 }
 
+// removesRow removes domain's trim row, as somebody would by hand.
+func removesRow(t *testing.T, back *Backends, domain string) {
+	t.Helper()
+	if err := rowsBucket(t, back).Purge(t.Context(), coord.FloorKey(domain)); err != nil {
+		t.Fatalf("remove %s's row: %v", domain, err)
+	}
+}
+
 // trimsAs is a retention of e's under another name than its own loop's, so a row says which of them wrote it.
 func trimsAs(e *Engine, node string) *retention {
 	s := e.core.Load().log

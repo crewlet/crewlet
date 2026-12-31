@@ -293,7 +293,7 @@ func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelo
 			At:      statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 			KeyedTo: at.StreamCreatedAt, StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
 		}, stats.CreatedAt)
-		if err != nil && !errors.Is(err, coord.ErrFloorUnreadable) {
+		if err != nil && !errors.Is(err, statelog.ErrRemovedUnstated) {
 			return "", err
 		}
 		lacks = from.lacks

@@ -544,11 +544,15 @@ func (in ReanchorInputs) Lacking() error {
 		return in.passed()
 	case in.ClaimsIdentity || !in.Lacks && in.LacksUnread == nil:
 		return nil
+	case errors.Is(in.LacksUnread, ErrRemovedUnstated):
+		return refuseReanchor("%s starts at %d now, and whether records that this node's rows lack are gone from below "+
+			"that isn't known: no trim's row says any more what was removed. This node adopts a peer's snapshot by itself, "+
+			"which brings them. If no node has one to give, re-run with the force flag, which goes on without them",
+			in.Stream, in.FirstSeq)
 	case in.LacksUnread != nil:
 		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+
-			"lack are among them isn't known: what the trim removed couldn't be read. %s, or re-run with the "+
-			"force flag if going on without them is accepted",
-			in.Stream, askAgain(in.Stream, in.LacksUnread))
+			"lack are among them isn't known: what the trim removed couldn't be read. "+inAMinute+", or re-run with the "+
+			"force flag if going on without them is accepted", in.Stream)
 	}
 	return refuseReanchor("%s starts at %d now, and records written to it since %s are gone from below "+
 		"that. This node's rows never had them: they're in other nodes' rows alone. This node "+
