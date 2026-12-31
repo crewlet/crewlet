@@ -786,7 +786,7 @@ func recordingGate(t *testing.T, e *Engine, back *Backends) (*NodeGate, []gateLo
 		name := running.domain.Name()
 		rec := &recorder{log: running.log}
 		pub, _, err := s.publisherOver(running.domain, running.spec, rec, running.log, running.runner,
-			running.reserve)
+			running.reserve, nil)
 		if err != nil {
 			t.Fatalf("a recorded publisher for %s: %v", name, err)
 		}

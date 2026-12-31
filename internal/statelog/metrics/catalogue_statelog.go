@@ -103,7 +103,8 @@ func statelogInstruments() []Instrument {
 		{
 			Name: StatelogWriteSessionWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"domain"},
-			Shows: "The wait a write pays for its own previous write to apply. " +
+			Shows: "The wait a write pays for its own previous write to apply, " +
+				"and a change to people for all that the identity log holds. " +
 				"Zero when the caller is caught up, which is the common case, " +
 				"and the shape of the load that is not.",
 		},
@@ -112,7 +113,8 @@ func statelogInstruments() []Instrument {
 		{
 			Name: StatelogBarrierDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"domain"},
-			Shows: "The broker round trip under every linearizable read, and " +
+			Shows: "The broker round trip under every linearizable read and " +
+				"every change to people, and " +
 				"the first number a drifting fsync or a degrading quorum " +
 				"moves. It was a benchmark's p50 on an idle loopback cluster " +
 				"and nothing in production.",
