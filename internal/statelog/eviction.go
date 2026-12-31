@@ -470,11 +470,50 @@ func (e *ReadmissionRefusal) Error() string { return "statelog: " + e.Tell() }
 // Tell is the refusal as the operator who asked reads it ([Told]), every number
 // it turns on included, since the inequality is the reason.
 func (e *ReadmissionRefusal) Tell() string {
-	says := e.NodeID + " may not be readmitted: " + e.why()
-	for _, on := range e.Also {
-		says += ". Also, " + on.why()
+	return e.NodeID + " may not be readmitted: " + e.whyAll()
+}
+
+// whyAll is what refuses it on every log, EACH REASON ONCE: after a restore of the whole broker it is the same on all of them. A log
+// that shares the reason of a dearer one is named beside that, with where the node stands on it.
+func (e *ReadmissionRefusal) whyAll() string {
+	type reason struct {
+		first *ReadmissionRefusal
+		same  []words.Said
 	}
-	return says
+	var reasons []*reason
+	for _, on := range append([]*ReadmissionRefusal{e}, e.Also...) {
+		i := slices.IndexFunc(reasons, func(r *reason) bool { return r.first.kind() == on.kind() })
+		if i < 0 {
+			reasons = append(reasons, &reason{first: on})
+			continue
+		}
+		at := fmt.Sprintf("%s (%d at generation %d, the log is at %d)", on.Domain, on.Seq, on.Generation, on.Bound.Generation)
+		reasons[i].same = append(reasons[i].same, words.Said(at))
+	}
+	says := make([]string, len(reasons))
+	for i, r := range reasons {
+		if says[i] = r.first.why(); len(r.same) > 0 {
+			says[i] += ". The same holds for " + words.And(r.same)
+		}
+	}
+	return strings.Join(says, ". Also, ")
+}
+
+// kind is what two logs share that refuse the node for the same reason, apart from the numbers.
+func (e *ReadmissionRefusal) kind() string {
+	switch {
+	case e.passed():
+		return "passed, " + e.further()
+	case e.Lost() && e.Left():
+		return "lost, " + e.further()
+	case e.Lost():
+		return "lost"
+	case e.OtherStream:
+		return "deleted"
+	case e.back():
+		return "back"
+	}
+	return e.Domain // below a floor, whose numbers are the reason
 }
 
 // why is what refuses it on this log alone.
@@ -616,7 +655,7 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 		}
 	}
 	if e.Forceable() {
-		return GateRemedy{Actions: []GateAction{GateWait, GateForce}, Detail: e.forced() + e.alsoCosts()}
+		return GateRemedy{Actions: []GateAction{GateWait, GateForce}, Detail: e.forced() + e.untold("", firstWay) + e.alsoCosts(false)}
 	}
 	return GateRemedy{
 		Actions: []GateAction{GateWait},
@@ -634,10 +673,7 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 // forced is the two ways on where the flag goes past this log, and what it costs there. THE LOG IS NAMED where it isn't the
 // only one ([ReadmissionRefusal.alsoCosts]).
 func (e *ReadmissionRefusal) forced() string {
-	on := "the log"
-	if len(e.Also) > 0 {
-		on = "the " + e.Domain + " log"
-	}
+	on := e.named()
 	switch {
 	case e.Alone():
 		return fmt.Sprintf("to go on from %[1]s's rows, force the readmission and re-anchor %[3]s on %[1]s. THAT GIVES UP FOR GOOD what "+
@@ -653,21 +689,56 @@ func (e *ReadmissionRefusal) forced() string {
 	}
 	return fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
 		"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
-		"force the readmission, which changes no node's rows, and re-anchor %[3]s on %[1]s: its answer names what "+
-		"that gives up, if anything. Until %[1]s has done either, %[3]s isn't trimmed%[2]s", e.NodeID, e.untold(""), on)
+		"force the readmission, which changes no node's rows, and re-anchor %[2]s on %[1]s: its answer names what "+
+		"that gives up, if anything. Until %[1]s has done either, %[2]s isn't trimmed", e.NodeID, on)
 }
 
-// untold is the sentence for a generation of which this node's rows don't say whether the log went on without it, "" where they do.
-func (e *ReadmissionRefusal) untold(of string) string {
+// named is the log in a sentence: by its name where it isn't the only one.
+func (e *ReadmissionRefusal) named() string {
+	if len(e.Also) > 0 {
+		return "the " + e.Domain + " log"
+	}
+	return "the log"
+}
+
+// Forced is what the readmission went past, for an operator who passed the flag: what that costs and what comes next. WHO FORCES AT
+// ONCE NEVER SAW THE REFUSAL, and is past its advice to force.
+func (e *ReadmissionRefusal) Forced() string {
+	on, says := e.named(), ""
+	switch {
+	case e.Alone():
+		says = fmt.Sprintf("Re-anchor %[3]s on %[1]s next, to go on from its rows. THAT GIVES UP FOR GOOD what was written in the generations "+
+			"after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes", e.NodeID, e.Generation, on)
+	case e.Lost():
+		says = fmt.Sprintf("Re-anchor %[2]s on %[1]s next. Until then this node and every other that follows it stop on it and take no work. "+
+			"Whatever was written on it since the restore is given up: %[1]s asks about it, names it, and goes on only with `-discard`. The "+
+			"others take its snapshot then. If %[1]s doesn't come back, evict it again and re-anchor %[2]s here", e.NodeID, on)
+	default:
+		says = fmt.Sprintf("Re-anchor %[2]s on %[1]s next, to keep what only its own rows hold: its answer names what that gives up, if "+
+			"anything. Until then %[2]s isn't trimmed", e.NodeID, on)
+	}
+	return fmt.Sprintf("The force flag went past this: %s. %s%s%s", e.whyAll(), says, e.untold("", leftOver), e.alsoCosts(true))
+}
+
+// firstWay and leftOver are what is left where the log had gone on without the node's generation, before a readmission and after it.
+const (
+	firstWay = ", and only the first way is left"
+	leftOver = ". Let it take the snapshot of a node that is at the log's current generation then, and readmit it again"
+)
+
+// untold is the sentence for a generation of which this node's rows don't say whether the log went on without it, "" where they do,
+// with what is left if it did.
+func (e *ReadmissionRefusal) untold(of, left string) string {
 	if !e.Untold() {
 		return ""
 	}
 	return fmt.Sprintf(". This node's rows don't tell whether the log went on without generation %d%s: if it did, %s "+
-		"stays evicted for all that, and only the first way is left", e.Generation, of, e.NodeID)
+		"stays evicted for all that%s", e.Generation, of, e.NodeID, left)
 }
 
-// alsoCosts is what the flag costs on the other logs it goes past, EACH KIND OF PRICE ONCE: each is re-anchored by itself.
-func (e *ReadmissionRefusal) alsoCosts() (says string) {
+// alsoCosts is what the flag costs on the other logs it goes past, EACH KIND OF PRICE ONCE: each is re-anchored by itself. done is
+// whether the readmission is written.
+func (e *ReadmissionRefusal) alsoCosts(done bool) (says string) {
 	var stop, wait []words.Said
 	for _, on := range e.Also {
 		switch {
@@ -681,15 +752,21 @@ func (e *ReadmissionRefusal) alsoCosts() (says string) {
 	}
 	if len(stop) > 0 {
 		says += fmt.Sprintf(". ON %s EVERY NODE STOPS TOO, this one as well, until %[2]s has gone on there, and what was written there since "+
-			"the restore is given up: %[2]s asks about it and names it. Don't re-anchor there from this node before the readmission",
-			words.And(stop), e.NodeID)
+			"the restore is given up: %[2]s asks about it and names it", words.And(stop), e.NodeID)
+		if !done {
+			says += ". Don't re-anchor there from this node before the readmission"
+		}
 	}
 	if len(wait) > 0 {
 		says += fmt.Sprintf(". Until %[1]s has re-anchored %[2]s as well, nothing is trimmed there: the re-anchor names what that gives "+
 			"up, if anything", e.NodeID, words.And(wait))
 	}
+	left := firstWay
+	if done {
+		left = leftOver
+	}
 	for _, on := range e.Also {
-		says += on.untold(" of " + on.Domain)
+		says += on.untold(" of "+on.Domain, left)
 	}
 	return says
 }

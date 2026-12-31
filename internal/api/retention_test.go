@@ -718,15 +718,15 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &back)
 	_, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
 	if also := fmt.Sprint(body["also"]); also != "[pages]" || body["domain"] != "tracker" ||
-		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "its last position in pages") ||
+		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "The same holds for pages (") ||
 		!strings.Contains(fmt.Sprint(body["hint"]), "pages") {
 		t.Errorf("a refusal over two logs that the flag goes past = %v, want both named", body)
 	}
 
-	// WHO FORCES AT ONCE IS TOLD THE SAME, by the answer of the readmission. Mutation: leave it out there.
+	// WHO FORCES AT ONCE IS TOLD WHAT THAT WENT PAST, by the answer of the readmission. Mutation: leave it out there.
 	forced := api.RenderGate(false, engine.GateResult{Node: "node-4", WentPast: &back})
-	if !strings.Contains(forced.GivesUp, back.Tell()) || !strings.Contains(forced.GivesUp, back.Remedy().Detail) {
-		t.Errorf("a readmission forced past two logs says %q, want what the refusal says", forced.GivesUp)
+	if forced.GivesUp != back.Forced() {
+		t.Errorf("a readmission forced past two logs says %q, want %q", forced.GivesUp, back.Forced())
 	}
 	if plain := api.RenderGate(false, engine.GateResult{Node: "node-4"}); plain.GivesUp != "" {
 		t.Errorf("a readmission that went past nothing says %q", plain.GivesUp)
