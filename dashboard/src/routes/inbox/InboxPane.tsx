@@ -78,7 +78,7 @@ import {
   useQuestionsDraft,
 } from "~/components/AnswerQuestions.tsx";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
-import { HeldCommand } from "~/components/HeldCallWhole.tsx";
+import { HeldCommand } from "~/components/HeldCommand.tsx";
 import { runStanding } from "~/lib/runStanding.ts";
 import { PUT_OFF_CHOICES, putOffHolds, usePutOff } from "~/lib/putOff.ts";
 import type { McpHeldCall } from "~/contract/mcp.ts";
