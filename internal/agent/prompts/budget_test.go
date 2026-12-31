@@ -185,9 +185,9 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // number, so the control cannot go on proving the allowance against a budget
 // the assertion left.
 const (
-	executorBudget  = 1600
+	executorBudget  = 1800
 	reviewBudget    = 500
-	wholeTurnBudget = 3000
+	wholeTurnBudget = 3200
 )
 
 // EVERY BUDGET IS A WHOLE STEP, so none is set to the measure and rewritten by

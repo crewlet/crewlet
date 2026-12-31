@@ -291,6 +291,9 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeStartSettings(paths))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
 	b.WriteString(claudeManagedNoProxy(paths, directHosts(req), claudeManagedSettings))
+	// AND ITS PLUGINS THERE FROM ITS FIRST REQUEST, none of them deciding which agent it is
+	// ([claudePluginStart]).
+	b.WriteString(claudePluginStart(req, paths))
 	line(`set -- "$@" --settings "$cs"`)
 	// THE ENTRY'S EFFORT, as its runs on the engine host pass it, on a release
 	// that takes the flag ([claudeEffortFloor]).
@@ -1459,7 +1462,7 @@ func (ClaudeCode) Events() Decoder { return &claudeEvents{} }
 func (ClaudeCode) Parse(result []byte) sandbox.Result {
 	text := bytes.TrimSpace(result)
 	if len(text) == 0 {
-		return sandbox.Result{Error: "the harness produced no output"}
+		return sandbox.Result{Error: claudeSilent}
 	}
 	// THE GUARD'S LINE wraps the harness's own result ([claudeUnbridgedEvent]).
 	if res, ok := parseUnbridged(text); ok {
@@ -1479,6 +1482,9 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 		// Carried as the Error rather than as a report, because it is not
 		// one: a failure keeps its cause, the stream's end.
 		return sandbox.Result{Error: unparsedFailure(text)}
+	}
+	if msg.Type == claudePluginsEvent { // written before it started
+		return sandbox.Result{Error: claudeSilent}
 	}
 	if msg.Type != "result" {
 		what := "an object with no type"
@@ -1535,6 +1541,9 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 	}
 	return res
 }
+
+// claudeSilent is the failure of a run whose harness printed nothing.
+const claudeSilent = "the harness produced no output"
 
 // unparsedShownBytes is the most of a harness's own words a failure quotes:
 // half of what a runner's failure may be ([sandbox.MaxFailureBytes]), the
