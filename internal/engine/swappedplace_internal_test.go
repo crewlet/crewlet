@@ -427,6 +427,7 @@ func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 	if err := days.runner.Rejoined(at, days.runner.KeyedTo(), days.runner.KeyedTo()); err != nil {
 		t.Fatal(err)
 	}
+	seedCheckpoint(t, back, days) // nothing was written to it, so it has no row to damage
 	damaged(t, n, identity, days)
 	if err := n.s.restoreEstate(n.s.run); err != nil {
 		t.Fatal(err)
