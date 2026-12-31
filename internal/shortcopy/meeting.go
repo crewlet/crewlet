@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -403,22 +404,26 @@ func places(copies map[string]streamCopy, from, to map[string]raftLog) {
 // placed takes a member's word on where one of its logs stands, which it was asked for before its counts and after them.
 // The last one makes the answer whole.
 func (w *Watch) placed(m *nats.Msg) {
-	from, group, log, ok := logIn(m, placeSaid)
+	_, to, _ := strings.Cut(m.Subject, placeSaid)
+	to, _, _ = strings.Cut(to, "-")
+	from, group, log, ok := logIn(m, placeSaid+to+"-")
 	if !ok {
 		return
 	}
 	member := idOf(from.Name)
 	w.mu.Lock()
 	q, asked := w.record.closerAsked[member]
-	if !asked || w.record.said[member].server != from.ID {
+	if !asked || to != strconv.FormatUint(q.number, 10) || w.record.said[member].server != from.ID {
 		w.mu.Unlock()
 		return
 	}
+	q.heard = time.Now()
+	w.record.closerAsked[member] = q
 	if q.theirs == nil {
 		q.from[group] = log
 	} else {
 		q.to[group] = log
 	}
 	w.mu.Unlock()
-	w.judgesCloser(member)
+	w.judgesCloser(member, false)
 }

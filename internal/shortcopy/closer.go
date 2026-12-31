@@ -2,8 +2,11 @@ package shortcopy
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -23,8 +26,9 @@ const (
 	closeEvery = 250 * time.Millisecond
 	levelIn    = 4
 
-	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
-	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
+	// closeGap is after how long in which nothing of an answer came such a look is given up, and the question put again: twelve times
+	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms. NOT AFTER HOW LONG IN
+	// ALL: a server goes on with a question that was given up, so what takes longer once would be asked in vain from then on.
 	closeGap = 3 * time.Second
 
 	// shortIn is of how many askings one at least has to show a loss, besides, for a closer look to find this member's own copy short:
@@ -76,7 +80,7 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 // [record.rests] none begins. l is what it was over.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, l closeLook, over bool) {
 	l, goesOn := r.closer[of]
-	if !goesOn || l.asked == 0 || now.Sub(l.latest) > closeGap {
+	if !goesOn || l.asked == 0 || r.brokeOff(of, l, now) {
 		if r.rests(of, now) {
 			return verdict{}, l, false
 		}
@@ -174,8 +178,16 @@ func (r *record) notesNew(own map[string]streamCopy, now time.Time) {
 
 // looking is whether such a look goes on at now.
 func (r *record) looking(now time.Time) bool {
-	maps.DeleteFunc(r.closer, func(_ versus, l closeLook) bool { return now.Sub(l.latest) > closeGap })
+	maps.DeleteFunc(r.closer, func(of versus, l closeLook) bool { return r.brokeOff(of, l, now) })
 	return len(r.closer) > 0
+}
+
+// brokeOff is whether l, the look at of, got no answer for so long that it has to begin again. ONE THAT IS STILL COMING IN KEEPS IT, or
+// is to be judged by what came ([Watch.judgesLapsed]).
+func (r *record) brokeOff(of versus, l closeLook, now time.Time) bool {
+	_, member := r.closerAsked[of.member]
+	_, against := r.closerAsked[of.against]
+	return now.Sub(l.latest) > closeGap && !member && !against
 }
 
 // looksAt is whether a look goes on at now that member's answers are for.
@@ -304,6 +316,10 @@ func (w *Watch) keepsLooking(ctx context.Context) {
 type question struct {
 	at  time.Time
 	own map[string]streamCopy
+	// number is what its answers come back under, so that one to a question given up counts for no later one, and heard when it was
+	// sent, or something of its answer came since. None is one that isn't sent yet, while this member reads its own copies.
+	number uint64
+	heard  time.Time
 	// groups is the raft groups whose logs it was asked about before its counts and once more after them, and readers
 	// whether it was asked who reads its streams.
 	groups  []string
@@ -322,17 +338,19 @@ type question struct {
 // THE ANSWERS COUNT FOR THAT ALONE. A lead, a reader and a refill go by the regular looks: each look finds some whole
 // copies of a mailbox in use short, and gives the leads of its consumers away, so more of them would do that more often.
 func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) bool) {
+	w.judgesLapsed(time.Now())
 	now, servers, questions, groups, anew := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}, false
 	w.mu.Lock()
 	r := w.record
 	for member, said := range r.said {
-		if q, asked := r.closerAsked[member]; (!asked || now.Sub(q.at) > closeGap) && !said.off && wants(r, member, now) {
+		if _, asked := r.closerAsked[member]; !asked && !said.off && wants(r, member, now) {
 			underWay := r.looksAt(member, now) && now.Sub(r.begun[member]) < relookEvery-closeEvery
 			if !underWay {
 				r.begun[member] = now
 			}
 			streams := r.asksAbout(member, underWay, now)
-			is := question{at: now, underWay: underWay, groups: r.groupsOf(streams), from: map[string]raftLog{}, to: map[string]raftLog{}}
+			r.questions++
+			is := question{at: now, number: r.questions, underWay: underWay, groups: r.groupsOf(streams), from: map[string]raftLog{}, to: map[string]raftLog{}}
 			is.readers = len(is.groups) > 0 && r.asksReaders(member, streams, now)
 			servers[member], questions[member], r.closerAsked[member] = said.server, is, is
 			groups, anew = append(groups, is.groups...), anew || is.readers
@@ -346,15 +364,15 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	own, err := w.ownPlaced(slices.Compact(groups), anew)
 	w.mu.Lock()
 	for member, is := range questions {
-		is.own = own
-		r.closerAsked[member] = is
+		is.own, is.heard = own, time.Now()
+		questions[member], r.closerAsked[member] = is, is
 	}
 	w.mu.Unlock()
 	if err != nil {
 		return // It is asked again as after an answer that got lost.
 	}
 	for member, id := range servers {
-		w.unasked(askPlaced(w.system, id, w.answers, questions[member]))
+		w.unasked(askPlaced(w.system, id, w.closerAnswers, questions[member]))
 	}
 }
 
@@ -386,8 +404,18 @@ func (r *record) lookedSince(stream string, member peerID, at time.Time) (goesOn
 	return goesOn
 }
 
+// waits is whether the answer to q may still come: something of it did within closeGap, or q isn't sent yet.
+func (q question) waits(now time.Time) bool {
+	return q.heard.IsZero() || now.Sub(q.heard) <= closeGap
+}
+
 // said is whether the answer is all there: the counts, and where each log stood after them.
 func (q question) said() bool { return q.theirs != nil && len(q.to) == len(q.groups) }
+
+// closerSaidTo and placeSaidTo end the subjects that a server answers question number under.
+func closerSaidTo(number uint64) string { return closerSaid + strconv.FormatUint(number, 10) }
+
+func placeSaidTo(number uint64) string { return placeSaid + strconv.FormatUint(number, 10) + "-" }
 
 // askPlaced asks whom for its counts, and before and after them where the logs of q's groups stand. IN THIS ORDER, as
 // [askWrites] and [askCounts] are. EACH LOG BY ITSELF, for one request for them all has the server list the logs of the streams'
@@ -395,7 +423,7 @@ func (q question) said() bool { return q.theirs != nil && len(q.to) == len(q.gro
 func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
 	places := func() error {
 		for _, group := range q.groups {
-			if err := askLog(system, whom, inbox, placeSaid, group); err != nil {
+			if err := askLog(system, whom, inbox, placeSaidTo(q.number), group); err != nil {
 				return err
 			}
 		}
@@ -406,14 +434,28 @@ func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
 	}
 	counts := askedCloser
 	counts.Consumer, counts.Config = q.readers, q.readers
-	if err := askServer(system, countsAsked, whom, inbox+closerSaid, counts); err != nil {
+	if err := askServer(system, countsAsked, whom, inbox+closerSaidTo(q.number), counts); err != nil {
 		return err
 	}
 	return places()
 }
 
+// saidCloser takes one server's answer to a question of a closer look. APART FROM [Watch.said], where what a regular look finds is acted on
+// before the next answer is taken: giving up the leads of consumers waits for other members, over half a second each time with 200
+// mailboxes in use. Behind that these came too late to be waited for, and were asked for again, for as long as mail came.
+func (w *Watch) saidCloser(m *nats.Msg) {
+	if strings.Contains(m.Subject, placeSaid) {
+		w.placed(m)
+		return
+	}
+	var resp server.ServerAPIJszResponse
+	if json.Unmarshal(m.Data, &resp) == nil && fromAnother(resp, w.ns.Name()) {
+		w.counted(m.Subject, resp)
+	}
+}
+
 // counted takes the counts among a member's answers.
-func (w *Watch) counted(resp server.ServerAPIJszResponse) {
+func (w *Watch) counted(subject string, resp server.ServerAPIJszResponse) {
 	member := idOf(resp.Server.Name)
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
@@ -421,24 +463,46 @@ func (w *Watch) counted(resp server.ServerAPIJszResponse) {
 	maps.Copy(r.names, told)
 	r.stores[member] = storeOf(resp.Data)
 	q, asked := r.closerAsked[member]
-	if !asked || resp.Data.Disabled || r.said[member].server != resp.Server.ID {
+	if !asked || !strings.HasSuffix(subject, closerSaidTo(q.number)) || resp.Data.Disabled || r.said[member].server != resp.Server.ID {
 		w.mu.Unlock()
 		return
 	}
 	if q.readers {
 		r.readers[member] = readers{time.Now(), readersIn(resp.Data)}
 	}
-	q.theirs = theirs
+	q.theirs, q.heard = theirs, time.Now()
 	r.closerAsked[member] = q
 	w.mu.Unlock()
-	w.judgesCloser(member)
+	w.judgesCloser(member, false)
 }
 
-// judgesCloser has [Watch.answeredCloser] judge what member said, once that is all there.
-func (w *Watch) judgesCloser(member peerID) {
+// judgesLapsed judges each question that nothing more came to for closeGap by what did come, and forgets it, so that its member is asked
+// again. ONE MAILBOX THAT NOTHING IS SAID OF COSTS NO OTHER ITS LOOK, or none would ever be over with it.
+func (w *Watch) judgesLapsed(now time.Time) {
+	var lapsed []peerID
+	w.mu.Lock()
+	for member, q := range w.record.closerAsked {
+		if q.waits(now) {
+			continue
+		}
+		if q.theirs == nil {
+			delete(w.record.closerAsked, member)
+			continue
+		}
+		lapsed = append(lapsed, member)
+	}
+	w.mu.Unlock()
+	for _, member := range lapsed {
+		w.judgesCloser(member, true)
+	}
+}
+
+// judgesCloser has [Watch.answeredCloser] judge what member said, once that is all there, or lapsed says no more will come. THEN ONLY WHAT
+// WAS AT REST: this member's copies are read so long after the counts that any other had letters read since, and would look short by them.
+func (w *Watch) judgesCloser(member peerID, lapsed bool) {
 	w.mu.Lock()
 	q, asked := w.record.closerAsked[member]
-	complete := asked && q.said()
+	complete := asked && (q.said() || lapsed)
 	w.mu.Unlock()
 	if !complete {
 		return
@@ -448,8 +512,11 @@ func (w *Watch) judgesCloser(member peerID) {
 		return
 	}
 	w.mu.Lock()
-	if is, still := w.record.closerAsked[member]; still && is.at.Equal(q.at) {
+	if is, still := w.record.closerAsked[member]; still && is.number == q.number {
 		places(q.theirs, q.from, q.to)
+		if lapsed {
+			maps.DeleteFunc(q.theirs, func(_ string, c streamCopy) bool { return c.place == place{} })
+		}
 		w.record.reads(member, q.theirs)
 		w.answeredCloser(member, own, q.theirs, time.Now())
 	}

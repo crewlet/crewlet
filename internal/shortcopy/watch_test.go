@@ -203,7 +203,7 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	t.Parallel()
 	w := (&groupOfThree{}).watch(t)
-	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
+	w.system, w.answers, w.closerAnswers, w.wake = w.engine, w.engine.NewInbox(), w.engine.NewInbox(), make(chan struct{}, 1)
 	mine := mail("a", 990)
 	w.ns, w.stopped, w.record = ownCopy{&mine}, writesAll, recordOf("a")
 	w.record.groups["S"], w.record.own = ids("a", "b", "c"), copies(mine, false)
@@ -219,7 +219,7 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	defer func() { stop(); <-ran }()
-	for n, end := range []string{writesSaid, countsSaid, placeSaid + mine.group, closerSaid, placeSaid + mine.group, placeSaid + mine.group} { // The first two are the regular look.
+	for n, end := range []string{writesSaid, countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, placeSaidTo(2) + mine.group} { // The first two are the regular look.
 		asked, err := questions.NextMsg(4 * relookEvery)
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)
@@ -232,7 +232,12 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 		if err := json.Unmarshal(asked.Data, &of); err != nil {
 			t.Fatal(err)
 		}
-		if asked.Reply != w.answers+end || !strings.HasPrefix(asked.Subject, "$SYS.REQ.SERVER."+whom+".") || of.Config != settings {
+		if n > 1 {
+			end = w.closerAnswers + end
+		} else {
+			end = w.answers + end
+		}
+		if asked.Reply != end || !strings.HasPrefix(asked.Subject, "$SYS.REQ.SERVER."+whom+".") || of.Config != settings {
 			t.Errorf("question %d is put to %q and answered to %q, for the settings too: %t; want it put to %s, the end %q, and %t",
 				n+1, asked.Subject, asked.Reply, of.Config, whom, end, settings)
 		}

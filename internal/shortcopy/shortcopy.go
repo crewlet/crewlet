@@ -794,6 +794,8 @@ type record struct {
 	closer      map[versus]closeLook
 	rest        map[versus]time.Time
 	closerAsked map[peerID]question
+	// questions is how many such there were, which numbers them.
+	questions uint64
 	// begun is when each member was last asked so that looks could begin by its answer ([record.opens]).
 	begun map[peerID]time.Time
 	// newest is when the newest mailbox was made, and newSince since when there always was a new one ([record.settingUp]).

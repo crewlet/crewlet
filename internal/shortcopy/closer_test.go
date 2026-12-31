@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // mail is member's copy of a mailbox that got a thousand letters and holds msgs of them, counted at rest: it meets any
@@ -487,13 +490,243 @@ func TestTheNextQuestionWaitsForTheLastOnesAnswer(t *testing.T) {
 	for i, want := range []int{1, 0, 1} {
 		if i == 2 {
 			q := w.record.closerAsked[c]
-			q.at = q.at.Add(-closeGap - time.Second)
+			q.heard = q.heard.Add(-closeGap - time.Second)
 			w.record.closerAsked[c] = q
 		}
 		w.asksCloser((*record).looksAt)
 		if got := asked(); len(got) != want {
 			t.Errorf("the %dth time it asks %q, want %d questions", i+1, got, want)
 		}
+	}
+}
+
+// AN ANSWER THAT IS STILL COMING IN IS WAITED FOR, however long it takes in all: a server goes on with a question that was given up, so
+// one that needs longer would be asked over and over, and none of its answers would ever be all there. WHAT COMES TO A QUESTION GIVEN UP
+// COUNTS FOR NO LATER ONE: this member's copies were read after it.
+//
+// Mutation: give it up by when it was asked; begin the look anew meanwhile; or take any answer for the last question's.
+func TestAnAnswerThatTakesLongIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mine, theirs, c := with(mail("a", 990), func(c *streamCopy) { c.group = "S-1" }), with(mail("c", 990), func(c *streamCopy) { c.group = "S-1" }), idOf("c")
+		w := &Watch{ns: ownCopy{&mine}, storeDir: t.TempDir(), stopped: writesAll, record: recordOf("a"), answers: "in", closer: make(chan struct{}, 1)}
+		r, of := w.record, versus{pair{"S", c}, idOf("a")}
+		r.hears(c, "C1", copies(theirs, false), time.Now())
+		r.closer[of] = closeLook{began: time.Now(), latest: time.Now(), asked: 3, level: 2}
+		groups := []string{"S-1", "S-2", "S-3", "S-4"}
+		puts := func(number uint64) {
+			r.closerAsked[c] = question{number: number, at: time.Now(), heard: time.Now(), own: copies(mine, false), groups: groups, from: map[string]raftLog{}, to: map[string]raftLog{}}
+		}
+		answers := func(number uint64, group string) {
+			t.Helper()
+			body, err := json.Marshal(map[string]any{"server": &server.ServerInfo{Name: "c", ID: "C1"}, "data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.saidCloser(&nats.Msg{Subject: placeSaidTo(number) + group, Data: body})
+		}
+		puts(7)
+		for _, group := range groups {
+			time.Sleep(closeGap - time.Second)
+			answers(7, group)
+			w.judgesLapsed(time.Now())
+			if _, asked := r.closerAsked[c]; !asked || !r.looking(time.Now()) {
+				t.Fatalf("%s came %v after the last one, and the question is given up, or the look at the copy is over", group, closeGap-time.Second)
+			}
+		}
+		if got := len(r.closerAsked[c].from); got != len(groups) {
+			t.Fatalf("%d of %d came to the question", got, len(groups))
+		}
+		time.Sleep(closeGap + time.Second)
+		w.judgesLapsed(time.Now())
+		if _, asked := r.closerAsked[c]; asked || r.looking(time.Now()) {
+			t.Error("nothing of the answer came for longer than that, and it is waited for")
+		}
+		puts(8)
+		answers(7, "S-1")
+		body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "c", ID: "C1"}, Data: &server.JSInfo{ID: "C1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.saidCloser(&nats.Msg{Subject: closerSaidTo(7), Data: body})
+		if q := r.closerAsked[c]; len(q.from) != 0 || q.theirs != nil {
+			t.Errorf("answers to the question given up count for the next one: %d positions, its counts: %t", len(q.from), q.theirs != nil)
+		}
+	})
+}
+
+// ownMailboxes is a member's own server with many copies like the one it embeds, each stream at rest.
+type ownMailboxes struct {
+	ownCopy
+	streams int
+}
+
+func (c ownMailboxes) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
+	info, err := c.ownCopy.Jsz(opts)
+	if err != nil {
+		return nil, err
+	}
+	like := info.AccountDetails[0].Streams[0]
+	info.AccountDetails[0].Streams = nil
+	for i := range c.streams {
+		one := like
+		one.Name = fmt.Sprintf("S%d", i)
+		one.RaftGroup = one.Name + "-g"
+		info.AccountDetails[0].Streams = append(info.AccountDetails[0].Streams, one)
+	}
+	return info, nil
+}
+
+func (ownMailboxes) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
+	return atRest(opts.GroupFilter)
+}
+
+// atRest is what a server says of group's log where everything in it is applied.
+func atRest(group string) *server.RaftzStatus {
+	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {State: server.Follower.String(), Term: 1, PTerm: 1, PIndex: 70, Committed: 70, Applied: 70}}}
+}
+
+// WITH MANY MAILBOXES EACH IS JUDGED BY WHAT CAME OF IT, however long the whole answer takes, and though nothing ever comes of one: that one
+// alone is asked for again. Else none would be compared for as long as that one is there. ONE THAT ISN'T AT REST IS JUDGED BY NONE OF IT:
+// this member's copies are read long after, and lack by then what was read meanwhile.
+//
+// Mutation: judge an answer only once it is all there; throw it away with the question; or judge one that isn't at rest too.
+func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const many, silent, busy = 40, "S7", "S9"
+		mine, c := mail("a", 990), idOf("c")
+		w := &Watch{ns: ownMailboxes{ownCopy{&mine}, many}, storeDir: t.TempDir(), stopped: writesAll, record: recordOf("a"), closer: make(chan struct{}, 1)}
+		r := w.record
+		counts, err := ownMailboxes{ownCopy{&mine}, many}.Jsz(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range counts.AccountDetails[0].Streams {
+			counts.AccountDetails[0].Streams[i].Cluster = &server.ClusterInfo{Leader: "a", Replicas: []*server.PeerInfo{{Name: "a", Peer: string(idOf("a"))}, {Name: "b", Peer: string(idOf("b"))}}}
+		}
+		own, err := w.ownCopies()
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs, _ := copiesIn(counts, "c")
+		for stream, copied := range theirs {
+			copied.writes = writingOn // As its health check says.
+			theirs[stream] = copied
+		}
+		is, groups := readers{of: map[string]string{}}, []string{}
+		for stream, copied := range own {
+			is.of[stream] = "r"
+			groups = append(groups, copied.group)
+		}
+		slices.Sort(groups)
+		r.hears(c, "C1", theirs, time.Now()) // What was known of who reads there goes with its first answer.
+		r.readers[r.self], r.readers[c] = is, is
+		r.look(own, theirs, time.Now())
+		places, err := w.ownPlaced(groups, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.closerAsked[c] = question{number: 1, at: time.Now(), heard: time.Now(), own: places, groups: groups, from: map[string]raftLog{}, to: map[string]raftLog{}}
+		answers := func(end string, v any) {
+			t.Helper()
+			body, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(closeEvery)
+			w.saidCloser(&nats.Msg{Subject: end, Data: body})
+		}
+		from := &server.ServerInfo{Name: "c", ID: "C1"}
+		says := func() {
+			for _, group := range groups {
+				log := atRest(group)
+				if group == busy+"-g" {
+					log = &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {State: server.Follower.String(), Term: 1, PTerm: 1, PIndex: 71, Committed: 71, Applied: 70}}}
+				}
+				if group != silent+"-g" {
+					answers(placeSaidTo(1)+group, map[string]any{"server": from, "data": log})
+				}
+			}
+		}
+		says()
+		answers(closerSaidTo(1), server.ServerAPIJszResponse{Server: from, Data: counts})
+		says()
+		met := func() (streams []string) {
+			for stream := range own {
+				if _, is := r.proofs[pair{stream, r.self}][c]; is {
+					streams = append(streams, stream)
+				}
+			}
+			return streams
+		}
+		if early := met(); len(early) > 0 {
+			t.Errorf("%d mailboxes are judged while the answer may still be coming", len(early))
+		}
+		time.Sleep(closeGap + time.Millisecond)
+		w.judgesLapsed(time.Now())
+		if got := met(); len(got) != many-2 || slices.Contains(got, silent) || slices.Contains(got, busy) {
+			t.Errorf("%d of %d mailboxes are compared; want all but the one nothing was said of and the one in use, which are: %t, %t", len(got), many, slices.Contains(got, silent), slices.Contains(got, busy))
+		}
+		for _, stream := range []string{silent, busy} {
+			if l := r.closer[versus{pair{stream, r.self}, c}]; l.latest.Equal(time.Now()) {
+				t.Errorf("the look at %s goes by an answer that can't tell: %+v", stream, l)
+			}
+		}
+		if _, asked := r.closerAsked[c]; asked {
+			t.Error("the question is still waited for, so its member is asked nothing more")
+		}
+	})
+}
+
+// NO REGULAR ANSWER HOLDS UP ONE TO A CLOSER LOOK: what the first finds is acted on in its row, which waits for other members, and the
+// second is only waited for so long. With 200 mailboxes in use the one row was busy all the time, and no closer look came to an end.
+//
+// Mutation: take both in one row.
+func TestARegularAnswerHoldsUpNoCloserOne(t *testing.T) {
+	t.Parallel()
+	mine, c := mail("a", 990), idOf("c")
+	system, _ := systemOf(t)
+	stuck, goesOn := make(chan struct{}, 1), make(chan struct{})
+	w := &Watch{ns: ownCopy{&mine}, storeDir: t.TempDir(), system: system, record: recordOf("a"), answers: "regular", closerAnswers: "closer", closer: make(chan struct{}, 1),
+		stopped: func() ([]stoppedwrites.Stop, error) {
+			select {
+			case stuck <- struct{}{}:
+			default:
+			}
+			<-goesOn
+			return nil, nil
+		}}
+	defer close(goesOn)
+	w.record.hears(c, "C1", nil, time.Now())
+	w.record.closerAsked[c] = question{number: 1, heard: time.Now(), groups: []string{"S-1", "S-2"}, from: map[string]raftLog{}, to: map[string]raftLog{}}
+	if err := w.listens(); err != nil {
+		t.Fatal(err)
+	}
+	says := func(subject string, v any) {
+		t.Helper()
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := system.Publish(subject, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from := &server.ServerInfo{Name: "c", ID: "C1"}
+	says(w.answers+countsSaid, server.ServerAPIJszResponse{Server: from, Data: &server.JSInfo{ID: "C1"}})
+	<-stuck
+	says(w.closerAnswers+placeSaidTo(1)+"S-1", map[string]any{"server": from, "data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {"S-1": {}}}})
+	waits, giveUp := context.WithTimeout(t.Context(), 20*time.Second)
+	defer giveUp()
+	for came := false; !came; {
+		if waits.Err() != nil {
+			t.Fatal("the answer to the closer look waits behind the regular one")
+		}
+		w.mu.Lock()
+		came = len(w.record.closerAsked[c].from) == 1
+		w.mu.Unlock()
+		runtime.Gosched()
 	}
 }
 
@@ -517,6 +750,10 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasPrefix(end, closerSaid) || strings.HasPrefix(end, placeSaid) {
+			w.saidCloser(&nats.Msg{Subject: end, Data: body})
+			return
+		}
 		w.said(&nats.Msg{Subject: w.answers + end, Data: body})
 	}
 	answers := func(end string) {
@@ -526,13 +763,19 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &counted.AccountDetails[0].Streams[0]
-		if counted.ID, s.Config.Storage = "C1", server.FileStorage; end == closerSaid {
+		counted.ID, s.Config.Storage = "C1", server.FileStorage
+		closer, number := end == closerSaid, uint64(0)
+		if closer {
 			s.Config = nil // It wasn't asked for.
+			w.mu.Lock()
+			number = w.record.closerAsked[idOf("c")].number
+			w.mu.Unlock()
+			end = closerSaidTo(number)
 		}
 		s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: "a", Peer: string(idOf("a"))})
 		place := func() {
-			if end == closerSaid {
-				hears(placeSaid+"S-1", map[string]any{"server": from, "data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {"S-1": log}}})
+			if closer {
+				hears(placeSaidTo(number)+"S-1", map[string]any{"server": from, "data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {"S-1": log}}})
 			}
 		}
 		place()

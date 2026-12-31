@@ -32,9 +32,9 @@ const (
 	countsSaid = ".counts"
 	writesSaid = ".writes"
 	judgedSaid = ".judged"
-	// closerSaid ends that of the ones that a closer look asks for ([Watch.keepsLooking]).
-	closerSaid = ".closer"
-	// placeSaid and a raft group's name end that of what a server says of the group's log for such a look.
+	// closerSaid and a question's number end that of the ones that a closer look asks for ([Watch.keepsLooking]).
+	closerSaid = ".closer-"
+	// placeSaid, that number and a raft group's name end that of what a server says of the group's log for such a look.
 	placeSaid = ".place-"
 
 	// announcements is where a server says it is there: a quarter of a second
@@ -83,7 +83,8 @@ type Watch struct {
 	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn
 	streams        jetstream.JetStream
-	answers        string
+	// answers is where the members answer the regular looks, and closerAnswers the closer ones ([Watch.saidCloser]).
+	answers, closerAnswers string
 	// storeDir is where the member keeps its streams, and beside them the blocks
 	// set aside.
 	storeDir string
@@ -120,7 +121,7 @@ type Watch struct {
 // no longer writes, over a connection to its system account and one to the engine's, both
 // of which it closes: at [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func() ([]stoppedwrites.Stop, error), system, engine *nats.Conn) (*Watch, error) {
-	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
+	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(), closerAnswers: system.NewInbox(),
 		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), record: newRecord(ns.Name())}
 	if self, err := ns.Varz(nil); err == nil {
 		w.record.runs[w.record.self] = runOf(self.ID, self.Metadata, self.Now, time.Now())
@@ -131,16 +132,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	}
 	var err error
 	if w.streams, err = jetstream.New(engine); err == nil {
-		for subject, handle := range map[string]nats.MsgHandler{w.answers + ".*": w.said, announcements: w.announced,
-			server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
-			server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
-			if _, err = system.Subscribe(subject, handle); err != nil {
-				break
-			}
-		}
-	}
-	if err == nil {
-		err = system.Flush()
+		err = w.listens()
 	}
 	if err != nil {
 		w.closeConns()
@@ -382,15 +374,25 @@ func askServer(system *nats.Conn, subject, whom, inbox string, question any) err
 	return system.PublishRequest(fmt.Sprintf(subject, whom), inbox, body)
 }
 
-// said takes one server's answer to any question.
+// listens takes what the members answer and announce, each kind in a row of its own: one that waits holds up no other.
+func (w *Watch) listens() error {
+	for subject, handle := range map[string]nats.MsgHandler{w.answers + ".*": w.said, w.closerAnswers + ".*": w.saidCloser, announcements: w.announced,
+		server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
+		server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
+		if _, err := w.system.Subscribe(subject, handle); err != nil {
+			return err
+		}
+	}
+	return w.system.Flush()
+}
+
+// said takes one server's answer to a question of a regular look.
 func (w *Watch) said(m *nats.Msg) {
 	switch {
 	case strings.HasSuffix(m.Subject, writesSaid):
 		w.writes(m)
 	case strings.Contains(m.Subject, logSaid):
 		w.logged(m)
-	case strings.Contains(m.Subject, placeSaid):
-		w.placed(m)
 	default:
 		w.answered(m)
 	}
@@ -583,10 +585,6 @@ func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
 func (w *Watch) answered(m *nats.Msg) {
 	var resp server.ServerAPIJszResponse
 	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
-		return
-	}
-	if strings.HasSuffix(m.Subject, closerSaid) {
-		w.counted(resp)
 		return
 	}
 	own, unread := w.ownCopies()
