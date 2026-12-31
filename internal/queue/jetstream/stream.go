@@ -223,8 +223,9 @@
 //
 // Three reads, each the cheapest that is honest for its reader. A LISTING
 // ([Queue.DeadLettersOn]) is one pass over the subject's headers in the stream
-// leader's own copy ([Queue.fromLeader]): it misses no entry kept before it, and can
-// show one dropped a moment ago while a member is away. THE MARKS
+// leader's own copy ([Queue.fromLeader]): it misses no entry kept before it but for
+// what jsapi's package doc leaves ("WHAT IS LEFT"), and can show one dropped a moment
+// ago while a member is away. THE MARKS
 // ([Queue.DeadLetterMarks]) are the leader's, one STREAM.INFO with a subjects
 // filter (jsapi.Leader.SubjectsSince): internal/engine's deadLetterWatch lists
 // again only when they move, accepting a listing only when its counts match. A

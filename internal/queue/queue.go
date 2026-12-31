@@ -1186,11 +1186,12 @@ type EventQueue interface {
 	// it, each with its DropDeadLetter sequence, keep time, expiry and header:
 	// NEVER ITS BODY, which moves for no listing. Empty is a subject holding none.
 	//
-	// NONE KEPT BEFORE THE CALL IS MISSING. One just dropped can still be shown,
-	// while a member of the broker is away, and the retention lets go of others
-	// as they are listed: a reader that must know its listing is current holds it
-	// to DeadLetterMarks, where equal counts mean the subject as the broker
-	// holds it.
+	// NONE KEPT BEFORE THE CALL IS MISSING, but for about two seconds in which a
+	// broker's leader that was replaced can still be believed. One just dropped can
+	// still be shown, while a member of the broker is away, and the retention lets
+	// go of others as they are listed: a reader that must know its listing is
+	// current holds it to DeadLetterMarks, where equal counts mean the subject as
+	// the broker holds it.
 	DeadLettersOn(ctx context.Context, subject string) ([]Kept, error)
 
 	// DeadLetterFrame is the body the entry seq of subject was kept with,

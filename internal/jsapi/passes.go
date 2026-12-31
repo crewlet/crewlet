@@ -74,7 +74,8 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 
 // Messages is every message under p's filters from sequence from on, in stream order, most of
 // them at the most (0 is all), as the leader holds them: none that was stored before the call is
-// missing, whichever member it is asked through. p's UpTo is filled in here.
+// missing, whichever member it is asked through, but for the two seconds that [heardWithin] leaves
+// a leader which was replaced. p's UpTo is filled in here.
 //
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
