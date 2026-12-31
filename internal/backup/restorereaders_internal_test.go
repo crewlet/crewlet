@@ -246,7 +246,8 @@ func TestSilenceAboutAReaderIsNoLoss(t *testing.T) {
 // AN ANSWER THAT NO WAIT CHANGES IS NO SILENCE: it ends the comparison at once, and is said as it is, though another reader is silent. One
 // of a server that can't answer now is waited out. A reader that isn't durable is over, so nobody asks for it.
 //
-// Mutations: wait whatever the answer is; end at one that passes; ask for one that is over; miss one that ends by itself.
+// Mutations: wait whatever the answer is; end at one that passes; ask for one that is over; miss one that ends by itself; name the
+// silent one where another has an answer.
 func TestAnAnswerThatStaysEndsTheQuestion(t *testing.T) {
 	t.Parallel()
 	one, over := reader{config: server.ConsumerConfig{Durable: "reader"}}, reader{config: server.ConsumerConfig{Name: "reader"}}
@@ -261,7 +262,7 @@ func TestAnAnswerThatStaysEndsTheQuestion(t *testing.T) {
 	}{
 		"it is of the other kind":    {says: says{silent: "a", refused: map[string]error{"b": jetstream.ErrNotPullConsumer}}, is: one, wants: jetstream.ErrNotPullConsumer},
 		"the question is refused":    {says: says{refused: map[string]error{"b": refused}}, is: one, wants: refused},
-		"its servers are away":       {says: says{refused: map[string]error{"b": offline}}, is: one, wants: offline, waits: true},
+		"its servers are away":       {says: says{silent: "a", refused: map[string]error{"b": offline}}, is: one, wants: offline, waits: true},
 		"it is over, and says so":    {says: says{refused: map[string]error{"b": jetstream.ErrNotPullConsumer}}, is: over},
 		"it is over, and is missing": {says: says{missing: "b"}, is: over},
 		"it ends by itself, and has": {says: says{missing: "b"}, is: ends},
