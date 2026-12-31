@@ -101,7 +101,7 @@ var standingRoutes = map[string]standingProbe{
 				switch {
 				case cmd == noteHelperUname:
 					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-				case cmd == shellword.Login(codexGuardCommand(req, PathsFor(box))):
+				case cmd == shellword.Login(codexGuardCommand(req, PathsFor(box), true)):
 					return sandbox.ExecResult{Stdout: answer}, nil
 				}
 				return sandbox.ExecResult{}, nil

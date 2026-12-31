@@ -93,7 +93,7 @@ func codexConfigOver(home, run string, layers codexLayers, handed map[string]str
 				servers[name] = s
 			}
 			base[key] = servers
-		case "developer_instructions":
+		case codexInstructionsKey:
 			mine, ok := base[key].(string)
 			if !ok && base[key] != nil {
 				return "", codexHomeHolds(key, base[key], "text", "the run's instructions")

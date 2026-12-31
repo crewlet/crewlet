@@ -58,16 +58,18 @@ type layeredIn struct {
 }
 
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
-// variable it sets or takes away, and whether its value turns a switch on, and each MCP server of
-// Crewlet's own.
+// variable it sets or takes away, and whether its value turns a switch on; each MCP server of
+// Crewlet's own; and each it was given, the company's among them.
 type launchOwn struct {
 	Env     map[string]bool `json:"env,omitempty"`
 	Servers []string        `json:"servers,omitempty"`
+	Given   []string        `json:"given,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
-	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers)}
+	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
+		Given: slices.Sorted(maps.Keys(req.MCPServers))}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}
