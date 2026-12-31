@@ -29,25 +29,25 @@ import (
 const claudeSettingsStored = claudeFolder + "/settings.json"
 
 // claudeHomeEnv are the variables no setting of a seat's decides, whatever its launch sets.
-var claudeHomeEnv = []string{
-	// Where a run finds its programs, and what the engine tells those and git.
-	"PATH", "CREWLET_*", "GIT_CONFIG*",
-	// The model that answers and its effort, which the launch names on the command line, what goes
-	// into every request, and how long the run may be.
-	"ANTHROPIC_DEFAULT_*_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_EXTRA_BODY", "CLAUDE_CODE_MAX_TURNS",
-	// What a run works by: its instructions, its hooks with the shell and the environment they run
-	// in, and the transcript its next turn goes on from.
-	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
-	"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "CLAUDE_CODE_SKIP_PROMPT_HISTORY",
+var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
+	// What the engine tells git, how much effort another launch of the seat's may ask for, and how
+	// long a run may be.
+	"GIT_CONFIG*", claudeEffortVar, "CLAUDE_CODE_MAX_TURNS",
+	// What a run works by: its instructions, and its hooks with the environment they run in.
+	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
 	// What the run's script sets, by the release it finds.
 	"CLAUDE_CODE_TRANSCRIPT_LOCAL_GC", "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR", "CLAUDE_CODE_DEBUG_LOG_LEVEL",
-	"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP",
-}
+	claudeBlockCapVar,
+})
 
 // claudeServersWaitLeast is the shortest wait for its MCP servers, in milliseconds, that a seat's
 // setting may give a run: Claude Code's own. In a shorter one the run's own server may not be there
 // yet, and the run starts without its tools (measured: 1 and 50).
 const claudeServersWaitLeast = 30_000
+
+// claudeSettingsFile is a file of such settings: the home's, or one of the directory a run starts in. Of the
+// second Claude Code leaves some of the variables here unread, so refusing them there too costs nothing.
+var claudeSettingsFile = layeredFile{Refuses: claudeSettingRefused, Faults: claudeFaults}
 
 // claudeSettingRefused is why no run has e, a setting of the seat's ([layeredFile.Refuses]).
 func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string) {
@@ -61,10 +61,7 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 		}
 	}
 	for key := range settings {
-		switch {
-		case key == "enabledPlugins" || key == "extraKnownMarketplaces":
-			return executorkeep.LeftNeverCarried, "is of plugins, which are not kept"
-		case slices.Contains(claudeSignInHeld().Keys, key), key == "customHeadersHelper", strings.HasPrefix(key, "forceLogin"):
+		if slices.Contains(claudeSignInHeld().Keys, key) || key == "customHeadersHelper" || strings.HasPrefix(key, "forceLogin") {
 			return executorkeep.LeftOverrules, "sets " + key + ", which decides how the run signs in"
 		}
 	}
@@ -72,8 +69,8 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 	if does = own.Takes(settings); does == "" {
 		does = claudesettings.Overrules(settings)
 	}
-	if agent, set := settings["agent"]; does == "" && set {
-		does = claudeRunsAs(claudesettings.Text(agent), in.files, own)
+	if agent, _ := claudesettings.MainAgent(settings); does == "" && agent != "" {
+		does = claudeRunsAs(agent, in.at, in.files, own)
 	}
 	if does != "" {
 		why = executorkeep.LeftOverrules
@@ -110,12 +107,13 @@ func claudeDecides(name, value string, in layeredIn) string {
 
 // claudeMisshapen is why settings, a file of the one setting of key ([executorkeep.ClaudeSettings]),
 // hold none Claude Code reads there, "" where they may: what it keeps settings in is an object, an
-// event's hooks and the rules of a kind are a list each, and a rule is text.
+// event's hooks and the rules of a kind are a list each, and a rule is text. ONE KEPT IN THE PLACE OF
+// SUCH AN OBJECT would take every other setting of it out of the file they are joined into.
 func claudeMisshapen(key string, settings map[string]json.RawMessage) string {
 	within, member, apart := strings.Cut(key, ".")
 	member, _, listed := strings.Cut(member, "/")
 	switch {
-	case !apart && slices.Contains([]string{"env", "permissions", "hooks"}, within):
+	case !apart && executorkeep.HoldsClaudeSettings(within):
 		return "is no object"
 	case within == "hooks" && !listed:
 		return "is no list of hooks"
@@ -128,61 +126,45 @@ func claudeMisshapen(key string, settings map[string]json.RawMessage) string {
 	return ""
 }
 
-// claudeRunsAs is what running the session as the agent name takes from a run with own, "" for
-// nothing ([claudesettings.Own.Agent]). Of files, by stored path, the folder's agents define one by
-// the name in their header, and those of a skill that is a plugin by that name too, the skill's and a
-// colon before it or not (measured, 2.1.358). ONE DEFINED IN NONE MAY BE CLAUDE CODE'S OWN or a
-// repository's, with fewer tools.
-func claudeRunsAs(name string, files map[string]string, own claudesettings.Own) string {
-	defined := false
+// claudeRunsAs is what running the session as the agent name, which the file at has it do, takes from a
+// run with own, "" for nothing ([claudesettings.Own.Agent]). Of files, by stored path, a folder's agents
+// define one by the name in their header, and those of a skill that is a plugin by that name too, the
+// skill's and a colon before it or not (measured, 2.1.358). ONE DEFINED IN NONE MAY BE CLAUDE CODE'S OWN
+// or a repository's, with fewer tools.
+//
+// THE WORKSPACE'S DEFINITION HOLDS OVER THE HOME'S of the same name (measured, 2.1.358), in a run that
+// starts there. One that starts in a checkout has the home's setting, and of the two only the home's.
+func claudeRunsAs(name, at string, files map[string]string, own claudesettings.Own) string {
+	defined, limited := map[string]bool{}, map[string]bool{} // by the folder that holds the definition
 	for p, definition := range files {
-		as := name
-		if below, inSkill := strings.CutPrefix(p, claudeSkillsScope.Dir+"/"); inSkill {
-			if _, at, _ := strings.Cut(below, "/"); !strings.HasPrefix(at, "agents/") {
+		as, folder := name, claudeFolder
+		if within(p, claudeWorkFolder) {
+			folder = claudeWorkFolder
+		}
+		if below, inSkill := strings.CutPrefix(p, folder+"/skills/"); inSkill {
+			if _, in, _ := strings.Cut(below, "/"); !strings.HasPrefix(in, "agents/") {
 				continue
 			}
 			as = name[strings.LastIndex(name, ":")+1:]
-		} else if !strings.HasPrefix(p, claudeFolder+"/agents/") {
+		} else if !strings.HasPrefix(p, folder+"/agents/") {
 			continue
 		}
 		if path.Ext(p) != ".md" {
 			continue
 		}
 		defines, limits := own.Agent([]byte(definition), as)
-		if limits {
-			return "runs the session as the agent " + name + ", without some of the run's own tools"
-		}
-		defined = defined || defines
+		defined[folder], limited[folder] = defined[folder] || defines, limited[folder] || limits
 	}
-	if !defined {
-		return "runs the session as the agent " + name + ", which none of the seat's files defines"
+	runs := "runs the session as the agent " + name
+	switch ofWorkspace := within(at, claudeWorkFolder); {
+	case limited[claudeWorkFolder] || limited[claudeFolder] && (!ofWorkspace || !defined[claudeWorkFolder]):
+		return runs + ", without some of the run's own tools"
+	case !defined[claudeFolder] && !defined[claudeWorkFolder]:
+		return runs + ", which none of the seat's files defines"
+	case !defined[claudeFolder] && !ofWorkspace:
+		return runs + ", which a run that starts in a repository's checkout has no definition of"
 	}
 	return ""
-}
-
-// claudeOverrulingSkills is each skill of the seat's in files, by its directory, that is a plugin which
-// has every session run as an agent of fewer tools than a run's own ([memoryStore.Overruling]): Claude
-// Code takes the `agent` of such a skill's settings.json, or of its manifest's settings, as the home's
-// own (measured, 2.1.358).
-func claudeOverrulingSkills(files map[string]string, seats func(p string) bool, launch launchOwn) []string {
-	own := claudesettings.Own{Plugin: sandbox.SkillNamespace, Servers: launch.Servers}
-	var out []string
-	for p, manifest := range files {
-		dir, plugin := strings.CutSuffix(p, "/.claude-plugin/plugin.json")
-		if !plugin || path.Dir(dir) != claudeSkillsScope.Dir || !seats(p) {
-			continue
-		}
-		for _, settings := range []json.RawMessage{json.RawMessage(files[dir+"/settings.json"]),
-			claudesettings.Members(json.RawMessage(manifest))["settings"]} {
-			if agent, set := claudesettings.Members(settings)["agent"]; set &&
-				claudeRunsAs(claudesettings.Text(agent), files, own) != "" {
-				out = append(out, dir)
-				break
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // claudeFaultsHome is a home of its own for what Claude Code is asked about ([claudeFaults]).

@@ -37,8 +37,9 @@ var fleetGroups = []fleetGroup{
 	{
 		Name: notify.InboundGroup,
 		Why: "routes an inbound delivery from its own envelope, the record's routing " +
-			"snapshot and the chart, and reads no row — so a node without data routes " +
-			"it exactly as a data node does",
+			"snapshot, the chart and the runs of the agent that wrote it, which the " +
+			"coordination store holds for every node, and reads no row — so a node " +
+			"without data routes it exactly as a data node does",
 	},
 	{
 		Name: observe.CustodyGroup,

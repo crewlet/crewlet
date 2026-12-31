@@ -46,6 +46,12 @@
 // grant came back elsewhere than the answering node's callback now: an address
 // moved at a restart. It names each client and closes for it once it signs in
 // through the new address; a grant recorded without a redirect proves nothing.
+//
+// # The email budgets
+//
+// An email budget that is used up turns emails away without a turn that says so,
+// so [FromEmailBudgets] tells it for as long as its window lasts, with the
+// setting that raises it.
 package notice
 
 import (
@@ -98,7 +104,8 @@ type Notice struct {
 	Alarm string `json:"alarm,omitempty"`
 	// Title and Person are the notice in words for a company owner: the raising
 	// alarm's ([statelog.Alarm.Title]), naming the model or the tool server it is
-	// about, or this package's for what a connected app needs and a moved redirect.
+	// about, or this package's for what a connected app needs, a moved redirect and an
+	// email budget that is used up.
 	// Empty on a finding's notice, which carries its own, a held conversation's,
 	// and an alarm of a kind this build does not raise.
 	Title  string `json:"title,omitempty"`
@@ -357,10 +364,10 @@ func FromClocks(all []RefusedClock) []Notice {
 }
 
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, the clocks that apps refuse ([FromClocks]) and the OAuth clients a moved address left
-// behind ([FromRedirects]) raise at now.
-func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {
-	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects)
+// engine's held conversations, the clocks that apps refuse ([FromClocks]), the OAuth clients a moved
+// address left behind ([FromRedirects]) and the email budgets that are used up ([FromEmailBudgets]) raise at now.
+func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects, emails []Notice, now time.Time) []Notice {
+	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects, emails)
 }
 
 // Merge is lists as one notice per class, subject and alarm: the earliest instant

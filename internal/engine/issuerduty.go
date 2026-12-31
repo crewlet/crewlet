@@ -27,7 +27,7 @@ const (
 // errNoIssuerChecks is an engine that can't ask an issuer again: hand-built, with no
 // identity estate, coordination store or keyring.
 var errNoIssuerChecks = errors.New("engine: asking the issuer again needs the identity estate, " +
-	"the coordination store and a keyring. Set `secrets.keys` in this node's config file")
+	"the coordination store and the fleet's keys")
 
 // IssuerCheckFiles keeps what the issuer is asked about a sign-in with
 // ([issuercheck.File]): sealed under the fleet keyring, in the coordination store.

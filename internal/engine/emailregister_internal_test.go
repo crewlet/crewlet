@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -285,5 +286,38 @@ func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
 	used, err := b.Used(t.Context())
 	if err != nil || len(used) == 0 || used[0].Counter != book.CounterReceived || used[0].Used != 3 || used[0].Ceiling != 3 {
 		t.Errorf("Used: %+v, %v; want three of three received first", used, err)
+	}
+}
+
+// THE END OF A STEP IS WRITTEN DOWN THOUGH THE FILE STORE DOESN'T SAY HOW LARGE IT IS, on a node that
+// never heard it since it started. It takes no room, and an email that arrived would leave once more.
+// One that comes in waits until there is an answer.
+//
+// Mutation: ask for the room in Engine.emailLimits.
+func TestAnEndNeedsNoWordOfTheFileStore(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)), func(o *Options) {
+		back, err := OpenBackends(t.Context(), o.Bootstrap, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
+		back.Objects = filesIn(t, back.Fleet, aStore{Backend: &reservedBackend{Backend: memobj.New(), err: errors.New("the broker is away")}})
+		o.Backends = back
+	})
+	heard := func(room int64) {
+		e.emailSpace.mu.Lock()
+		defer e.emailSpace.mu.Unlock()
+		e.emailSpace.bytes, e.emailSpace.next = room, time.Now().Add(time.Hour)
+	}
+	b := emailBook(t, e)
+	heard(1 << 30)
+	in := takenEmail(t, b, emailToSWE(t, 1), email.StateAccepted)
+	heard(0)
+	if s, err := b.Take(t.Context(), emailToSWE(t, 2)); err == nil {
+		t.Errorf("an email comes in though nobody knows how much room there is: %+v", s)
+	}
+	if err := b.End(t.Context(), in, "", email.Outcome{State: email.StateHanded}); err != nil {
+		t.Errorf("that its agent was woken can't be written down: %v", err)
 	}
 }

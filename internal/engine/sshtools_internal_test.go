@@ -110,7 +110,7 @@ func TestAHandOnWakesATurnWorkingForWhoeverItCarried(t *testing.T) {
 		"any other wake": {[]*events.Event{events.New(types.ExternalNotification{
 			NotificationSource: "slack"}, events.TraceContext{})}, nil},
 	} {
-		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
+		if got := workingForIn(tc.evs, "swe"); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want %+v", name, got, tc.want)
 		}
 	}

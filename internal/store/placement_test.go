@@ -308,6 +308,13 @@ var nodeEstatePlacements = []placement{
 			"file, or it would go with what it speaks for.",
 	},
 
+	{
+		Table: "fleet_keys",
+		Why: "The fleet's own keys as THIS node last read them, sealed. Which " +
+			"there are is coordination's to say; what a node sealed has to " +
+			"open while its own disk is there, whatever became of the store.",
+	},
+
 	// -----------------------------------------------------------------
 	// An index over rows that live in the other estate. Derived, droppable
 	// and rebuilt locally, so every node maintains its own.

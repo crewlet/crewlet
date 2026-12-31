@@ -151,10 +151,11 @@ delivers that name on the host's loopback, and under Docker Engine or Podman on
 Linux the variable names the address the boxes' network reaches the host at
 ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
-**One keyring on every node.** Every node holds the same `secrets.keys`:
-records are signed under it, the company document is sealed under it, and an
-embedded fleet's broker admits a route or leaf link only on a key derived from
-it, so a node on another keyring is refused by every member it dials
+**One keyring on every node.** Every node holds the same `secrets.keys`: it
+opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
+which everything is signed and sealed under, and an embedded fleet's broker
+admits a route or leaf link only on a key derived from it, so a node on another
+keyring is refused by every member it dials
 ([The broker: members and leaves](#the-broker-members-and-leaves)).
 
 **And one `api.external_url` on every node that serves the API.** A browser
@@ -251,7 +252,7 @@ leaf listener admit only a route or leaf link presenting a key derived from
 A node on another keyring is refused, counted in
 `crewlet.broker.peer.refusals` and named by key in the members'
 `broker_peer_refused` lines; a leaf a member turns away fails its boot naming
-the key it presented. Keyring rotation moves the broker with no step of its
+the key it presented. Changing the key moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
@@ -1189,8 +1190,8 @@ lease lapses or is released. A rolling deploy converges that way.
   [A build reads what it is asked whole](../concepts/scaling.md#a-build-reads-what-it-is-asked-whole-or-runs-none-of-it).
 - **A roll finishes within the hour, or its wakes are dead-lettered.** Every
   node pulls each domain's wake feed from one durable consumer, so a node on the
-  older build that meets a record the newer build wrote (or a node not yet
-  restarted onto a key a keyring rotation added) hands it back for a peer that
+  older build that meets a record the newer build wrote (or a node that can't
+  open the key it was signed under) hands it back for a peer that
   can read it, waiting two to thirty seconds between attempts, rather than
   acknowledge it for the whole fleet (`crewlet.tracker.feed.deferred` counts
   each). A record no node has read within an hour of being stored is kept whole,
@@ -1317,7 +1318,7 @@ nodes.
   hours apart. What rests on the clocks is in
   [Every machine's clock](deployment.md#every-machines-clock).
 - **`offline_revision_not_published`**: at warn, from the node that logs it. A
-  `crewlet config import`, `activate` or `rekey` made there while it was
+  `crewlet config import` or `activate` made there while it was
   stopped was built on a revision the fleet has since moved on from. It is
   withheld rather than published over the fleet's newer company; the node starts
   on it, says so on every start while it stands, and moves to the fleet's

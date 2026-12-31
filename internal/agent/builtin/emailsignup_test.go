@@ -361,7 +361,7 @@ func TestAStoppedEmailOfASiteIsNotWaitedFor(t *testing.T) {
 func TestNoRecordKeepsASignUp(t *testing.T) {
 	t.Parallel()
 	deps := gated(fullDeps(t))
-	deps.Email = emailDepsOver(&shelf{})
+	deps.Email, deps.Emails = emailDepsOver(&shelf{}), emailPastOver(&heldRows{})
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, deps); err != nil {
 		t.Fatal(err)

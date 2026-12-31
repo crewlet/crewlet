@@ -55,7 +55,7 @@ func thenResume(stood coord.EmailStop) string {
 // A STOP THAT STANDS GIVES WAY TO THE RESTORE'S. Whoever lifts it, since its own reason is gone,
 // would be told nothing of the restore.
 func stopRestoredEmail(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) (bool, error) {
-	holds, err := emailRestored(ctx, b, broker, m)
+	holds, err := emailRestored(ctx, b, broker)
 	if err != nil || !holds {
 		return false, err
 	}
@@ -115,7 +115,7 @@ func stopEmailAnew(ctx context.Context, fleet coord.EmailStops, next func(stood 
 
 // emailRestored is whether the restored book holds anything: in the rows that were put into
 // place, or in a record on the log behind them, which the node applies once it runs.
-func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) (bool, error) {
+func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (bool, error) {
 	db, err := store.OpenForeign(ctx, storePaths(b)[1])
 	if err != nil {
 		return false, fmt.Errorf("engine: open the restored emails: %w", err)
@@ -123,9 +123,6 @@ func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.C
 	held, err := emaildomain.HeldIn(ctx, db)
 	if err = errors.Join(err, db.Close()); err != nil || held {
 		return held, err
-	}
-	if _, placed := m.Domains[emaildomain.Domain{}.Stream().Name]; !placed {
-		return false, nil // of a Crewlet that had no emails
 	}
 	return emailOnRestoredLog(ctx, b, broker)
 }

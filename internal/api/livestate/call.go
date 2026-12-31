@@ -108,6 +108,7 @@ func beginCall(env Envelope, payload map[string]any) *LiveCall {
 		RoundNarration: []any{},
 		Rounds:         []any{},
 		Invocations:    []any{},
+		Emails:         env.Emails,
 		WorkItem:       workItemOf(payload),
 		Node:           str(payload, "node"),
 		RoundNum:       openingRound,
@@ -172,6 +173,7 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 			if len(cur.PromptMessages) == 0 {
 				cur.PromptMessages = list(payload, "prompt_messages")
 			}
+			cur.Emails = cur.Emails.With(env.Emails)
 			// cur is the held call, so agent is the entry holding it.
 			cur.Versions = s.restamp(&was, cur)
 			agent.liveCallSeq = s.versions
@@ -278,6 +280,7 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 		// NOT carried, for Rounds' reason: every frame states the item the
 		// turn is on now, and the queue stamps every frame's node.
 		WorkItem:   workItemOf(payload),
+		Emails:     env.Emails,
 		Node:       str(payload, "node"),
 		InProgress: true,
 		StartedAt:  startedAt,
@@ -351,6 +354,7 @@ func (s *LiveState) recordPhaseFailure(agent *agentLive, env Envelope, payload m
 	call.InProgress = false
 	call.Failed = true
 	call.Error = failure
+	call.Emails = call.Emails.With(env.Emails)
 	if response := str(payload, "response"); response != "" {
 		call.Response = response
 	}
@@ -402,6 +406,7 @@ func failureOf(env Envelope, payload map[string]any, phase string) *ErrorInfo {
 	return &ErrorInfo{
 		Kind:    kind,
 		Detail:  str(payload, "error"),
+		Emails:  env.Emails,
 		Phase:   phase,
 		TurnID:  str(payload, "turn_id"),
 		At:      env.Timestamp,

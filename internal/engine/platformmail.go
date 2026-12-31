@@ -20,8 +20,7 @@ func (e *Engine) buildPlatformMail(boot *config.Bootstrap, backends *Backends) e
 		return nil
 	}
 	if backends == nil || backends.Fleet == nil || e.cipher == nil {
-		return fmt.Errorf("engine: platform_mail needs the fleet's coordination store and a keyring " +
-			"(`secrets.keys`) to queue mail in")
+		return errors.New("engine: platform_mail needs the fleet's coordination store and its keys to queue mail in")
 	}
 	key, err := boot.PlatformMail.SigningKey()
 	if err != nil {

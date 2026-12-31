@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/speech"
 )
@@ -253,7 +254,7 @@ func (s Sources) recordHandle(ctx context.Context, action authz.Action,
 	case err != nil:
 		// THE DIRECTORY'S OWN WORDS GO TO THE LOG: they name the seat a
 		// login is bound to, and this error is what a caller is answered.
-		log.WarnContext(ctx, "queries_record_undecidable", "question",
+		log.Log(ctx, logging.UnreadLevel(ctx), "queries_record_undecidable", "question",
 			string(action), "name", asked, "error", err.Error())
 		return "", fmt.Errorf("%w: this node cannot say whose record %q is yet",
 			ErrUnavailable, asked)

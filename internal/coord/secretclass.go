@@ -33,8 +33,8 @@ import (
 const MaxSecretRecordBytes = 96 << 10
 
 // secretWire is a credential's record as a backend stores it. The VALUE IS
-// ALREADY AN ENVELOPE, sealed by the Tier A keyring on each node's disk, so
-// no store can open it; KeyID is all a rotation sweep reads. The version is
+// ALREADY AN ENVELOPE under one of the fleet's keys, which the store has sealed
+// alone ([FleetKey]), so it can't open it; KeyID is all a rekey reads. The version is
 // not in it: it is the store's own revision, handed back beside the row
 // ([SecretRecord.Version]), so there is one answer.
 type secretWire struct {

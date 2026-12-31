@@ -80,8 +80,8 @@ func newBrokerWire(ring recordseal.Source) (*brokerWire, error) {
 // errNoBrokerWire is a broker-membership gesture on a node built without its
 // envelopes: it can neither ask a member nor answer one.
 var errNoBrokerWire = errors.New("engine: no envelopes for the fleet broker's " +
-	"membership — every request and reply on its subjects is signed under the fleet " +
-	"keyring (Tier A secrets.keys)")
+	"membership — every request and reply on its subjects is signed under the fleet's " +
+	"keys")
 
 // fleetBrokerSubject is the one subject a member answers the fleet's broker
 // questions on. The node id is escaped as a subject token: an id may carry a

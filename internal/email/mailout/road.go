@@ -4,15 +4,16 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 )
 
 // What one try may take of a domain with many mail servers, each what Postfix has by itself.
@@ -42,8 +43,7 @@ type Road struct {
 	// judges the address once more where the connection is made.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 
-	mu   sync.Mutex
-	busy map[string]chan struct{} // the domains that an email is on its way to
+	turns keylock.Lock[string] // by the domain that an email is on its way to
 }
 
 // Try takes a signed email to the receiver's mail server once, and says what became of it.
@@ -56,7 +56,7 @@ type Road struct {
 // is [smtptalk.Unsure], and there is no error.
 func (r *Road) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error) {
 	domain := d.To.Domain()
-	done, err := r.turn(ctx, domain)
+	done, err := r.turns.Take(ctx, domain)
 	if err != nil {
 		return smtptalk.Result{}, err
 	}
@@ -143,40 +143,11 @@ func aboutUs(said smtptalk.Result) bool {
 	return slices.Contains([]smtptalk.Step{smtptalk.StepGreeting, smtptalk.StepHello, smtptalk.StepEncrypt}, said.Step)
 }
 
-// turn waits until no other email is on its way to domain. Whoever has the turn ends it with
-// what it returns.
-func (r *Road) turn(ctx context.Context, domain string) (done func(), err error) {
-	for {
-		r.mu.Lock()
-		over, busy := r.busy[domain]
-		if !busy {
-			over = make(chan struct{})
-			if r.busy == nil {
-				r.busy = map[string]chan struct{}{}
-			}
-			r.busy[domain] = over
-			r.mu.Unlock()
-			return func() {
-				r.mu.Lock()
-				delete(r.busy, domain)
-				r.mu.Unlock()
-				close(over)
-			}, nil
-		}
-		r.mu.Unlock()
-		select {
-		case <-over:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
 // hosts are the mail servers of domain in the order to try them, and what the try comes to
 // where none of them can be reached. A domain without an MX record is its own server.
 func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Result) {
 	records, err := r.Names.LookupMX(ctx, domain+".")
-	if !answered(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return nil, noAnswer
 	}
 	if len(records) == 0 {
@@ -201,7 +172,7 @@ func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Res
 
 // itself is what a try comes to where a domain that has no MX record can't be reached, by the
 // addresses it has of IPv4. IT IS GONE ONLY WHERE NOTHING IS THERE, no address of IPv6 either,
-// since nobody writes to an address again whose domain is gone.
+// since no agent writes first any more to an address whose domain is gone.
 func (r *Road) itself(ctx context.Context, domain string, addresses []netip.Addr) (result smtptalk.Result, known bool) {
 	if len(addresses) > 0 {
 		return noWay, true
@@ -212,19 +183,12 @@ func (r *Road) itself(ctx context.Context, domain string, addresses []netip.Addr
 	return noServer, known
 }
 
-// addresses are what the DNS has for host of that network, "ip4" or "ip6", and whether it is
-// known. For a mail server it is asked for those of IPv4 alone, so one that never answers the
-// other question holds up no email.
+// addresses are what the DNS has for host of that network, "ip4" or "ip6", and whether what it has,
+// which may be nothing, is known. For a mail server it is asked for those of IPv4 alone, so one that
+// never answers the other question holds up no email.
 func (r *Road) addresses(ctx context.Context, network, host string) (all []netip.Addr, known bool) {
 	all, err := r.Names.LookupNetIP(ctx, network, host+".")
-	return all, answered(err)
-}
-
-// answered is whether the DNS said what there is, which may be nothing: every error but that is
-// that nobody said ([mailproof.Resolver]).
-func answered(err error) bool {
-	var said *net.DNSError
-	return err == nil || errors.As(err, &said) && said.IsNotFound && !said.Temporary()
+	return all, err == nil || mailproof.IsNone(err)
 }
 
 // errNoTCP is a [Road.Dial] whose connection can't be handed to another process.
@@ -255,24 +219,37 @@ func (r *Road) dial(ctx context.Context, address string) (*net.TCPConn, error) {
 // the end of the try: no other server is asked once this one said something of the email or
 // its receiver, or could have had it.
 func (r *Road) talk(ctx context.Context, conn *net.TCPConn, address string, d smtptalk.Delivery, message []byte, ahead func() error) (result smtptalk.Result, last bool, err error) {
-	g := newGate(message, ahead)
-	d.Message = g
-	result, err = r.Carrier.Deliver(ctx, conn, d)
-	asked, whole, refused := g.shut()
-	switch {
-	case refused != nil:
-		return smtptalk.Result{}, true, refused
-	case err != nil && whole && !errors.Is(err, smtptalk.ErrUnfit):
-		return smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}, true, nil
-	case err != nil:
+	result, asked, err := carry(message, ahead, func(email io.Reader) (smtptalk.Result, error) {
+		d.Message = email
+		return r.Carrier.Deliver(ctx, conn, d)
+	})
+	if err != nil {
 		return smtptalk.Result{}, true, err
-	case !result.Valid(), result.Outcome == smtptalk.Greeted, !whole && (result.Outcome == smtptalk.Delivered || result.Outcome == smtptalk.Unsure):
-		return smtptalk.Result{}, true, errors.New("mailout: the Carrier says what can't have become of an email that it was not given the end of")
-	case result.EncryptionFailed && !d.Plain && !asked:
+	}
+	if result.EncryptionFailed && !d.Plain && !asked {
 		if again, dialErr := r.dial(ctx, address); dialErr == nil {
 			d.Plain = true
 			return r.talk(ctx, again, address, d, message, ahead)
 		}
 	}
 	return result, asked || result.Outcome == smtptalk.Refused && !aboutUs(result), nil
+}
+
+// carry has deliver take the email from behind a [gate], and holds what it says to what can have
+// become of that. asked is whether ahead was, so that somebody may have the email.
+func carry(message []byte, ahead func() error, deliver func(io.Reader) (smtptalk.Result, error)) (result smtptalk.Result, asked bool, err error) {
+	g := newGate(message, ahead)
+	result, err = deliver(g)
+	asked, whole, refused := g.shut()
+	switch {
+	case refused != nil:
+		return smtptalk.Result{}, asked, refused
+	case err != nil && whole && !errors.Is(err, smtptalk.ErrUnfit):
+		return smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}, asked, nil
+	case err != nil:
+		return smtptalk.Result{}, asked, err
+	case !result.Valid(), result.Outcome == smtptalk.Greeted, !whole && (result.Outcome == smtptalk.Delivered || result.Outcome == smtptalk.Unsure):
+		return smtptalk.Result{}, asked, errors.New("mailout: the Carrier says what can't have become of an email that it was not given the end of")
+	}
+	return result, asked, nil
 }

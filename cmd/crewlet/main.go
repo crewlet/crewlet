@@ -2007,10 +2007,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
-		ActiveKeyID: boot.Secrets.ActiveKeyID,
-		// The identity estate's half of a rotation and the access log's
-		// commands, and the assistant's, the executor sessions' and the
-		// waiting harness memory's, which a rotation waits out.
+		// What a rekey moves beside the store's rows, the identity estate's
+		// values and the access log's commands, and what it leaves and the
+		// listing counts: the assistant's, the executor sessions' and the
+		// waiting harness memory's.
 		Identity: keyring, Assistant: assistantValues, Executor: executorValues,
 		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads
@@ -2408,7 +2408,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// half kept elsewhere is a question this node does not have. See
 	// [api.NativeSources], which sets every one or none.
 	api.NativeSources(e).Into(&opts.Sources)
-	// Settings > Models: the model routes, writing through the config
+	// Settings › Models & Fleets: the model routes, writing through the config
 	// surface and the fleet's store under one keyring, audited on this node's
 	// queue, and the questions reading every model's state. A failure returns
 	// without a surface, so it closes the assistant, as every path after the

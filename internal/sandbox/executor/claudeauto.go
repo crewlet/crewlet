@@ -172,16 +172,15 @@ func claudeAutoHooks(req sandbox.RunRequest, paths Paths) map[string][]any {
 			}
 		}
 	}
-	for _, guard := range claudeGuardHooks(crewletServers(req.MCPServers), paths) {
+	for _, guard := range claudeGuardHooks(crewletServers(req.MCPServers), claudeGuardHook(paths)) {
 		hooks[claudeEventToolCall] = append(hooks[claudeEventToolCall], guard)
 	}
 	if asked, ok := claudeStepAsked(req); ok {
 		hooks[claudeEventToolCall] = append(hooks[claudeEventToolCall], asked)
 	}
 	review := func(matcher, of string) claudeGuardMatcher {
-		return claudeGuardMatcher{Matcher: matcher, Hooks: []claudeCommandHook{{Type: "command",
-			Command: "sh " + shellword.Quote(paths.ClaudeReviewHook()) + " " + of,
-			Timeout: int(ClaudeHookTimeout / time.Second)}}}
+		return claudeGuardMatcher{Matcher: matcher, Hooks: []claudeCommandHook{
+			claudeExecHook(ClaudeHookTimeout, claudeShell, paths.ClaudeReviewHook(), of)}}
 	}
 	hooks[claudeEventToolCall] = append(hooks[claudeEventToolCall], review(claudePersonsTools, claudeReviewStep))
 	hooks[claudeEventDenied] = []any{review("", claudeReviewDenied)}

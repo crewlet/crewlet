@@ -24,8 +24,8 @@ export const GROUPS = [
 
 /**
  * The splits only an admin is answered: a `provider` band is one of the
- * company's `providers.llm` entries, which is its configuration (Settings,
- * Models), so `token_series` refuses that split to everybody else.
+ * company's `providers.llm` entries, which is its configuration (Settings ›
+ * Models & Fleets), so `token_series` refuses that split to everybody else.
  */
 export const ADMIN_GROUPS: readonly string[] = ["provider"];
 

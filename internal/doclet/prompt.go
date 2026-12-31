@@ -76,19 +76,6 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 	return notify.StatedHosted(n, parties, excerptSource(ChangeKind(n.EventType)))
 }
 
-// DigestBody implements [notify.Prompt]: comments keep their text, saves
-// collapse.
-//
-// A page's save body is a delta line the digest's lead already states, and
-// five saves in a coalesced trigger is the same sentence five times.
-func (Prompt) DigestBody(eventType, body string) string {
-	switch ChangeKind(eventType) {
-	case ChangeComment, ChangeCommentEdited:
-		return body
-	}
-	return ""
-}
-
 // DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
 func (Prompt) DigestNote(map[string]string) string { return "" }
 

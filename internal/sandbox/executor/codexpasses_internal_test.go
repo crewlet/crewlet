@@ -15,6 +15,20 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
+// NO CODEX RUN WAITS FOR A MEMORY ITS LAUNCH TURNS OFF, though other files of Codex's are the seat's: the
+// wait is for Codex's own pipeline, up to an hour of a box's time, and goes by the launch's switch alone.
+//
+// Mutation, red: have the wait go by whether the seat keeps anything of Codex's.
+func TestNoCodexRunWaitsForAMemoryItsLaunchTurnsOff(t *testing.T) {
+	t.Parallel()
+	if _, on := memoryOf(CodexName); !on {
+		t.Error("the seat keeps nothing of Codex's, so this holds nothing")
+	}
+	if got := (Codex{}).passBound(); got != 0 {
+		t.Errorf("a Codex run's box may wait %s for a memory its launch turns off", got)
+	}
+}
+
 // passesWait is a wait as a run whose memory is kept has it.
 var passesWait = codexMemoryWait{bound: time.Hour, settle: time.Second, quiet: time.Minute}
 

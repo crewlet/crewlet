@@ -177,6 +177,9 @@ func claudeObject(members []jsonobject.Member, key string) ([]jsonobject.Member,
 	return jsonobject.Object(members, key)
 }
 
+// claudeServersFile is a file of servers, that state's or the `.mcp.json` of the directory a run starts in.
+var claudeServersFile = layeredFile{Refuses: claudeServerRefused}
+
 // claudeServerRefused is why no run has e, a server of the seat's ([layeredFile.Refuses]): it goes by the name
 // of one of the launch's, or its tools do. Claude Code calls the tool `say` of a server `crewlet__x`
 // `mcp__crewlet__x__say`, which is a tool of `crewlet`'s to every rule of a run's (measured, 2.1.358).

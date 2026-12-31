@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// EmailChecks is `email.checks`: the models that read every email, in and out, before it
-// goes any further, what they may spend, and what the company never wants sent.
+// EmailChecks is `email.checks`: the models that check emails, in and out, before they go
+// any further, what they may spend, and what the company never wants sent.
 //
 // TWO MODELS, since what turns somebody away is never to be one model's word: an email is
 // refused only where the second agrees with the first. They share no entry, and where the
@@ -21,18 +21,18 @@ import (
 // ([Company.checksShare]). Each is a helper's (helpermodel.go), so it runs with no tool of
 // its own, and reads what the engine hands it and nothing else.
 type EmailChecks struct {
-	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
+	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
 	SecondModel string `yaml:"second_model,omitempty" json:"second_model,omitempty" desc:"The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker."`
 
 	// TokenBudget is the two checks' together, in the shape every token budget takes, on
 	// top of the company's own.
 	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."`
 
-	NeverSend string `yaml:"never_send,omitempty" json:"never_send,omitempty" js:"maxlen=4000" desc:"What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt."`
+	NeverSend string `yaml:"never_send,omitempty" json:"never_send,omitempty" js:"maxlen=4000" desc:"What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes to somebody outside the company reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt."`
 }
 
 // maxNeverSend bounds `email.checks.never_send`, in characters: about 1,000 tokens, which
-// the check of every email that goes out pays again.
+// the check of every email that goes to somebody outside pays again.
 const maxNeverSend = 4000
 
 // What each check's model is there for, where email can't be on without it.
@@ -122,10 +122,10 @@ func (c *Company) validateEmailChecks(path Path) error {
 	p.wrap(checks.TokenBudget.validate(at(path, "token_budget")))
 	if n := utf8.RuneCountInString(checks.NeverSend); n > maxNeverSend {
 		p.add(at(path, "never_send"), ErrOutOfRange, "the text runs to %d characters; shorten it to "+
-			"at most %d, since the check of every email that goes out reads all of it", n, maxNeverSend)
+			"at most %d, since the check of every email that goes to somebody outside reads all of it", n, maxNeverSend)
 	}
 	p.addCredentials(at(path, "never_send"), checks.NeverSend, "the text reaches a model with every "+
-		"email that goes out")
+		"email that goes to somebody outside")
 	return p.err()
 }
 

@@ -107,7 +107,7 @@ func (r executorRecords) Capture(ctx context.Context, c sandbox.CaptureRecord) (
 		// row, which outlives it: a launch continuing the session after its
 		// turn ended has no run record to read them from.
 		ContextTokens: stamp.ContextTokens, Interrupted: stamp.Interrupted, Trimmed: stamp.Trimmed,
-		ShedPlans: stamp.ShedPlans,
+		ShedPlans: stamp.ShedPlans, Emails: c.Emails,
 	}
 	if c.ReadThrough > 0 {
 		// THE TURN'S FIRST READ, as its first launch froze it: the log
@@ -156,7 +156,7 @@ func (r executorRecords) Begin(ctx context.Context, b sandbox.BeginRecord) (sand
 	res, err := r.log.Begin(ctx, call, executordomain.NewBegin{Handle: b.Handle, Turn: b.Turn,
 		ConversationKey: b.ConversationKey, WorkKey: b.WorkKey,
 		ReadThrough: statelog.Unpack(executordomain.Domain{}.Stream().Name, b.ReadThrough),
-		Absorbs:     b.Absorbs, BaseTurn: b.BaseTurn, BaseObject: b.BaseObject})
+		Absorbs:     b.Absorbs, BaseTurn: b.BaseTurn, BaseObject: b.BaseObject, Emails: b.Emails})
 	switch {
 	case err == nil && res.Outcome == statelog.OutcomeApplied:
 		return sandbox.BeginAnswer{Log: sandbox.LogLanded, Held: res.Held, Why: res.Why}, nil
@@ -191,7 +191,7 @@ func (r executorRecords) End(ctx context.Context, e sandbox.EndRecord) (sandbox.
 	call := executordomain.Call{By: sandboxAuthor, OpID: executordomain.EndOpID(e.Minted, e.Handle, e.Turn)}
 	res, err := r.log.End(ctx, call, executordomain.NewEnd{Handle: e.Handle, Turn: e.Turn,
 		ConversationKey: e.ConversationKey, WorkKey: e.WorkKey, Ask: e.Ask, Ending: e.Ending,
-		WorkItem: e.WorkItem, WorkedFor: e.WorkedFor, Served: e.Served})
+		WorkItem: e.WorkItem, WorkedFor: e.WorkedFor, Served: e.Served, Emails: e.Emails})
 	switch {
 	case err == nil && res.Outcome == statelog.OutcomeApplied:
 		return sandbox.LogLanded, nil
@@ -236,7 +236,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
-	policy.ShedRead, policy.WorkedForRead = media.shed, media.workedFor
+	policy.ShedRead, policy.WorkedForRead, policy.WordsRead = media.shed, media.workedFor, media.words
 	return policy, nil
 }
 
@@ -286,8 +286,9 @@ type mediaAnswer struct {
 	// sealed box's records (executordomain.BoxArchiveNeeds), and shed a
 	// capture naming the plan files its pack shed
 	// (executordomain.ShedCaptureNeeds), and workedFor an end naming whom its
-	// turn worked for (executordomain.WorkedForEndNeeds), whatever the rest answer.
-	plain, keptOn, boxArchive, shed, workedFor bool
+	// turn worked for (executordomain.WorkedForEndNeeds), and words whose words came
+	// with that (executordomain.WordsEndNeeds), whatever the rest answer.
+	plain, keptOn, boxArchive, shed, workedFor, words bool
 
 	// harness is whether every log reader reads a record of a seat's
 	// harness files (executordomain.HarnessRecordNeeds), which a take of
@@ -380,6 +381,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 		a.boxArchive = readers.Read(executordomain.BoxArchiveNeeds()...)
 		a.shed = readers.Read(executordomain.ShedCaptureNeeds()...)
 		a.workedFor = readers.Read(executordomain.WorkedForEndNeeds()...)
+		a.words = readers.Read(executordomain.WordsEndNeeds()...)
 		a.harness = harness(executordomain.HarnessRecordNeeds(), "a seat's harness files")
 		a.late = harness(executordomain.HarnessLateRecordNeeds(), "harness memory that waited")
 		return a
@@ -832,7 +834,7 @@ func (e *Engine) runEnded(ctx context.Context, turnID string) bool {
 func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID,
 		ConversationKey: run.ConversationKey, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
-		Ask: run.TaskDescription, Ending: ending}
+		Ask: run.TaskDescription, Ending: ending, Emails: run.Emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(run)
 	return end
 }
@@ -842,7 +844,7 @@ func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.Turn
 // then abandoned, so no row is left to owe it on.
 func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
-		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending}
+		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending, Emails: tel.emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: tel.handle,
 		WorkItem: tel.workItem, WorkingFor: tel.workingFor, Requester: tel.requester,
 		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps})

@@ -120,13 +120,16 @@ func TestARunIsShownAColleaguesSessionsAMeetCanBeAbout(t *testing.T) {
 }
 
 // A TASK'S TITLE IS SHOWN ONLY WHERE THE TURN MAY READ THE TRACKER FOR WHOM IT WORKS FOR
-// (ADR-0109), its key always; and what is listed is bounded, the newest kept.
+// (ADR-0109), its key always; and what is listed is bounded, the newest kept: as many ended
+// ones as ever where the newest is in a conversation at work.
 //
-// Mutations, each red: read the title whatever the turn may; or list every session.
+// Mutations, each red: read the title whatever the turn may; list every session; or fewer for
+// each that is left out.
 func TestAColleaguesSessionsAreShownWithinWhatTheTurnMayRead(t *testing.T) {
 	t.Parallel()
 	r, turn := sessionsRig(t)
-	var kept []executordomain.Session
+	r.launchOn(t, "at-work", "qa", "cto", "5", "chat:busy")
+	kept := []executordomain.Session{qaEnded("before-it", "chat:busy", "5", "cto")}
 	for i := range maxSeatSessions + 2 {
 		id := fmt.Sprintf("%d", 10+i)
 		kept = append(kept, qaEnded("old-"+id, worklet.ItemConversation(id), id, "cto"))
@@ -141,11 +144,11 @@ func TestAColleaguesSessionsAreShownWithinWhatTheTurnMayRead(t *testing.T) {
 	} {
 		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto", Grants: &tc.grants}
 		got, err := r.desk.Sessions(t.Context(), turn, "qa")
-		if err != nil || len(got) != maxSeatSessions {
-			t.Fatalf("%s: %d sessions, %v; want the newest %d", name, len(got), err, maxSeatSessions)
+		if err != nil || len(got) != 1+maxSeatSessions || got[0].Turn != "at-work" {
+			t.Fatalf("%s: %d sessions, %v; want the one at work and the newest %d that ended", name, len(got), err, maxSeatSessions)
 		}
-		if got[0].Turn != "old-10" || got[0].Item != "ENG-10" || got[0].ItemTitle != tc.title {
-			t.Errorf("%s: shown first %+v, want old-10 on ENG-10, titled %q", name, got[0], tc.title)
+		if first := got[1]; first.Turn != "old-10" || first.Item != "ENG-10" || first.ItemTitle != tc.title {
+			t.Errorf("%s: shown first of those %+v, want old-10 on ENG-10, titled %q", name, first, tc.title)
 		}
 	}
 }

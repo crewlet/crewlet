@@ -118,6 +118,13 @@ test("a refusal about one seat's control says which, in the reader's words", () 
     field: "scope",
     words: "Choose a project.",
   });
+  // THE DOCUMENT'S OWN REFUSAL of what somebody typed is said there too.
+  expect(
+    placedRefusal(
+      refusal({ error: "validation_error", seat: "qa", lane: "robots", field: "scope" }),
+    ),
+  ).toMatchObject({ seat: "qa", lane: "robots", field: "scope" });
+  expect(placedRefusal(refusal({ error: "validation_error" }))).toBeNull();
   expect(placedRefusal(refusal({ seat: "qa", lane: "robots" }))).toBeNull();
   expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "colour" }))).toBeNull();
   expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();

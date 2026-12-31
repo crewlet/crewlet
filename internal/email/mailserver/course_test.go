@@ -57,7 +57,6 @@ func TestWhatNoTalkAsks(t *testing.T) {
 	ann := said{talking{What: askedRcpt, Address: at("ann@example.org")}, 250, false}
 	bob := said{talking{What: askedRcpt, Address: at("bob@example.org")}, 250, false}
 	message := said{talking{What: askedMessage}, 250, false}
-	unheard := said{talking{What: askedUnheard}, 0, false}
 	gone := said{talking{What: notWaiting}, 0, false}
 	with := func(s said, code int) said { s.code = code; return s }
 	last := func(s said) said { s.end = true; return s }
@@ -72,7 +71,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 	mail := []said{mails, ann, message}
 
 	for name, steps := range map[string][]said{
-		"one email": mail, "two": append(slices.Clone(mail), mails, bob, message), "one that nobody heard of": append(slices.Clone(mail), unheard),
+		"one email": mail, "two": append(slices.Clone(mail), mails, bob, message),
 		"one given up before its recipients": {mails, mails, ann, message}, "one given up behind them": {mails, ann, bob, mails, ann, message},
 		"another recipient behind a no":   {mails, with(ann, 550), bob, message},
 		"the same one behind a no":        {mails, with(ann, 451), ann, message},
@@ -83,7 +82,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		"encrypted from the second on":    append(slices.Clone(mail), secret, ann, message, secret),
 		"ten emails":                      many(smtptalk.MaxMails, mails),
 		"a hundred recipients":            append([]said{mails}, each(smtptalk.MaxRecipients)...),
-		"the last word, unheard":          {mails, ann, last(message), unheard},
+		"the last word on an email":       {mails, ann, last(message)},
 	} {
 		if _, err := newCourse().goes(steps...); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -107,16 +106,14 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		"the postmaster twice":                  {mails, {talking{What: askedRcpt}, 250, false}, {talking{What: askedRcpt}, 250, false}},
 		"an eleventh email":                     many(smtptalk.MaxMails+1, mails),
 		"a hundred and one recipients":          append([]said{mails}, each(smtptalk.MaxRecipients+1)...),
-		"nobody heard of nothing":               {unheard},
-		"nobody heard of it twice":              append(slices.Clone(mail), unheard, unheard),
-		"nobody heard, an email later":          append(slices.Clone(mail), mails, unheard),
 		"two recipients at once":                {mails, with(ann, waits), bob},
 		"two emails at once":                    {with(mails, waits), mails},
-		"nobody heard what was not said yet":    {mails, ann, with(message, waits), unheard},
+		"an email behind one that waits":        {mails, ann, with(message, waits), mails},
 		"nobody waits, before a question":       {gone},
 		"nobody waits, twice":                   {mails, gone, gone},
 		"no question":                           {{talking{}, 0, false}},
 		"one that there is not":                 {{talking{What: "vrfy"}, 0, false}},
+		"the same behind an email":              append(slices.Clone(mail), said{talking{What: "vrfy"}, 0, false}),
 		"an email with a word in it":            {mails, ann, and(message, func(q *talking) { q.Address = at("ann@example.org") })},
 		"a recipient with a name":               {mails, and(ann, func(q *talking) { q.Helo = "out.example.com" })},
 		"a goodbye with a word in it":           {mails, and(gone, func(q *talking) { q.Encryption = "TLS 1.3" })},
@@ -124,7 +121,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		"a name of two words":                   {and(mails, func(q *talking) { q.Helo = "out example" })},
 		"a name with a line end":                {and(mails, func(q *talking) { q.Helo = "out\r\nexample" })},
 		"a name that is no ASCII":               {and(mails, func(q *talking) { q.Helo = "\u00f6ut" })},
-		"a name that is too long":               {and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo+1) })},
+		"a name that is too long":               {and(mails, func(q *talking) { q.Helo = strings.Repeat("a", mailtext.MaxHelo+1) })},
 		"an encryption that there is not":       {and(mails, func(q *talking) { q.Encryption = "TLS 1.3 " + theirs })},
 		"an old version that nobody has":        {and(mails, func(q *talking) { q.Encryption = "SSLv3 TLS_AES_128_GCM_SHA256" })},
 		"in the clear behind an encryption":     {secret, mails},
@@ -137,7 +134,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 			t.Errorf("%s: it is %v", name, err)
 		}
 	}
-	if _, err := newCourse().goes(and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo) })); err != nil {
+	if _, err := newCourse().goes(and(mails, func(q *talking) { q.Helo = strings.Repeat("a", mailtext.MaxHelo) })); err != nil {
 		t.Errorf("the longest name is %v", err)
 	}
 
@@ -261,11 +258,6 @@ func (h *honest) Message(ctx context.Context, e smtptalk.Envelope, message io.Re
 	return a
 }
 
-func (h *honest) Unheard(context.Context) {
-	h.ask(talking{What: askedUnheard}, smtptalk.Envelope{})
-	h.course.hears(smtptalk.Answer{})
-}
-
 // patient lets a talk come to where it waits for its client, whom it watches for ten
 // milliseconds first.
 //
@@ -330,7 +322,7 @@ func TestNoHonestTalkIsALie(t *testing.T) {
 		program := slices.Concat(mail, bytes(5, any), mail[1:], bytes(5, any), mail[1:])
 		talked(t, program, bytes(20, yes), came)
 	}
-	for _, what := range []asked{askedMail, askedRcpt, askedMessage, askedUnheard, notWaiting} {
+	for _, what := range []asked{askedMail, askedRcpt, askedMessage, notWaiting} {
 		if came[what] < 10 {
 			t.Errorf("of three hundred talks %d come to %q, so this shows nothing of it: %v", came[what], what, came)
 		}

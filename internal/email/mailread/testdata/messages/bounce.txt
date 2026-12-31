@@ -58,5 +58,9 @@ Subject: Our offer
       "size": 164,
       "kind": "text"
     }
-  ]
+  ],
+  "notice": {
+    "why": "no_such_address",
+    "to": "nobody@example.org"
+  }
 }

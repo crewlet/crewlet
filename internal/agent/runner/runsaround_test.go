@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -194,5 +196,46 @@ func TestACarriedOnRunReachesTheRunsAroundItNow(t *testing.T) {
 		if !slices.Contains(req.Surface.Active(), tool) {
 			t.Errorf("a run carried on beside another is not offered %s", tool)
 		}
+	}
+}
+
+// EVERY RECORD OF A RUN THAT GOES ON SAYS WHAT IT HOLDS OF ITS AGENT'S EMAILS BY WHAT IT IS TOLD AS IT DOES, the one with
+// that brief first: told of a turn that read an email it has that turn's words, and whoever may not read the email is shown
+// every such record without its own.
+//
+// Mutations, each red: leave the turns' emails off what the run holds; or publish its brief by what it held before.
+func TestARunToldOfATurnThatReadAnEmailSaysSoFromItsBriefOn(t *testing.T) {
+	t.Parallel()
+	const thread = executorkeep.EmailHeld("email:018f3a3a-0000-7000-8000-000000000001")
+	for path, carry := range paths {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			pub := newCapture()
+			r, _ := guarded{basis: keptBasis, state: execstate.State{EndedThrough: 10}, carry: carry, pub: pub,
+				prep: func(r *runner.Resume) { r.Run.LaunchSeq = 1 },
+				runs: aroundRuns{meanwhile: func(briefed int64) (prompts.Meanwhile, error) {
+					return prompts.Meanwhile{Turns: []prompts.SeatTurn{{TurnEnding: prompts.TurnEnding{Turn: "t-2",
+						Outcome: "completed", Ask: "answered her offer"}, SameConversation: true, Position: 15}},
+						Total: 1, Unbriefed: 1, Briefed: briefed, Through: 20, Emails: thread}, nil
+				}}}.relaunched(t)
+			if got := r.EmailsHeld(); got != thread {
+				t.Errorf("the run says that it holds %q, want %q", got, thread)
+			}
+			pub.mu.Lock()
+			defer pub.mu.Unlock()
+			told := false
+			for _, ev := range pub.events {
+				raw, err := json.Marshal(ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if told = told || strings.Contains(string(raw), "answered her offer"); told && ev.Emails != thread {
+					t.Errorf("%s says that its turn held %q of its agent's emails, want %q", ev.Type, ev.Emails, thread)
+				}
+			}
+			if !told {
+				t.Errorf("no record of %d has the brief that tells of the turn, so this proves nothing", len(pub.events))
+			}
+		})
 	}
 }

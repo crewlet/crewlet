@@ -101,7 +101,9 @@ func TestAReplacedNodeIsAskedWhatItsStoppedReanchorDrops(t *testing.T) {
 			if _, err := a.reanchorsAs(true, false, false); err == nil {
 				w.fails("a gives up its lost rows, and c's room with nobody asked about that")
 			} else {
-				a.says(err.Error(), `1 record by "c"`, "no node was ever seen in it", "discard flag")
+				a.says(err.Error(), `1 record by "c"`, "no node was ever seen in it", "re-anchor the log on a node whose rows hold them instead",
+					"discard flag")
+				w.choiceLeadsOn(a, err)
 			}
 			plan, err := a.reanchorsAs(true, false, true)
 			if err != nil || !plan.Opens || plan.Discarded == nil || plan.Discarded.OpID != room || len(plan.Lost) != 1 {

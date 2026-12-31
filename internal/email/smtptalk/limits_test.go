@@ -222,9 +222,6 @@ func TestTheLargestMessage(t *testing.T) {
 				s.hears(test.answer)
 				s.lines("NOOP")
 				s.hears("250 ")
-				if heard := test.answer == "250 "; heard != (door.unheard == 0) {
-					t.Errorf("the door was told %d times that nobody heard it, and the client heard %q", door.unheard, test.answer)
-				}
 				if size > MaxMessage+1000 {
 					t.Errorf("the door was handed %d bytes, want at most the message and a Received line", size)
 				}
@@ -246,8 +243,8 @@ func TestTheLargestMessage(t *testing.T) {
 			s.goesOn()
 			s.says(line + line)
 			s.hears("552 5.3.4 ")
-			if err := s.ended(); !errors.Is(err, errEndless) || door.unheard != 1 {
-				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the message had no end, and once", err, door.unheard)
+			if err := s.ended(); !errors.Is(err, errEndless) {
+				t.Errorf("Serve says %v, want that the message had no end", err)
 			}
 		})
 	})
@@ -315,8 +312,8 @@ func TestAMessageKeepsAPace(t *testing.T) {
 				if took := s.over.Sub(start); took != test.took {
 					t.Errorf("the message took %v, want %v", took, test.took)
 				}
-				if door.mails[0].err == nil || door.unheard != 1 {
-					t.Errorf("the door has %v, and was told %d times that nobody heard it; want an error, and once", door.mails[0].err, door.unheard)
+				if door.mails[0].err == nil {
+					t.Error("the door has a message without its end, and no error")
 				}
 			})
 		})
@@ -387,9 +384,6 @@ func TestATalkHasThirtyMinutes(t *testing.T) {
 			time.Sleep(30 * time.Minute)
 			s.hears("451 4.3.0 ", "421 4.4.2 ")
 			_ = s.ended()
-			if door.unheard != 0 {
-				t.Error("the door is told that nobody heard the 451, which was heard")
-			}
 		})
 	})
 }

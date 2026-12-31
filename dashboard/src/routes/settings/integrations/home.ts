@@ -12,8 +12,8 @@
  * # One count, of everything in use
  *
  * The count stands beside the In use heading and counts what is under it:
- * every Crewlet service in use and every connected app. What is wrong with an
- * app is said under Needs a look, never folded into this number.
+ * every Crewlet service in use, email among them, and every connected app. What
+ * is wrong with an app is said under Needs a look, never folded into this number.
  */
 
 import { ago } from "~/lib/ago.ts";

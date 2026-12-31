@@ -255,6 +255,26 @@ func TestAThreadReadThatCannotSayWhomMessagesWereWrittenForMarksNothing(t *testi
 	}
 }
 
+// A WAITING MESSAGE THAT NOBODY CAN TELL WHOM IT WAS WRITTEN FOR IS OWED ITS OWN TURN, by whom the turn works
+// for whatever that is, and the others by the same writer are not held to it.
+//
+// Mutation: ask whom it was written for of its carrier alone, or leave out of a read that has one all the rest.
+func TestAWaitingMessageThatSaysNothingOfWhomForIsOwedItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	for name, whom := range map[string]*types.WorkingFor{"a turn for nobody else": nil, "a turn for R1": seatOf("r1"),
+		"a turn whose words can't be told": types.WithWords(nil, "swe", types.WordsUntold)} {
+		untold := carried("102", "U1", "it loops on /login", whom)
+		untold.WorkingForUntold = true
+		source := &threads{messages: []notify.Message{msg("100", "U1", "can you look at staging"), {ID: "101", Text: "on it", Own: true},
+			untold, carried("103", "U1", "on staging", whom), carried("104", "U1", "and on /logout", whom)}}
+		r := threadRequest(t)
+		r.Message, r.WorkingFor = "104", whom
+		if got := idsOf(fetch(t, prefetch.Sources{Threads: source}, r).ThreadContextAnswered); !slices.Equal(got, []string{"103"}) {
+			t.Errorf("%s: answered = %v, want [103] alone", name, got)
+		}
+	}
+}
+
 // A CREDENTIAL'S WAITING MESSAGE MATCHES ONLY ITS OWN APPS, as the partition
 // splits one login's work by the apps it carried: the same login with other
 // apps is another partition. And the apps are held to the order a writer

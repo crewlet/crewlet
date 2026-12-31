@@ -350,11 +350,12 @@ func accessLevel(offer seataccess.Options, named, title string) (string, error) 
 	}); i >= 0 {
 		return offer.Levels[i].ID, nil
 	}
-	var ids, offered []string
+	var ids []string
+	var said, offered []words.Said
 	for _, l := range offer.Levels {
-		offered = append(offered, l.Name)
+		offered = append(offered, words.Said(seataccess.SaidName(l.Name)))
 		if strings.EqualFold(l.Name, named) {
-			ids = append(ids, l.ID)
+			ids, said = append(ids, l.ID), append(said, words.Said(seataccess.SaidName(l.ID)))
 		}
 	}
 	switch len(ids) {
@@ -365,7 +366,7 @@ func accessLevel(offer seataccess.Options, named, title string) (string, error) 
 			ErrInvalidArguments, title, named, words.Or(offered))
 	}
 	return "", fmt.Errorf("%w: %s offers %d roles called %q; name one by its id: %s",
-		ErrInvalidArguments, title, len(ids), named, words.Or(ids))
+		ErrInvalidArguments, title, len(ids), named, words.Or(said))
 }
 
 // redecode reads a decoded answer into a typed one.

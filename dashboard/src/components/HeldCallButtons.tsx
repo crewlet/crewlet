@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { Button, Text, useToast } from "@crewlethq/ui";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { Modal } from "./Modal.tsx";
 import type { DelegatedAct } from "~/contract/delegated.ts";
 import type { McpHeldWhole } from "~/contract/mcp.ts";
@@ -31,6 +32,7 @@ export function HeldCallButtons({
   fixed = false,
   approvers = "",
   act,
+  emails,
   onAnswered,
 }: {
   /** The held call, as its row names it (`held_call.id`). */
@@ -50,6 +52,8 @@ export function HeldCallButtons({
   approvers?: string;
   /** What approving it does: a merge's or a deploy's review reads its request, not its JSON. */
   act?: DelegatedAct | undefined;
+  /** What the run holds of its agent's emails, which the call read whole can repeat (`emailWords`). */
+  emails?: string | undefined;
   /**
    * What the answer did, said, and whether it is settled (false where the
    * engine could not confirm the delivery, and answering again is safe).
@@ -126,6 +130,7 @@ export function HeldCallButtons({
       {reviewing && growth ? (
         <GrowthDecisionReview
           id={id}
+          emails={emails}
           onClose={() => setReviewing(false)}
           onAnswered={(words, settled) =>
             onAnswered
@@ -137,6 +142,7 @@ export function HeldCallButtons({
         <HeldCallReview
           id={id}
           act={act}
+          emails={emails}
           onClose={() => setReviewing(false)}
           onAllow={(digest) => {
             setReviewing(false);
@@ -152,11 +158,13 @@ export function HeldCallButtons({
 function HeldCallReview({
   id,
   act,
+  emails,
   onClose,
   onAllow,
 }: {
   id: string;
   act: DelegatedAct | undefined;
+  emails: string | undefined;
   onClose: () => void;
   onAllow: (argumentsSha256: string) => void;
 }) {
@@ -205,7 +213,9 @@ function HeldCallReview({
           {failed}
         </Text>
       ) : whole ? (
-        <HeldCallWhole whole={whole} act={act} />
+        <div {...emailWords(emails)}>
+          <HeldCallWhole whole={whole} act={act} />
+        </div>
       ) : (
         <Text as="p" variant="body">
           Reading the call.

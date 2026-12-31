@@ -176,7 +176,7 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 
 // meetRuleNote is rule 4: a note into s's run in m, or into its run on the work it is
 // met on, which joins m with it (#2823: "a seat already on that work joins in
-// that run") where m's work may join it ([mayJoinFor]). A run of s in m, or else on its
+// that run") where the two may talk ([mayMeet]). A run of s in m, or else on its
 // work, that works no job now takes it as it goes on ([meetSeat.goesOnWith]), one in m
 // whose next job is sure to open once it has ([meetWaits]). ANY OTHER RUN of s in m or
 // on its work, which reads no note now, leaves the seat busy on the work, since a turn of
@@ -190,7 +190,7 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 	live = slices.DeleteFunc(live, func(run sandbox.PendingRun) bool { return meetRunIsParticipant(m, run) })
 	in := func(run sandbox.PendingRun) bool { return runInMeet(run, m, s.key) }
 	joins := func(run sandbox.PendingRun) bool {
-		return onMeetWork(run, s) && mayJoinFor(whomOf(m.WorkingFor), runsFor(run))
+		return onMeetWork(run, s) && mayMeet(whomOf(m.WorkingFor), runsFor(run))
 	}
 	for _, run := range live {
 		if in(run) && s.takes(run) {
@@ -455,7 +455,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	}
 	s := e.meetSeatOf(ctx, handle, key, msg, listed, c)
 	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
-	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, s) })
+	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, s, msg) })
 	switch e.actOnMeet(ctx, s, ev, msg, m, v) {
 	case meetWaits:
 		return nil, e.meetWordAside(ctx, handle, v.run), true
@@ -528,15 +528,27 @@ func (e *Engine) handBackWords(ctx context.Context, handle, turn string) {
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
 // its own where s has room for one, else the seat leaves with why.
 // The seat's cap and the turn's own checks ([Engine.meetMayStart]) are the
-// ones a meet's call is decided by. ITS RUN'S ROOM IS TAKEN HERE: asked for
-// again as the turn starts it could be gone, and the message would stand in
-// line in a meet that is told nothing.
-func (e *Engine) meetRoom(ctx context.Context, s meetSeat) meetVerdict {
+// ones a meet's call is decided by, and where msg is about a session of the seat's in
+// another conversation than m's own, whether m's work may go on in it
+// ([Engine.metWork]): its run was at work as msg was sent, and is over now. ITS RUN'S
+// ROOM IS TAKEN HERE: asked for again as the turn starts it could be gone, and the
+// message would stand in line in a meet that is told nothing.
+func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, s meetSeat, msg *types.MeetMessage) meetVerdict {
 	switch {
 	case s.c.SeatHeldBySandbox:
 		return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 	case !s.c.AdmitsTriggers:
 		return meetVerdict{act: meetUndecided}
+	}
+	if msg.Elsewhere {
+		p, _ := m.Participant(s.key)
+		switch _, _, err := e.metWork(ctx, m, p); {
+		case errors.Is(err, errSessionApart), errors.Is(err, errNoSuchSession):
+			return meetVerdict{act: meetLeave, why: meet.ReasonEnded}
+		case err != nil:
+			log.DebugContext(ctx, "meet_wake_undecided", "seat", s.handle, "meet", m.ID.String(), "error", err.Error())
+			return meetVerdict{act: meetSilent}
+		}
 	}
 	if why := e.meetMayStart(ctx, s.conversation, s.handle); why != "" {
 		return meetVerdict{act: meetLeave, why: why}
@@ -1146,6 +1158,18 @@ func meetsIn(evs []*events.Event) []uuid.UUID {
 		}
 	}
 	return out
+}
+
+// startsElsewhere reports whether evs start a turn that a meet has in another conversation
+// than its own ([types.MeetMessage.Elsewhere]).
+func startsElsewhere(evs []*events.Event) bool {
+	return slices.ContainsFunc(evs, func(ev *events.Event) bool {
+		if msg, ok := meetWake(ev); ok {
+			return msg.Elsewhere
+		}
+		start, ok := events.DataAs[*types.MeetStart](ev)
+		return ok && start != nil && start.Message.Elsewhere
+	})
 }
 
 // joinMeetTurn records the turn runID of handle, which a meet's message started

@@ -50,10 +50,11 @@ const config = mergeConfig(
     plugins: [dictationSocket()],
     test: {
       include: ["src/**/*.layout.test.tsx"],
-      // THE SUITE'S BOUNDS (`src/test/bounds.ts`), not browser mode's own 15 s
-      // for a case and 30 s for a hook, which nobody here sized: under 15 s a
-      // case holding two of the suite's waits gives out before its second can
-      // say what it waited for.
+      // THE SUITE'S BOUNDS (`src/test/bounds.ts`), not Testing Library's own
+      // second for a wait, nor browser mode's own 15 s for a case and 30 s for
+      // a hook, which nobody here sized: under 15 s a case holding two of the
+      // suite's waits gives out before its second can say what it waited for.
+      setupFiles: ["./src/test/waits.ts"],
       testTimeout: CASE_BOUND_MS,
       hookTimeout: HOOK_BOUND_MS,
       browser: {

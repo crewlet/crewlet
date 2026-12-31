@@ -120,7 +120,7 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 	if c == nil || c.Config == nil || c.Org == nil {
 		return email.Target{}, errors.New("engine: this server runs no company yet")
 	}
-	if !strings.EqualFold(to.Domain(), c.Config.Email.Domain) {
+	if to.Domain() != string(c.Config.Email.Domain) {
 		return email.Target{}, errors.New("engine: the address is at another domain than this server's settings have")
 	}
 	handle := strings.ToLower(to.Local())
@@ -153,12 +153,12 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 // carriedMost is the most that the build of any live server does with email.
 func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 	return emailRead(ctx, &w.carried, func(ctx context.Context) (int, error) {
-		leases, records, err := w.engine.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+		_, said, err := w.engine.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 		if err != nil {
 			return 0, err
 		}
 		most := 0
-		for _, r := range coord.LiveNodeStatuses(records, leases) {
+		for _, r := range said {
 			if r.Mail != nil {
 				most = max(most, r.Mail.Carries)
 			}
@@ -169,11 +169,13 @@ func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 
 // Writer is who the proven writer of an email is to the company. ONE OF ITS PEOPLE IS
 // SOMEBODY ACTIVE WHO HAS EXACTLY THIS ADDRESS and a seat, and only where both proofs hold,
-// since others can bring one of them about. Everybody else is an outsider, however well known.
+// since others can bring one of them about, and where nothing speaks against it that they sent it
+// there now, since both hold on a copy too that somebody sends on. Everybody else is an outsider,
+// however well known, and one with the address of a colleague has the reason.
 //
 // AT A PRIVATE ADDRESS IT IS THE ONE THAT THE ADDRESS WAS GIVEN TO, or an outsider: nobody else
 // has any business there, one of the company's own people neither.
-func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error) {
+func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error) {
 	if to.Private() {
 		return w.listedWriter(ctx, to, p)
 	}
@@ -185,24 +187,27 @@ func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Resu
 	if seat == "" {
 		return party, nil
 	}
-	switch p.Both {
-	case mailproof.Yes:
+	switch {
+	case doubt != "": // first, since no proof takes it away and nobody has to wait for one
+		party.Doubt = doubt
+	case p.Both == mailproof.Yes:
 		party.Who, party.Seat = email.WhoPerson, seat
-	case mailproof.Unknown:
+	case p.Both == mailproof.Unknown:
 		return email.Party{}, errors.New("engine: the address is that of one of the company's people, " +
 			"and one of the two proofs can't be told now")
+	default:
+		party.Doubt = email.DoubtProof
 	}
 	return party, nil
 }
 
 // provenBy names what proves the writer, and nothing where nothing does.
 func provenBy(p mailproof.Result) string {
-	proves := func(proof mailproof.Proof) bool { return proof.Proves() == mailproof.Yes }
 	var by []words.Said
-	if proves(p.SPF) {
+	if p.SPF.Proves() == mailproof.Yes {
 		by = append(by, "SPF")
 	}
-	if slices.ContainsFunc(p.Signatures, proves) {
+	if p.Signed() == mailproof.Yes {
 		by = append(by, "DKIM")
 	}
 	if len(by) == 0 {
@@ -212,13 +217,15 @@ func provenBy(p mailproof.Result) string {
 }
 
 // emailPeople is what email asks of the company's accounts of one of its people: who has an
-// address as an email comes and as its wake is asked for, and who is in a seat as the turn starts.
+// address as an email comes and as its wake is asked for, and who is in a seat as the turn starts
+// and as a wake is asked for that tells of an email they wanted.
 type emailPeople interface {
 	// At is the account and the seat of the active person who has exactly this address, empty
 	// for nobody.
 	At(ctx context.Context, address mailtext.Address) (account, seat string, err error)
-	// In is the account of the active person in seat, and empty for nobody.
-	In(ctx context.Context, seat string) (account string, err error)
+	// In is whether whoever is in seat may act for the company, and their account. An agent has none,
+	// and neither has a person whom the chart knows by their contacts alone.
+	In(ctx context.Context, seat string) (account string, acts bool, err error)
 }
 
 // emailPeople is the company's accounts.
@@ -233,22 +240,36 @@ func (e *Engine) emailPeople() emailPeople {
 type emailAccounts struct{ engine *Engine }
 
 // In implements [emailPeople] through the router, since a turn also starts on a node that has
-// no accounts of its own.
-func (a emailAccounts) In(ctx context.Context, seat string) (string, error) {
-	person, err := turnRequesters(a).Requester(ctx, seat)
+// no accounts of its own. THAT THE CHART HAS NO SUCH SEAT ends the news of an email for good, so only
+// a server says it that runs the settings the whole fleet is to run, as in [emailAccounts.At].
+func (a emailAccounts) In(ctx context.Context, seat string) (account string, acts bool, err error) {
+	holder, err := turnRequesters(a).Requester(ctx, seat)
+	if errors.Is(err, errNoSuchSeat) {
+		if _, behind := a.engine.servedFleetRevision(ctx); behind != nil {
+			return "", false, errOldSettings(behind)
+		}
+		holder, err = turnRequesters(a).Requester(ctx, seat) // by the newest ones, which may have come this moment
+	}
 	switch {
 	case errors.Is(err, errNoSuchSeat):
-		return "", nil
-	case err != nil || person.ID == uuid.Nil || !person.Stage.MayAct():
-		return "", err
+		return "", false, nil
+	case err != nil || !holder.Stage.MayAct():
+		return "", false, err
+	case holder.ID == uuid.Nil:
+		return "", true, nil
 	}
-	return person.ID.String(), nil
+	return holder.ID.String(), true, nil
 }
 
-// At implements [emailPeople] from this server's own copy of the accounts, held to the end of
-// their log: a mail server has one, and one that is wrong rather than behind is an error.
+// errOldSettings is why a server can't say for good that nobody has a seat.
+func errOldSettings(err error) error {
+	return fmt.Errorf("this server may not have the newest settings, so it can't say that the company has "+
+		"given up a seat: %w", err)
+}
+
+// At implements [emailPeople], on the rows that [emailAccounts.rowAt] says.
 func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (account, seat string, err error) {
-	reader, sealer, err := a.copy(ctx)
+	sealer, err := iamdomain.NewSealer(a.engine.cipher)
 	if err != nil {
 		return "", "", err
 	}
@@ -268,11 +289,7 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 	if err != nil {
 		return "", "", err
 	}
-	end, err := a.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
-	if err != nil {
-		return "", "", err
-	}
-	row, err := reader.PersonAtAddress(ctx, blind, end)
+	row, err := a.rowAt(ctx, blind)
 	if err != nil || row.Kind != iam.KindPerson || row.Stage != iam.StageActive {
 		return "", "", err
 	}
@@ -282,8 +299,7 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 	isTheirs := func(c *Company) bool { seat := c.Org.SeatByHandle(row.Seat); return seat != nil && seat.IsHuman() }
 	if row.Seat != "" && !isTheirs(c) {
 		if c, err = a.engine.servedFleetRevision(ctx); err != nil {
-			return "", "", fmt.Errorf("this server may not have the newest settings, so it can't say that "+
-				"the company has given up a seat: %w", err)
+			return "", "", errOldSettings(err)
 		}
 	}
 	if !isTheirs(c) {
@@ -299,6 +315,26 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 		return "", "", nil
 	}
 	return row.ID, row.Seat, nil
+}
+
+// rowAt is the row of whoever has an address that blinds so, from this server's own copy of the
+// accounts, held to the end of their log: a mail server has one, and one that is wrong rather than
+// behind is an error. AN AGENT ALSO WORKS ON A NODE THAT HAS NONE, and writes to somebody from
+// there. That one asks another node, whose rows can be a moment behind. Nothing rests on it: the
+// server that checks the email and delivers it asks its own rows again ([Engine.hasLeft]).
+func (a emailAccounts) rowAt(ctx context.Context, blind string) (iamdomain.PersonRow, error) {
+	if a.engine.router != nil && a.engine.local == nil {
+		return a.engine.router.AnyPeople(nil).PersonAtAddress(ctx, blind)
+	}
+	reader, _, err := a.copy(ctx)
+	if err != nil {
+		return iamdomain.PersonRow{}, err
+	}
+	end, err := a.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
+	if err != nil {
+		return iamdomain.PersonRow{}, err
+	}
+	return reader.PersonAtAddress(ctx, blind, end)
 }
 
 // parsedAddress is the address somebody's account has, and false for none.
@@ -333,14 +369,15 @@ func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: which domains the company's people write from can't be read: %w", err)
 	}
-	return ownDomains(append([]string{c.Config.Email.Domain}, people...)), nil
+	return ownDomains(append([]string{string(c.Config.Email.Domain)}, people...)), nil
 }
 
-// ownDomains is whose domain each is, once, without the mail services.
+// ownDomains is whose domain each is, once, without the mail services. Each is in small letters, as
+// [mailtext.Address.Domain] is.
 func ownDomains(domains []string) []string {
 	var own []string
 	for _, domain := range domains {
-		if domain = mailtext.Owner(strings.ToLower(domain)); !book.MailService(domain) {
+		if domain = mailtext.Owner(domain); !book.MailService(domain) {
 			own = append(own, domain)
 		}
 	}

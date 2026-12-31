@@ -228,6 +228,21 @@ describe("the Models widget", () => {
     });
     expect(await screen.findByText("1 model, each ready and in use.")).toBeTruthy();
   });
+
+  // THE PAGE BY THE NAME ITS ROW HAS, or a reader looks for one that is not there.
+  test("with no model, sends the reader to the page that adds one", async () => {
+    mountAnswering("settings.models", {
+      llm_entries: {
+        reading: "member",
+        node: "n0",
+        nodes: [],
+        alarms: null,
+        executor_harnesses: ["claude-code", "opencode"],
+        entries: [],
+      },
+    });
+    expect(await screen.findByText("Add one under Settings › Models & Fleets.")).toBeTruthy();
+  });
 });
 
 describe("the Secrets widget", () => {

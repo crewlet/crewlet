@@ -155,17 +155,6 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 	return notify.StatedHosted(n, parties, ExcerptSource(ChangeKind(n.EventType)))
 }
 
-// DigestBody implements [notify.Prompt]: comments keep their text, field and
-// status changes collapse to their lead. Each comment differs; a field
-// change's body repeats the digest's lead, and five of them bury the comment.
-func (Prompt) DigestBody(eventType, body string) string {
-	switch ChangeKind(eventType) {
-	case ChangeComment, ChangeCommentEdited:
-		return body
-	}
-	return ""
-}
-
 // DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
 func (Prompt) DigestNote(map[string]string) string { return "" }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -160,8 +161,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		s.warnOnce(turnID, "wake:"+sealed.ID, func() {
 			log.Warn("steer_wake_key_unknown", "turn_id", turnID, "wake_id", sealed.ID,
 				"held_keys", pair.verifier.KeyIDs(),
-				"detail", "the wake is sealed under a key this node does not hold, so it waits; add the "+
-					"key to secrets.keys, or a node that holds it hands the wake over")
+				"detail", "the wake is sealed under a key this node does not hold, so it waits until this "+
+					"node has it or one that does hands the wake over; "+keyring.Shut)
 		})
 		return steer.Wake{}, false
 	default:
@@ -238,7 +239,7 @@ func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wa
 	if err != nil {
 		return err
 	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w)})
+	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w), Emails: w.Emails})
 	return err
 }
 
@@ -493,7 +494,7 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 	if !when.IsZero() {
 		ev.Timestamp = when.UTC()
 	}
-	ev.Source = ident.turn.Role
+	ev.Source, ev.Emails = ident.turn.Role, ident.emails.With(w.Emails)
 	return s.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }
 

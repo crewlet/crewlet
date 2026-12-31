@@ -367,8 +367,7 @@ type Generation struct {
 	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
-// Resealed is one command's text sealed afresh under the keyring's active key,
-// for a rotation that drops the key it was sealed under.
+// Resealed is one command's text sealed afresh under the keyring's active key.
 type Resealed struct {
 	ID     string `json:"id"`
 	Handle string `json:"handle"`

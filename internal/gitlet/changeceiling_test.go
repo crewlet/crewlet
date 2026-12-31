@@ -189,10 +189,9 @@ func TestAChangeWriteIsDecidedAgainForWhoeverWokeTheTurn(t *testing.T) {
 // says the chart does not place it, so a lagging chart reads as one. A carrier no
 // ceiling makes right, a stranger's or one on a person's own write, is refused
 // everywhere; a ceiling with no carrier (an older sender's) is decided by its ceiling.
-//
 // Mutations, each red: skip the agreement or the chart's half of a decide, admit a
-// stranger's carrier or a credential with no ceiling, refuse a ceiling with no carrier
-// or an unplaced seat as an agent's, hold an outsider's to a ceiling or to the chart.
+// stranger's carrier or a credential with no ceiling, refuse a ceiling with no carrier or an
+// unplaced seat as an agent's, hold an outsider's, or the asker's own with their words, to a ceiling.
 func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -211,6 +210,10 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 		Apps: []iam.Grant{iam.GrantGitlet}})
 	stranger := types.ForTurn(&types.WorkingFor{Kind: types.WorkingForStranger})
 	outsider := types.ForTurn(types.OutsiderOf(uuid.New()))
+	// withWords is work for a seat that an outsider's words came with.
+	withWords := func(handle string) types.WrittenFor {
+		return types.ForTurn(types.WithWords(nil, handle, types.EmailConversation(uuid.New())))
+	}
 	// older is the carrier a build before the carrier sends: no member at all.
 	var older types.WrittenFor
 	const (
@@ -249,6 +252,12 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 		{"a person's write carrying one", ada, nil, forSeat("founder"), refusedAlone, ""},
 		{"a person's seat with no ceiling", cto, nil, forSeat("founder"), made, ""},
 		{"an outsider with no ceiling", cto, nil, outsider, made, ""},
+		{"the asker's own seat", cto, nil, forSeat("cto"), refused, "seat cto, which this node's chart holds as an agent's"},
+		{"the asker's own work with an outsider's words", cto, nil, withWords("cto"), made, ""},
+		{"that work under nobody's ceiling", cto, nobody, withWords("cto"), refused, "bounded by nobody"},
+		{"a colleague's with an outsider's words", cto, seat("reader"), withWords("reader"), made, ""},
+		{"a colleague's with them and no ceiling", cto, nil, withWords("reader"), refused,
+			"seat reader, which this node's chart holds as an agent's"},
 		{"a colleague under its own ceiling", cto, seat("reader"), forSeat("reader"), made, ""},
 		{"a credential under nobody's ceiling, the seat's own work", dev, nobody, credential, made, ""},
 		{"nobody", cto, nil, types.ForTurn(nil), made, ""},
@@ -459,6 +468,14 @@ func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 		{"an outsider", nil, *types.OutsiderOf(uuid.New()), "", false},
 		{"an outsider of no thread", nil, types.WorkingFor{Kind: types.WorkingForOutsider}, "written_for.login",
 			false},
+		{"a colleague's seat with an outsider's words", reader, types.WorkingFor{Kind: types.WorkingForSeat,
+			Seat: "reader", WordsOf: types.EmailConversation(uuid.New())}, "", false},
+		{"a colleague's seat with words nobody can place", reader, types.WorkingFor{Kind: types.WorkingForSeat,
+			Seat: "reader", WordsOf: types.WordsUntold}, "", false},
+		{"a colleague's seat with the words of an address", reader, types.WorkingFor{Kind: types.WorkingForSeat,
+			Seat: "reader", WordsOf: "email:bob@example.com"}, "written_for.words_of", false},
+		{"an outsider with another's words", nil, types.WorkingFor{Kind: types.WorkingForOutsider,
+			Login: types.EmailConversation(uuid.New()), WordsOf: types.WordsUntold}, "written_for.words_of", false},
 		{"an outsider named by their address", nil, types.WorkingFor{Kind: types.WorkingForOutsider,
 			Login: "email:bob@example.com"}, "written_for.login", false},
 		{"an outsider naming an app", nil, types.WorkingFor{Kind: types.WorkingForOutsider,

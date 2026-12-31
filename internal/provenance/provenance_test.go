@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // fixed is a boundary the tests can spell into content, as a model that echoed
@@ -186,6 +188,77 @@ func TestALabelCannotBreakTheOpeningLine(t *testing.T) {
 		"authors=agent:withheld,agent__:writer,external,operator]"
 	if opening != want {
 		t.Fatalf("opening = %q\nwant      %q", opening, want)
+	}
+}
+
+// A NAME IN A LINE OF THE ENGINE'S OWN STANDS THERE AS ITS OWNER WRITES IT, with the
+// joiners that its letters or its pictures need: anything in the place of one would
+// break them apart. One that people write where nothing needs it leaves without a
+// mark. Any other rune with nothing to show hides something, and shows as U+FFFD.
+//
+// Mutation: show every joiner as U+FFFD, keep every one, keep one at the cut, or have
+// strconv quote the name, which spells a joiner out.
+func TestANameStandsInALineAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	const persian = "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627" // Alireza
+	for value, want := range map[string]string{
+		persian: persian,
+		"\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940":        "\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940", // Lakshmi, in Hindi
+		"\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525": "\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525",
+		"no. \u0600\u0661": "no. \u0600\u0661", // the sign around a number in Arabic shows
+
+		persian + "\u200c":                     persian,
+		"\u062f\u200c\u0627\u0631\u0627":       "\u062f\u0627\u0631\u0627",       // Dara, whose letters don't touch
+		"\u06f5\u200c\u0634\u0646\u0628\u0647": "\u06f5\u0634\u0646\u0628\u0647", // Thursday, which begins with a digit
+		"PDF\u200c\u0647\u0627":                "PDF\u0647\u0627",
+		"\u06cc\u200c\u200d\u062e":             "\u06cc\u062e",        // neither of two in a row joins
+		"\u845b\U000e0100\u57ce \u2764\ufe0e":  "\u845b\u57ce \u2764", // Katsuragi, its first letter as the family draws it
+
+		"A\u200dda \u200cL.\u200d+\u200d":       "A\ufffdda \ufffdL.\ufffd+\ufffd",
+		"J\u00fc\u200crgen Ad\u200d\u200da":     "J\u00fc\ufffdrgen Ad\ufffd\ufffda",
+		"\u738b\u200d\u4f1f \u05d3\u200c\u05e0": "\u738b\ufffd\u4f1f \u05d3\ufffd\u05e0", // letters that never touch, Chinese and Hebrew
+		"\u20ac\u200d50 Acme\u2122\u200d":       "\u20ac\ufffd50 Acme\u2122\ufffd",
+		"a\u200bb\u00ad\u202e\U000e0041\ue000":  "a\ufffdb\ufffd\ufffd\ufffd\ufffd",
+
+		" Ada\nLove\u2028la\u2029ce\t": "Ada Love la ce",
+		"\t \n":                        "",
+	} {
+		if got := OneLine(fixed, value, 100); got != want {
+			t.Errorf("%+q stands there as %+q, want %+q", value, got, want)
+		}
+	}
+	for value, want := range map[string]string{
+		persian:               `"` + persian + `"`,
+		`Ada "the first" \o/`: `"Ada \"the first\" \\o/"`,
+		"\n":                  "",
+	} {
+		if got := Quoted(fixed, value, 100); got != want {
+			t.Errorf("%+q stands in quotes as %+q, want %+q", value, got, want)
+		}
+	}
+	if got, want := OneLine(fixed, persian, 4), "\u0639\u0644\u06cc"; got != want {
+		t.Errorf("cut behind its joiner %+q is %+q, want %+q", persian, got, want)
+	}
+}
+
+// NOTHING THAT NOBODY SEES STANDS BEHIND A NAME IN ASCII, whatever Unicode counts it as, a
+// letter and a mark among them: each shows as U+FFFD.
+//
+// Mutation: take only what is neither a letter nor a mark for a rune with nothing to show.
+func TestANameHidesNothingBehindIt(t *testing.T) {
+	t.Parallel()
+	signs := 0
+	for r := range rune(unicode.MaxRune) {
+		if !unseen.Is(r) {
+			continue
+		}
+		signs++
+		if got := OneLine(fixed, "Ada"+string(r), 10); got != "Ada\ufffd" {
+			t.Errorf("behind a name U+%04X stands as %+q", r, got)
+		}
+	}
+	if signs < 4000 {
+		t.Errorf("the premise: nobody sees only %d signs", signs)
 	}
 }
 

@@ -57,8 +57,8 @@
 #   - coordination: where seat leases live (a fleet needs the shared slot)
 #   - node        : this process's identity, roles and labels
 #   - api         : host / port / bearer-auth tokens
-#   - secrets     : the keyring (REQUIRED) — signs every state-log record
-#                   and seals the Tier B company config at rest (see below)
+#   - secrets     : the keyring (REQUIRED) — opens the keys that sign every
+#                   state-log record and seal the company config (see below)
 #   - logging     : how loud this node is (level), in what shape (format)
 #                   and where it writes (stderr, plus an optional rotating
 #                   file — and `stderr: false` hands the stream to that file)
@@ -339,18 +339,18 @@ api:
 
 # ── The keyring (REQUIRED) ────────────────────────────────────────────
 #
-# The keyring is this deployment's root of trust, and it does two jobs.
+# The keyring is this deployment's root of trust: it opens the keys that the
+# company makes for itself, which do two jobs.
 #
-# It SIGNS every record on every state log, and every request a node
-# without `data` sends the estate service on a data node. The broker has no
-# auth of its own, so a signature is the only thing that says a record or a
-# request came from this fleet rather than from anything else that can reach
-# the cluster port — and a record is whatever the next node applies, a
-# request whatever a data node runs as the actor it names. A node with no
-# keyring refuses to start for that reason, and `crewlet validate` refuses a
-# file without one.
+# They SIGN every record on every state log, and every request a node
+# without `data` sends the estate service on a data node. The broker vouches
+# for a connection, never for a message, so a signature is what says that a
+# record or a request came from this fleet — and a record is whatever the next
+# node applies, a request whatever a data node runs as the actor it names. A
+# node with no keyring refuses to start for that reason, and `crewlet validate`
+# refuses a file without one.
 #
-# It SEALS the Tier B company config at rest: every write stores the
+# They SEAL the Tier B company config at rest: every write stores the
 # whole company document as one opaque AES-256-GCM blob
 # (`{"__encrypted__": "enc:v1:…"}`) — the org chart, policies, model
 # choices, integrations and every secret as ciphertext. The seal is also
@@ -361,21 +361,18 @@ api:
 #   1. Mint a key + snippet:   crewlet secrets keygen -key-id 2026-01
 #   2. Export the printed key:  export CREWLET_SECRET_KEY_2026_01=<base64>
 #
-# Every node in a fleet needs the SAME keyring: one keyed differently
-# would refuse every peer's records.
+# Every node in a fleet needs the SAME keyring: one that can't open the
+# company's own keys doesn't start.
 #
-# Rotate the master key with `crewlet config rekey` (keep the old key in
-# `keys` until it succeeds). See docs/concepts/configuration.md#secrets.
+# To change the key, add the new one beside it on every node, then name it in
+# `active_key_id`, then take the old one out, with a restart after each:
+# docs/concepts/secret-store.md, "Changing the key in the file".
 #
 secrets:
-  active_key_id: "2026-01"          # which key seals NEW writes and signs every record
+  active_key_id: "2026-01"          # the key this node shows the fleet's broker
   keys:
-    - id: "2026-01"                 # colon-free id; stamped into every envelope and record
+    - id: "2026-01"                 # colon-free id
       material: "${CREWLET_SECRET_KEY_2026_01}"   # base64(32 bytes)
-#     # During a rotation, keep the previous key here so what it sealed
-#     # still opens: drop it only once `crewlet secrets rekey` and a re-seal
-#     # of the company document (POST /config/reload, or `crewlet config
-#     # rekey` on a stopped node) have run and the rest of the runbook holds —
-#     # docs/concepts/secret-store.md, "Rotating the keyring":
+#     # While the key is changed, both are here:
 #     # - id: "2025-07"
 #     #   material: "${CREWLET_SECRET_KEY_2025_07}"

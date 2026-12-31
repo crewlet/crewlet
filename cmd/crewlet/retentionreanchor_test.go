@@ -345,6 +345,13 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
+	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
+	for _, refused := range []string{node.reanchorCase, "-"} {
+		node.reanchorCase = refused
+		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") {
+			t.Errorf("a refusal that sends to evict leaves out what else goes:\n%s", said)
+		}
+	}
 }
 
 // A LOG EACH NODE KEEPS ITS OWN COPY OF is not followed from its end, and nobody adopts
@@ -585,7 +592,7 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 		"in the open one": {says: []string{"in the generation that was open already"}, not: "email"},
 		"in the next one": {over: 2, holders: []string{"node-b", "node-c"},
 			says: []string{"through every record of generation 2",
-				"If node-b or node-c comes back from generation 2 now, it takes this node's rows"}, not: "open already"},
+				"If node-b or node-c comes back now, it takes this node's rows"}, not: "open already"},
 		"in the next one, with nobody seen there": {over: 2,
 			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
 				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},

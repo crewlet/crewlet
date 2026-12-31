@@ -5,21 +5,31 @@ func emailInstruments() []Instrument {
 	return []Instrument{
 		{
 			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
-			Shows: "Whether this mail server takes email: 1 while its door is open, and 0 while one of its " +
+			Shows: "Whether this mail server's door is open: 1 while it is, and 0 while one of its " +
 				"tests keeps it shut. There is none where the company has no email, or this node is no " +
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
-				"keep their emails and come again for some days. `crewlet email status` says which " +
-				"test it is and what to do.",
+				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
+				"email: while a checking model can't be asked, no DNS server answers it, or there is no room " +
+				"for an email, an open door tells everybody to come again, and once the mail server's name " +
+				"leads to another address nobody comes to it. Strangers it tells so too while " +
+				"others have all the connections, or all the places at the check, that strangers may have. " +
+				"The alarm `email_not_taken` counts all of it, and `crewlet email status` says which test it " +
+				"is and what to do.",
 		},
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome"},
-			Shows: "Connections of other mail servers to this one's port, by what became of each: `open`, " +
-				"or turned away with \"try again later\", as `closed` (it takes no email at the moment), " +
-				"`private_client` (it came from an address inside a network), `busy` (200 are open " +
-				"already) or `network_busy` (too many from one network). A run of `private_client` with " +
-				"no `open` is a load balancer or a router that hides who comes, and no email arrives: " +
-				"have it hand connections on with the address they came from.",
+			Shows: "Connections to this server's port for email, by what became of each: `open` (it began to " +
+				"bring an email), `silent` (it brought none, as a load balancer that looks whether the " +
+				"server is well, or said nothing while others found no room), or turned away with \"try " +
+				"again later\", as `closed` (no email is taken at the moment), `private_client` (it " +
+				"brought one from an address inside a network), `no_proxy_line` (a load balancer of " +
+				"`mail.trusted_proxies` didn't say whose connection it is), `unlisted_proxy` (one that " +
+				"isn't listed there said it), `busy` (200 are open already, or the 180 that strangers may " +
+				"have) or `network_busy` (too many from one network). A run of `private_client`, " +
+				"`no_proxy_line` or `unlisted_proxy` with no `open` is a load balancer or a router " +
+				"that hides who comes, and no email arrives: have it hand connections on with the " +
+				"address they came from, or say it in the PROXY protocol and list its address.",
 		},
 		{
 			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,
@@ -29,9 +39,10 @@ func emailInstruments() []Instrument {
 				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
 				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
 				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
-				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
-				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
-				"`later_closed` (this server stopped taking email while it was brought) or " +
+				"answer: `later_dns`, `later_word` (the check needs more time), `later_checks`, " +
+				"`later_book`, `later_directory`, `later_server`, `later_place` (others had every place " +
+				"at the check that it could have), `later_room`, `later_closed` (this server stopped " +
+				"taking email while it was brought) or " +
 				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +
 				"it: a run of `stopped` is the check at work, and one of `unproven` mostly senders that " +
 				"nobody knows. What agents send is in `crewlet.email.tries`.",
@@ -95,8 +106,10 @@ func emailInstruments() []Instrument {
 				"that this mail server could take, or whose last one failed here, as it finds them once " +
 				"a minute, 1000 at most. What waits for a paused agent, for a later try, behind another " +
 				"email to the same domain or for a receiver whose mail server is slow is none of them. " +
-				"All mail servers count the same emails: read the largest number, and " +
-				"never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
+				"Where no mail server's tests let it work on emails, each that is meant to says what would " +
+				"be due to it. Where the mail server's name leads to one that works on emails, one that it " +
+				"has left counts no `deliveries`. All mail servers count the same emails: read the largest " +
+				"number, and never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
 				"where one has waited for 30 minutes.",
 		},
 		{
@@ -108,8 +121,9 @@ func emailInstruments() []Instrument {
 				"why, and that email waits: `silent` (the model works and gave none of the words), " +
 				"`late`, `crowded` (every slot of its entry was taken), `limited` (its usage limit), " +
 				"`signed_out`, `missing` (its program can't be started on this node), `failed`, " +
-				"`over_budget`, `budget_unread` (the coordination store did not answer) or `off`. A " +
-				"run of any of these is email that stands still: `crewlet email status` says what to do.",
+				"`over_budget`, `budget_unread` (the coordination store did not answer), `unread` (what " +
+				"was written before in the conversation can't be read) or `off`. A run of any of these is " +
+				"email that stands still: `crewlet email status` says what to do.",
 		},
 		{
 			Name: EmailCheckDuration, Kind: KindHistogram, Unit: UnitMilliseconds,

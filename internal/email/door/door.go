@@ -36,10 +36,13 @@ type Checks interface {
 	// Ready is whether both models can be asked now, which it knows without asking one.
 	// with names them and the prompt ([email.Arrival.With]).
 	Ready(ctx context.Context) (with string, err error)
-	// In is what they say. AN ERROR IS NO WORD, whatever comes with it. The looks are those
-	// of the models that were asked, also beside an error and also of one that broke off, since
-	// the book counts the email by them ([email.Arrival.Looks]). One that could not be asked
-	// has none.
+	// In is what they say. IT ENDS BY ITSELF, whatever the models do: nobody else ends it. The
+	// door stops waiting for the word after a while and lets the check go on, and the email
+	// keeps its place until that has ended.
+	//
+	// AN ERROR IS NO WORD, whatever comes with it. The looks are those of the models that were
+	// asked, also beside an error and also of one that broke off, since the book counts the email
+	// by them ([email.Arrival.Looks]). One that could not be asked has none.
 	In(ctx context.Context, c email.Case) (email.Word, []email.Look, error)
 }
 
@@ -51,12 +54,13 @@ type Company interface {
 	// Target is whom an address of the company's stands for. [email.ErrNobody] is nobody,
 	// for good. Any other error is that nobody can say now.
 	Target(ctx context.Context, to mailtext.Address) (email.Target, error)
-	// Writer is who the proven writer of an email to one of its addresses is to the company. At
-	// a private address ([email.Target.Private]) that is the listed system or site, where p
-	// proves that it wrote, and everybody else is an outsider.
-	Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error)
+	// Writer is who the proven writer of an email to one of its addresses is to the company. ONE OF
+	// ITS PEOPLE IS AN OUTSIDER WHERE THERE IS A DOUBT that they sent it there now, and the party
+	// has it then ([email.Party.Doubt]). At a private address ([email.Target.Private]) the writer
+	// is the listed system or site, where p proves that it wrote, and else an outsider.
+	Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error)
 	// Own are the company's own domains, the one that the agents' mail domain is below among
-	// them, and with them every name below one.
+	// them, and with them every name below one. They are in lower case, as [mailtext.Address.Domain] is.
 	Own(ctx context.Context) ([]string, error)
 }
 
@@ -75,7 +79,7 @@ type Options struct {
 	Company Company
 	Book    Book
 
-	// Domain is the agents' mail domain and Contact where a person can turn, as the
+	// Domain is the agents' mail domain, in lower case, and Contact where a person can turn, as the
 	// company's settings have them now.
 	Domain, Contact func() string
 
@@ -106,18 +110,26 @@ func New(o Options) *Door {
 		o.Domain == nil || o.Contact == nil || o.Broken == nil || o.Count == nil {
 		panic("door: one of the options is missing")
 	}
-	return &Door{
+	d := &Door{
 		asks:        o,
-		connections: newCrowd(maxConnections, maxOfNetwork, 0),
+		connections: newCrowd(MaxConnections, maxOfNetwork, keptConnections),
 		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
 		pace:        newPace(newOfNetwork, email.WideShare),
 		lines:       newPace(1, 1),
 	}
+	d.places.atCheck, d.places.short = true, d.connections.short
+	return d
 }
 
 // Talk is what answers for one new connection. Whoever took that connection calls
 // [Talk.End] once it is over.
 func (d *Door) Talk() *Talk { return &Talk{door: d} }
+
+// know has whoever writes from n find room that strangers can't use up, at the port and at the check.
+func (d *Door) know(n email.Network) {
+	d.connections.know(n)
+	d.places.know(n)
+}
 
 // Close ends the checks that are under way, and returns once they have ended. A message
 // that waits for one hears "later", and so do each connection and each message that come

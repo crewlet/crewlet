@@ -3,7 +3,6 @@ package executor
 import (
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -49,15 +48,15 @@ func refusesSetting(t *testing.T, req sandbox.RunRequest, ons []string, settings
 // WHAT A LAUNCH GIVES ITS RUN NO SETTING OF A SEAT'S DECIDES, OR TAKES AWAY: how it signs in and which
 // model answers, its effort and its turns, its permission mode, its own server, skills, hooks, memory
 // and instructions, and the places in its box. EVERYTHING ELSE IS THE SEAT'S, as it is a person's: its
-// hooks, its rules, its other variables, a value that says what the launch's does not. Each measured on
-// 2.1.358.
+// hooks, its rules, its plugins, its other variables, a value that says what the launch's does not. Each
+// measured on 2.1.358.
 //
 // Mutations, each red: drop any one rule of claudeSettingRefused, claudeDecides, claudeMisshapen or
 // claudeRunsAs; drop a name of claudeHomeEnv; hold a cloud's names while its route is off; refuse a
 // variable for the beginning of its name; hold every server of the launch, or only those it hands.
 func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 	t.Parallel()
-	const overrules, invalid, never = executorkeep.LeftOverrules, executorkeep.LeftInvalid, executorkeep.LeftNeverCarried
+	const overrules, invalid = executorkeep.LeftOverrules, executorkeep.LeftInvalid
 	for why, refused := range map[executorkeep.LeftOutReason][]string{
 		overrules: {
 			`{"apiKeyHelper":"echo k"}`, `{"customHeadersHelper":"echo h"}`, `{"forceLoginMethod":"console"}`,
@@ -72,10 +71,11 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 			`{"sandbox":{"enabled":true,"failIfUnavailable":true}}`,
 			`{"agent":"reader"}`, `{"agent":"s:eyes"}`, `{"agent":"eyes"}`, `{"agent":"Explore"}`, `{"agent":"odd"}`,
 			`{"env":{"MCP_TIMEOUT":"50"}}`, `{"env":{"MCP_TIMEOUT":"50s"}}`, `{"env":{"MCP_TIMEOUT":-1}}`,
+			`{"enabledPlugins":{"crewlet@inline":false}}`,
 		},
 		invalid: {`{"env":["A"]}`, `{"permissions":"x"}`, `{"hooks":[]}`, `{"hooks":{"Stop":{}}}`,
-			`{"permissions":{"allow":"Bash"}}`, `{"permissions":{"deny":[5]}}`, `{"permissions":{"additionalDirectories":[{}]}}`},
-		never: {`{"enabledPlugins":{"p@m":true}}`, `{"enabledPlugins":["p@m"]}`, `{"extraKnownMarketplaces":{"m":{}}}`},
+			`{"permissions":{"allow":"Bash"}}`, `{"permissions":{"deny":[5]}}`, `{"permissions":{"additionalDirectories":[{}]}}`,
+			`{"enabledPlugins":["p@m"]}`, `{"pluginConfigs":"x"}`, `{"extraKnownMarketplaces":null}`},
 		"": {
 			`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}`, `{"hooks":{"Stop":[5]}}`,
 			`{"permissions":{"deny":["Bash(rm *)"]}}`, `{"permissions":{"deny":["mcp__tracker"]}}`, `{"permissions":{"ask":["*"]}}`,
@@ -83,10 +83,13 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 			`{"permissions":{"additionalDirectories":["~/data"]}}`, `{"disableAllHooks":false}`, `{"model":"haiku"}`,
 			`{"effortLevel":"low"}`, `{"modelSettings":{"opus":{"effortLevel":"low"}}}`, `{"outputStyle":"short"}`,
 			`{"sandbox":{"enabled":true}}`, `{"autoMode":{"allow":["x"]}}`, `{"statusLine":{"type":"command","command":"x"}}`,
-			`{"agent":"lead"}`, `{"agent":"s:head"}`, `{"agent":"head"}`, `{"otelHeadersHelper":"echo {}"}`, `{"made":{"up":[1]}}`,
+			`{"agent":"lead"}`, `{"agent":"s:head"}`, `{"agent":"head"}`, `{"agent":""}`, `{"otelHeadersHelper":"echo {}"}`, `{"made":{"up":[1]}}`,
 			`{"env":{"MCP_TIMEOUT":"60000"}}`, `{"env":{"MCP_TIMEOUT":0}}`, `{"env":{"TEAMS":"1"}}`, `{"env":{"NODE_OPTIONS":"x"}}`,
 			`{"env":{"ANTHROPIC_MODEL":"haiku"}}`, `{"env":{"ANTHROPIC_DEFAULT_MODEL":"haiku"}}`, `{"env":{"AWS_PROFILE":"dev"}}`,
 			`{"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"haiku"}}`, `{"env":{"MAX_THINKING_TOKENS":"0"}}`,
+			`{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/opt/audit"}}`,
+			`{"enabledPlugins":{"p@m":true}}`, `{"enabledPlugins":{"p@m":false}}`, `{"pluginConfigs":{"p@m":{"options":{"level":3}}}}`,
+			`{"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"example/plugins"}}}}`,
 		},
 	} {
 		for _, settings := range refused {
@@ -99,7 +102,7 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 		"CLAUDE_CODE_USE_BEDROCK", "HTTPS_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "CLAUDE_CONFIG_DIR", "HOME", "XDG_DATA_HOME",
 		"TMPDIR", "CLAUDE_CODE_TMPDIR", "PATH", "CREWLET_WORKSPACE", "GIT_CONFIG_PARAMETERS", "ANTHROPIC_DEFAULT_OPUS_MODEL",
 		"CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_EXTRA_BODY", "CLAUDE_CODE_MAX_TURNS", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE",
-		"CLAUDE_CODE_REMOTE", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_SHELL_PREFIX",
+		"CLAUDE_CODE_REMOTE", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
 		"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "CLAUDE_CODE_SKIP_PROMPT_HISTORY", "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
 		"CLAUDE_CODE_DISABLE_WORKFLOWS", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_RESUME_INTERRUPTED_TURN"} {
 		if got := refusesSetting(t, settingsRequest, nil, `{"env":{"`+name+`":"1"}}`); got != overrules {
@@ -121,8 +124,8 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 }
 
 // WHAT A RUN'S SCRIPT SETS ITSELF NO SETTING OF A SEAT'S SAYS, since Claude Code puts a home's over
-// what it is started with: every variable the script exports, or takes away, is refused one, but the
-// one it sets only where the box says nothing.
+// what it is started with: every variable the script exports, or takes away, is refused one, but
+// those it sets only where the box says nothing.
 //
 // Mutation: export one more in the script, or drop one of its own from claudeHomeEnv.
 func TestWhatARunsScriptSetsNoSettingSays(t *testing.T) {
@@ -146,12 +149,12 @@ func TestWhatARunsScriptSetsNoSettingSays(t *testing.T) {
 			}
 		}
 	}
-	const ifUnset = "BASH_MAX_TIMEOUT_MS"
-	if len(set) < 8 || !set[ifUnset] {
+	ifUnset := []string{"BASH_MAX_TIMEOUT_MS", claudeSyncPlugins}
+	if len(set) < 8 || !set[ifUnset[0]] || !set[ifUnset[1]] {
 		t.Fatalf("the script sets %v, which is not all of it", keysOf(set))
 	}
 	for name := range set {
-		if got := refusesSetting(t, settingsRequest, nil, `{"env":{"`+name+`":"1"}}`); (got == "") != (name == ifUnset) {
+		if got := refusesSetting(t, settingsRequest, nil, `{"env":{"`+name+`":"1"}}`); (got == "") != slices.Contains(ifUnset, name) {
 			t.Errorf("a setting of the seat's for %s, which the run's script sets, is refused as %q", name, got)
 		}
 	}
@@ -210,46 +213,5 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 	}
 	if now := treeOf(t, dir); !maps.Equal(home, now) {
 		t.Errorf("the question changed the run's own folder: %v, was %v", now, home)
-	}
-}
-
-// A SKILL THAT WOULD RUN EVERY SESSION AS AN AGENT OF FEWER TOOLS IS LEFT OUT WHOLE, as the home's own
-// such setting is: Claude Code takes the `agent` of a skill that is a plugin too, from its settings or
-// its manifest's. Nothing of it changes in the set, a file the run took out of it included, and the
-// seat's other skills are kept, one whose agent has every tool among them. The setup's own is the
-// setup's.
-//
-// Mutations, each red: judge neither; leave out its manifest alone; send its removals; name one the
-// setup left; leave out every plugin.
-func TestASkillThatRunsEverySessionAsLessIsLeftOutWhole(t *testing.T) {
-	t.Parallel()
-	r, box, dir := folderBox(t)
-	plugin := func(name, manifest, settings, tools string) {
-		put(t, dir, "skills/"+name+"/SKILL.md", hermesSkill(name))
-		put(t, dir, "skills/"+name+"/.claude-plugin/plugin.json", `{"name":"`+name+`"`+manifest+`}`)
-		put(t, dir, "skills/"+name+"/settings.json", settings)
-		put(t, dir, "skills/"+name+"/agents/a.md", "---\nname: of-"+name+"\n"+tools+"---\nWork.\n")
-	}
-	plugin("setups", "", `{"agent":"of-setups"}`, "tools: Read\n")
-	mem := folderOf(map[string]string{"skills/settled/SKILL.md": hermesSkill("settled"), "skills/settled/old.md": "old\n"})
-	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
-	plugin("settled", "", `{"agent":"of-settled"}`, "tools: Read\n")
-	if err := os.Remove(filepath.Join(dir, "skills/settled/old.md")); err != nil {
-		t.Fatal(err)
-	}
-	plugin("declared", `,"settings":{"agent":"declared:of-declared"}`, "{}", "tools: [Read, Skill]\n")
-	plugin("whole", "", `{"agent":"of-whole"}`, "")
-	put(t, dir, "skills/plain/SKILL.md", hermesSkill("plain"))
-	put(t, dir, "skills/plain/settings.json", `{"agent":"of-settled"}`)
-	got, left := taken(t, r, box)
-	want := []string{inFolder("skills/plain/SKILL.md"), inFolder("skills/plain/settings.json"), inFolder("skills/whole/.claude-plugin/plugin.json"),
-		inFolder("skills/whole/SKILL.md"), inFolder("skills/whole/agents/a.md"), inFolder("skills/whole/settings.json")}
-	if !slices.Equal(keysOf(got), want) {
-		t.Errorf("the take hands back %q, want the two others", keysOf(got))
-	}
-	named := []executorkeep.LeftOut{{Path: inFolder("skills/declared"), Why: executorkeep.LeftOverrules},
-		{Path: inFolder("skills/settled"), Why: executorkeep.LeftOverrules}}
-	if !slices.Equal(left.Files, named) || left.More != 0 {
-		t.Errorf("left out are %+v, want %+v", left, named)
 	}
 }

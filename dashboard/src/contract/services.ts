@@ -55,6 +55,12 @@ export interface OrgServices {
   chat: ChatBackend;
   code: CodeBackend;
   /**
+   * The mail domain at which every agent has an address, its handle in front
+   * of it (`maya@agents.example.com`). Absent while the settings have the
+   * agents' email off, and then no agent has one.
+   */
+  email?: string;
+  /**
    * What THE NODE THAT ANSWERED serves only once it restarts, by its key here:
    * `code`, where the company turned Gitlet on while that node was already
    * running without it. Until it restarts every question about Gitlet is

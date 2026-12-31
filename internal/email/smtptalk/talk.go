@@ -117,7 +117,7 @@ func (t *talk) broke(ctx context.Context, err error) error {
 	case errors.Is(context.Cause(ctx), errLong):
 		return t.bye("4.4.2", "This connection is too old, open a new one")
 	case ctx.Err() != nil:
-		return t.bye("4.3.2", "This server is stopping, try again later")
+		return t.bye("4.3.2", "This server has to end the connection, try again later")
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return t.bye("4.4.2", "You took too long")
 	case errors.Is(err, bufio.ErrBufferFull):
@@ -206,7 +206,7 @@ func (t *talk) reset() {
 // hello answers EHLO and HELO, which forget the message under way too (RFC 5321
 // section 4.1.4). To say it twice brings nothing nearer.
 func (t *talk) hello(word, name string) error {
-	if name == "" || len(name) > MaxHelo || strings.Contains(name, " ") {
+	if name == "" || len(name) > mailtext.MaxHelo || strings.Contains(name, " ") {
 		return t.aside(501, "", word+" takes the name of your server, which is one word")
 	}
 	if t.envelope.Helo != "" {
@@ -374,18 +374,14 @@ func (t *talk) data(ctx context.Context) error {
 	if err := t.say(354, "", "End it with a dot on a line of its own"); err != nil {
 		return err
 	}
-	heard, err := t.take(ctx)
-	if !heard {
-		t.door.Unheard(context.WithoutCancel(ctx))
-	}
+	err := t.take(ctx)
 	t.reset()
 	return err
 }
 
 // take hands one message to the door and gives the client its answer. NOTHING IS A YES
-// BUT THE DOOR'S, to a message it was given whole. It reports whether the client heard
-// what the door said, as far as anybody can tell.
-func (t *talk) take(ctx context.Context) (heard bool, err error) {
+// BUT THE DOOR'S, to a message it was given whole.
+func (t *talk) take(ctx context.Context) error {
 	asked, stop := context.WithCancel(ctx)
 	defer stop()
 	left, unwatch := false, func() {}
@@ -397,11 +393,11 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	unwatch()
 
 	answer, whole := said, message.ended
-	if err = message.skip(); errors.Is(err, errEndless) {
+	if err := message.skip(); errors.Is(err, errEndless) {
 		_ = t.answer(tooBig)
-		return false, err
+		return err
 	} else if err != nil {
-		return false, t.broke(ctx, err)
+		return t.broke(ctx, err)
 	}
 	switch fault := message.fault(); {
 	case errors.Is(fault, errBroken):
@@ -412,10 +408,11 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 		answer = notNow
 	}
 	answer.End = said.End // whatever is said, the door says whether it is the last word
-	if err = t.answer(answer); left {
-		err = errGone // or it has closed its own side alone, and hears this
+	err := t.answer(answer)
+	if left {
+		return errGone // or it has closed its own side alone, and hears this
 	}
-	return answer == said && !errors.Is(err, errGone), err
+	return err
 }
 
 // received is the line this server puts on top of a message (RFC 5321 section 4.4). It

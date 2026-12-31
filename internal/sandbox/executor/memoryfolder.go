@@ -16,17 +16,17 @@ import (
 // that lies outside the home, or holds more than a launch lists, is left alone and named: no
 // launch fails by it, the box is kept as before, and the row's other scopes are carried.
 //
-// ONE AROUND OTHERS ([memoryScope.Around]) is all of a harness's own folder: it holds
-// everything there that no other scope of its row does, since a run may leave a file of any
-// name and the harness finds most of them by where they lie. A link there is left alone too,
-// whoever made it.
+// ONE AROUND OTHERS ([memoryScope.Around]) is all of a harness's own folder, the home's or the
+// one it reads where a run starts: it holds everything there that no other scope of its row does,
+// since a run may leave a file of any name and the harness finds most of them by where they lie.
+// A link there is left alone too, whoever made it.
 
 // memoryFolder is what of a folder its harness works in is not kept as the rest of it is.
 type memoryFolder struct {
 	// Own is what the harness keeps there for the box, the run or its sign-in, each with all
-	// under it: a path below the directory, a `*` its last character alone, or `**/` and a
-	// name, for that name at any depth. NEVER LISTED, so nothing of it is named, removed,
-	// restored or taken.
+	// under it: a path below the directory, a `*` its last character alone, with a class of
+	// one character (`[0-9]`) before it or none, or `**/` and a name, for that name at any
+	// depth. NEVER LISTED, so nothing of it is named, removed, restored or taken.
 	Own []string
 
 	// Trees are the names of directories, at any depth, of what a program fetched and can

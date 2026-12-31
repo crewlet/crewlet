@@ -89,7 +89,8 @@
 // make every wording an API.
 //
 //   - 400 — the request is the caller's to change: a body the verb does not
-//     take, or an `Idempotency-Key` that is not an operation id.
+//     take, an `If-Match` that is no version (`bad_if_match`), or an
+//     `Idempotency-Key` that is not an operation id.
 //   - 401 — nobody presented a credential.
 //   - 403 `unauthorized` — a credential this node knows, refused by the
 //     authority table, carrying the rule's `reason` and the `grants` that
@@ -117,11 +118,10 @@
 //     item's key, the page's title, the number of messages an erase names, a
 //     prune's cutoff; the detail is its own sentence.
 //   - the byte routes keep the codes that are the BYTES' own and a file's as a
-//     resource with an ETag — `400 bad_path`, `bad_if_match` and
-//     `unreadable_body`, `404 no_project` and `no_file`, `409 upload_expired`,
-//     `412 version_moved`, `413 body_too_large`, `500 content_corrupt` and
-//     `503 content_unavailable` (files.go) — and answer everything else as
-//     above.
+//     resource with an ETag — `400 bad_path` and `unreadable_body`, `404
+//     no_project` and `no_file`, `409 upload_expired`, `412 version_moved`,
+//     `413 body_too_large`, `500 content_corrupt` and `503
+//     content_unavailable` (files.go) — and answer everything else as above.
 //   - 200 / 202 / 503 — a write that was made answers the tool's own outcome:
 //     applied, pending with the position to read at, or unknown carrying the
 //     operation key a retry must reuse — and, where this node's operation
@@ -1053,19 +1053,11 @@ func contains(list []string, s string) bool {
 func ifMatch(w http.ResponseWriter, r *http.Request, args map[string]any,
 	field string) (stated, ok bool) {
 
-	header := strings.Trim(strings.TrimSpace(r.Header.Get("If-Match")), `"`)
-	if header == "" {
+	if strings.TrimSpace(r.Header.Get("If-Match")) == "" {
 		return false, true
 	}
-	// WITHIN THE RANGE THE TOOL READS A VERSION IN (an int, [argval.Whole]):
-	// a larger number is no version any tool can be handed, so it is refused
-	// here as the header's own, rather than handed on for the tool's check to
-	// refuse as a value it cannot read.
-	version, err := strconv.ParseUint(header, 10, strconv.IntSize-1)
-	if err != nil {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
-			map[string]string{"detail": "If-Match carries the version you read, " +
-				"as a number, and " + strconv.Quote(header) + " is not one"})
+	version, ok := httpjson.IfMatch(w, r, "If-Match is the version you read, a whole number above 0")
+	if !ok {
 		return false, false
 	}
 	if held, present := args[field]; present && held != nil {

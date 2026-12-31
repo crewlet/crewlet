@@ -16,12 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
-	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -37,9 +34,8 @@ import (
 // that order a rotation changes nothing. While the engine RUNS the command goes
 // through its authenticated /secrets surface; while it is STOPPED it reaches the
 // same store itself ([routeSecretStore]), saying which after every write. The
-// store holds only ciphertext and the keyring is Tier A, so a machine with no Tier
-// A file runs every subcommand through a node `-api` names but `rekey`
-// ([secretsBootstrap]).
+// node seals and opens, so a machine with no Tier A file runs every subcommand
+// through a node that `-api` names ([secretsBootstrap]).
 
 const secretsUsage = `crewlet secrets: read and rotate the encrypted secret store
 
@@ -49,11 +45,11 @@ Usage:
   crewlet secrets set NAME NAME...         Store several as one write, read as NAME=value lines on stdin
   crewlet secrets get NAME -reveal         Print one secret to stdout (break-glass; logged)
   crewlet secrets unset NAME               Remove one secret
-  crewlet secrets keygen [-key-id ID]      A fresh keyring key, with the config snippet to install it
-  crewlet secrets rekey [-dry-run]         Re-seal every row, and every person's values, under the active key
+  crewlet secrets keygen [-key-id ID]      A fresh key for secrets.keys, with the config snippet to install it
+  crewlet secrets rekey [-dry-run]         Re-seal every row, and every person's values, under the fleet's key in use
 
 Flags:
-  -config PATH   Tier A config carrying the keyring (default %q)
+  -config PATH   Tier A config of this node (default %q)
   -api URL       A running node to go through; default is this node's own
                  engine when it runs, and the fleet's store itself when it is
                  stopped
@@ -65,8 +61,7 @@ broker, or the external one it dials. Through a node, export CREWLET_API_TOKEN
 to authenticate. It is the only source: the Tier A api.auth.tokens list is
 what the node ACCEPTS, not a wallet this command helps itself from.
 
-Through -api, a machine with no Tier A file at -config runs every command
-but rekey, which reads the key it re-seals under from -config.
+Through -api, a machine with no Tier A file at -config runs every command.
 `
 
 func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -137,9 +132,6 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 	}
 
 	ctx := context.Background()
-	// boot is the run's Tier A, read once the command line is known to be
-	// good ([secretsBootstrap]), which never leaves it nil for a rekey.
-	var boot *config.Bootstrap
 	commands := map[string]func(sv *secretTarget) error{
 		"list": func(sv *secretTarget) error { return listSecrets(ctx, sv, stdout) },
 		"set": func(sv *secretTarget) error {
@@ -151,7 +143,7 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 		"get":   func(sv *secretTarget) error { return getSecret(ctx, sv, name, stdout) },
 		"unset": func(sv *secretTarget) error { return unsetSecret(ctx, sv, name, stdout) },
 		"rekey": func(sv *secretTarget) error {
-			return rekeySecrets(ctx, sv, boot.Secrets.ActiveKeyID, *dryRun, stdout)
+			return rekeySecrets(ctx, sv, *dryRun, stdout)
 		},
 	}
 	// EVERY USAGE ERROR BEFORE A ROUTE IS DECIDED. A route may refuse — a
@@ -178,7 +170,7 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 	}
 
 	run := storeRun{command: "crewlet secrets " + sub, reveals: sub == "get", offline: true}
-	boot, err := secretsBootstrap(*bootstrapPath, *apiURL, run.command, sub == "rekey")
+	boot, err := secretsBootstrap(*bootstrapPath, *apiURL, run.command)
 	if err != nil {
 		return err
 	}
@@ -266,22 +258,22 @@ type secretBackend interface {
 	Values(ctx context.Context, names []string) (map[string]string, error)
 
 	Unset(ctx context.Context, name string) (removedSecret, error)
-	Rekey(ctx context.Context, activeKeyID string) (rotation, error)
+	Rekey(ctx context.Context) (rotation, error)
 
 	// Inventory reads, in ONE PASS of the store, every operator's row and
-	// what the keyring seals that no command names, counted per keyring key
-	// ([engineHeld]): what a rotation has to see moved before the old key
-	// can go. One pass because each carries every sealed value across the
-	// node's link, and two could answer the names and the count from
-	// different states of the store.
+	// what else a rekey moves, which no command names, counted per key
+	// ([engineHeld]). One pass because each carries every sealed value
+	// across the node's link, and two could answer the names and the count
+	// from different states of the store.
 	Inventory(ctx context.Context) (heldSecrets, error)
 }
 
 // heldSecrets is a store's whole holding, read in one pass: the operator's
-// rows, and what no command names, counted.
+// rows, what no command names, counted, and the key that a rekey moves both to.
 type heldSecrets struct {
-	Rows []secrets.Record
-	Held engineHeld
+	Rows   []secrets.Record
+	Held   engineHeld
+	Active string
 }
 
 // storedSecret is what a write did: the author the row records, and (through
@@ -319,27 +311,13 @@ type rotation struct {
 	Access *secretsapi.AccessResealed
 }
 
-// engineHeld is what the keyring seals that no command names: the engine's own
-// keys in the store, and — where the backend holds one — the identity estate's
-// values, both counted per keyring key.
+// engineHeld is what a rekey moves and no command names: the engine's own keys
+// in the store, and, nil where the backend holds none, the identity estate's
+// values and the access log's SSH commands, each counted per key.
 type engineHeld struct {
 	Keys     secrets.EngineKeys
 	Identity *iamdomain.SealedCount
-	// Assistant is the Dashboard Assistant's sealed values, which a
-	// rotation waits out rather than moves; nil where the backend holds none.
-	Assistant *assistantdomain.SealedCount
-
-	// Executor is the seats' sealed executor sessions, waited out the same
-	// way; nil where the backend holds none.
-	Executor *executordomain.SealedCount
-
-	// Waiting is the harness memory that waits to be applied, waited out the
-	// same way; nil where the backend counts none.
-	Waiting *secretsapi.WaitingCount
-
-	// Access is the access log's sealed SSH commands, which a rekey moves;
-	// nil where the backend holds none.
-	Access *accessdomain.SealedCount
+	Access   *accessdomain.SealedCount
 }
 
 // secretTarget is the backend plus what to tell the operator about it.
@@ -374,41 +352,24 @@ type secretTarget struct {
 
 // secretsBootstrap is the Tier A document a `crewlet secrets` run is routed under
 // ([routeSecretStore]): the file at bootstrapPath, or nil where apiURL names the
-// node to go through. command names the run for a refusal; needsKeyID is whether
-// it needs `secrets.active_key_id`, which `rekey` does.
+// node to go through. command names the run for a refusal.
 //
-// NO KEYRING CHECK OF ITS OWN: Tier A refuses a file without one. A file that
+// NO CHECK OF ITS KEYS: Tier A refuses a file without any. A file that
 // exists and does not load fails the run, -api or not ([companyBootstrap]), so a
 // configured node never has the run quietly go elsewhere. With no -api the file is
 // the only way to the store, and unlike a company read ([companyStore.route]) there
-// is no fallback, so it is refused. A rekey needs the file through -api too: it
-// sends the active key id, and the node's refusal of a rotation onto a key it does
-// not seal with keeps a rekey from reporting one the fleet did not make.
-func secretsBootstrap(bootstrapPath, apiURL, command string, needsKeyID bool) (*config.Bootstrap, error) {
-	if strings.TrimSpace(apiURL) == "" {
-		boot, err := loadBootstrapForStore(bootstrapPath)
-		if errors.Is(err, os.ErrNotExist) {
-			remedy := "Point -config at it, or pass -api URL naming a running node"
-			if needsKeyID {
-				remedy = "Point -config at it: a rekey needs the file even through " +
-					"-api, since it judges the rows against the secrets.active_key_id " +
-					"the file names"
-			}
-			return nil, fmt.Errorf("%s: %w\n\nThat file names this node, the way to "+
-				"the fleet's store from it, and the keyring that store is sealed "+
-				"under. %s", command, err, remedy)
-		}
-		return boot, err
+// is no fallback, so it is refused.
+func secretsBootstrap(bootstrapPath, apiURL, command string) (*config.Bootstrap, error) {
+	if strings.TrimSpace(apiURL) != "" {
+		return companyBootstrap(bootstrapPath)
 	}
-	boot, err := companyBootstrap(bootstrapPath)
-	if err != nil || boot != nil || !needsKeyID {
-		return boot, err
+	boot, err := loadBootstrapForStore(bootstrapPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s: %w\n\nThat file names this node, the way to "+
+			"the fleet's store from it, and the key that opens the fleet's own. Point "+
+			"-config at it, or pass -api URL naming a running node", command, err)
 	}
-	return nil, fmt.Errorf("%s: there is no Tier A file at %s, and a rekey reads from "+
-		"it the key it re-seals under (secrets.active_key_id): the rows are judged "+
-		"against that key, -dry-run's included, and the pass sends it for the node to "+
-		"check against the key it seals with. Point -config at a crewlet.yaml carrying "+
-		"the fleet's keyring; -api still names the node to go through", command, bootstrapPath)
+	return boot, err
 }
 
 // storeRun is one command's use of the company's secret store, which is what a
@@ -529,7 +490,7 @@ func routeSecretStore(ctx context.Context, environ config.Source, boot *config.B
 		}
 		return target, func() {}, nil
 	}
-	values, err := fleetSecrets(fs, boot)
+	values, err := fleetSecrets(fs)
 	if err != nil {
 		closeFleet()
 		return nil, nil, err
@@ -665,9 +626,9 @@ func listSecrets(ctx context.Context, sv *secretTarget, stdout io.Writer) error 
 		}
 	}
 	if held.Keys.Total > 0 {
-		// COUNTED, NEVER NAMED, and said at all because a rotation has to
-		// move them: a listing that stayed silent about them would read
-		// as a store holding nothing else.
+		// COUNTED, NEVER NAMED, and said at all because a listing that
+		// stayed silent about them would read as a store holding nothing
+		// else.
 		fmt.Fprintf(stdout, "\nand %d of the engine's own keys (the identity "+
 			"estate's), which no command reads or writes and a rekey moves\n",
 			held.Keys.Total)
@@ -676,7 +637,7 @@ func listSecrets(ctx context.Context, sv *secretTarget, stdout io.Writer) error 
 		if values := total(held.Identity.People); values > 0 {
 			fmt.Fprintf(stdout, "and %d personal values in the identity estate "+
 				"(names, addresses, passwords, second factors), sealed under the same "+
-				"keyring, which a rekey re-seals\n", values)
+				"keys, which a rekey re-seals\n", values)
 		}
 	}
 	return nil
@@ -977,12 +938,9 @@ func unsetSecret(ctx context.Context, sv *secretTarget, name string, stdout io.W
 	return nil
 }
 
-// rekeySecrets re-seals what sv holds under active, the run's Tier A
-// `secrets.active_key_id` ([secretsBootstrap]), or with dryRun reports what it
-// would re-seal.
-func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
-	dryRun bool, stdout io.Writer,
-) error {
+// rekeySecrets re-seals what sv holds under the fleet's key in use, or with
+// dryRun reports what it would re-seal.
+func rekeySecrets(ctx context.Context, sv *secretTarget, dryRun bool, stdout io.Writer) error {
 	if dryRun {
 		// LISTED FROM THE KEY ID COLUMN, which is denormalised out of the
 		// envelope for exactly this: reporting what a rekey would touch
@@ -992,7 +950,7 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 		if err != nil {
 			return err
 		}
-		held := inventory.Held
+		held, active := inventory.Held, inventory.Active
 		stale := 0
 		for _, r := range inventory.Rows {
 			if r.KeyID == active {
@@ -1001,10 +959,8 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 			stale++
 			fmt.Fprintf(stdout, "  %s (sealed under %s)\n", r.Name, r.KeyID)
 		}
-		// AND WHAT NO COMMAND NAMES, counted: a dry run that said "nothing
-		// to do" while the address index's key or every person's name was
-		// still under the old key would be the reading an operator retires
-		// that key on.
+		// AND WHAT NO COMMAND NAMES, counted: the address index's key and
+		// every person's name move as well.
 		engineStale := held.Keys.StaleUnder(active)
 		if engineStale > 0 {
 			fmt.Fprintf(stdout, "  %d of the engine's own keys (sealed under "+
@@ -1025,7 +981,6 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 				fmt.Fprintf(stdout, "  %d recorded SSH commands (sealed under another key)\n", accessStale)
 			}
 		}
-		waitOut(stdout, held, active)
 		if stale == 0 && engineStale == 0 && identityStale == 0 && accessStale == 0 {
 			fmt.Fprintf(stdout, "every secret is already sealed under %s\n", active)
 			noIdentityHere(stdout, sv, held.Identity == nil)
@@ -1036,7 +991,7 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 		noIdentityHere(stdout, sv, held.Identity == nil)
 		return nil
 	}
-	rekeyed, err := sv.Rekey(ctx, active)
+	rekeyed, err := sv.Rekey(ctx)
 	if err != nil {
 		return err
 	}
@@ -1048,14 +1003,13 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 		accessMoved = rekeyed.Access.Commands
 	}
 	if len(rekeyed.Moved) == 0 && rekeyed.EngineKeys == 0 && identityMoved == 0 && accessMoved == 0 {
-		fmt.Fprintf(stdout, "every secret is already sealed under %s\n", active)
+		fmt.Fprintf(stdout, "every secret is already sealed under %s\n", rekeyed.Under)
 	} else {
 		// THE NAMES, not a count: a pass that moved 12 of 13 rows raises
-		// a question a number cannot answer, and this is the last chance
-		// to see which rows are now safe to retire the old key over. The
-		// engine's own keys and the identity estate's values are the
-		// exception, counted for the listing's reason.
-		fmt.Fprintf(stdout, "re-sealed %d secrets under %s:\n", len(rekeyed.Moved), active)
+		// a question a number cannot answer. The engine's own keys and the
+		// identity estate's values are the exception, counted for the
+		// listing's reason.
+		fmt.Fprintf(stdout, "re-sealed %d secrets under %s:\n", len(rekeyed.Moved), rekeyed.Under)
 		for _, name := range rekeyed.Moved {
 			fmt.Fprintf(stdout, "  %s\n", name)
 		}
@@ -1071,61 +1025,7 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 		}
 	}
 	noIdentityHere(stdout, sv, rekeyed.Identity == nil)
-	// AND WHAT A REKEY CANNOT MOVE, read after it: the answer the operator
-	// drops the old key on has to include it.
-	inventory, err := sv.Inventory(ctx)
-	if err != nil {
-		return err
-	}
-	waitOut(stdout, inventory.Held, active)
 	return nil
-}
-
-// waitOut says what is still sealed under another key that no rekey moves,
-// and so keeps the old key on the ring until it is gone: live invitations,
-// because only a re-issue could carry the address again and its own claim
-// refuses one while the invitation is open, the Dashboard Assistant's
-// conversations, which leave only with their retention, the seats' executor
-// sessions, which leave with their rows, and the harness memory that waits,
-// which leaves once a node applies it.
-func waitOut(stdout io.Writer, held engineHeld, active string) {
-	if held.Assistant != nil {
-		if n := held.Assistant.Outside(active); n > 0 {
-			fmt.Fprintf(stdout, "%d values in Ask Crewlet conversations are "+
-				"sealed under another key and are not re-sealed: keep that key on the "+
-				"ring until none is left (a conversation leaves once it is untouched "+
-				"for 30 days, or when its owner clears it)\n", n)
-		}
-	}
-	if held.Executor != nil {
-		if n := held.Executor.Outside(active); n > 0 {
-			fmt.Fprintf(stdout, "%d executor sessions are sealed under another key "+
-				"and are not re-sealed: keep that key on the ring until none is left "+
-				"(a session leaves when a later turn of its conversation ends, when "+
-				"its seat's budget releases it, or once it is untouched for "+
-				"turn_engine.conversation_session.retention_days); dropped sooner, "+
-				"each reads as no session and its next turn starts fresh\n", n)
-		}
-	}
-	if held.Waiting != nil {
-		if n := held.Waiting.Outside(active); n > 0 {
-			fmt.Fprintf(stdout, "the harness memory of %d jobs waits to be applied "+
-				"and is sealed under another key: keep that key on the ring until none "+
-				"waits (a node applies it within a quarter of an hour once one can); "+
-				"dropped sooner, that memory is lost after 29 days without the key, "+
-				"or after a day where newer memory that waits needs its room, "+
-				"and for that first day what its seats learn waits behind it\n", n)
-		}
-	}
-	if held.Identity == nil {
-		return
-	}
-	if n := held.Identity.InvitationsOutside(active); n > 0 {
-		fmt.Fprintf(stdout, "%d outstanding invitations are sealed under another "+
-			"key and are not re-sealed: keep that key on the ring until each is "+
-			"redeemed or expires (at most %s after it was issued)\n",
-			n, credential.EnrolmentLinkLifetime)
-	}
 }
 
 // noIdentityHere says that a rotation through this backend did not reach the

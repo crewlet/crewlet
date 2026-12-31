@@ -8,8 +8,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -95,6 +97,22 @@ func StageOf(run PendingRun) RunStage {
 	return ""
 }
 
+// Stopped is since when nothing in run acts, zero while something may: from the
+// instant its job asked, while a person or another run is waited for or the answer
+// waits for its resume, which can be days; and from its ending's, since what its
+// harness still does then is the harness's own. A run parked on a call of its own
+// acts as long as the call does, and one whose approved call was made has acted since.
+func Stopped(run PendingRun) time.Time {
+	switch {
+	case run.Ending != nil:
+		return run.Ending.At
+	case run.WaitsOnCall(), run.HeldCall != nil && run.HeldCall.Calling():
+	case slices.Contains(Awaiting, run.Status), run.Status == StatusAnswered:
+		return run.AskedAt
+	}
+	return time.Time{}
+}
+
 // SameRequester reports whether a and b work for one requester, each read as
 // the ceiling composes it ([runPrincipal]): a seat by its handle, a credential
 // by its login, an outsider by the email thread they wrote in, a run's own work as
@@ -113,19 +131,24 @@ func SameRequester(a, b PendingRun) bool {
 // for, as [SameRequester] compares two runs. Never for a run held to a pin: an end does not
 // say which pin its turn was under.
 func SameRequesterAs(run PendingRun, seat string, worked *executorkeep.WorkedFor) bool {
-	if worked == nil || run.WorkingFor.Pin() != nil {
+	who := RequesterEnded(run)
+	switch {
+	case worked == nil || who.Name == "":
 		return false
+	case worked.Kind == executorkeep.WorkedForOwn:
+		return who == executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: seat}
 	}
+	return worked.Kind == who.Kind && worked.Name == who.Name
+}
+
+// RequesterEnded is whom run works for as the end of a turn for the very same names them, A SEAT'S
+// OWN WORK BY ITS SEAT ([SameRequesterAs]): the zero value where no end could.
+func RequesterEnded(run PendingRun) executorkeep.WorkedFor {
 	p := requesterOf(run)
-	switch worked.Kind {
-	case executorkeep.WorkedForOwn:
-		return p == principal{kind: principalSeat, id: seat}
-	case executorkeep.WorkedForSeat:
-		return p == principal{kind: principalSeat, id: worked.Name}
-	case executorkeep.WorkedForCredential:
-		return p == principal{kind: principalCredential, id: worked.Name}
+	if run.WorkingFor.Pin() != nil || p.kind != principalSeat && p.kind != principalCredential {
+		return executorkeep.WorkedFor{}
 	}
-	return false
+	return executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
 }
 
 // PinApart reports whether a and b work for one requester under two pins: not
@@ -150,7 +173,8 @@ func requesterOf(run PendingRun) principal {
 }
 
 // WorkedOn is what run's end says of its work: the reference of the item it is
-// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it.
+// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it, with
+// whose words from outside the company came with that ([wordsOver]).
 // One past the log's bounds is left out, never refused with the end.
 func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 	var item string
@@ -160,7 +184,7 @@ func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 		}
 	}
 	p := runPrincipal(run)
-	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name()}
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name(), WordsOf: wordsOver(run)}
 	if !worked.Within() {
 		return item, nil
 	}
@@ -483,4 +507,39 @@ func CarrierOf(run PendingRun) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: run.AgentHandle}
 	}
 	return nil
+}
+
+// WorksFor is [CarrierOf] of a run judged by what its work may have: a stranger's where only its ceiling
+// says that nobody knows who woke it, whom [CarrierOf] names by its own seat.
+func WorksFor(run PendingRun) *types.WorkingFor {
+	if run.WorkingFor == nil && run.CeilingKind == authz.CeilingStranger {
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	}
+	return CarrierOf(run)
+}
+
+// AddWords puts the words of the outsider that of names with r's work ([types.WithWords]), for a turn that
+// came to have them after it began. They stand on r's own carrier, so whatever goes by whom r works for
+// ([CarrierOf]) has them by itself, and on the one that its box pushes for. Whom the work is for stays, and
+// is named now where only r's requester or its seat said it. False where the words are there already, or the
+// work is the outsider's own.
+func (r *PendingRun) AddWords(of string) bool {
+	works := WorksFor(*r)
+	with := types.WithWords(works, r.AgentHandle, of)
+	had, _ := works.OutsidersWords()
+	if has, _ := with.OutsidersWords(); has == had {
+		return false
+	}
+	r.WorkingFor = with
+	if len(r.Repos) > 0 {
+		r.CodeWorkingFor = r.withItsWords(r.CodeWorkingFor)
+	}
+	return true
+}
+
+// withItsWords is w, whom r's box is to push for, with whose words r's work came. A checkout, and a launch that
+// carries one on, can have read that before the words came.
+func (r *PendingRun) withItsWords(w *types.WorkingFor) *types.WorkingFor {
+	of, _ := CarrierOf(*r).OutsidersWords()
+	return types.WithWords(w, r.AgentHandle, of)
 }

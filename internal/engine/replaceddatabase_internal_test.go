@@ -199,7 +199,39 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 				return countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-1' AND title = 'on B at generation 1'`) == 1
 			})
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
+			weighsTheTailOfAnEarlierGeneration(t, e, running)
 		})
+	}
+}
+
+// weighsTheTailOfAnEarlierGeneration is that a peer's row counts by a record of an EARLIER generation than e's own that the log
+// lost, and not by one of a later generation. Once that peer is evicted, it doesn't count any more.
+//
+// Mutations: weigh only who stands beside e's rows; ask who is evicted only of those in e's generation or a later one.
+func weighsTheTailOfAnEarlierGeneration(t *testing.T, e *Engine, running *runningLog) {
+	t.Helper()
+	// WITH NO BEAT MEANWHILE: one that read node-late's row would stop e's applier at that later generation, as it should,
+	// and the eviction below would never be applied here.
+	s := e.core.Load().log
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	for node, gen := range map[string]uint32{"node-early": 0, "node-late": running.runner.Committed().Generation + 1} {
+		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: gen, Seq: 99_999,
+				CheckpointStoredAt: time.Now().UTC(), StreamCreatedAt: running.runner.KeyedTo()}}}); err != nil {
+			t.Fatalf("publish %s's row: %v", node, err)
+		}
+	}
+	in, err := e.reanchorInputs(t.Context(), running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Ahead) != 1 || in.Ahead[0].Node != "node-early" || in.Ahead[0].Held == statelog.HeldThere {
+		t.Errorf("in generation %d it weighs %+v, want node-early alone, whose record nobody else holds", in.Generation, in.Ahead)
+	}
+	mustEvict(t, e, "an eviction of the peer behind", "op-early", "node-early")
+	if in, err = e.reanchorInputs(t.Context(), running); err != nil || len(in.Ahead) != 0 {
+		t.Errorf("with node-early evicted it weighs %+v (%v), want nobody", in.Ahead, err)
 	}
 }
 

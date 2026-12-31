@@ -25,7 +25,7 @@ import (
 // Rows are read through the estate router wherever the seat runs: a seats-only
 // node holds no log, and the capture may be another node's keep, which a
 // `linearizable` read waits for. The sealed object opens through the domain's
-// session store over the Tier A keyring. Which session a launch continues is
+// session store over the fleet's keys. Which session a launch continues is
 // asked before the runner builds briefs ([agentLauncher.ProbeSession]); which
 // member takes it, and whether the budget can carry it, once they exist
 // ([agentLauncher.launch], [launchFloor]).
@@ -73,15 +73,15 @@ func (r executorRestore) CopiedSession(ctx context.Context, handle, turn string)
 var _ sandbox.SessionSearches = executorRestore{}
 
 // Searched reads the seat's other sessions a harness searching its own store
-// is handed, those kept within kept, through the estate router's reads, at
-// [executordomain.SearchedRead]'s level, each the sandbox's view of its row,
-// with the heads the read's bound cut.
+// is handed, those kept within kept that hold no email sight does not see,
+// through the estate router's reads, at [executordomain.SearchedRead]'s level,
+// each the sandbox's view of its row, with the heads the read's bound cut.
 func (r executorRestore) Searched(ctx context.Context, handle, conversationKey, harness string,
-	kept executorkeep.SearchedKept) (sandbox.SearchedRows, error) {
+	kept executorkeep.SearchedKept, sight executorkeep.EmailSight) (sandbox.SearchedRows, error) {
 	if r.engine.router == nil {
 		return sandbox.SearchedRows{}, errors.New("this node has no estate router to read the executor log through")
 	}
-	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, kept,
+	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, kept, sight,
 		executordomain.SearchedRead())
 	if err != nil {
 		return sandbox.SearchedRows{}, err

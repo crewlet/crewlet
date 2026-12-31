@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -82,13 +83,20 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 
 // A RUN'S END SAYS WHOM IT WORKED FOR, by the kind its ceiling composes and the name a
 // line gives them. An outsider has none there: a name of theirs is theirs to choose, and
-// their thread's id would be read as one.
+// their thread's id would be read as one. WHOSE WORDS CAME WITH THE WORK stands beside it,
+// theirs too: a word where a newer build spells them another way, which a record's bound may
+// not take.
 //
-// Mutation: leave a kind out and its run's end says nothing of whom it was for; record
-// the principal's id for its name and the outsider is named by a thread.
+// Mutations, each red: leave a kind out and its run's end says nothing of whom it was for;
+// record the principal's id for its name and the outsider is named by a thread; or leave out
+// whose words came with it, or record a spelling nobody here reads.
 func TestWhomARunWorkedForIsRecordedByKind(t *testing.T) {
 	t.Parallel()
 	outsider := types.OutsiderOf(uuid.New())
+	theirs := outsider.Login
+	forAna := func(words string) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", WordsOf: words}
+	}
 	for name, tc := range map[string]struct {
 		run  sandbox.PendingRun
 		want executorkeep.WorkedFor
@@ -99,9 +107,17 @@ func TestWhomARunWorkedForIsRecordedByKind(t *testing.T) {
 		"a credential's": {sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci", RequesterApps: iam.Apps},
 			executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential, Name: "token:ci"}},
 		"an outsider's": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: outsider},
-			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider, WordsOf: theirs}},
 		"an outsider's, handed on by a person": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
-			WorkingFor: outsider}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+			WorkingFor: outsider}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider, WordsOf: theirs}},
+		"an outsider's of no thread": {sandbox.PendingRun{AgentHandle: "swe",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForOutsider}},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger, WordsOf: types.WordsUntold}},
+		"a person's, with an outsider's words": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: forAna(theirs)}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "ana", WordsOf: theirs}},
+		"a person's, with words a newer build spells": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: forAna(strings.Repeat("guest:", 20))},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "ana", WordsOf: types.WordsUntold}},
 		"a stranger's": {sandbox.PendingRun{AgentHandle: "swe",
 			WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}},
 			executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}},
@@ -157,7 +173,7 @@ func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
 // since an end does not say which pin its turn was under.
 //
 // Mutations, each red: read a pinned run as its requester's own; take a credential for the
-// seat of its name; or read a seat's own work as anybody's.
+// seat of its name; read a seat's own work as anybody's; or name an outsider or a stranger.
 func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
 	t.Parallel()
 	seat, own := executorkeep.WorkedForSeat, executorkeep.WorkedForOwn
@@ -187,6 +203,11 @@ func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
 	} {
 		if got := sandbox.SameRequesterAs(tc.run, "qa", tc.worked); got != tc.same {
 			t.Errorf("%s: SameRequesterAs = %v, want %v", name, got, tc.same)
+		}
+	}
+	for name, run := range map[string]sandbox.PendingRun{"an outsider": outsiders, "a stranger": strangers, "a person, under a pin": pinned} {
+		if who := sandbox.RequesterEnded(run); who != (executorkeep.WorkedFor{}) {
+			t.Errorf("work for %s is said to be for %+v, whom no end names", name, who)
 		}
 	}
 }
@@ -509,6 +530,30 @@ func TestARunIsCarriedAsWhateverHandedItOnPinIncluded(t *testing.T) {
 			if held[0] != iam.GrantWorklet {
 				t.Errorf("%s: editing the carrier's pin edited the run's, now %v", name, held)
 			}
+		}
+	}
+}
+
+// WORK THAT NOBODY KNOWS WHO WOKE IS A STRANGER'S WHERE IT IS JUDGED BY WHAT IT MAY HAVE, though the run is carried on
+// as its seat's own; one that anything names somebody for is theirs, as it is carried.
+//
+// Mutation: answer [sandbox.CarrierOf] for every run, or the ceiling before what the run was handed on by.
+func TestAStrangersRunIsJudgedAsAStrangers(t *testing.T) {
+	t.Parallel()
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	lead := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lead"}
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want *types.WorkingFor
+	}{
+		"one a stranger woke":     {sandbox.PendingRun{AgentHandle: "swe", CeilingKind: authz.CeilingStranger}, stranger},
+		"one nobody woke":         {sandbox.PendingRun{AgentHandle: "swe"}, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe"}},
+		"one its requester woke":  {sandbox.PendingRun{AgentHandle: "swe", Requester: "lead", CeilingKind: authz.CeilingRequester}, lead},
+		"one handed on to it":     {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: lead, CeilingKind: authz.CeilingStranger}, lead},
+		"one of a run without id": {sandbox.PendingRun{}, nil},
+	} {
+		if got := sandbox.WorksFor(tc.run); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s works for %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

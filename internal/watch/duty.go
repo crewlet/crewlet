@@ -26,9 +26,9 @@ type Watches interface {
 	// is gone.
 	InProgress(ctx context.Context, item string) (bool, error)
 	RecordWatch(ctx context.Context, opID string, rec worklet.WatchRecord) error
-	// Wake moves item's start to now with said as its wait's words, so its
-	// assignee's pickup hands it once.
-	Wake(ctx context.Context, opID, item, said string) error
+	// Wake moves the start of w's item to now with said as its wait's words, so
+	// its assignee's pickup hands it once.
+	Wake(ctx context.Context, opID string, w worklet.Watch, said string) error
 }
 
 // Run is a watch's instants, which only the coordination store keeps: a run
@@ -164,7 +164,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if len(said) > worklet.MaxWaitReason {
 		said = said[:worklet.MaxWaitReason]
 	}
-	if err := d.Watches.Wake(ctx, opID(w.ID, "wake", now), w.Task, said); err != nil {
+	if err := d.Watches.Wake(ctx, opID(w.ID, "wake", now), w, said); err != nil {
 		return err
 	}
 	return d.end(ctx, w, worklet.WatchWoke, Kept(result))

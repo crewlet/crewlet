@@ -1451,6 +1451,9 @@ func (d dispatcher) send(ctx context.Context, f dispatch) dispatched {
 	wake.TaskID, wake.Agent, wake.RoleName, wake.ScheduledAt = runID, f.agentID.String(), f.seat.Name, f.at.UTC()
 	task := events.New(wake, trace)
 	task.Source = "scheduler"
+	if wake.FollowUp != nil {
+		task.Emails = wake.FollowUp.Emails
+	}
 	task.ID = f.eventID
 	if task.ID == uuid.Nil {
 		task.ID = f.claim

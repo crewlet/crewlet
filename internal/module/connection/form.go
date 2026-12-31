@@ -756,6 +756,27 @@ func (c *Connection) Sealed(agent string) []string {
 	return names
 }
 
+// Left is what of those values stays, by name, when the connection goes and nothing is
+// taken back at the vendor: works is what the vendor still takes, a secret that nobody
+// is shown ([Connection.Kept]) among it, and found is what was only read or answered there.
+func (c *Connection) Left(agent string, read Lookup) (works, found []string) {
+	party, _ := c.party(agent)
+	for _, keep := range party.Keeps {
+		if !keep.Stored() {
+			continue
+		}
+		name := c.SecretName(keep.Name, agent)
+		switch value, _ := read(name); {
+		case value == "":
+		case keep.Secret || keep.Make != "":
+			works = append(works, name)
+		default:
+			found = append(found, name)
+		}
+	}
+	return works, found
+}
+
 // Kept is what of those values a person may want to see. A secret that the module's
 // program tells the vendor is nobody's to paste.
 func (c *Connection) Kept(agent string, read Lookup) []Kept {

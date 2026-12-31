@@ -155,6 +155,11 @@ func TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried(t *testi
 		{dir: home + "/.claude/skills", left: executorkeep.LeftHoldsHarnessFiles},
 		{dir: home + "/.claude/agents/notes", left: executorkeep.LeftHoldsHarnessFiles},
 		{dir: home + "/.claude/notes", place: ".claude/notes"},
+		{dir: home + "/workspace/.claude", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/rules/notes", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/skills", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/AGENTS.md", left: executorkeep.LeftHoldsHarnessFiles},
+		{dir: home + "/workspace/.claude/notes", place: "workspace/.claude/notes"},
 		{dir: home + "/workspace", left: executorkeep.LeftInCheckout},
 		{dir: home + "/workspace/repo/notes", gitRoot: home + "/workspace/repo", left: executorkeep.LeftInCheckout},
 		{dir: home + "/notes", gitRoot: home, place: "notes"},
@@ -413,6 +418,9 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 			changes: []string{"-" + cm + "b.md"}},
 		{name: "no init line", stream: func(string) string { return `{"type":"assistant"}` + "\n" },
 			left: executorkeep.LeftPlaceUnchecked, changes: []string{"-" + cm + "b.md"}},
+		{name: "a harness that printed nothing, beside the run's own lines", stream: func(string) string {
+			return `{"type":"crewlet.claude_plugins","on":[]}` + "\n\n" + `{"type":"crewlet.claude_unreviewed","why":"release"}` + "\n"
+		}, changes: []string{"-" + cm + "b.md"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

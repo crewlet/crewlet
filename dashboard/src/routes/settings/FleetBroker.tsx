@@ -56,6 +56,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NetworkGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
@@ -478,6 +479,22 @@ export function BrokerRemoveDialog({
           </Button>
         </>
       }
+      outcome={
+        heard?.kind === "refused" ? (
+          <Refused>
+            <span className="col" style={{ gap: 6 }}>
+              <span>{heard.detail}</span>
+              {heard.hint && <span className="t-caption">{heard.hint}</span>}
+            </span>
+          </Refused>
+        ) : heard?.kind === "unanswered" ? (
+          <Refused variant="warning">
+            <span>
+              <strong>No answer</strong> ({heard.why}). Check the panel before sending again.
+            </span>
+          </Refused>
+        ) : null
+      }
     >
       <p className="t-body secondary" style={{ margin: 0 }}>
         <InlineCode>{voterLabel(node, peer)}</InlineCode> stops counting in elections. Use this for
@@ -496,21 +513,6 @@ export function BrokerRemoveDialog({
           aria-label={`Type ${id} to confirm`}
         />
       </label>
-      {heard?.kind === "refused" && (
-        <Callout variant="danger" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            <span>{heard.detail}</span>
-            {heard.hint && <span className="t-caption">{heard.hint}</span>}
-          </span>
-        </Callout>
-      )}
-      {heard?.kind === "unanswered" && (
-        <Callout variant="warning" role="alert">
-          <span>
-            <strong>No answer</strong> ({heard.why}). Check the panel before sending again.
-          </span>
-        </Callout>
-      )}
     </Modal>
   );
 }

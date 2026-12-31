@@ -411,8 +411,8 @@ func refusalDetail(p Presented, key string) string {
 			what = "key " + key
 		}
 		return "it presented " + what + ", which no key of this node's secrets.keys " +
-			"derives: the two nodes' keyrings differ — give both the same keys, or " +
-			"finish the rotation (docs/concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost)"
+			"derives: the two nodes' files have different keys — give both the same, or " +
+			"finish the change of the key (docs/concepts/secret-store.md#changing-the-key-in-the-file)"
 	default:
 		return "it presented key " + key + " with a credential this node's material " +
 			"for that id does not produce: the same key id carries different material " +

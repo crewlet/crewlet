@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -275,15 +276,14 @@ func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at state
 // backupOptions is the backup service as the engine alone can wire it. Logs is
 // the register's, so a domain registered later is in every manifest.
 func (e *Engine) backupOptions() (backup.Options, error) {
-	// The keyring the appliers open every record with, since the records a
-	// restore replays past the copy are read for the files they name.
-	records, err := e.RecordKeyring()
-	if err != nil {
-		return backup.Options{}, err
-	}
 	var streamDir string
+	var file secrets.Keyring
 	if e.boot != nil {
 		streamDir = e.boot.Stream.StoreDir
+		var err error
+		if file, err = keysIn(e.boot); err != nil {
+			return backup.Options{}, err
+		}
 	}
 	return backup.Options{
 		Store: e.backends.Store,
@@ -307,7 +307,10 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// trim hold and its announced backup point.
 		NodeID:  e.Node().ID(),
 		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide, Bucket: natsobj.Stream},
-		Keyring: records,
+		// What the appliers open every record with, since the records that a
+		// restore replays past the copy are read for the files they name.
+		Keyring: e.keys.Signing(),
+		File:    file,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
 		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {

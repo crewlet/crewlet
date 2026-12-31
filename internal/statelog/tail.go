@@ -75,9 +75,10 @@ func WalkRemedy(fault error) string {
 	var unopened *UnopenedRecord
 	switch {
 	case errors.As(fault, &unopened) && errors.Is(fault, ErrRecordUnverified):
-		return fmt.Sprintf("The record at %d is signed under the key %q, which this node's `secrets.keys` doesn't "+
-			"hold, so nobody here can say what it is, and the discard flag doesn't accept it either. Add that key "+
-			"to this node's configuration, restart it and re-run", unopened.Seq, unopened.KeyID)
+		return fmt.Sprintf("The record at %d is signed under the key %q, which this node doesn't hold, so nobody "+
+			"here can say what it is, and the discard flag doesn't accept it either. The node's warning "+
+			"`fleet_key_shut` names the key that its `secrets.keys` needs: add it, restart the node and re-run",
+			unopened.Seq, unopened.KeyID)
 	case unopened != nil:
 		return fmt.Sprintf("The record at %d isn't signed by this fleet, so nobody can say what it is, and asking "+
 			"again reads the same. Look at who can write to the broker", unopened.Seq)
@@ -523,8 +524,13 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 // skips is which records a reanchor from these facts into opens makes void with nobody asked, up
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
+	return in.skipsOver(opens, in.opensOver())
+}
+
+// skipsOver is [ReanchorInputs.skips], with whether the next generation is opened over the one these rows go on in.
+func (in ReanchorInputs) skipsOver(opens uint32, over bool) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	over := which == ReanchorReplaced && in.opensOver()
+	over = over && which == ReanchorReplaced
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
 		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal

@@ -267,6 +267,28 @@ type ReanchorInputs struct {
 	// up ([ReanchorPlan.GivenUp]) unless these went through its record.
 	Ahead []AheadPeer
 
+	// Kept is what the log's newest generation was opened over and the log lost since, the newest first, and who holds it, this
+	// node included ([WhoHolds]).
+	Kept []LostRecord
+
+	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
+	OwnTail *LostRecord
+
+	// ReadOn is the evicted nodes that count again once they were started and have read on ([WhoHolds]).
+	ReadOn []ReadsOn
+
+	// TailGivenUp is who gave these rows up as they are, so that this node takes a snapshot without them by itself. Zero without an
+	// OwnTail.
+	TailGivenUp RowsGivenUp
+
+	// Others is every other node's row, one that stands evicted included.
+	Others []RegisterRow
+
+	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([OnceEvicted]), and EachWay the nodes whose
+	// rows would give up what the log holds ([EachWay]).
+	AfterEviction VoidedBy
+	EachWay       map[string]VoidedBy
+
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
 	OnLog []GivenUp
@@ -560,7 +582,7 @@ func (in ReanchorInputs) passed() error {
 		"from it and these rows never had them.%s %s. %s. Otherwise nothing brings them back: re-run with the force flag, "+
 		"which opens the next generation from these rows and what the log holds. THAT MAKES THE LOSS FINAL, of any "+
 		"eviction among them too: look at `crewlet retention status` afterwards. A node that comes back later takes this "+
-		"one's rows", in.Stream, in.FirstSeq, in.Position, in.Generation, gone.From, gone.To, apart, putBack, others)
+		"one's rows", in.Stream, in.FirstSeq, in.Position, in.Generation, gone.From, gone.To, apart, in.putBack(), others)
 }
 
 // FurtherPeer is a peer of [ReanchorInputs.FurtherOnDeleted].
@@ -614,8 +636,11 @@ type ReanchoredElsewhere struct {
 // WHERE THERE IS NOTHING TO RE-ANCHOR the first is left to [ReanchorInputs.Case], whose
 // refusal names those peers itself.
 func (in ReanchorInputs) Splitting() error {
+	if adopt := in.adoption(); adopt != nil {
+		return adopt
+	}
 	if splitting := in.splitting(); splitting != nil {
-		return in.unfloored(in.withCameBack(splitting))
+		return in.unfloored(in.withCameBack(in.evictingGivesUp(splitting)))
 	}
 	return nil
 }
@@ -625,7 +650,7 @@ func (in ReanchorInputs) Refused(refused error) error {
 	if len(in.ReanchoredPeers) == 0 {
 		return refused
 	}
-	return in.unfloored(in.withCameBack(refused))
+	return in.unfloored(in.withCameBack(in.evictingGivesUp(refused)))
 }
 
 // splitting is [ReanchorInputs.Splitting] without what isn't known of the evictions it names.
@@ -683,10 +708,18 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 			alone = " From these rows it can evict nobody. They're all that generation was opened over, so where no " +
 				"other node is left, re-run with the force flag, which gives up nothing."
 		}
-		return refuseReanchor("%s rows of generation %d of %s or a later one, and this node's database was replaced "+
-			"since that was opened. Adopt %s, which holds all of it: this node does so by itself while one is there to "+
-			"give. A peer that's gone for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation,
-			in.Stream, snapshot, evict, alone)
+		adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself while one is there to give", snapshot)
+		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
+			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". " + in.Followed.putsBack(in) +
+				" To take the snapshot all the same, stop this node. Then " +
+				EvictOrMoveAside + ". " + AsksOnce
+		} else if own != nil {
+			adopt = fmt.Sprintf("Adopt %s: this node does so by itself while one is there to give. That gives up %s, as was decided "+
+				"%s", snapshot, own, in.TailGivenUp.said())
+		}
+		return refuseReanchor("%s rows of generation %d of %s or a later one, and %s since that was opened. %s. A peer that's gone "+
+			"for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation, in.Stream, in.Followed.behind(), adopt,
+			evict, alone)
 	}
 	if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
 		return refuseReanchor("%s already re-anchored %s, and this node's rows are "+
@@ -1101,7 +1134,7 @@ type ReanchorPlan struct {
 	// Opens is, for the REPLACED case, that Generation is a new one, over the one these rows go
 	// on into, which is From: they end up other than the rows there, or short of what this node had read
 	// there ([ReanchorInputs.opensOver]).
-	// HoldsMore is then that nothing is lost, and Holders is [Followed.Holders].
+	// HoldsMore is then that nothing is lost, and Holders who may hold what is ([Followed.everyHolder]).
 	Opens, HoldsMore bool
 	Holders          []string
 
@@ -1207,8 +1240,8 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		return "", 0, refuseReanchor("%s holds this node's own record that opened generation %d, and "+
 			"this node's rows are older than that: its database was replaced by an older copy. The "+
 			"applier stops at that record, and a reanchor can't bring rows that old on. If you still have "+
-			"the database it replaced, stop this node, put the replaced database back and start it again, "+
-			"which loses nothing. If you don't, do the same with this node's newest backup. %s", in.Stream, in.OwnOpened, in.withoutReplaced())
+			"the database it replaced, %s. If you don't have it, do the same with this node's newest backup. %s", in.Stream, in.OwnOpened,
+			in.back("the replaced database"), in.withoutReplaced())
 	}
 	if in.lostRead() && len(in.ReanchoredPeers) == 0 {
 		if len(in.servedBy()) > 0 {
@@ -1240,7 +1273,7 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			}
 			onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. A trim "+
 				"may take what is below %d at any time, so from these rows this node can evict nobody. %s. %s", past,
-				snapshot, in.Trim.Floor, putBack, in.withoutReplaced())
+				snapshot, in.Trim.Floor, in.putBack(), in.withoutReplaced())
 			if len(in.evictable()) > 0 {
 				onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. %s",
 					past, snapshot, in.someRemedy())
@@ -1374,7 +1407,7 @@ func (in ReanchorInputs) Discarding() error {
 	if in.served() {
 		return in.losing(nil) // no record becomes void
 	}
-	return in.losing(in.behindSaid(in.regaining(in.discarding())))
+	return in.losing(in.evictedRuns(in.behindSaid(in.regaining(in.discarding()))))
 }
 
 // discarding is [ReanchorInputs.Discarding] of the log's records alone.
@@ -1384,7 +1417,7 @@ func (in ReanchorInputs) discarding() error {
 		return refuseReanchor("this node stood in generation %d of %s, whose opening record a trim removed. %s. If so, "+
 			"no node applied what the log still holds of generation %d after it, and a reanchor here does. %s. Otherwise "+
 			"re-run with the discard flag, which goes on over generation %d and gives up any later one", in.Followed.Generation,
-			in.Stream, in.Followed.Unsure, in.Followed.Generation, putBack, in.Followed.Generation)
+			in.Stream, in.Followed.Unsure, in.Followed.Generation, in.putBack(), in.Followed.Generation)
 	case in.Skipped.Newest == nil:
 	case in.Followed.undecided(), in.Followed != nil && in.Followed.Off && in.Skipped.Newest.Seq <= in.Followed.Cursor:
 		return in.Skipped.unnamed(in.Followed.dropping(in, in.Skipped))
@@ -1433,11 +1466,11 @@ func (in ReanchorInputs) discarding() error {
 		"instead by not re-anchoring this node: replace its rows with a peer's "+
 		"that followed the log (stop it, "+MoveAside+" and "+
 		"start it again: %s), which gives "+
-		"up what only this node's rows hold. "+AsksOnce+".%s If this node's database was replaced by an older copy, "+
-		"put the replaced one back instead, or this node's newest backup, which can hold them. "+
+		"up what only this node's rows hold. "+AsksOnce+".%s If this node's database was replaced by an older copy, the "+
+		"replaced one can hold them, and so can this node's newest backup: %s. "+
 		"Or discard them: re-run with the "+
 		"discard flag. %s%s%s", in.Stream, *in.Unheld,
-		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq, in.startedEmpty(), in.readmitFirst(),
+		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq, in.startedEmpty(), in.readmitFirst(), in.back("either"),
 		unheldCaveat(*in.Unheld), in.writesOn(), lost)
 }
 
@@ -1474,12 +1507,12 @@ func (in ReanchorInputs) skipping() error {
 	keeps := "None of them is evicted. If one can still come back with its rows, start it, and this node " +
 		"takes its snapshot, which keeps them. "
 	if slices.Contains(lost.Writers, in.Node) {
-		keeps = "This node wrote there, so its database was replaced since, by an older copy or an empty one. " + putBack + ". "
+		keeps = "This node wrote there, so its database was replaced since, by an older copy or an empty one. " + in.putBack() + ". "
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
 			"%s. If one that wrote there can still come back with its rows, start it. Where it's evicted, %s. This node "+
-			"then takes its snapshot, which keeps them. ", lost.Unstood, putBack, thenReadmit("<node>"))
+			"then takes its snapshot, which keeps them. ", lost.Unstood, in.putBack(), thenReadmit("<node>"))
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+
@@ -1540,13 +1573,21 @@ func (in ReanchorInputs) heldFurther() error {
 		holds = append(holds, own)
 		keep, takes = "TO KEEP WHAT THEY HOLD", "it then takes those rows, which gives up what only its own hold"
 	}
+	to := furthestOf(givenOf(ahead))
+	gives, some := in.EachWay[to]
+	if some || slices.ContainsFunc(in.Followed.Held, func(r LostRecord) bool { return !r.heldBy(to) }) {
+		keep = "TO KEEP WHAT THEY HOLD"
+	}
+	if some {
+		takes += fmt.Sprintf(". Going on there gives up %s", gives.said())
+	}
 	return refuseReanchor("this node's database was replaced, or its reanchor stopped, and its rows reach %d in generation "+
-		"%d. "+putBack+". %s, so those rows may hold what this node would go on without. %s, "+
+		"%d. %s. %s, so those rows may hold what this node would go on without. %s, "+
 		"evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, and readmit this node there: "+
 		"%s. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
 		"from and re-run. If no such node is left, re-run with the force flag. Either gives up what only that peer's rows "+
-		"hold", in.reach(), in.Generation, strings.Join(holds, ". Besides, "), keep, in.Node, in.Node,
-		furthestOf(givenOf(ahead)), takes)
+		"hold", in.reach(), in.Generation, in.putBack(), strings.Join(holds, ". Besides, "), keep, in.Node, in.Node,
+		to, takes)
 }
 
 // surpassed is the refusal of a reanchor here while a peer's rows hold history that the log and these
@@ -1670,17 +1711,20 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 			return ReanchorPlan{}, refusal
 		}
 	}
+	if adopt := in.adoption(); adopt != nil {
+		return ReanchorPlan{}, adopt // no answer to anything below leads elsewhere while that one serves
+	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
-	discards := in.behindSaid(in.regaining(in.discarding()))
+	discards := in.evictedRuns(in.behindSaid(in.regaining(in.discarding())))
 	asks := discards != nil && !guard.Discard
 	if asks && in.Skipped.Newest == nil && in.BroughtBack().Newest == nil && in.Behind.Newest() == nil &&
 		!in.unsure() {
-		return ReanchorPlan{}, in.losing(discards)
+		return ReanchorPlan{}, in.Followed.besides(in, in.losing(discards))
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		if in.goesOn() {
-			refusal = in.besideUnread(refusal, in.surpassed())
+			refusal = in.Followed.besides(in, in.besideUnread(refusal, in.surpassed()))
 		}
 		return ReanchorPlan{}, refusal
 	}
@@ -1893,7 +1937,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
 		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
 		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
+			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.Followed.besides(in, refusal)))
 		}
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
@@ -1937,7 +1981,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, in.unnumbered()
 	}
 	plan.Opens, plan.Generation, plan.From = true, in.Next(), in.Followed.Generation
-	plan.Holders, plan.Evicted = in.Followed.Holders, in.Followed.Evicted
+	plan.Holders, plan.Evicted = in.Followed.everyHolder(), in.Followed.Evicted
 	if plan.Generation > MaxGeneration {
 		return ReanchorPlan{}, refuseReanchor("%s is at generation %d, the last the packed position can carry",
 			in.Stream, plan.Generation-1)

@@ -100,17 +100,22 @@ const memorySpans = " Your sessions and memory " + spanPeople
 const memoryKept = memorySave + memoryRead + memorySpans
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's is off, and Kimi Code, OpenCode and Pi keep none.
+// Kimi Code, OpenCode and Pi keep none.
 const memoryNone = "Nothing you save outlasts this run: your harness keeps no memory for this seat. " +
 	"Your sessions " + spanPeople
 
 // spanPeople is the seat's one rule for what its past holds: its sessions
 // (list_sessions, read_session, a harness's own session search) and any
 // memory are the seat's whoever each turn worked for, held to no one person's
-// ceiling (ADR-0073), so the seat judges what of one person's material it
-// passes on.
+// ceiling (ADR-0073) but for its emails ([spanEmails]), so the seat judges what
+// of one person's material it passes on.
 const spanPeople = "span everyone this seat has worked for: judge what of one person's material you pass " +
 	"to another."
+
+// spanEmails follows [spanPeople] where the run is offered the email tools: the one
+// thing of its past that the engine keeps from a turn, so that the seat doesn't tell
+// whoever it works for that there was no such turn.
+const spanEmails = " Of turns that held an email, your sessions show only those whose email this turn may see."
 
 // memoryNoneOwn opens the section where no harness of the chain keeps the
 // seat's memory but one's vendor keeps its own (GitHub Copilot CLI's), whose
@@ -120,13 +125,18 @@ const memoryNoneOwn = "Only what the note below names outlasts this run, and it 
 // memorySection is the section for m: what keeps the seat's memory, then
 // [memoryKept], then the keepers' note, where the chain has keepers; then the
 // note on a memory a vendor keeps, where the chain has one. [memorySave] is
-// said wherever a run can save, a vendor's memory included.
-func memorySection(m SeatMemory) []string {
+// said wherever a run can save, a vendor's memory included, and [spanEmails]
+// where offered has the email tools.
+func memorySection(m SeatMemory, offered []string) []string {
+	emails := ""
+	if emailSection(offered) != nil {
+		emails = spanEmails
+	}
 	switch {
 	case len(m.Keepers) == 0 && m.Elsewhere == "":
-		return []string{yourMemoryHeading, memoryNone}
+		return []string{yourMemoryHeading, memoryNone + emails}
 	case len(m.Keepers) == 0:
-		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans, m.Elsewhere}
+		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans + emails, m.Elsewhere}
 	}
 	kept := "Only your harness's own memory outlasts this run"
 	if m.Unkept || m.UnkeptCell {
@@ -145,7 +155,7 @@ func memorySection(m SeatMemory) []string {
 	if m.Elsewhere != "" {
 		kept += "What another saves lasts only as the last note below says. "
 	}
-	section := []string{yourMemoryHeading, kept + memoryKept}
+	section := []string{yourMemoryHeading, kept + memoryKept + emails}
 	if m.Note != "" {
 		section = append(section, m.Note)
 	}
@@ -170,12 +180,13 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget: Claude Code's (how a note names its project),
-// Antigravity CLI's and GitHub Copilot CLI's (the scopes it may be offered and
+// slipping past the budget: Claude Code's (how a note names its project, and
+// what else of a run the seat keeps), Codex's and Antigravity CLI's (what of
+// a run it keeps) and GitHub Copilot CLI's (the scopes it may be offered and
 // where, who reads it and wrote its recall). A whole number of budgetStep, set
-// by its rule (budget_test.go). Only that test's room reads it: nothing caps or
-// reserves a note at run time.
-const MemoryNoteTokens = 500
+// by its rule (budget_test.go).
+// Only that test's room reads it: nothing caps or reserves a note at run time.
+const MemoryNoteTokens = 800
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -186,8 +197,8 @@ func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteT
 // TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
 // on fails internal/sandbox/executor's roll of them rather than passing the
 // budget unmeasured. Counted in runes, not tokens, so a short name fails too.
-// The six keepers' names fill it.
-const MemoryKeepersRunes = 79
+// The seven keepers' names fill it.
+const MemoryKeepersRunes = 86
 
 // MemoryKeepersFit reports whether keepers, listed, are within
 // [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which
@@ -335,7 +346,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading(KeyUntrustedText, untrustedTextHeading, provenance.StandingInstruction)
 	// What may go into the memory, beside how fenced text is read; then where
 	// the seat's harness keeps it, in that harness's own words.
-	b.Heading(KeyYourMemory, memorySection(in.Memory)...)
+	b.Heading(KeyYourMemory, memorySection(in.Memory, in.OfferedTools)...)
 
 	// First of the prefetched blocks: the trigger's own context before what
 	// is retrieved about it.
@@ -440,12 +451,13 @@ func emailSection(offered []string) []string {
 	return []string{"\n## Email", EmailRules}
 }
 
-// EmailRules are the rules that an answer is checked by before it leaves
+// EmailRules are the rules that an email is checked by before it leaves
 // (internal/email/mailcheck), said beforehand, since each round that the check asks for keeps
 // somebody waiting.
-const EmailRules = "People write to your own address. Where an email started the turn, answer with `" + toolname.SendEmail +
-	"`, in plain text, or say with `" + toolname.CloseEmail + "` that it needs no answer: they wait for one of the two. " +
-	"Every answer is checked before it leaves:\n" +
+const EmailRules = "People write to your own address. Where an email of theirs started the turn, answer with `" + toolname.SendEmail +
+	"`, in plain text, or say with `" + toolname.CloseEmail + "` that it needs no answer: the turn isn't done before one of the two. " +
+	"Where the company's own work needs it, `" + toolname.SendEmail + "` also writes to somebody first, never to win a customer. " +
+	"Their answer starts a turn of yours. Every email is checked before it leaves, with who asked you for it:\n" +
 	"- Promise, price and state only what something you read bears out.\n" +
 	"- No password, no key, nothing about another person, no advertisement, and to anybody outside nothing of the " +
 	"company's plans, figures and talk.\n" +

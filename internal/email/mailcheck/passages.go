@@ -15,8 +15,8 @@ const (
 	// tokens. Two hundred would be 65,000, and 150 such emails a day would use up a
 	// budget of ten million.
 	maxGiven = 30 << 10
-	// maxOrder is how much of an order it is shown: a long message in a chat. What is longer
-	// has a document in it.
+	// maxOrder is how much of an order it is shown, and so what is kept of one: a long message in
+	// a chat. What is longer has a document in it.
 	maxOrder = 4 << 10
 	// aroundEach is what one text costs beside its words: the two lines of its fence, the
 	// one above it and the empty one behind it.
@@ -164,18 +164,30 @@ func passages(text string, all []email.Source, room int) []email.Source {
 	return WithMore(shown, more)
 }
 
-// shortened is an order as the check is shown it. A long one begins with who asked and for what,
-// so its first piece is always there, and of the rest the places that the email rests on.
-func shortened(text, order string) string {
+// Order is an order as the check of an email that says text is shown it, at most 4 KB, or what its
+// agent had said before that. It begins with who asked and for what and ends with what they said
+// last, which can take back the rest. So of a long one these two pieces are always there, and of the
+// others the places that the email rests on.
+func Order(text, order string) string {
 	if len(order) <= maxOrder {
 		return order
 	}
-	first := split(order)[0].to
-	short := order[:first]
-	for _, rest := range passages(text, []email.Source{{Text: order[first:]}}, maxOrder-first) {
-		short += rest.Text
+	pieces := split(order)
+	first, last := pieces[0].to, pieces[len(pieces)-1].from
+	return order[:first] + mostOf(text, order[first:last], maxOrder-first-(len(order)-last)) + order[last:]
+}
+
+// Forwarded is what came with the order, as the check of an email that says text is given it to
+// compare: at most 30 KB, as of what the agent read.
+func Forwarded(text, words string) string { return mostOf(text, words, maxGiven) }
+
+// mostOf is as much of words as has room, first the places that an email which says text rests on.
+func mostOf(text, words string, room int) string {
+	most := ""
+	for _, p := range passages(text, []email.Source{{Text: words}}, room) {
+		most += p.Text
 	}
-	return short
+	return most
 }
 
 // piece is a part of one of the texts, and what of the email stands in it.

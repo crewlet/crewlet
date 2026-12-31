@@ -353,24 +353,30 @@ succeeded as a problem.
 One address for every agent, at the company's own mail domain. This version of
 Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
 written. [Agents' Email](../concepts/email.md) has an example, what each setting
-is for, and what turning email on asks for.
+is for, and what turning email on asks for;
+[Setting Up Agents' Email](../guides/email.md) is the way there, step by step.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | The one switch. An administrator's [stop](../concepts/email.md#stopping-it-at-once) wins over it. |
-| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
+| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. Capitals become small letters, here as in each server's name and the domain of each system and site below. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
-| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
+| `outgoing_name` | `server_name` | The name the mail server says when it sends, where its connections leave from another address than email comes in at, as [on most clusters](../concepts/email.md#on-kubernetes). The reverse name of that address has to be this one. A name as `domain` is one, and neither `domain` nor `server_name`. |
+| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at none of `domain`, `server_name` and `outgoing_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
 | `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
-| `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
+| `checks.model` | none | The model that reads every email that an agent is to read or has written: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
-| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
-| `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
+| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Outsiders may have [three quarters of it](../concepts/email.md#who-goes-first), and writers no agent has answered yet half. |
+| `checks.never_send` | none | What no email to somebody outside may say, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
 | `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |
+| `relay` | none | Another company's mail server that takes what agents write and hands it on, for a host that keeps port 25 shut ([Through a relay](../concepts/email.md#through-a-relay)). Written with `host`, `username` and `password`, or not at all. |
+| `relay.host` | none | The relay's name, such as `smtp.example.net`, which its certificate has to be for. A name on your own network may be one. |
+| `relay.port` | `587` | Where the relay takes email from its customers. At 465 the connection is encrypted from its first byte, at every other port by STARTTLS. |
+| `relay.username`, `relay.password` | none | Your account at the relay. Write the password as a reference, such as `${RELAY_PASSWORD}`, and keep its value in the [secret store](../concepts/secret-store.md). |
 
 An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
@@ -1537,8 +1543,7 @@ api:
       client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
                                        #   redirect URI external_url +
                                        #   /auth/oidc/callback, jwks_uri
-                                       #   external_url + /auth/oidc/jwks;
-                                       #   the keyring holds at most 4
+                                       #   external_url + /auth/oidc/jwks
       offline_access: false      # true for an issuer that gives a refresh
                                  #   token only for this scope. The hourly
                                  #   check then misses a sign-out there
@@ -1661,7 +1666,7 @@ platform_mail:            # optional: the mail hook an invitation's link is
                           #   mailed through. See the Platform Mail guide
   url: http://mail-hook.example.internal/v1/mail
                           # the hook's mail route, http or https. Unset, the
-                          #   engine sends no mail
+                          #   engine mails no such link
   key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
                           # the id the hook knows key by (16..64 of a-z 0-9)
   key: "${CREWLET_MAIL_HOOK_KEY}"
@@ -1712,7 +1717,7 @@ lowercase hex characters, two entries that admit the same token in either
 form, a token that is the founder's invitation secret, and a digest equal to
 `operate.credential_sha256`.
 
-**`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
+**`secrets.keys` is required on every node**, port or not. It opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own), which sign every record on every state log, every session cookie and every per-run token, and seal the company document and its secrets. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 
 Binding a credential to a seat is in neither tier. A token acts under the
 login `token:<id>`, and acts **as a seat** when the identity directory holds a row under that login bound to one: `crewlet iam create -kind machine -login
@@ -1817,7 +1822,7 @@ units:
             llm: default                # optional — named LLM provider
             token_budget: {day: 200000} # optional — this seat's own ceilings per window
             handle: tl                   # optional — custom handle (default: auto-slugified)
-            email: tl@company.com       # optional — agent email
+            email: tl@company.com       # optional — the address its commits name
             manages: [eng-a, eng-b]     # optional — hierarchy links, by seat
                                         #   HANDLE or unit key
             responsibilities:           # optional
@@ -2034,7 +2039,7 @@ roles:
 - **A stored secret goes only to the address it was entered for.** Where a module asks for an address, such as that of a GitLab you host yourself, a change to another scheme, host or port takes the company's secrets again, in the same Test or save. Until then nothing is sent to the new address. The agents' own secrets follow the address and are not entered again, and the form names whose they are. So while an agent has one there, only somebody who may write secrets can change the address, also where the company has no secret of its own, as at GitHub with an app for each agent. Ask Crewlet can't prepare that change.
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
 - **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Company → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
-- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. What it renews with a token that works once is among [the engine's own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), which nobody is shown. Disconnecting deletes all of it. A forced disconnect (**Disconnect anyway**) keeps the secrets and names them, for you to revoke at the app first. A secret the settings name stays.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. What it renews with a token that works once is among [the engine's own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), which nobody is shown. Disconnecting deletes all of it. A forced disconnect (**Disconnect anyway**) keeps the secrets and names them, for you to revoke at the app first, and keeps the IDs beside an agent's, so that you can connect again and turn the agent on as it was. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
@@ -2529,8 +2534,8 @@ Fields:
 
 A silent MCP server (one that never completes the handshake, or answers discovery and never returns from a call) raises no error. The engine starts servers on the seat-acquisition path, so a silent one holds up every seat behind it for the life of the process. Both deadlines therefore always apply.
 
-- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout.
-- **`request_timeout_seconds`** (default `300`) bounds one tool call, one ceiling whatever the transport. Raise it for tools that genuinely run long; lower it for one that should answer quickly, so a wedged call reaches the agent as a failed result instead of a turn that never ends. It also sets how long an executor's box waits: the harness in the box waits as long as the bridge can take to answer, which counts the longest `request_timeout_seconds` among the seat's servers ([The tool
+- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout. A server in an executor's box (`sandbox.mcp.servers`) is started by the harness there, which times the start itself: this limit doesn't reach it.
+- **`request_timeout_seconds`** (default `300`) bounds one tool call, one ceiling whatever the transport. Raise it for tools that genuinely run long; lower it for one that should answer quickly, so a wedged call reaches the agent as a failed result instead of a turn that never ends. A server in an executor's box has the same limit, held by the harness there. With Muse Code, a server run as a command is gone for the rest of the run once a call to it passes the limit: Muse ends its process with the call. For a server the engine runs, the limit also sets how long an executor's box waits: the harness in the box waits as long as the bridge can take to answer, which counts the longest `request_timeout_seconds` among the seat's servers ([The tool
   bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 
 A server that exceeds either deadline is logged and skipped; the rest of the company still starts.

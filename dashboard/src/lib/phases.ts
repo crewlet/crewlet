@@ -34,6 +34,7 @@ import type {
   PromptMessage,
   PromptSection,
   ToolExecution,
+  TurnOrigin,
   TurnStage,
 } from "~/protocol/index.ts";
 import { fmtBytes, fmtExact, humanize, plural, tsKey } from "./format.ts";
@@ -421,6 +422,8 @@ export interface PhaseRecord {
     integration?: string;
     sender?: string;
     timestamp?: string;
+    /** The object that started it, absent where it names none. */
+    origin?: TurnOrigin;
   } | null;
   /**
    * Each round's model call as the loop timed it, oldest first; empty on a
@@ -463,6 +466,9 @@ export interface PhaseRecord {
    * trail's and answered whole or not at all.
    */
   bodyWithheld: boolean;
+  /** What the turn held of its agent's emails, "" for none: what the phase was
+   *  told, said and did can repeat them, and is drawn marked so ([emailWords]). */
+  emails: string;
   /** The notes a person sent the turn that this phase read, the round whose
    *  provider call first saw each, and the kind of step that read it. */
   steers: { round: number; noteId: string; boundary: string }[];
@@ -914,6 +920,7 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     runningCalls: runningCalls(call.running_calls),
     runningElided: num(call.running_calls_elided),
     bodyWithheld: call.body_withheld === true,
+    emails: call.emails ?? "",
     steers: (call.steers ?? []).map((s) => ({
       round: s.round,
       noteId: s.note_id,
@@ -1022,6 +1029,7 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     runningCalls: [],
     runningElided: 0,
     bodyWithheld: false,
+    emails: ev.emails ?? "",
     steers: Array.isArray(p.steers)
       ? (p.steers as Record<string, unknown>[]).map((s) => ({
           round: num(s.round),
@@ -1131,6 +1139,7 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     runningCalls: [],
     runningElided: 0,
     bodyWithheld: false,
+    emails: ev.emails ?? "",
     steers: [],
     node: "",
     clockStart: typeof p.started_at === "string" ? p.started_at : "",

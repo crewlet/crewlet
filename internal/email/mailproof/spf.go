@@ -12,10 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// maxHelo is how long the name of a server may be (RFC 5321 section 4.5.3.1.2). A record
-// can write it out some thousand times over (`%{h}`), so a longer one is none.
-const maxHelo = 255
-
 // maxEmpty is how many terms of a record may find nothing: as many as may ask the DNS at all
 // (RFC 7208 section 4.6.4), though the standard would have the third one end it. Whoever
 // answers may leave out what is inside a network ([Resolver]), and a company whose own DNS has
@@ -27,7 +23,7 @@ const maxEmpty = 10
 // says hello (section 2.4).
 func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 	helo := e.Helo
-	if len(helo) > maxHelo {
+	if len(helo) > mailtext.MaxHelo { // a record can write it out some thousand times over (`%{h}`)
 		helo = ""
 	}
 	domain, sender := e.From.Domain(), e.From.String()

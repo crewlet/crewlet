@@ -182,17 +182,20 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			!claudesettings.Locks(claudesettings.Members(settings["permissions"])["disableAutoMode"])
 		read[i] = settings
 	}
+	agent, by := "", "" // the main thread's, and the last file that says
 	for i, file := range claudeSettingsFiles {
-		if what := rc.claudeTakes(fsys, read[i], plugins, reviewed); what != "" {
+		if what = rc.claudeTakes(read[i], plugins, reviewed); what != "" {
 			return file, what
 		}
-	}
-	for _, plugin := range plugins.active() {
-		for _, main := range plugin.mains {
-			if what := rc.claudeMain(fsys, main.agent, plugins); what != "" {
-				return main.file, what
-			}
+		if name, says := claudesettings.MainAgent(read[i]); says {
+			agent, by = name, file
 		}
+	}
+	switch what = rc.claudeMain(fsys, agent, plugins); {
+	case by == "":
+		return rc.claudeHomeMain(fsys, plugins)
+	case what != "":
+		return by, what
 	}
 	return "", ""
 }
@@ -236,13 +239,11 @@ func (rc *launchRepoConfig) own() claudesettings.Own {
 	return claudesettings.Own{Plugin: rc.Plugin, Servers: rc.OwnServers}
 }
 
-// claudeTakes is what a checkout's settings take away of what the run works by, "" for
-// nothing: what any settings can ([claudesettings.Own.Takes]), a marketplace its digest does
-// not cover, and an agent of the checkout's for the main thread whose definition limits its
-// tools. reviewed is whether the run would work in auto mode there, which needs no bypass of
+// claudeTakes is what a file of a checkout's settings takes away of what the run works by, "" for
+// nothing: what any settings can ([claudesettings.Own.Takes]), and a marketplace its digest does
+// not cover. reviewed is whether the run would work in auto mode there, which needs no bypass of
 // its permissions.
-func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, plugins ownPlugins,
-	reviewed bool) string {
+func (rc *launchRepoConfig) claudeTakes(settings map[string]json.RawMessage, plugins ownPlugins, reviewed bool) string {
 	if what := rc.own().Takes(settings); what != "" {
 		return what
 	}
@@ -254,7 +255,7 @@ func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.Raw
 		return "sets permissions.disableBypassPermissionsMode, by which the tools of a run that isn't in auto mode would wait " +
 			"for a person's yes"
 	}
-	return rc.claudeMain(fsys, claudesettings.Text(settings["agent"]), plugins)
+	return ""
 }
 
 // homeMarkets are the marketplaces a run's home knows, each list by name; whether one
@@ -270,9 +271,14 @@ type homeMarkets struct {
 }
 
 // readRun reads what the run under getenv has whatever a checkout of its holds: the
-// marketplaces its home knows, and whether it works in auto mode.
+// marketplaces its home knows, the agent the home's settings run its main thread as, and
+// whether it works in auto mode.
 func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 	rc.markets, rc.autoMode = rc.readHomeMarkets(getenv), getenv(claudeAutoVar) != ""
+	dir, settings, _ := claudeHome(getenv)
+	if rc.agent, _ = claudesettings.MainAgent(settings); rc.agent != "" {
+		rc.agentAtHome, _ = rc.claudeAgent(os.DirFS(dir), "agents", rc.agent)
+	}
 }
 
 // readHomeMarkets reads what the home of a run under getenv knows of marketplaces: those
@@ -282,7 +288,7 @@ func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 // both variables, [launchSignIn]). A folder by a relative path is no list read.
 func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMarkets {
 	dir, settings, value := claudeHome(getenv)
-	known := &homeMarkets{lists: []map[string]json.RawMessage{claudesettings.Members(settings["extraKnownMarketplaces"])}}
+	known := &homeMarkets{lists: []map[string]json.RawMessage{claudesettings.Marketplaces(settings)}}
 	home, seeds := value("CLAUDE_CODE_PLUGIN_CACHE_DIR"), value("CLAUDE_CODE_PLUGIN_SEED_DIR")
 	if home == "" {
 		home = filepath.Join(dir, "plugins")
@@ -290,7 +296,7 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 	known.seeds, known.seeded = filepath.SplitList(seeds), seeds != ""
 	for _, file := range rc.SignIn.managedFiles() {
 		machine, env := looseSettings(file)
-		added := claudesettings.Members(machine["extraKnownMarketplaces"])
+		added := claudesettings.Marketplaces(machine)
 		known.lists, known.managed = append(known.lists, added), slices.AppendSeq(known.managed, maps.Keys(added))
 		if folder := claudesettings.Text(env["CLAUDE_CODE_PLUGIN_CACHE_DIR"]); folder != "" {
 			known.folders = append(known.folders, folder)

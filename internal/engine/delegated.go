@@ -416,13 +416,17 @@ func (e *Engine) delegatedRequest(ctx context.Context, handle string,
 	if err != nil {
 		return &types.DelegatedRequest{Unread: "its arguments do not open on this node"}, true
 	}
+	var request *types.DelegatedRequest
 	switch delegated.Kind(run.HeldCall.Act) {
 	case delegated.KindPRMerge:
-		return mergeRequest(run, args), true
+		request = mergeRequest(run, args)
 	case delegated.KindDeploy:
-		return deployRequest(run, args), true
+		request = deployRequest(run, args)
+	default:
+		request = sshRequest(e.Company(), run, args, desk.SSHPatterns())
 	}
-	return sshRequest(e.Company(), run, args, desk.SSHPatterns()), true
+	request.WordsOf, _ = sandbox.CarrierOf(run).OutsidersWords()
+	return request, true
 }
 
 // releaseChecks is what the engine holds a merge's or a deploy's allow to, as

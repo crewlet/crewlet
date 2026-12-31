@@ -25,8 +25,8 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -53,9 +53,9 @@ var ErrNotEmpty = errors.New("engine: the node already holds a company")
 // unless [RestoreOptions.RenameNode] says so.
 var ErrNodeRenamed = errors.New("engine: the backup was taken on another node")
 
-// ErrKeyMissing refuses a restore onto a node whose keyring lacks a key the
-// backup's sealed values and signed records may be under.
-var ErrKeyMissing = errors.New("engine: the node's keyring lacks a key the backup needs")
+// ErrKeyMissing refuses a restore onto a node whose file has no key that opens
+// the fleet's own, which everything in the backup is sealed and signed under.
+var ErrKeyMissing = errors.New("engine: no key in the node's file opens the backup's")
 
 // ErrNodesRunning refuses a restore onto an external broker while a node uses it:
 // it holds a live presence lease there, or is only away.
@@ -675,35 +675,34 @@ func externalNote(broker *jetstream.Coordination) string {
 		"stopped before restoring"
 }
 
-// keysHeld refuses a node whose keyring lacks a key the backup's node held,
-// or holds other material under its id, compared by fingerprint.
+// keysHeld refuses a node whose file has none of the keys that the backup's node had in its own, compared by fingerprint. ONE OF THEM
+// IS ENOUGH: each of the fleet's keys, which are in the backup, is sealed under every one of those.
 func keysHeld(b *config.Bootstrap, m backup.Manifest) error {
-	held, err := b.Secrets.TokenMaterial()
+	if len(m.Keys) == 0 {
+		return nil
+	}
+	file, err := keysIn(b)
 	if err != nil {
 		return err
 	}
-	var missing, other []string
+	var takes, other []string
 	for _, want := range m.Keys {
-		i := slices.IndexFunc(held.Keys, func(k runtoken.KeyMaterial) bool { return k.ID == want.ID })
-		if i < 0 {
-			missing = append(missing, want.ID)
+		takes = append(takes, want.ID)
+		key, has := file.Keys[want.ID]
+		if !has {
 			continue
 		}
-		if fp, err := backup.KeyFingerprint(held.Keys[i].Material); err != nil || fp != want.Fingerprint {
-			other = append(other, want.ID)
+		if fp, err := backup.KeyFingerprint(secrets.EncodeKey(key)); err == nil && fp == want.Fingerprint {
+			return nil
 		}
+		other = append(other, want.ID)
 	}
-	switch {
-	case len(missing) > 0:
-		return fmt.Errorf("%w: the backup's node held the key(s) %s, which secrets.keys does not, "+
-			"so values sealed and records signed under them would not open. Add them to secrets.keys",
-			ErrKeyMissing, words.And(missing))
-	case len(other) > 0:
-		return fmt.Errorf("%w: secrets.keys holds other material under %s than the backup's node "+
-			"did (the fingerprints differ), so values sealed under them would not open. Put the "+
-			"backed-up node's keys under those ids", ErrKeyMissing, words.And(other))
+	if len(other) > 0 {
+		return fmt.Errorf("%w: secrets.keys has another key called %s than the backup's node did (the fingerprints differ), so nothing "+
+			"in the backup would open. Put that node's into secrets.keys", ErrKeyMissing, words.Or(other))
 	}
-	return nil
+	return fmt.Errorf("%w: the fleet's keys in the backup are sealed under %s, and secrets.keys has %s, so nothing in it would open. Put %s "+
+		"into secrets.keys", ErrKeyMissing, words.And(takes), words.And(slices.Sorted(maps.Keys(file.Keys))), words.Or(takes))
 }
 
 // sameNode refuses a backup taken on another node id than b's, unless renaming.
@@ -926,7 +925,7 @@ func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.
 
 // noNodesUsing refuses a restore onto an external broker while any node uses the streams it
 // replaces: one holds a presence lease there, or is only away, which runs without a lease or
-// comes back (away.go). Read-only ([kv.LivePresences], [kv.FindNodesAway]), so a dry run
+// comes back (away.go). Read-only ([kv.LivePresences], [kv.FindPositions]), so a dry run
 // changes nothing on the broker.
 func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config.Bootstrap) error {
 	fleet := coordinationStoresOf(b).fleet
@@ -978,7 +977,7 @@ func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config
 // standingAway is every node that stands on broker's record of the nodes away, by the clock of
 // the store that keeps it. A broker that keeps none has had no node.
 func standingAway(ctx context.Context, broker *jetstream.Coordination, fleet kv.FleetConfig) ([]coord.NodeAway, error) {
-	records, err := kv.FindNodesAway(ctx, broker.JetStream(), fleet)
+	records, err := kv.FindPositions(ctx, broker.JetStream(), fleet)
 	if errors.Is(err, natsjs.ErrBucketNotFound) {
 		return nil, nil
 	}

@@ -20,7 +20,8 @@ import (
 // same version stated in a BODY field is the domain's own `409`.
 //
 // Every reader below follows the rule, each held by its own surface's cases
-// (named in the table). This walk holds that nobody adds a reader without
+// (named in the table), whether it reads the header itself or has
+// [httpjson.IfMatch] read it. This walk holds that nobody adds a reader without
 // deciding its answer: a call reading the header that is not in the table, or a
 // row naming a reader the tree no longer has, fails here.
 //
@@ -60,6 +61,9 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 		"workapi/workapi.go:ifMatch": "folded into the tool's version and answered " +
 			"412 version_moved by callIfMatched; " +
 			"TestAVersionTheHeaderStatedIsAFailedPrecondition",
+		"httpjson/request.go:IfMatch": "a version, for a write that asks for one: 428 " +
+			"bad_if_match where none was sent, 400 for what is no version; " +
+			"TestAVersionIsReadOffIfMatchInOneWay",
 		"workapi/files.go:fileVersion": "412 version_moved; " +
 			"TestTheWritersRefusalsReadAsTheFileRoutesDocument",
 		"artifactsapi/publish.go:ifMatch": "412 version_moved, carrying the live " +
@@ -70,12 +74,12 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 			"first, so a moved revision is no refusal but the answer's `reload` " +
 			"saying it was not re-activated (ADR-0070); " +
 			"TestACredentialThatSignsInIsSealedAndReactivated",
-		"repoconfigapi/repoconfigapi.go:ifMatch": "required, the trust's version: 428 " +
+		"repoconfigapi/repoconfigapi.go:serveRevoke": "required, the trust's version: 428 " +
 			"bad_if_match without one, 412 version_moved with the trust as it stands " +
 			"where it moved, at the read or at the store's compare-and-set; " +
 			"TestARevokeRemovesNothingButTheVersionItRead and " +
 			"TestARevokeThatLosesItsRaceSaysWhatTheTrustIsNow",
-		"emailapi/emailapi.go:ifMatch": "required, the stop's version: 428 bad_if_match " +
+		"emailapi/emailapi.go:serveResume": "required, the stop's version: 428 bad_if_match " +
 			"without one, 412 version_moved with the stop that stands where it is another, " +
 			"at the store's compare-and-set alone; TestALiftNamesTheStopItLifts",
 		"settingschange.go:settingsBase": "the tag of what a node says of its settings, " +
@@ -136,9 +140,13 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 	}
 }
 
-// readsIfMatch reports a `….Header.Get("If-Match")` call.
+// readsIfMatch reports a `….Header.Get("If-Match")` call, or one of [httpjson.IfMatch].
 func readsIfMatch(call *ast.CallExpr) bool {
 	get, ok := call.Fun.(*ast.SelectorExpr)
+	if ok && get.Sel.Name == "IfMatch" {
+		in, _ := get.X.(*ast.Ident)
+		return in != nil && in.Name == "httpjson"
+	}
 	if !ok || get.Sel.Name != "Get" || len(call.Args) != 1 {
 		return false
 	}

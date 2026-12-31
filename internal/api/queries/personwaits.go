@@ -348,7 +348,12 @@ func (r personReader) platform(ctx context.Context) ([]personpush.Item, bool, er
 	if r.s.Advisor == nil || !r.principal.Can(iam.GrantAdmin) {
 		return nil, true, nil
 	}
-	answer, whole := r.s.platformNotices(ctx)
+	// WITHOUT THE COMPANY'S EMAILS: no device is told of a budget of theirs
+	// ([personpush.Platform]), and a book that says nothing would have everybody
+	// who is told after an administrator wait for it, at every look.
+	s := r.s
+	s.Email = nil
+	answer, whole := s.platformNotices(ctx)
 	var items []personpush.Item
 	for _, n := range answer.Notices {
 		if item, told := personpush.Platform(n); told {

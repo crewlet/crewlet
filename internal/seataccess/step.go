@@ -242,6 +242,10 @@ type Failure struct {
 	Actor     StepActor `json:"actor"`
 	ActionURL string    `json:"action_url,omitempty"`
 	Trip      *Trip     `json:"trip,omitempty"`
+
+	// Unasked is that nobody at the app was asked: what the document says of
+	// the agent can't be applied as it is, so a retry can't mend it.
+	Unasked bool `json:"unasked"`
 }
 
 // SyncResult is what the last sync did for one seat's lane. The wire shape is

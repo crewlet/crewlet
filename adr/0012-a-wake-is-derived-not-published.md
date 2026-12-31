@@ -118,8 +118,8 @@ feed recorded of the record — where it was delivered from, why no node read
 it — the entry's one header, `Crewlet-Dead-Letter`, a line of compact JSON in
 ASCII (a rune past it escaped, one above U+FFFF as its surrogate pair) — and
 only then acknowledged; a keep that fails hands the record back again. An hour
-is a judgment call stated as one: an order of magnitude past a roll's minutes
-(ADR-0109) and the keyring runbook's restart of every node. The entry is kept
+is a judgment call stated as one: an order of magnitude past the minutes that a
+roll takes (ADR-0109), or a node to hear of another of the fleet's keys. The entry is kept
 for the dead-letter stream's age, `stream.event_retention_hours`, and then
 expires, its wake with it, counted once across the fleet as
 `crewlet.tracker.feed.dead_letter_expired`. The alarm `feed_dead_lettered` is
@@ -180,9 +180,10 @@ already, and a wake that no turn has worked is made again after 1, 4 and 12
 hours. A feed would have to hold a record back for as long, or keep a list of its
 own beside the row.
 
-So the row says when it is due. The loop of every mail server whose door is open
-reads what is due, publishes the wake, and then notes on the row that it did
-(`internal/engine`, `internal/email/book`). The decision above holds unchanged:
+So the row says when it is due. The loop of every mail server on which that work
+is safe, whether or not its door is open, reads what is due, publishes the wake,
+and then notes on the row that it did (`internal/engine`,
+`internal/email/book`). The decision above holds unchanged:
 whoever commits the email wakes nobody, and a server that ends between the
 publish and the note leaves a row that is due again. Nobody claims a wake, so
 there is nothing to fail open: its id is the email's own and its instant the

@@ -3,6 +3,7 @@
  * `environment.test.tsx` holds them for the jsdom suites, rather than browser
  * mode's own, which nobody here sized.
  */
+import { getConfig } from "@testing-library/react";
 import { beforeEach, describe, expect, test, TestRunner } from "vitest";
 import { CASE_BOUND_MS, HOOK_BOUND_MS, WAIT_BOUND_MS } from "./bounds.ts";
 
@@ -11,9 +12,11 @@ describe("the bounds", () => {
   // suite's: what the case below reads.
   beforeEach(() => {});
 
-  test("a layout case and hook get the bounds the suite sized, a wait well inside the case", ({
+  // Mutation: leave the setup file out of the layout config, and a wait has a second again.
+  test("a layout wait, case and hook get the bounds the suite sized, the wait well inside the case", ({
     task,
   }) => {
+    expect(getConfig().asyncUtilTimeout).toBe(WAIT_BOUND_MS);
     expect(task.timeout).toBe(CASE_BOUND_MS);
     // Read where the runner stamps it, as `environment.test.tsx` says.
     const [hook] = TestRunner.getSuiteHooks(task.suite!).beforeEach;

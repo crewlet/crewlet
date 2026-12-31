@@ -45,6 +45,7 @@
 package secrets
 
 import (
+	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -91,6 +92,8 @@ type Cipher interface {
 	// which it was, and a value under a key this node has not been given yet
 	// opens on one that has: whoever would destroy it for not opening asks first.
 	Holds(id string) bool
+	// ActiveKeyID names the key that whatever is sealed now is under.
+	ActiveKeyID() string
 }
 
 // IsEnvelope reports whether a value is a well-formed sealed envelope.
@@ -147,6 +150,9 @@ type Keyring struct {
 	ActiveID string
 	// Keys maps key id to a 32-byte AES-256 key.
 	Keys map[string][]byte
+	// DerivesFrom names the key that [Keyring.Derive] derives from, one that
+	// stays as others are renewed. Empty is the active one.
+	DerivesFrom string
 }
 
 // Ring implements [keyring.Source]: a Keyring is one that never changes.
@@ -163,6 +169,9 @@ func (k Keyring) Validate() error {
 	if _, ok := k.Keys[k.ActiveID]; !ok {
 		return fmt.Errorf("%w: active key %q is not in the keyring", ErrNoKey, k.ActiveID)
 	}
+	if _, ok := k.Keys[k.DerivesFrom]; !ok && k.DerivesFrom != "" {
+		return fmt.Errorf("%w: key %q, which others are derived from, is not in the keyring", ErrNoKey, k.DerivesFrom)
+	}
 	var errs []error
 	for id, key := range k.Keys {
 		if len(key) != keyBytes {
@@ -172,17 +181,17 @@ func (k Keyring) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Derive is a 32-byte key for one purpose, derived from the active key with
-// HKDF-SHA256 (no salt, info naming the purpose): a key every node holding this
-// keyring derives alike, which no other purpose's key and no ciphertext reveals.
-// Nil for a keyring with no usable active key ([Keyring.Validate]).
+// Derive is a 32-byte key for one purpose, derived with HKDF-SHA256 (no salt,
+// info naming the purpose) from the key that [Keyring.DerivesFrom] names: a key
+// every node holding this keyring derives alike, which no other purpose's key
+// and no ciphertext reveals. Nil for a keyring without that key ([Keyring.Validate]).
 //
 // FOR A SECRET THE FLEET MUST SHARE AND NOTHING SEALS: an HMAC that has to be
 // comparable across nodes and restarts, such as the sign-in identity a model's
-// sit-out is kept under. Keyed by the active key, so a rotation changes every
-// value derived from it; a caller that cannot afford that does not derive.
+// sit-out is kept under. Another key there changes every value derived from it;
+// a caller that cannot afford that does not derive.
 func (k *Keyring) Derive(info string) []byte {
-	key, ok := k.Keys[k.ActiveID]
+	key, ok := k.Keys[cmp.Or(k.DerivesFrom, k.ActiveID)]
 	if !ok || len(key) != keyBytes {
 		return nil
 	}
@@ -245,6 +254,9 @@ func (c *keyringCipher) Holds(id string) bool {
 	_, ok := c.keys.Get().Keys[id]
 	return ok
 }
+
+// ActiveKeyID names the key that seals.
+func (c *keyringCipher) ActiveKeyID() string { return c.keys.Get().ActiveID }
 
 // Encrypt seals plaintext under the active key.
 func (c *keyringCipher) Encrypt(plaintext, aad string) (string, error) {

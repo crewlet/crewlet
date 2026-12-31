@@ -47,7 +47,7 @@ func fleetRowsOf(t *testing.T, cfg string) map[string]string {
 		t.Fatal(err)
 	}
 	defer closeFleet()
-	values, err := fleetSecrets(fs, boot)
+	values, err := fleetSecrets(fs)
 	if err != nil {
 		t.Fatal(err)
 	}

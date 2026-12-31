@@ -77,8 +77,7 @@ func newRelayWire(ring recordseal.Source) (*relayWire, error) {
 // errNoRelayWire is a relay built without its envelopes: it can neither ask a
 // server nor answer a follower.
 var errNoRelayWire = errors.New("engine: no envelopes for the live relay — every " +
-	"ask and answer on its subjects is signed under the fleet keyring (Tier A " +
-	"secrets.keys)")
+	"ask and answer on its subjects is signed under the fleet's keys")
 
 // liveRelayRingBytes bounds what a server keeps for its followers, ENCODED.
 //

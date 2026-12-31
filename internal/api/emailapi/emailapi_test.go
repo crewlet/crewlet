@@ -204,8 +204,8 @@ func TestALiftNamesTheStopItLifts(t *testing.T) {
 		status int
 		code   string
 	}{
-		"": {http.StatusPreconditionRequired, "bad_if_match"}, "*": {http.StatusPreconditionRequired, "bad_if_match"},
-		`"0"`: {http.StatusPreconditionRequired, "bad_if_match"}, first.etag: {http.StatusPreconditionFailed, "version_moved"},
+		"": {http.StatusPreconditionRequired, "bad_if_match"}, "*": {http.StatusBadRequest, "bad_if_match"},
+		`"0"`: {http.StatusBadRequest, "bad_if_match"}, first.etag: {http.StatusPreconditionFailed, "version_moved"},
 	} {
 		got := lift(ifMatch)
 		if got.status != want.status || got.body["error"] != want.code {

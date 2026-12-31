@@ -11,18 +11,14 @@ import (
 )
 
 // SealedCount is how many of the assistant's sealed values sit under each
-// keyring key: what a keyring rotation waits out before it drops an old key.
+// keyring key.
 //
-// Waited out, never moved: a value is written once and leaves only with its
-// conversation's purge, so the count can stay above zero while somebody keeps
-// using a conversation sealed before the flip. Dropped sooner, those
-// conversations read as [ErrUnreadable].
+// Never moved to a newer one: a value is written once and leaves only with its
+// conversation's purge, so some stay under an older key for as long as somebody
+// keeps using a conversation.
 type SealedCount struct {
 	Values secrets.KeyCounts `json:"values,omitempty"`
 }
-
-// Outside is how many of the values are sealed under a key other than active.
-func (c SealedCount) Outside(active string) int { return c.Values.Outside(active) }
 
 // sealedColumns is every column of this domain that holds a keyring envelope,
 // by table: what [Reader.SealedKeys] counts. A test holds it to the schema, so
@@ -57,8 +53,7 @@ var sealedValuesQuery = func() string {
 }()
 
 // SealedKeys counts every sealed value this node's rows hold, by the keyring
-// key each is sealed under, opening none of them: the assistant's line in a
-// rotation's "is anything still under the old key".
+// key each is sealed under, opening none of them.
 //
 // A file's content, sealed into an object, counts too, by its row's
 // `content_key`, so no object is fetched.

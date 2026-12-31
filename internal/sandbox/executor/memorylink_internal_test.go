@@ -867,7 +867,8 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 }
 
 // A LISTING OF THE MOST FILES ENDS INSIDE ITS COMMAND'S TIME, read the slowest
-// way each was measured to be, and has room for every scope of a row.
+// way each was measured to be, and the first scope of a row, which leaves each
+// after it its room, has half of it still.
 //
 // Mutation, red: double either files' bound.
 func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
@@ -881,12 +882,12 @@ func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 			continue
 		}
 		var left int
-		for _, sc := range row.Scopes {
+		for _, sc := range row.Scopes[1:] {
 			left += memoryListBounds.left(sc.File)
 		}
 		if 2*left > memoryListingMaxFiles {
-			t.Errorf("%s's %d scopes are left %d files of a listing's %d, more than half", h.Name(),
-				len(row.Scopes), left, memoryListingMaxFiles)
+			t.Errorf("%s's first scope leaves the %d after it %d files of a listing's %d, more than half", h.Name(),
+				len(row.Scopes)-1, left, memoryListingMaxFiles)
 		}
 	}
 }

@@ -176,7 +176,7 @@ var classified = map[string]struct {
 	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
 	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},
 	"estate.Backend.verifiers": {seamNone, "the keys a machine token's narrowed answer is MAC'd " +
-		"under, derived from the node's Tier A keyring, never from the company's configuration"},
+		"under, derived from the fleet's keys, never from the company's configuration"},
 	"estate.Backend.pageBytes": {seamNone, "how much of a paged read one answer carries"},
 
 	"estate.ServerSeams.Units": {seamValue, "the unit a tracker read renders"},
@@ -389,6 +389,8 @@ var classified = map[string]struct {
 	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
 		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
 		"moment before the revision, would have been too"},
+	"emaildomain.Options.Room": {seamNone, "how large the file store is and the operator's limit on " +
+		"it, which the store and the coordination store say"},
 
 	"search.ChatIndexer.db":          {seamNone, "the node's own file the index is kept in"},
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},

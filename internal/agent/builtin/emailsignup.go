@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -115,6 +116,11 @@ func (t *signUpEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 			return failedArg("site", tool+": the company's settings don't list this site, so you have no address for it. "+
 				listedSites(sites)+" An administrator adds a site with `email.signups`."), nil
 		}
+		if answer.Address == "" { // which is as private as what comes there
+			if no := t.deps.Past.hold(ctx, turn, executorkeep.EmailOfSite, tool); no != nil {
+				return *no, nil
+			}
+		}
 		answer.Address = address
 		res, ends, failed := t.came(ctx, turn, agent, answer, had)
 		if ends {
@@ -205,7 +211,7 @@ func (t *signUpEmail) came(ctx context.Context, turn *turnctx.Turn, agent string
 		return tools.Result{}, false, err
 	}
 	ofSite := slices.DeleteFunc(all, func(m email.Message) bool {
-		return m.Out || m.Party.Who != email.WhoSite || !strings.EqualFold(m.Party.Seat, answer.Site) || slices.Contains(had, m.ID)
+		return m.Out || m.Party.Who != email.WhoSite || m.Party.Seat != answer.Site || slices.Contains(had, m.ID)
 	})
 	about := func(m email.Message, status, said string) (tools.Result, bool, error) {
 		answer.Status, answer.Since, answer.Said = status, m.At, said

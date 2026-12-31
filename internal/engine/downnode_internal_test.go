@@ -37,8 +37,8 @@ type wayIn struct {
 	made, closed int
 	// writes sees each write of the record before it is made.
 	writes func(coord.NodesAway)
-	// unremoved is why nobody can say who was removed.
-	unremoved error
+	// unremoved is why nobody can say who was removed, and shut why the fleet's keys aren't had.
+	unremoved, shut error
 }
 
 // into is the way to f, from beside its nodes.
@@ -101,7 +101,12 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 		return nil, err
 	}
 	w.made++
-	return &fleetReached{records: w, orders: q, wire: wire,
+	return &fleetReached{records: w, orders: q,
+		wire: func(context.Context) (*nodeOrderWire, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return wire, w.shut
+		},
 		live: func(ctx context.Context) (map[string]coord.Lease, error) {
 			held, err := w.leases.ListLive(ctx, coord.ClassNode)
 			out := map[string]coord.Lease{}

@@ -254,6 +254,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     labels: {
       "mail.host": "Address email is taken at",
       "mail.port": "Email port",
+      "mail.trusted_proxies": "Load balancers that name the writer",
     },
   },
   {
@@ -281,7 +282,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     title: "Encryption keys",
     labels: {
       "secrets.keys": "Keys",
-      "secrets.active_key_id": "Key that new secrets are sealed with",
+      "secrets.active_key_id": "Key this server signs in to the others with",
       "secrets.vault.address": "Vault’s address",
       "secrets.vault.ca_file": "Vault’s CA certificates",
       "secrets.vault.auth_mount": "Vault’s sign-in mount",

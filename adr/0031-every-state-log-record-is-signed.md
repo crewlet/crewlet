@@ -96,9 +96,9 @@ cluster port may write.
 
 So the FRAMEWORK signs, on the way to the appender, and the FRAMEWORK verifies,
 before any domain decodes. A domain never sees the frame and never sees a byte
-this fleet did not write. The key is Tier A's keyring (ADR-0011), which is why
-a node with no keyring refuses to start rather than running one log signed and
-another not.
+this fleet did not write. The key is one of the fleet's own (ADR-4456), which the
+key in a node's file opens, which is why a node with none in its file refuses to
+start rather than running one log signed and another not.
 
 The frame itself — the keyring it is derived from, the signer, the verifier
 and the three verdicts below — is `internal/recordseal`'s, a leaf that imports
@@ -214,7 +214,7 @@ answers that the request DID NOT RUN, so the asker moves on to a node that
 holds it rather than counting a refusal — or, where only one node can take it,
 as only the node running a turn can take its note, answers that it took
 nothing, which the asking node refuses under no wait, its tool telling the
-assistant that called it that the keyring is what to fix (a person at the
+assistant that called it that the node's keys are what to fix (a person at the
 dashboard is answered in the refusal's code alone, ADR-0060), and as only a
 box's host can read the box, answers nothing, so
 the asker hears a host that did not answer and the host's own waiter

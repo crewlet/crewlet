@@ -8,10 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -156,5 +160,57 @@ func TestTheStepsAFindingRestsOnAreReadOffItsTurns(t *testing.T) {
 	var absent *NotFound
 	if _, err := s.advisorFindingSteps(t.Context(), FromMap(map[string]any{"id": "f-2"})); !errors.As(err, &absent) {
 		t.Errorf("a finding nobody has answers %v, want it named as absent", err)
+	}
+}
+
+// A STEP OF A TURN THAT HELD EMAILS IS SHOWN WITHOUT WHAT WAS TRIED AND PRINTED to who may not read those emails: which
+// problem it was, its cause and its turn stay, for the finding rests on them, and the answer says why the rest is
+// missing. A step of any other turn is shown whole beside it, and an administrator reads both.
+//
+// Mutation: read a phase's marks without asking what its turn held.
+func TestTheAdvisorsStepsLeaveOutAnEmailsWords(t *testing.T) {
+	t.Parallel()
+	s, ceo := acmeSources(t)
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	whole := missingGH(runstep.CauseSetup, "The box has no gh.")
+	for turn, held := range map[string]executorkeep.EmailHeld{"t-email": executorkeep.EmailWritten, "t-chat": executorkeep.EmailNone} {
+		rec := phaseRecord(t, "p-"+turn, ceo, "CEO", turn, at, whole)
+		rec.Emails = held
+		if held != executorkeep.EmailNone {
+			rec.Tags[store.EmailsTagKey] = string(held)
+		}
+		if err := db.Events().Append(t.Context(), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Events = eventfan.Solo("node-a", db.Events(), s.FleetTime)
+	s.Advisor = historyLog{row: stepFinding(t, advisor.ClassStepRepeated, "t-email", "t-chat")}
+	admin := iam.Principal{ID: uuid.New(), Login: "ana.diaz", Kind: iam.KindPerson, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}
+	assistant := admin
+	assistant.Via, assistant.AssistScope = iam.AssistName(uuid.New()), iam.AssistScopeRead
+	for name, tc := range map[string]struct {
+		reader iam.Principal
+		email  runstep.Mark // the step of the turn that held one, as it is shown
+	}{
+		"an administrator": {admin, whole},
+		"the assistant":    {assistant, runstep.Mark{Cause: whole.Cause, Problem: whole.Problem}},
+	} {
+		got, err := s.advisorFindingSteps(iam.WithPrincipal(t.Context(), tc.reader), FromMap(map[string]any{"id": "f-1"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, shown := got.(AdvisorSteps), map[string]runstep.Mark{}
+		for _, step := range answer.Steps {
+			shown[step.TurnID] = step.Mark
+		}
+		if shown["t-email"] != tc.email || shown["t-chat"] != whole || answer.Turns != 2 {
+			t.Errorf("%s is shown %+v of %d turns, want %+v of the turn of emails and %+v of the other", name, shown, answer.Turns,
+				tc.email, whole)
+		}
+		if said := answer.EmailsWithheld != ""; said != (tc.email != whole) {
+			t.Errorf("%s is told %q", name, answer.EmailsWithheld)
+		}
 	}
 }

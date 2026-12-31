@@ -157,7 +157,7 @@ func property(tag, says string) dnsmessage.ResourceBody {
 // that has looked: whatever goes wrong there, nobody has said.
 func TestWhetherARecordSaysWhoMayIssueCertificates(t *testing.T) {
 	const name = "agents.example.com"
-	says := func(code dnsmessage.RCode, has ...dnsmessage.ResourceBody) names {
+	says := func(code dnsmessage.RCode, has ...dnsmessage.ResourceBody) *Asker {
 		return server(func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
 			if q.Type != caa || q.Name.String() != name+"." {
 				t.Errorf("the DNS is asked for %v", q)
@@ -167,7 +167,7 @@ func TestWhetherARecordSaysWhoMayIssueCertificates(t *testing.T) {
 	}
 	report := property("iodef", "mailto:security@example.com")
 	for what, c := range map[string]struct {
-		dns names
+		dns *Asker
 		has bool
 	}{
 		"nobody may":                         {says(0, property("issue", ";")), true},
@@ -195,8 +195,5 @@ func TestWhetherARecordSaysWhoMayIssueCertificates(t *testing.T) {
 		if has, err := says(0, property("issue", ";")).HasCAA(t.Context(), inside); has || err != nil {
 			t.Errorf("%.20s has one: %t, %v", inside, has, err)
 		}
-	}
-	if has, err := (names{&noted{}}).HasCAA(t.Context(), name); has || !isSilent(err) {
-		t.Errorf("a resolver that can't be asked says %t, %v", has, err)
 	}
 }

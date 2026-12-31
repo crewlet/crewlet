@@ -92,18 +92,21 @@ type rig struct {
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
 	homeSkills string
-	// ownFiles is what a run writes for itself in its harness's own folder, by path below the
-	// home, holding [ownWord], [ownAgent], [ownSkill], [linkedSkill] and [ownHookWord], for a
-	// harness whose folder is the seat's ([fact.bringsWhatItWrote]); ownLinks each directory of
-	// theirs an installer leaves as a link, and where it leads, below the home both; ownFault the
-	// setting among them for which the harness would read none of its file.
+	// ownFiles is what a run writes for itself in its harness's own folder and where it starts, by
+	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
+	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
+	// and where it leads, below the home both; ownFault the setting among them for which the
+	// harness would read none of its file, or the file, for which it would read none of its kind.
 	ownFiles map[string]string
+	ownWords []string
 	ownLinks map[string]string
 	ownFault executorkeep.LeftOut
-	// ownAdds is each command of the harness's by which a run adds to a file the harness keeps
-	// more in, by that file's path below the home, and the one entry of it that is then the run's:
-	// of an MCP server, [ownServer], whose start leaves a file of its name in its box's home.
+	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
+	// to a file the harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
+	// installs is the command by which a run has its harness install the plugins {PLUGINS} of the
+	// marketplace whose repository is at {MARKET}, "" for a harness whose plugins no seat keeps.
+	installs string
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -226,11 +229,22 @@ var rigs = map[string]rig{
 			".claude/agents/" + ownAgent + ".md":          "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it.\n",
 			".claude/skills/" + ownSkill + "/SKILL.md":    "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".claude/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
-			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`},
+			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`,
+			// Read where no CLAUDE.md stands beside it.
+			"workspace/AGENTS.md":                                 workRule + "\n",
+			"workspace/.claude/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.claude/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.claude/settings.json":                     `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + workHookWord + `"}]}]}}`},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
 		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
-		ownAdds: map[string]ownAdd{".claude.json": {entry: "mcpServers." + ownServer,
-			command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`}},
+		ownAdds: map[string]ownAdd{
+			".claude.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
+				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
+			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
+				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
+		installs: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
+			`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",
@@ -241,6 +255,17 @@ var rigs = map[string]rig{
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
 		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" + ownTOML +
 			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
+			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
+			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".codex/rules/default.rules":                         `prefix_rule(pattern=["touch", "own"], decision="forbidden")` + "\n",
+			".codex/rules/faulty.rules":                          "prefix_rule(\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":        "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                workRule + "\n",
+			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workSkill},
+		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFault: executorkeep.LeftOut{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},

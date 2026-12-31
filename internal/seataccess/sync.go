@@ -602,7 +602,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 	if spec.ScopeRequired && len(d.Scope) == 0 {
 		// NOTHING TO REACH, judged before the vendor is asked anything.
 		return &Failure{
-			Step: VerbScope, Actor: ByYou,
+			Step: VerbScope, Actor: ByYou, Unasked: true,
 			Said:   fmt.Sprintf("no %s scope is chosen for this agent, so it can reach nothing", LaneNameIn(s.in.Open.Config, lane)),
 			Remedy: "Choose at least one on the integration's Agents tab",
 		}, nil
@@ -621,13 +621,13 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		switch {
 		case d.Level == "":
 			return &Failure{
-				Step: VerbGrant, Actor: ByYou,
+				Step: VerbGrant, Actor: ByYou, Unasked: true,
 				Said:   fmt.Sprintf("no %s access is set for this agent", LaneNameIn(s.in.Open.Config, lane)),
 				Remedy: "Choose its access on the integration's Agents tab",
 			}, nil
 		case !offered:
 			return &Failure{
-				Step: VerbGrant, Actor: ByYou,
+				Step: VerbGrant, Actor: ByYou, Unasked: true,
 				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), opts.LevelName(d.Level)),
 				Remedy: "Choose one it offers on the integration's Agents tab",
 			}, nil
@@ -637,7 +637,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		for _, entry := range d.Scope {
 			if !opts.Reaches(entry) {
 				return &Failure{
-					Step: VerbScope, Actor: ByYou,
+					Step: VerbScope, Actor: ByYou, Unasked: true,
 					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", opts.ScopeName(entry), LaneNameIn(s.in.Open.Config, lane)),
 					Remedy: "Add it to the company's connection, or remove it from this agent",
 				}, nil
@@ -672,7 +672,7 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 		f := integration.Finding{
 			Kind: integration.FindingUnknownTier, Subject: h,
 			Title:  "Grant not applied",
-			Detail: fmt.Sprintf("%s's grant of %s is not applied: %v", h, g.Permission, err),
+			Detail: fmt.Sprintf("%s's grant of %s is not applied: %v", h, SaidID(g.Permission), err),
 			Remedy: "Remove the grant on the Agents tab, or grant one the catalogue offers",
 		}
 		if listed && entry.Unavailable != "" {
@@ -697,7 +697,7 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 	lr := rec.Lanes[lane]
 	lr.Observed, lr.ObservedAt = have, s.now
 	if f == nil {
-		f, kind = s.offByHand(lane, want, have, steps), integration.FindingIdentityFailed
+		f, kind = s.leftOff(lane, want, have, steps), integration.FindingIdentityFailed
 	}
 	failed := lr.Sync != nil && lr.Sync.Error != nil
 	if failed && f == nil && len(steps) == 0 && !lr.Settling.active(s.fleet) && lr.Sync.Error.visible() {
@@ -725,10 +725,15 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 // cleared the value.
 func (f *Failure) visible() bool { return f.Step != VerbRevoke && f.Step != VerbRemove }
 
-// offByHand is the failure of a lane that is on and whose account somebody else turned
-// off (D3), which the plan leaves off for a person to decide, or nil.
-func (s *syncer) offByHand(lane Lane, want Desired, have Observed, steps []Step) *Failure {
-	if len(steps) > 0 || !want.Enabled || !have.Exists || have.Enabled || have.DisabledBy != DisabledByHand {
+// offByHand reports a lane that is on and whose account somebody else turned off at the
+// vendor (D3), which the plan leaves off for a person to decide.
+func offByHand(want Desired, have Observed) bool {
+	return want.Enabled && have.Exists && !have.Enabled && have.DisabledBy == DisabledByHand
+}
+
+// leftOff is the failure of a lane that is [offByHand] and that nobody turned back on, or nil.
+func (s *syncer) leftOff(lane Lane, want Desired, have Observed, steps []Step) *Failure {
+	if len(steps) > 0 || !offByHand(want, have) {
 		return nil
 	}
 	return &Failure{
@@ -746,7 +751,7 @@ func (s *syncer) take(
 ) laneEffect {
 	result := SyncResult{At: s.now, Outcome: OutcomeOK, Steps: []StepOutcome{}}
 	var eff laneEffect
-	if f := s.offByHand(lane, want, have, steps); f != nil {
+	if f := s.leftOff(lane, want, have, steps); f != nil {
 		result.Outcome, result.Error = OutcomeWaiting, f
 		s.finish(rec, lane, want, have, result)
 		s.finding(integration.FindingIdentityFailed, ref.Handle, f)

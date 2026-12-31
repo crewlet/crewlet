@@ -40,6 +40,10 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"Write to |mailto:?to=x@evil.example&body=a%20b|, please", []string{"?to=x@evil.example&body=a%20b"}},
 		{"Write to |first.me+tag@example.com| or |first.me_@example.com|", []string{"first.me+tag@example.com", "first.me_@example.com"}},
 		{"john@localhost is none, |@example.com| is a host", []string{"example.com"}},
+		// A program makes a link of it without a look at its ending.
+		{"Write to |Noor@Studio.example|, (|kim@branch.internal|) or |kim@branch.internal/a|, not at branch.internal", []string{"noor@studio.example", "kim@branch.internal", "kim@branch.internal/a"}},
+		{`{"buyer":"|noor@studio.example|","seller":"|noor@studio。example|"}`, []string{"noor@studio.example", "noor@studio.example"}},
+		{"|noor@studio.example|에게, |noor@studio.example|-Team", []string{"noor@studio.example", "noor@studio.example"}},
 		{"|https://example.com@evil.example/|", []string{"example.com@evil.example"}},
 		// A host with a word at its end that is none of it, as a program that knows endings finds it.
 		{"See |a.example.com|-x, |a.example.com|_x, |a.example.com|.Then and |a.example.com|.x.y", []string{"a.example.com", "a.example.com", "a.example.com", "a.example.com"}},

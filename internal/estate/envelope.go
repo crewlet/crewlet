@@ -51,11 +51,10 @@ type Envelopes struct {
 	verifiers *keyring.Derived[recordseal.Keyring, verifierKeys]
 }
 
-// NewEnvelopes builds a node's envelopes from the fleet keyring — Tier A
-// `secrets.keys` and `secrets.active_key_id`, the ring every state-log record
-// is signed under. It refuses a keyring that names no active key or holds no
-// key at all, for the state log's reason: a node that signed under nothing
-// would be refused by every peer, one request at a time, for ever.
+// NewEnvelopes builds a node's envelopes from the fleet's keys, the ring every
+// state-log record is signed under. It refuses a ring that names no active key
+// or holds no key at all, for the state log's reason: a node that signed under
+// nothing would be refused by every peer, one request at a time, for ever.
 func NewEnvelopes(ring recordseal.Source) (*Envelopes, error) {
 	channel, err := signedask.New[request, reply](channelName, ring, clockAllowance)
 	if err != nil {
@@ -70,8 +69,8 @@ func NewEnvelopes(ring recordseal.Source) (*Envelopes, error) {
 
 // errNoEnvelopes is a router or a server built without envelopes.
 var errNoEnvelopes = errors.New("estate: no envelopes — every request and reply on the " +
-	"estate's subjects is signed under the fleet keyring (Tier A secrets.keys), so " +
-	"a node without them can neither ask nor answer")
+	"estate's subjects is signed under the fleet's keys, so a node without them can " +
+	"neither ask nor answer")
 
 // sealRequest encodes and signs one request, which must carry its id and its
 // deadline ([signedask.Channel.SealRequest]).

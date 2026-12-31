@@ -45,16 +45,19 @@ type launchRepoConfig struct {
 	Trusts  *launchTrusts      `json:"trusts,omitempty"`
 	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts
 	// inside a trusted checkout alone ([launchRepoConfig.startInside]): Crewlet's own of
-	// Servers, how the run's own plugins' names begin, the settings that decide where its
-	// model calls go, and the record of the folder a start trusts.
+	// Servers, how the run's own plugins' names begin, what the checkout does not decide of
+	// the run, and the record of the folder a start trusts.
 	OwnServers []string      `json:"ownServers,omitempty"`
 	Plugin     string        `json:"plugin,omitempty"`
 	SignIn     *launchSignIn `json:"signIn,omitempty"`
 	TrustAdded string        `json:"trustAdded,omitempty"`
-	// markets are those the run's home knows, nil until they are read, and autoMode whether
-	// it works in Claude Code's auto mode ([launchRepoConfig.readRun]).
-	markets  *homeMarkets
-	autoMode bool
+	// markets are those the run's home knows, nil until they are read; agent is what the home
+	// runs the main thread as, "" for none, and agentAtHome whether the home defines it; and
+	// autoMode is whether the run works in Claude Code's auto mode ([launchRepoConfig.readRun]).
+	markets     *homeMarkets
+	agent       string
+	agentAtHome bool
+	autoMode    bool
 }
 
 // launchHome is the box home whose config the harness loads at every start:

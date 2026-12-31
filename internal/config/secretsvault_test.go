@@ -186,11 +186,8 @@ func refusesEveryRead(t *testing.T, name string, s *Secrets) {
 	if _, err := s.Keyring(); err == nil {
 		t.Errorf("%s: Keyring decodes a keyring still in Vault", name)
 	}
-	if _, err := s.Cipher(); err == nil {
-		t.Errorf("%s: Cipher builds over a keyring still in Vault", name)
-	}
-	if m, err := s.TokenMaterial(); err == nil {
-		t.Errorf("%s: TokenMaterial answers %d keys of a keyring still in Vault", name, len(m.Keys))
+	if m, err := s.BrokerMaterial(); err == nil {
+		t.Errorf("%s: BrokerMaterial answers %d keys of a keyring still in Vault", name, len(m.Keys))
 	}
 }
 
@@ -203,7 +200,7 @@ func TestEveryReaderRefusesAKeyringStillInVault(t *testing.T) {
 		TokenFile: "/token", TransitKey: "company-a", WrappedDir: "/keyring",
 	}}
 	refusesEveryRead(t, "never unwrapped", &s)
-	if _, err := s.TokenMaterial(); err == nil || !strings.Contains(err.Error(), "secrets.vault") {
+	if _, err := s.BrokerMaterial(); err == nil || !strings.Contains(err.Error(), "secrets.vault") {
 		t.Errorf("the refusal does not name secrets.vault: %v", err)
 	}
 }

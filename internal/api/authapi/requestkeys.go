@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -14,9 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
-// THE KEYS AN INVITATION'S REQUEST IS SIGNED WITH: one P-256 key derived per
-// keyring entry, the active one signing and every one published, so the
-// keyring's rotation rotates them (ADR-0208).
+// THE KEYS AN INVITATION'S REQUEST IS SIGNED WITH: one P-256 key derived from
+// each of the fleet's, the active one signing and the newest published, so they
+// are renewed as those are (ADR-0208).
 
 // requestKeyDomain separates these keys from every other key the keyring
 // derives (internal/runtoken's rule).
@@ -29,18 +30,27 @@ type requestKeys struct {
 	set    []byte
 }
 
-// deriveRequestKeys derives the request keys of every entry of m, refusing a
-// ring of more entries than [oidc.MaxRequestKeys].
-func deriveRequestKeys(m runtoken.Material) (*requestKeys, error) {
-	if len(m.Keys) > oidc.MaxRequestKeys {
-		// A FILE'S KEYRING IS REFUSED AT VALIDATION: one Vault unwrapped is counted here.
-		return nil, fmt.Errorf("authapi: the keyring unwrapped from Vault (`secrets.vault`) holds %d "+
-			"keys, and a node with an issuer publishes a key for each, at most %d. Drop a retired "+
-			"wrapped entry (the last step of its rotation)", len(m.Keys), oidc.MaxRequestKeys)
+// published is the keys of m that are published: as many as the set has room
+// for, the newest, and always the one that signs. NOTHING IS LOST with an older
+// one, since a request is good for minutes.
+func published(m runtoken.Material) []runtoken.KeyMaterial {
+	keys := slices.Clone(m.Keys)
+	for len(keys) > oidc.MaxRequestKeys {
+		oldest := 0
+		if keys[oldest].ID == m.ActiveID {
+			oldest++
+		}
+		keys = slices.Delete(keys, oldest, oldest+1)
 	}
+	return keys
+}
+
+// deriveRequestKeys derives the request key of each of m's that is published.
+func deriveRequestKeys(m runtoken.Material) (*requestKeys, error) {
+	keys := published(m)
 	out := &requestKeys{}
-	publics := make([]*ecdsa.PublicKey, 0, len(m.Keys))
-	for _, k := range m.Keys {
+	publics := make([]*ecdsa.PublicKey, 0, len(keys))
+	for _, k := range keys {
 		key, err := deriveRequestKey(k)
 		if err != nil {
 			return nil, err
@@ -59,8 +69,7 @@ func deriveRequestKeys(m runtoken.Material) (*requestKeys, error) {
 		}
 	}
 	if out.active.Key == nil {
-		return nil, errors.New("authapi: the keyring has no active key to sign an " +
-			"invitation's request with. Set `secrets.keys` and its active key")
+		return nil, errors.New("authapi: the ring has no active key to sign an invitation's request with")
 	}
 	set, err := es256.KeySet(publics...)
 	switch {

@@ -1,15 +1,15 @@
 {{- /*
 What a person sees who opens the dashboard on a node that doesn't serve it. bootpage.go says why
-it is as it is, and fills it in: a [bootView]. Its script is there only where .At is.
+it is as it is, and fills it in: a [bootView]. Where .At is, its script takes a token and orders;
+elsewhere one line loads the page again.
 */ -}}
 <!doctype html>
-<html lang="en"{{with .At}} data-at="{{.}}"{{end}}>
+<html lang="en"{{if .At}} data-at="{{.At}}"{{else}} data-refresh="{{.Refresh}}"{{end}}>
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    {{if .At}}<noscript><meta http-equiv="refresh" content="{{.Refresh}}"></noscript>
-    {{else}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+    <noscript><meta http-equiv="refresh" content="{{.Refresh}}"></noscript>
     <title>{{.Title}}</title>
     <style>
       body { font: 1rem/1.5 system-ui, sans-serif; max-width: 34rem;
@@ -166,6 +166,10 @@ it is as it is, and fills it in: a [bootView]. Its script is there only where .A
 
         later();
       })();
+    </script>{{else}}<script>
+      // NEVER THE META REFRESH: at an address with a #, as each of the dashboard's is, a browser
+      // takes that for a move within the page, and loads nothing.
+      setTimeout(() => location.reload(), document.documentElement.dataset.refresh * 1000);
     </script>{{end}}
   </body>
 </html>

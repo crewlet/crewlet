@@ -116,6 +116,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if !s.gated {
 		return false, nil
 	}
+	if s.gates.evicting(node) {
+		return true, nil
+	}
 	word, found, err := s.word(ctx, node)
 	if err != nil {
 		return false, err

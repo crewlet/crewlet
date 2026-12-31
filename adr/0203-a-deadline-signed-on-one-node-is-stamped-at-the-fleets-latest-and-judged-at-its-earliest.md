@@ -401,18 +401,18 @@ clocks within 0.1 to 1 ms.
 
 **So a wake takes the instant its change's sequencer gave it**, and a
 thread's order does not rest on the band. A vendor's delivery wakes under the
-vendor's own instant (the instant a module's file names, and on GitHub and GitLab a comment's, a
-note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
-retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
-instant, one ahead of the receipt is the receipt, and a payload with none is
-the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
+vendor's own instant, which a module's file names (`at`), held at receipt to
+[receipt − the vendor's retry window, receipt] (`notify.Sequenced`), or to how
+far back the vendor is asked to send again (`missed.horizon`) where that is
+longer: a retry keeps its instant, one ahead of the receipt is the receipt, and
+a payload with none is the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
 19.0, and two replies within one fall back to arrival order, which the
 dispatch's stable sort keeps. A domain's change wakes
 under its log's broker instant (`changefeed.Record.StoredAt`), the instant
 its rows order by, which the change feed reads off the record it relays and
 every redelivery reads alike. The band applies only to events minted on
-several nodes with no sequencer: a2a, the scheduler, and a code host's event
-that adds to no thread.
+several nodes with no sequencer: a2a, the scheduler, and a delivery whose
+vendor gives no instant.
 
 **A producer that publishes one value more than once seals its instant from
 the same mint as it builds it**: a held park notice, a coalesced record, the

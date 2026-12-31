@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -22,6 +21,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Ref == "" || r.Keys.Ref == f.Ref) &&
 		(f.Address.IsZero() || r.Keys.Address == keyOf(v, ColumnAddress, f.Address.Key())) &&
 		(len(f.States) == 0 || slices.Contains(f.States, r.State)) &&
+		(len(f.Kinds) == 0 || slices.Contains(f.Kinds, r.Kind)) &&
 		(f.Before.IsZero() || r.At.Before(f.Before) || r.At.Equal(f.Before) && bytes.Compare(r.ID[:], f.BeforeID[:]) < 0)
 }
 
@@ -29,7 +29,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 // that is there and empty, or a zero time of another zone, names nothing either.
 func namesNothing(f email.Filter) bool {
 	return f.ID == uuid.Nil && f.Thread == uuid.Nil && f.Agent == "" && f.Ref == "" && f.Address.IsZero() &&
-		len(f.States) == 0 && f.Before.IsZero()
+		len(f.States) == 0 && len(f.Kinds) == 0 && f.Before.IsZero()
 }
 
 // ErrNoFilter is a deletion that names nothing, which would delete everything. Whoever
@@ -77,8 +77,11 @@ func Delete(v View, f email.Filter, rows []Row) (Change, error) {
 // goesOn is whether r still has something to do for somebody else than its agent.
 func (d *decision) goesOn(r *Row) bool {
 	if r.Holds() {
-		// Nobody is left to be woken with it, so the next thing is the fixed sentence.
-		r.Due = r.AnswerBy
+		// Nobody is left to be woken with it, so the next thing is the fixed sentence. One that was put
+		// off for its answer stays so.
+		if r.Due.Before(r.AnswerBy) {
+			r.Due = r.AnswerBy
+		}
 		return true
 	}
 	return r.State == email.StateChecking || r.State == email.StateWaiting
@@ -86,7 +89,11 @@ func (d *decision) goesOn(r *Row) bool {
 
 // forget takes the numbers of an agent out of the book.
 func (d *decision) forget(agent string) error {
-	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterSentNew, CounterFirst} {
+	names := []string{CounterFirst}
+	for _, s := range Shares() {
+		names = append(names, s.Named(CounterReceived), s.Named(CounterSent))
+	}
+	for _, name := range names {
 		c := counter{scopeOf(agent), name}
 		counts, err := d.of(c)
 		if err != nil {
@@ -105,62 +112,58 @@ func (d *decision) forget(agent string) error {
 }
 
 // Used is how much of each limit is used up that a company sets, in the windows that are
-// open now: the whole company's first, the space for files at its end, then each agent's.
+// open now: the whole company's first, the space for files at its end, then each agent's. Behind
+// every limit there are the shares of it.
 func Used(v View, l Limits) ([]email.Used, error) {
 	d, err := decide(v, l, "")
 	if err != nil {
 		return nil, err
 	}
-	sent, err := d.sentCaps()
+	sent, slow, err := d.sentCaps()
+	if err != nil {
+		return nil, err
+	}
+	held, err := v.Held()
 	if err != nil {
 		return nil, err
 	}
 	var out []email.Used
-	add := func(agent string, received, sent coord.Caps) error {
-		all, held, err := d.v.Held(agent)
-		if err != nil {
-			return err
-		}
-		if agent == "" {
-			held = all
-		}
-		for _, k := range []struct {
-			name string
-			caps coord.Caps
-			held int
-		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0},
-			{CounterSent, sent, held.All}, {CounterSentNew, halves(sent), held.New}} {
-			t, err := d.tally(counter{scopeOf(agent), k.name})
-			if err != nil {
-				return err
-			}
-			usage := t.Usage(scopeOf(agent), l.Windows)
-			for _, p := range period.Periods {
-				if ceiling, capped := k.caps[p]; capped {
-					in := usage.In(p)
-					out = append(out, email.Used{Agent: agent, Counter: k.name, Period: string(p), Used: in.Used, Held: k.held,
-						Ceiling: ceiling, Until: in.Window.End})
+	add := func(agent string, received, sent coord.Caps, held []Places) error {
+		for _, b := range []budget{{counter: counter{name: CounterReceived}, caps: received},
+			{counter: counter{name: CounterSent}, caps: sent, held: held}} {
+			for _, s := range Shares() {
+				name, places := s.Named(b.name), s.among(b.held)
+				t, err := d.tally(counter{scopeOf(agent), name})
+				if err != nil {
+					return err
+				}
+				usage := t.Usage(scopeOf(agent), l.Windows)
+				for _, p := range period.Periods {
+					if ceiling, capped := s.Caps(b.caps)[p]; capped {
+						in, room := usage.In(p), l.fits(name, t, places, coord.Caps{p: ceiling})
+						out = append(out, email.Used{Agent: agent, Counter: name, Period: string(p), Used: in.Used, Held: places,
+							Ceiling: ceiling, Until: in.Window.End, May: room.May, Opens: room.Until,
+							Slow: slow && agent == "" && b.name == CounterSent && p == period.Day})
+					}
 				}
 			}
 		}
 		return nil
 	}
-	if err := add("", l.Received, sent); err != nil {
+	if err := add("", l.Received, sent, held); err != nil {
 		return nil, err
 	}
-	for _, k := range []struct {
-		name    string
-		ceiling int64
-	}{{CounterBytes, l.Space}, {CounterBytesNew, l.Space / 2}} {
-		total, err := d.total(counter{coord.OrgScope, k.name})
+	for _, s := range Shares() {
+		name, ceiling := s.Named(CounterBytes), s.Of(l.Space)
+		total, err := d.total(counter{coord.OrgScope, name})
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, email.Used{Counter: k.name, Used: int(total), Ceiling: int(k.ceiling), Until: time.Time{}})
+		out = append(out, email.Used{Counter: name, Used: int(total), Ceiling: int(ceiling), May: stores(name, total+1, ceiling).May})
 	}
 	for _, agent := range l.Agents() {
 		received, sent := l.Agent(agent)
-		if err := add(agent, received, sent); err != nil {
+		if err := add(agent, received, sent, heldBy(held, agent)); err != nil {
 			return nil, err
 		}
 	}

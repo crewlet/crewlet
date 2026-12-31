@@ -22,7 +22,7 @@ import (
 // holds each decision to what l says at that moment, its clock included.
 func Run(t *testing.T, open func(t *testing.T, l func() book.Limits) Book) {
 	t.Helper()
-	for _, c := range slices.Concat(wayCases, wordCases, answerCases, limitCases, keptCases) {
+	for _, c := range slices.Concat(wayCases, wordCases, answerCases, limitCases, shareCases, keptCases) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			c.run(newWorld(t, open))
@@ -174,13 +174,21 @@ func (w *world) mail(from email.Party, to ...string) email.Arrival {
 	n := w.next()
 	text := fmt.Sprintf("Text %d.", n)
 	a := email.Arrival{
-		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail,
+		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Own: true, Kind: email.KindMail,
 		Subject: fmt.Sprintf("Subject %d", n), MessageID: fmt.Sprintf("%d@mail.example", n), Date: w.time(),
 		Original: strings.NewReader(text), Size: int64(len(text)),
 	}
 	for _, agent := range to {
 		a.To = append(a.To, email.Target{Agent: agent})
 	}
+	return a
+}
+
+// stray is a new email of somebody's of which nothing shows that he sent it to these agents, since
+// somebody else brings a copy.
+func (w *world) stray(from email.Party, to ...string) email.Arrival {
+	a := w.mail(from, to...)
+	a.SPF, a.Own, a.Stray = false, false, true
 	return a
 }
 
@@ -216,6 +224,26 @@ func says(a email.Arrival, word email.Word) email.Arrival {
 
 func fine(a email.Arrival) email.Arrival { return says(a, email.WordFine) }
 
+// proven is how an email came, the higher the surer that its writer himself sent it: by a signature
+// alone, by a server that his domain lists, or by that and as his own come ([email.Arrival.Own]).
+type proven int
+
+const (
+	signed proven = iota
+	listed
+	himself
+)
+
+func (p proven) String() string {
+	return [...]string{signed: "a signature alone", listed: "a server of his domain's", himself: "he himself"}[p]
+}
+
+// brings is an email as it comes in this way.
+func (p proven) brings(a email.Arrival) email.Arrival {
+	a.SPF, a.Own = p >= listed, p == himself
+	return a
+}
+
 // silent is an email after a model that works gave no word.
 func silent(a email.Arrival) email.Arrival {
 	a.Word, a.Looks = "", []email.Look{{Entry: "a"}}
@@ -237,8 +265,13 @@ func (w *world) look(a email.Arrival) email.Standing {
 	return s
 }
 
+// take is what becomes of an email. The word that it has was given about its conversation as it stands now,
+// as whoever brings one in asks for it.
 func (w *world) take(a email.Arrival) email.Standing {
 	w.Helper()
+	if a.Word != "" {
+		a.Joins = w.look(again(a)).Joins
+	}
 	s, err := w.book.Take(w.Context(), a)
 	w.must(err, "take")
 	return s

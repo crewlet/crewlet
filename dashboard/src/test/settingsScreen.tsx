@@ -80,7 +80,9 @@ export interface EngineCall {
 }
 
 /** Stubs the REST surface; `respond` answers each request. Returns the calls, in order. */
-export function stubEngine(respond: (call: EngineCall) => Response): EngineCall[] {
+export function stubEngine(
+  respond: (call: EngineCall) => Response | Promise<Response>,
+): EngineCall[] {
   const calls: EngineCall[] = [];
   vi.stubGlobal(
     "fetch",

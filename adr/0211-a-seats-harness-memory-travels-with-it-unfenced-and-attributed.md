@@ -173,10 +173,26 @@
   - `internal/sandbox/executor.TestAHookARunSetByItsPathRunsInTheSeatsNextBox`
   - `internal/sandbox/executor.TestASetupsFilesThatNameTheHomeStayTheSetups`
   - `internal/sandbox.TestASavesAnswerNamesTheHomeOfItsBox`
+  - `internal/sandbox/executor.TestWhatARunWritesWhereItStartsIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheWorkspacesOwnNamesAreTheProgramsList`
+  - `internal/sandbox/executor.TestAFileWhereARunStartsIsTheSeatsInEveryTurn`
+  - `internal/sandbox/executor.TestARepositorysOwnConfigurationIsTheRepositorys`
   - `internal/executorkeep.TestTwoRunsServersEachLand`
   - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
   - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
   - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
+  - `internal/executorkeep.TestAMarketplaceIsOneSettingByEitherName`
+  - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
+  - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
+  - `internal/sandbox/executor.TestASkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestWhatACodexRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesCodexKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatCodexReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestASkillLinkedBetweenCodexsFoldersIsTakenOnce`
+  - `internal/sandbox/executor.TestACodexSkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
+  - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
+  - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -745,6 +761,15 @@ what the vendor's own runner leaves out of the folder it seeds a session with,
 measured and committed as a fixture: sign-ins, sessions, caches, logs, the state
 of the machine.
 
+**So is the folder it reads where a run starts**, with the instructions and the
+servers beside it: Claude Code puts what it makes for a project there by default, and
+a box's workspace goes with the box. The rest of the workspace is a run's work. What
+the harness keeps there for itself is told by its own list, what it has git ignore in a
+project. Where the workspace is itself a repository's checkout all of it is the
+repository's, kept by its commits, as in the vendor's own cloud: carried, a seat's
+configuration would go into a commit by `git add -A`, and a colleague's change to the
+repository's would be undone by the seat's older copy.
+
 **It costs nothing but itself.** The harness works in the folder whether or not
 the seat's files are there. So one that is a link, or holds more than a launch
 lists, is left alone and named, where any other shared directory fails the launch
@@ -773,10 +798,26 @@ file's. Kept, one would start every later run by another model or sign-in than i
 entry's, or without its tools. Each launch judges the stored ones again, since what
 a launch gives is its own to change: one it decides itself is withheld and stays.
 
+**Of a plugin the settings are kept, and its files are fetched again.** On a person's
+machine both last, and a new box has neither. The settings say which plugins there are
+and where each comes from, so each launch has the harness fetch what is missing before
+its first request, as its vendor's cloud has a person's plugins in every session. Of one
+that then did not load the run's transcript says so, since the harness goes on without it.
+
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
-alone and in a home of their own.
+alone and in a home of their own. So it is with a file the harness drops others for:
+one rules file Codex can't read costs a run every command rule, its company's too.
+
+**Codex's `~/.codex` is the second such folder**, with the skills it reads in
+`~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
+what is the program's own there was read in its source, held to a real run and committed
+as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
+
+**A skill's name is one across the folders its harness reads.** A harness that reads
+several starts the first skill it lists by a name, so a seat's in one could stand in for
+the launch's in another. It is not the seat's under such a name, wherever it lies.
 
 **Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
 the MCP servers somebody added in its state, with an account, the machine's ids and
@@ -790,6 +831,12 @@ Its vendor's runner seeds a session with that member of the file and no other.
   of a seat overlap, and the second would put back what the first removed.
 - **Carrying what a program fetched there.** One `node_modules` holds more files
   than a set does, and the program fetches it again.
+- **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
+  33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
+  release it was taken at.
+- **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
+  packages and caches it can make again, and one that finds its own mark there and
+  not its packages does not fetch them.
 - **Keeping an installer's directory and its links as they are.** A link is a path
   of one box, and the installer's directory is shared by every harness in it.
 - **The settings file whole.** The image's settings would become the seat's and
@@ -798,6 +845,10 @@ Its vendor's runner seeds a session with that member of the file and no other.
   machine keeps them all. What is named is what decides a launch.
 - **Handing the kept servers over with the run's own** (`--mcp-config`). A run could
   neither list one nor take it out, and one it changed would stand twice.
+- **Moving what a run wrote for the project into the home.** A subagent of the
+  project's holds over the home's of its name, and the home's settings reach a run
+  that starts in a checkout, where the project's do not. Moved, each would mean
+  something else in the next run.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
 

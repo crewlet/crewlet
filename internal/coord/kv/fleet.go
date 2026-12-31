@@ -552,7 +552,7 @@ type FleetStore struct {
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
 	claimTrips, spendTrips, noticeTrips, custodyTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                                          roundTrip
+	positionTrips, nodeStatusTrips, ledgerTrips                                             roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward

@@ -1,0 +1,11 @@
+# codex 0.180.0 against a stand-in that answers each request with a usage of its own, run as the runner's script
+# runs it. A model asks for the web by one of two tools, by its own metadata: the one its provider hosts (web_search,
+# on a model Codex does not know), or web.run, which a program of the model's calls (gpt-6.3-astra).
+own-hosted	the run searches once by the hosted tool: its stream has the search as an item, web_search
+own-program	the run searches once from a program: its stream has the same item
+hosted	the run starts a sub-agent that searches once by the hosted tool. The run's stream has nothing of the search;
+	the sub-agent's rollout has it twice, as an item (WebSearch) and as the model's own web_search_call
+program	the same from a sub-agent's program: again nothing on the run's stream; the sub-agent's rollout has the
+	item web.search, and the program and its output beside it, which name the tool in their text alone
+# In a thread of the older history mode the item is a line of its own, web_search_end (read, rollout/src/policy.rs).
+# Rollouts are trimmed to the lines the runner's readers look at; ids and paths are made plain.

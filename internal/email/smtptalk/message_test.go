@@ -62,7 +62,7 @@ func TestAMessageEndsAtCRLFDotCRLFAndNowhereElse(t *testing.T) {
 					if len(door.mails) != 1 || door.mails[0].err == nil {
 						t.Fatalf("parted at %d, the door has %+v, want one message that is not whole", at, door.mails)
 					}
-					if !slices.Equal(door.asked[1:], []string{"mail ann@client.example", "rcpt maya@mx.example.com", "message", "unheard"}) {
+					if !slices.Equal(door.asked[1:], []string{"mail ann@client.example", "rcpt maya@mx.example.com", "message"}) {
 						t.Fatalf("parted at %d, the door was asked %q", at, door.asked)
 					}
 				})
