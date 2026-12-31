@@ -50,10 +50,17 @@ func TestARunSaysWhichServerItsHarnessGaveUp(t *testing.T) {
 	})
 	t.Run("Codex", func(t *testing.T) {
 		t.Parallel()
-		runner, box, _ := shellCodexBox(t)
+		// As the run's thread starts, which `exec` has the server do.
+		runner, box, _ := codexBox(t, "0.171.0")
+		bin := executor.PathsFor(box).BinDir() + "/codex"
+		standIn, err := box.ReadFile(t.Context(), bin)
+		if err != nil || strings.Count(string(standIn), "\nexec)\n") != 1 {
+			t.Fatalf("the codex stand-in has no exec branch (%v)", err)
+		}
+		writeBoxStandIn(t, box, bin, strings.Replace(string(standIn), "\nexec)\n", "\nexec)\n  "+scenarioRun, 1))
 		scenario := "{ " + appendTo(executor.PathsFor(box).CodexServerLog()) + "; } <<'LINE'\n" +
-			strings.TrimSuffix(codexRecord("codex_mcp::rmcp_client", "MCP server startup failed", "error", "it printed placeholder-token",
-				"server_name", "docs"), "\n") + "\nLINE\n"
+			codexRecord("codex_mcp::rmcp_client", "MCP server startup failed", "error", "it printed placeholder-token",
+				"server_name", "docs") + "\nLINE\n"
 		if err := box.WriteFile(t.Context(), box.Home()+"/scenario.sh", []byte(scenario)); err != nil {
 			t.Fatal(err)
 		}
