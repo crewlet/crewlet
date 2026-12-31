@@ -48,7 +48,7 @@ type OwnState struct {
 	Rests, Wakes bool
 
 	// Last is the newest that it ever got, by its own count, and First the oldest that is still there, the one after Last where
-	// nothing is. Neither ever goes down.
+	// nothing is. Neither goes down but where the broker was put back from an older copy of its store, and the record with it.
 	First, Last uint64
 
 	// Bytes is how much it holds.
