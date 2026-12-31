@@ -84,6 +84,13 @@ func Derive[K, T any](from Source[K], derive func(K) (T, error)) (*Derived[K, T]
 	return d, nil
 }
 
+// Version is that of the ring as it stands ([Source.Ring]): another one whenever
+// [Derived.Get] may be.
+func (d *Derived[K, T]) Version() uint64 {
+	_, version := d.from.Ring()
+	return version
+}
+
 // Get is what the ring as it stands derives. One use takes it once: two calls
 // may read two rings.
 //

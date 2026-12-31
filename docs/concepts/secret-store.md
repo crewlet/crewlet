@@ -223,7 +223,7 @@ Each job derives a key of its own from the material, so signatures and credentia
   - an invitation's request to the sign-in issuer, under a P-256 key that each of them derives, of which the node publishes the newest four ([An invitation is handed to the issuer signed](identity-and-access.md#an-invitation-is-handed-to-the-issuer-signed)).
 - **Signs every record on every state log**: the tracker's, the knowledge base's, and any domain a later build registers. A record on a log is an *instruction* the next node applies, and broker admission vouches for a connection, never a record.
 
-**What is signed names its key**, and a verifier looks that id up. A record under a key that the node hasn't means "not yet": it is retained and applied once the key arrives; a token under one is refused, not tried against another. A signature that fails under a key that it *has* means "not this fleet": a log's applier stops, because continuing would apply whatever the record was written to precede.
+**What is signed names its key**, and a verifier looks that id up. A record under a key that the node hasn't means "not yet": the node looks for the key in the fleet's store, and a record whose key isn't there either is retained and applied once it is, without a restart. A token under one is refused, not tried against another. A signature that fails under a key that it *has* means "not this fleet": a log's applier stops, because continuing would apply whatever the record was written to precede.
 
 ### Changing the key in the file
 
