@@ -56,6 +56,8 @@ var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConf
 			// start. The run's script holds the first (homehold.go).
 			"config.toml", "config.toml" + heldShared + "*", "environments.toml",
 			"**/__pycache__", "skills" + heldShared + "*",
+			// A settings text kept beside its file is for whoever looks at it, and nothing Codex wrote.
+			"**/*" + heldAside + "*",
 		},
 		Trees:        fetchedTrees,
 		Instructions: codexInstructions,
