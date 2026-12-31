@@ -10260,7 +10260,7 @@ Every domain whose records wake somebody (Worklet's, Doclet's, chat's and Gitlet
 - the `reason` no node read it (`newer_record`, `newer_envelope`, `unknown_key` or `untranslatable`) and the `detail` that node met;
 - the record's `stored_at`, how many times it was `delivered`, when it was `dead_lettered_at`, and when the broker `kept_at` the entry and `expires_at` lets it go.
 
-All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from one copy of the dead-letter stream, which can be a moment behind the leader, so an entry kept a moment ago can be missing from one answer and present in the next. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
+All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from the dead-letter stream's leader, so none that was kept before the request is missing, except [for about two seconds after a leader was replaced](../concepts/coordination.md#what-a-leader-read-does-not-promise). One dropped a moment ago can still be shown while a member of the broker is away. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
 
 ```json
 {
