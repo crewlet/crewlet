@@ -212,7 +212,7 @@ The key a person holds is never the one that the data is under:
 
 A key of the fleet's own is named by twelve hexadecimal digits: that is what a listing shows as the key of a value.
 
-**Where one of its two places is lost, the other puts it back.** A node with a new database reads the keys from the store, and a store that was replaced gets them from the next node to start. A fleet that has lost both, and still has a log, a secret or a company that only they would open, makes no new one: the start is refused until a node that ran before is started, or a [backup](../guides/backup.md) restored, which holds both.
+**Where one of its two places is lost, the other puts it back.** A node with a new database reads the keys from the store, and a store that was replaced gets them from the next node to start. Where that one had been away since before everybody was signed out, sign them out once more: it brings back the key it knew, and what that signed counts again. A fleet that has lost both, and still has a log, a secret or a company that only they would open, makes no new one: the start is refused until a node that ran before is started, or a [backup](../guides/backup.md) restored, which holds both.
 
 **A node whose file doesn't open each of them doesn't start**, and says which key `secrets.keys` needs. One that is running logs `fleet_key_shut` about a key that it can't open and goes on with the others.
 
@@ -244,7 +244,7 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 - **A backup from before step 1**, whose keys are sealed under it alone. Keep the old key for as long as that backup; a restore without it is refused, naming it.
 - **An operator's broker credential** that `crewlet fleet broker credential` wrote under it. Write it again after step 2.
 
-**It takes nothing back from whoever had the old key** and a copy of the store, of a node's database or of a backup: those open the fleet's own keys, and changing the file's leaves these as they are. [Renew these too](#renewing-the-fleets-own-keys) once the old key is out of every file: what is written from then on is under a key that they don't have.
+**It takes nothing back from whoever had the old key** and a copy of the store, of a node's database or of a backup: those open the fleet's own keys, and changing the file's leaves these as they are. [What to do then](#where-somebody-else-may-have-a-key) begins before this change and goes on after it.
 
 ### Renewing the fleet's own keys
 
@@ -254,7 +254,7 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 2. Each node that runs reads it and says that it has it. Once all have, within seconds, it comes into use: whatever is written from then on is sealed and signed under it.
 3. What can be moved from an older key moves to it.
 
-**No older key is ever taken away.** Whatever stayed behind, was written by a node that had been away, or comes back with a backup still opens, and what an older key has signed still counts.
+**No older key is ever taken away.** Whatever stayed behind, was written by a node that had been away, or comes back with a backup still opens, and what an older key has signed still counts. One thing ends: once everybody is signed out, [nobody is let in](#where-somebody-else-may-have-a-key) by what an older key signed.
 
 **A node that can't open the next key holds it up**, and so does one that runs without reaching the fleet's store. The company goes on under the key in use. After half an hour the alarm [`fleet_key_waits`](../reference/alarms.md#every-alarm) names the node, and what its file lacks. Give it that, or stop it.
 
@@ -263,6 +263,19 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 **Who asked is on record, and so is each key that comes into use**, whether anybody asked for it or not: as `fleet_key_acted` in [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator), which the audit log shows.
 
 **What moves** is the secret store's rows, every person's sealed values (a record on the identity log per person) and the commands and verdicts that the access log has. Each row is re-sealed only at the version that was read, so a value stored or deleted meanwhile is never undone. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
+
+### Where somebody else may have a key
+
+A copy of the data (a node's disk, the coordination store, a backup) opens nothing that is sealed. Together with a key of the file it opens the fleet's own keys, and whoever has a key of the file and reaches the fleet's broker needs no copy. They can then read each sealed value that they have a copy of, and sign themselves in as anybody. If that may have happened:
+
+1. **Sign everybody out at once**, with [`crewlet iam invalidate-all`](identity-and-access.md#two-counters-and-why-there-are-two). Another key of the fleet's own comes into use, and nothing counts any more that an older one signed for a person: no session, no ticket to an artifact, no sign-in under way. It takes seconds, and no restart. Every machine token ends too.
+2. **Look for what they may have given themselves**: an account, a permission or a setting that nobody of yours made, among the people and in the audit log. An account outlasts being signed out.
+3. **[Change the key in the file](#changing-the-key-in-the-file)**, all three steps, and with it whatever else they may have read in that file, such as its API tokens. As long as the old key is in any file, it opens the fleet's newest one too.
+4. **Sign everybody out once more.** The key that this brings is one that the old key of the file never opened.
+5. **Replace what they may have read**: each stored value, at the service that it is for, and people's passwords and second factors (`crewlet iam reset-password`, `crewlet iam reset-mfa`). Cancel each open invitation and send another, since its link can be worked out.
+6. **End the runs that went on meanwhile**, with `crewlet fleet restart <node> -now` for each node, or wait until they are over. What a run holds in its box counts for as long as it goes on, whichever key signed it.
+
+The keys that [the engine keeps for itself](#the-engines-own-keys-share-the-bucket-and-never-the-namespace) stay as they are. Whoever has them can still sign an email as the company's mail domain, and open the emails in a copy of the data that they get later.
 
 ### Which store the CLI writes
 

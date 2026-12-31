@@ -446,8 +446,8 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	// nil: an interface holding a nil pointer is not nil, so the surface's
 	// own refusal would never see it and the first name it opened would
 	// panic.
-	sealer := e.PersonSealer()
-	if sealer == nil {
+	sealer, keys := e.PersonSealer(), e.FleetKeyring()
+	if sealer == nil || keys == nil {
 		return nil, errors.New("api: the people directory needs the fleet's keys")
 	}
 	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
@@ -473,6 +473,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		},
 		Elsewhere:    e.PeopleChangedElsewhere,
 		Opener:       sealer,
+		Keys:         keys,
 		ExternalBase: boot.API.ExternalBase(),
 		// THIS NODE'S OWN ADMIN POSTURE, which the report reads to say
 		// whose admin this node clamps away: it is applied at decision
