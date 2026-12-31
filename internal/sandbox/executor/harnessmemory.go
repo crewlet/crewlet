@@ -218,9 +218,10 @@ type memoryStore struct {
 	// ([memoryStore.shadowing]).
 	Reserved func(name string) bool
 
-	// SkillsByPlace is a harness that knows a skill by where it truly lies, so a link in
-	// one of its folders to a skill in another adds none: a take passes over it, and what a
-	// run moved from the one to the other is taken as moved ([memoryStore.linkedSkills]).
+	// SkillsByPlace is a harness that knows a skill by where it truly lies, or by the name its
+	// file gives it, so a link in one of its folders to a skill in another adds none: a take
+	// passes over it, and what a run moved from the one to the other is taken as moved
+	// ([memoryStore.linkedSkills]).
 	SkillsByPlace bool
 
 	// Faults, where set, is each of files, those a run changed that a take would keep whole, by
@@ -973,7 +974,7 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
-		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
+		Scopes: slices.Concat([]memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
 			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey},
 			// A file: its lock, user-memory-consolidation.lock, lies beside it.
 			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
@@ -985,9 +986,8 @@ var harnessMemory = map[string]memoryStore{
 			{Dir: qwenTeamNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
 			{Dir: qwenLocalNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
 			{Dir: qwenLocalMeta, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
-			{Dir: qwenLocalBaseline, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
-			// Shared: a box's setup may leave project skills here too.
-			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+			{Dir: qwenLocalBaseline, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true}},
+			qwenFolderScopes),
 		// The release keys the project scope ([qwenProjectKey]), and where the run
 		// kept it elsewhere the take finds it there ([qwenStatedProjects]).
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
@@ -1003,8 +1003,9 @@ var harnessMemory = map[string]memoryStore{
 			qwenUserMeta:                  executorkeep.QwenMemoryMeta.Name(),
 			qwenTeamNotes + "/MEMORY.md":  executorkeep.QwenMemoryIndex.Name(),
 			qwenLocalNotes + "/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name()},
-		SkillName: qwenListedName, Reserved: qwenReserved,
+			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name(),
+			qwenWorkCurator:               executorkeep.QwenSkillCurator.Name()},
+		SkillName: qwenListedName, Reserved: qwenReserved, SkillsByPlace: true,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
 		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
@@ -1015,22 +1016,22 @@ var harnessMemory = map[string]memoryStore{
 		// each starts (read, 0.30.9's runDreamByAgent).
 		Never: []string{qwenProjects + "/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
 			qwenMemoryDir + "/**/.dream-operations.json", qwenLocalNotes + "/.dream-operations.json"},
-		// The dreams' state travels, never loaded: meta.json, when the dream and
-		// 0.30.9's capacity dream last ran and the capacity batch pending
-		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
-		// box does not dream again within 24 hours. Two boxes' takes of one are the
-		// rule, so each merges by field against its base ([executorkeep.QwenMemoryMeta]):
-		// a field one box changed is its; where both did, the dream's, extraction's
-		// and capacity dream's fields go to the later of each, the rest to the later
-		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
-		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last dream, so
-		// the next reads what changed since (read, scheduleDream, prepareDreamBaseline). Of
-		// two at once the first applied's stands beside the later's meta.json, and the next
-		// reads some notes again, as in a new direct box those that name the home ([Paths.laid]).
+		// The dreams' state travels, never loaded, as do the curator's record of its skills
+		// and those it archived: meta.json, when the dream and 0.30.9's capacity dream last
+		// ran and the capacity batch pending (lastCapacityDream), and user-memory-meta.json
+		// ([qwenUserMeta]), so a fresh box does not dream again within 24 hours. Two boxes'
+		// takes of one are the rule, so each merges by field against its base
+		// ([executorkeep.QwenMemoryMeta]): a field one box changed is its; where both did,
+		// the later of each, or of the updatedAt, and dirtyMutations keeps every note neither
+		// box's dream reviewed. dream-baseline.json travels whole, the notes' digests at
+		// 0.30.9's last dream, so the next reads what changed since (read, scheduleDream,
+		// prepareDreamBaseline). Of two at once the first applied's stands beside the later's
+		// meta.json, and the next reads some notes again, as in a new direct box those that
+		// name the home ([Paths.laid]).
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline, qwenWorkCurator, qwenWorkArchived},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline, qwenWorkCurator},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
 		// and the workspace's settings ([qwenDefaults]). Structured recall, team
@@ -1052,11 +1053,25 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
 			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +
-			"MEMORY.md where that is on; its skills listed by name and description",
+			"MEMORY.md where that is on; its skills listed by name and description; and of ~/.qwen and the directory a " +
+			"run starts in, QWEN.md, AGENTS.md and rules/ whole at the start, but a rule with `paths:` once a file it " +
+			"names is read, and agents/ and commands/ by name (measured, 0.28.4 and 0.35.1)",
 		// Offered under structured recall alone, once no note is left to rewrite.
 		Tools:    []string{"manage_memory", "search_memory"},
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
-		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
+		Told: "What a Qwen Code run writes in `~/.qwen` is in the seat's later runs too: `QWEN.md` and `AGENTS.md`, " +
+			"loaded whole into every run, `rules/*.md`, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
+			"`agents/*.md` and `commands/*.md`. So are, where `~/workspace` is no checkout, its `QWEN.md`, its " +
+			"`AGENTS.md`, the skills of its `.agents/skills` and the same folders in its `.qwen`. Not `settings.json` or " +
+			"an extension.",
+		Why: "the folder: every name Qwen Code's program keeps there for itself is left out (read, each path joined to " +
+			"its home in 0.35.1's source and 0.28.4's bundle, and what a home held after runs: " +
+			"testdata/qwen/0.35.1/folder/home.json), and a new home holding the rest gives the next run each (measured on " +
+			"both: instructions, rules, skills, subagents, commands). Of one name ~/.qwen/skills goes before " +
+			"~/.agents/skills, the start directory's before the home's, and a link to one in another folder adds none; " +
+			"none of these files can end a start, whatever it holds (measured on both). Not carried: settings.json, one " +
+			"wrong value of which ends every start, and extensions. Its memory, measured on 0.28.4: managed memory under " +
+			"QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
 			"(s0-qwen16: honored) by its release's rule, sanitized to 0.29.3 and cut and hashed from 0.29.4 " +

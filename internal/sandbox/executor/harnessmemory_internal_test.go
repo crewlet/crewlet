@@ -136,7 +136,7 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
 					"seat's, by its entries", name, s.Dir)
 			}
-			if s.File && s.Shared && s.Part == nil && !s.WorkspaceRepo {
+			if s.File && s.Shared && s.Part == nil && !within(s.Dir, sandbox.WorkspaceSubdir) {
 				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
 					"the seat's is told apart by a part alone", name, s.Dir)
 			}
@@ -1086,12 +1086,12 @@ func TestEveryRunnerThatKeepsMemoryFitsThePromptsRoom(t *testing.T) {
 	}
 }
 
-// EVERY RUNNER KEEPS ITS SKILLS IN A FOLDER OF ONE NAME, which is how the log, the page and
-// a delete tell that folder from a skill ([executorkeep.IsSkillFile]): under another, a
+// EVERY RUNNER KEEPS ITS SKILLS IN A FOLDER OF A NAME THAT SAYS SO, which is how the log, the page
+// and a delete tell that folder from a skill ([executorkeep.IsSkillFile]): under another, a
 // SKILL.md straight in it would be a skill whose delete takes that folder's loose files.
 //
 // Mutation, red: keep a runner's skills in a folder of another name.
-func TestEveryRunnerKeepsItsSkillsInTheOneFolder(t *testing.T) {
+func TestEveryRunnerKeepsItsSkillsInAFolderOfSkills(t *testing.T) {
 	t.Parallel()
 	seen := 0
 	for name, row := range harnessMemory {

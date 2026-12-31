@@ -102,6 +102,9 @@ type rig struct {
 	ownWords  []string
 	ownLinks  map[string]string
 	ownFaults []executorkeep.LeftOut
+	// notesAt is the directory, by path below the home, the harness keeps the seat's notes in where that
+	// is none of its folder's: a run starts the index of them itself.
+	notesAt string
 	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
 	// to a file the harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
@@ -332,6 +335,18 @@ var rigs = map[string]rig{
 		extracts:   true,
 		leavesAgent: &handing{tool: "agent", brief: "prompt", told: true, args: map[string]any{"description": leftName,
 			"subagent_type": "general-purpose", "run_in_background": true}},
+		// It takes no subagent whose text is under 10 characters (0.35.1).
+		ownFiles: map[string]string{".qwen/QWEN.md": ownRule + "\n",
+			".qwen/agents/" + ownAgent + ".md":            "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
+			".qwen/skills/" + ownSkill + "/SKILL.md":      "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                         workRule + "\n",
+			// Under other names than their words: its first message lists the names of what is where a run starts.
+			"workspace/.qwen/agents/written.md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
+			"workspace/.qwen/skills/written/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill},
+		ownLinks: map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		notesAt:  ".qwen-memory",
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
