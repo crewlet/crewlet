@@ -216,16 +216,21 @@ func (s Sources) ReadableEmail(ctx context.Context, id uuid.UUID) (email.Message
 		return email.Message{}, NewRefusal("email_message", first)
 	}
 	m, err := s.oneEmail(ctx, email.Filter{ID: id})
-	if err != nil || first.Allowed {
+	if first.Allowed {
 		return m, err
 	}
-	switch _, err := s.oneEmail(ctx, email.Filter{ID: id, Agent: m.Agent}); {
-	case errors.Is(err, ErrNotFound):
-		return email.Message{}, s.mayReadEmailOf(ctx, "email_message", "")
-	case err != nil:
-		return email.Message{}, err
+	if err == nil {
+		_, err = s.oneEmail(ctx, email.Filter{ID: id, Agent: m.Agent})
 	}
-	if err := s.mayReadEmailOf(ctx, "email_message", m.Agent); err != nil {
+	if err == nil {
+		err = s.mayReadEmailOf(ctx, "email_message", m.Agent)
+	}
+	// A LEAD HEARS ONE ANSWER of an email that they may not read, whoever's it is, and of one that isn't there: that
+	// there is one is an administrator's to know.
+	if _, refused := errors.AsType[*Refusal](err); refused || errors.Is(err, ErrNotFound) {
+		err = s.mayReadEmailOf(ctx, "email_message", "")
+	}
+	if err != nil {
 		return email.Message{}, err
 	}
 	return m, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -69,7 +70,7 @@ func emailReaders(t *testing.T) map[string]struct {
 // is an administrator's.
 //
 // Mutation: decide a list without an agent on the caller's own record, or one email before its
-// agent is known.
+// agent is known; tell a lead that an email isn't there, or whose it is.
 func TestOnlyLeadsAndAdminsReadAnAgentsEmail(t *testing.T) {
 	t.Parallel()
 	shelf := booktest.NewShelf(t)
@@ -102,12 +103,13 @@ func TestOnlyLeadsAndAdminsReadAnAgentsEmail(t *testing.T) {
 				t.Errorf("%s reads nothing of one of %s's", name, one.m.Agent)
 			}
 		}
-		// One that isn't there is told only to whoever could read it. An id of nothing but zeros
-		// names none either, and isn't the newest one.
+		// That one isn't there is told only to whoever could read all, and anybody else hears what they do of
+		// one that they may not read. An id of nothing but zeros names none either, and isn't the newest one.
+		_, another := r.Answer(who.ctx, "email_message", map[string]any{"id": bens.ID.String()})
 		for _, id := range []uuid.UUID{uuid.New(), uuid.Nil} {
 			_, err := r.Answer(who.ctx, "email_message", map[string]any{"id": id.String()})
-			if who.mayas != errors.Is(err, queries.ErrNotFound) {
-				t.Errorf("%s asks for the email %s, which isn't there, and hears %v", name, id, err)
+			if who.others != errors.Is(err, queries.ErrNotFound) || !who.others && fmt.Sprint(err) != fmt.Sprint(another) {
+				t.Errorf("%s asks for the email %s, which isn't there, and hears %v, and of ben's %v", name, id, err, another)
 			}
 		}
 	}
