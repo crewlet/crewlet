@@ -397,6 +397,28 @@ func TestAnOperatorIsToldWhomHeCanShutOut(t *testing.T) {
 	})
 }
 
+// TestAHosterIsNamedAtTheCheckToo: a /32 may have more places there than one customer's /48. Once those in it have more
+// than that it is named by its own, and not by a line for each of them.
+//
+// Mutations, each red: a /32 has no more places than a /48; name each one there by his /48.
+func TestAHosterIsNamedAtTheCheckToo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newWorld(t).door()
+		for i := range 30 {
+			d.places.enter(ip(fmt.Sprintf("2606:4700:%x::1", i)))
+		}
+		d.places.enter(ip("94.5.1.1"))
+		d.places.enter(ip("94.5.1.2"))
+		want := Full{Since: time.Now(), AtCheck: true, Most: 12, Kept: 4, Held: 8, From: []Holder{
+			{netip.MustParsePrefix("2606:4700::/32"), 6}, {netip.MustParsePrefix("94.5.1.0/24"), 2},
+		}}
+		if got := d.Full(); !reflect.DeepEqual(got, &want) {
+			t.Errorf("with six places taken from one hoster and two from elsewhere the door says %+v, want %+v", got, want)
+		}
+	})
+}
+
 // TestKnownNetworksCanFillADoorToo, since they have the strangers' part as well while no stranger needs it. Strangers
 // find no room then either, and whoever is asked who has it sees that no stranger does.
 func TestKnownNetworksCanFillADoorToo(t *testing.T) {

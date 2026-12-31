@@ -69,28 +69,38 @@ func TestAWideNetworkIsTwo(t *testing.T) {
 	}
 }
 
-// TestAHosterIsHalfOfAllStrangers: whoever has all of a hoster's IPv6 comes from another /48 each time, of which
-// that has 65,536. All in it have half of what strangers may have, and those of another one find room beside them.
-func TestAHosterIsHalfOfAllStrangers(t *testing.T) {
+// TestAHosterLeavesRoomForOthers: whoever has all of a hoster's IPv6 comes from another /48 each time, of which
+// that has 65,536. All in it together leave something of what strangers may have to those of another one, and a
+// customer with one of the /48 leaves something of the hoster's to the others there.
+func TestAHosterLeavesRoomForOthers(t *testing.T) {
 	t.Parallel()
 	d := newWorld(t).door()
 	for what, c := range map[string]struct {
 		*crowd
-		theirs int
+		customers, hosters int
 	}{
-		"connections":         {d.connections, 90},
-		"places at the check": {d.places, 4},
+		"connections":         {d.connections, 20, 90},
+		"places at the check": {d.places, 4, 6},
 	} {
 		in := 0
-		for i := range 500 {
-			if p, full := c.enter(ip(fmt.Sprintf("2606:4700:%x::1", i))); p != nil {
-				in++
-			} else if full {
-				t.Fatalf("the hoster's have %d %s, and hear that others have the rest", in, what)
+		fill := func(from string) {
+			t.Helper()
+			for i := range 500 {
+				if p, full := c.enter(ip(fmt.Sprintf(from, i))); p != nil {
+					in++
+				} else if full {
+					t.Fatalf("those from %s have %d %s, and hear that others have the rest", from, in, what)
+				}
 			}
 		}
-		if in != c.theirs {
-			t.Errorf("all that one hoster has of IPv6 has %d %s, want %d", in, what, c.theirs)
+		if fill("2606:4700:1:%x::1"); in != c.customers {
+			t.Errorf("a customer with a /48 has %d %s, want %d", in, what, c.customers)
+		}
+		if !c.room(ip("2606:4700:2::1")) {
+			t.Errorf("beside him another customer of his hoster finds no room among the %s", what)
+		}
+		if fill("2606:4700:%x::1"); in != c.hosters {
+			t.Errorf("all that one hoster has of IPv6 has %d %s, want %d", in, what, c.hosters)
 		}
 		if !c.room(ip("2606:4701::1")) || !c.room(ip("94.1.1.1")) {
 			t.Errorf("beside them others find no room among the %s", what)

@@ -101,13 +101,13 @@ One mail server takes 200 connections at once and checks 12 emails at once. Whoe
 | One address | 5 | 15, then one every four seconds | 2 |
 | Its network: 256 addresses of IPv4, a /64 of IPv6 | 10 | 30, then one every two seconds | 2 |
 | A /48 of IPv6, which one customer can have whole | 20 | 60, then one a second | 4 |
-| A /32 of IPv6, the least that a hoster gets | 90 | | 4 |
+| A /32 of IPv6, the least that a hoster gets | 90 | | 6 |
 
 A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute, and one address of it for five.
 
 **Strangers never have all of it.** Until it is proven who wrote, the address stands for the writer. So 20 connections and four places are kept for addresses from which one of your people, or a system or a site that you listed, has written since the server opened its door. Such an address is counted by itself, so its neighbours can't use up what it may have, and other addresses of its network may use half of what is kept. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-**Until then its neighbours can stand in its way.** Somebody who holds several addresses in the same network can keep a mail server out that hasn't brought you such an email yet.
+**Until then its neighbours can stand in its way.** Somebody who holds several addresses in the same network can keep a mail server out that hasn't brought you such an email yet. Over IPv6 others at the same hoster can too, at the port as at the check, once they have all that the /48 or the /32 around it may. No alarm says so, since everybody else still finds room.
 
 **Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
 

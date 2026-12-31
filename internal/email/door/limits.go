@@ -59,12 +59,14 @@ type bounds [4]int
 
 // ONE ADDRESS HAS HALF OF WHAT ITS NETWORK MAY, and one network half of what a wide one may, since a
 // neighbour at the same hoster could else keep an honest server out by himself. All that one hoster has of
-// IPv6 is half of what strangers may have together: every /48 in it can be had by one customer.
+// IPv6 has a bound as well, since every /48 in it can be had by one customer. It is more than such a one may
+// have, or he would keep out all others there, and less than strangers may have together.
 var (
 	connectionsOf = bounds{maxOfNetwork / 2, maxOfNetwork, 2 * maxOfNetwork, (MaxConnections - keptConnections) / 2}
 	// placesOf lets one address have both places of its network, since a mail server may well bring two
-	// messages at once. What it holds them for in vain weighs twice for it instead.
-	placesOf = bounds{placesOfNetwork, placesOfNetwork, 2 * placesOfNetwork, (maxPlaces - keptPlaces) / 2}
+	// messages at once. What it holds them for in vain weighs twice for it instead. Of the eight places that
+	// strangers may have a /48 has four, so a /32 has six.
+	placesOf = bounds{placesOfNetwork, placesOfNetwork, 2 * placesOfNetwork, 3 * placesOfNetwork}
 	paysBack = bounds{2 * payback, payback, payback / 2}
 )
 
