@@ -332,9 +332,11 @@ func (r *retention) askedAgain(ctx context.Context, held []*runningLog, looks []
 func (r *retention) presentGenerations(ctx context.Context, held []*runningLog, stats statsOf,
 	rows registerRows, floors publishedFloors) (present, upTo map[string]uint32) {
 
-	own := make(map[string]uint32, len(held))
+	own, unread := make(map[string]uint32, len(held)), map[string]bool{}
 	for _, running := range held {
-		own[running.domain.Name()] = running.runner.Committed().Generation
+		// THE LAST ONE KNOWN where the rows can't say it, and then a later one can't be ruled out.
+		at, _ := running.runner.ReachedOn()
+		own[running.domain.Name()], unread[running.domain.Name()] = at.Generation, running.runner.Lost() != nil
 	}
 	if len(own) == 0 {
 		return own, own
@@ -344,7 +346,7 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog, 
 	for name, generation := range own {
 		present[name] = max(generation, fleet[name].newest)
 		upTo[name] = present[name]
-		if fleet[name].err != nil {
+		if fleet[name].err != nil || unread[name] {
 			upTo[name] = statelog.MaxGeneration
 		}
 	}

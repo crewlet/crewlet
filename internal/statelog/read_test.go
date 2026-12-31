@@ -44,6 +44,8 @@ func newStubStore(t *testing.T) *stubStore {
 // whether one reader opened a transaction after another already had.
 func (s *stubStore) again() *stubStore { return &stubStore{inner: s.inner} }
 
+func (s *stubStore) Opening() uint64 { return 0 }
+
 func (s *stubStore) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.reads.Add(1)
 	if s.err != nil {
@@ -88,6 +90,7 @@ func healthy() statelog.Health {
 }
 
 func newReader(t *testing.T, db interface {
+	statelog.Opened
 	Read(context.Context, func(*sql.Tx) error) error
 }, h func() statelog.Health, waiter statelog.Waiter, index *statelog.ReadIndex) *statelog.Reader {
 	t.Helper()
@@ -655,6 +658,8 @@ func (blockingAppender) LastSeq(context.Context, string) (uint64, bool, error) {
 // context that is done: with that context's error.
 type ctxStore struct{}
 
+func (ctxStore) Opening() uint64 { return 0 }
+
 func (ctxStore) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin read: %w", err)
@@ -1035,6 +1040,7 @@ func TestARefusalWaitingCannotClearIsNeverToldToComeBack(t *testing.T) {
 		{statelog.ReasonFloorUnknown, true},
 		{statelog.ReasonEvictionUnknown, true},
 		{statelog.ReasonUsageUnknown, true},
+		{statelog.ReasonStoreUnreadable, true},
 		{statelog.ReasonEvicted, false},
 		{statelog.ReasonDeferred, false},
 		{statelog.ReasonDeleted, false},
@@ -1114,7 +1120,7 @@ func TestAWriteRefusalAndItsReadTwinAgreeOnWaiting(t *testing.T) {
 	// renamed on one side stops being compared, and a new one is a sentence
 	// in that guide nobody has written yet.
 	want := []string{"behind", "deferred", "below_floor", "floor_unknown",
-		"evicted", "log_full", "broker_refused", "wrong_stream"}
+		"evicted", "log_full", "broker_refused", "store_unreadable", "wrong_stream"}
 	slices.Sort(twins)
 	slices.Sort(want)
 	if !slices.Equal(twins, want) {
@@ -1481,6 +1487,8 @@ type landsBetween struct {
 	land  func()
 	calls atomic.Int64
 }
+
+func (l *landsBetween) Opening() uint64 { return 0 }
 
 func (l *landsBetween) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	err := l.inner.Read(ctx, fn)

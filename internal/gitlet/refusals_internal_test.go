@@ -27,6 +27,7 @@ func TestEveryCodeLogRefusalIsDecided(t *testing.T) {
 		statelog.ReasonSkew:            {node: true, shared: true},
 		statelog.ReasonLogTruncated:    {node: true, shared: true},
 		statelog.ReasonWrongStream:     {node: true, shared: true},
+		statelog.ReasonStoreUnreadable: {node: true, shared: true},
 		// ABOUT THIS NODE AND ONE SUBJECT: another repository's publish
 		// may pass.
 		statelog.ReasonDeferred: {node: true},

@@ -1427,7 +1427,7 @@ var nodeRefusals = map[statelog.Reason]bool{
 	statelog.ReasonEvicted: true, statelog.ReasonEvictionUnknown: true, statelog.ReasonDeferred: true,
 	statelog.ReasonBehind: true, statelog.ReasonBelowFloor: true, statelog.ReasonFloorUnknown: true,
 	statelog.ReasonUsageUnknown: true, statelog.ReasonWrongStream: true, statelog.ReasonLogTruncated: true,
-	statelog.ReasonSkew: true,
+	statelog.ReasonSkew: true, statelog.ReasonStoreUnreadable: true,
 }
 
 // refused answers every proposal of a batch whose publish failed.

@@ -1445,6 +1445,7 @@ func (r *Router) wholeAttempt(spec *opSpec, x exchange) time.Duration {
 func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchange,
 	acceptLagging bool, w *walk) (value any, refusal unservedReason, why string, err error) {
 
+	replaced := b.onOneFile(spec)
 	reason, detail, waited := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, w.spent)
 	if reason != "" {
 		w.waitedOut(waited)
@@ -1461,6 +1462,9 @@ func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchan
 		}
 	}
 	value, err = x.local(readSpent(ctx, spec, w.spent), b)
+	if replaced() {
+		return nil, unservedBehind, fileReplaced(r.self), nil
+	}
 	if err == nil {
 		r.session.Saw(rows.through)
 	}

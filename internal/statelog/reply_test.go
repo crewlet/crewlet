@@ -94,6 +94,8 @@ func answeredAt(t *testing.T, what string, deadline time.Time) {
 // durably.
 type unreadStore struct{ t *testing.T }
 
+func (unreadStore) Opening() uint64 { return 0 }
+
 func (s unreadStore) Read(context.Context, func(*sql.Tx) error) error {
 	s.t.Error("the read reached the store, though its barrier never committed")
 	return errors.New("the read reached the store")

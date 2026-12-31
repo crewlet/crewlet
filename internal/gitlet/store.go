@@ -517,7 +517,7 @@ func sharedFailure(err error) bool {
 		return refused.CopyWriter == ""
 	case statelog.ReasonEvictionUnknown, statelog.ReasonBelowFloor, statelog.ReasonFloorUnknown,
 		statelog.ReasonUsageUnknown, statelog.ReasonLogFull, statelog.ReasonSkew,
-		statelog.ReasonLogTruncated, statelog.ReasonWrongStream:
+		statelog.ReasonLogTruncated, statelog.ReasonWrongStream, statelog.ReasonStoreUnreadable:
 		return true
 	}
 	return false

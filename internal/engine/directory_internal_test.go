@@ -440,7 +440,7 @@ func newDirectoryRig(t *testing.T) *directoryRig {
 	if err != nil {
 		t.Fatalf("build the reader: %v", err)
 	}
-	rows := PeopleRows{own: reader, written: reader.Through, out: func(context.Context) bool { return false },
+	rows := PeopleRows{file: &reopened{}, own: reader, written: reader.Through, out: func(context.Context) bool { return false },
 		shown: &e.peopleShown}
 	e.useDirectory(&seatDirectory{rows: rows}, rows.ownAt)
 

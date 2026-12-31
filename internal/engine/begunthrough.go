@@ -44,9 +44,23 @@ func (e *Engine) CredentialStands(ctx context.Context, name string) (bool, error
 	default:
 		return false, fmt.Errorf("engine: %q is no credential whose end this node can tell", name)
 	}
-	if err := e.awaitIdentityLog(ctx); err != nil {
-		return false, err
-	}
+	return e.standsInFile(ctx, e.domainEstate(), name)
+}
+
+// standsInFile is [Engine.CredentialStands] once the rows of file hold all that, and READ FROM
+// THAT FILE: a snapshot put in place after the wait can end before it.
+func (e *Engine) standsInFile(ctx context.Context, file statelog.Opened, name string) (stands bool, err error) {
+	err = statelog.WholeOnOneFile(file, func() (err error) {
+		if err = e.awaitIdentityLog(ctx); err == nil {
+			stands, err = e.standsOnRows(ctx, name)
+		}
+		return err
+	})
+	return err == nil && stands, err
+}
+
+// standsOnRows is whether the session or the machine token called name stands on the rows as they are.
+func (e *Engine) standsOnRows(ctx context.Context, name string) (bool, error) {
 	clock := e.FleetTime().WithinAtMost(fleettime.WindowClockErr)
 	if lineage, isSession := strings.CutPrefix(name, iam.SessionPrefix); isSession {
 		held, err := e.SessionStanding(ctx, lineage)

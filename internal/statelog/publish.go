@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -214,6 +215,10 @@ type Request struct {
 	// these rows may be behind ([StallGrace]). A barrier proves the log's end
 	// ([Deps.Index]), so it costs an append of its own.
 	WholeLog bool
+
+	// whole is where the log ended as this write was asked for, once a barrier said it:
+	// every round waits for it, over a file replaced since too, and none asks again.
+	whole Position
 
 	// Pattern is how this write arbitrates.
 	Pattern Pattern
@@ -605,7 +610,13 @@ func (p *Publisher) publish(ctx context.Context, req Request) (Result, error) {
 	// THE SESSION WAIT IS BEFORE THE SNAPSHOT: one taken below the caller's
 	// own previous write forms an expectation that write already made
 	// stale, and re-snapshotting reads the same anchor every round.
-	if err := p.waitSession(ctx, req); err != nil {
+	err := p.waitSession(ctx, req)
+	if err == nil && req.WholeLog {
+		if req.whole, err = p.wholeLogEnd(ctx, req); err == nil {
+			err = p.waitSession(ctx, req)
+		}
+	}
+	if err != nil {
 		return Result{}, err
 	}
 
@@ -746,10 +757,31 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 		Unvouched: true}, nil
 }
 
-// snapshot takes one round's snapshot, handing the decision its [Stamp]:
-// this node's id and the generation of the checkpoint the same transaction
-// read.
-func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
+// snapshot takes one round's snapshot, of rows that hold what the write waits for
+// ([Publisher.waitSession], which costs nothing where the file is the one it waited on).
+func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err error) {
+	err = WholeOnOneFile(p.rows, func() (err error) {
+		if err = p.waitSession(ctx, req); err != nil {
+			return err
+		}
+		snap, err = p.snapshotOnce(ctx, req)
+		return err
+	})
+	if errors.Is(err, ErrFileReplaced) {
+		return Snap{}, &Unavailable{
+			Reason: ReasonBehind,
+			Detail: "this node's rows were replaced by a snapshot's twice while this write was " +
+				"being decided from them, and may end before what it is to be decided on",
+			Position: cmp.Or(req.whole, req.Session),
+			OpID:     req.OpID,
+		}
+	}
+	return snap, err
+}
+
+// snapshotOnce is the snapshot, handing the decision its [Stamp]: this node's id
+// and the generation of the checkpoint the same transaction read.
+func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error) {
 	stands := p.standsNow(ctx, req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
@@ -1382,7 +1414,24 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 		env.Writer, last.seq), nil
 }
 
-// resolve answers what a durable record at `at` actually produced, for the
+// resolve is [Publisher.resolveOnce] on one file: what it concludes from a missing row is
+// true only of the rows its wait was for. Over two swaps no row is asked: this call's own
+// append is pending, and anything else unknown ([Publisher.unresolved]).
+func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (res Result, err error) {
+	err = WholeOnOneFile(p.rows, func() (err error) {
+		res, err = p.resolveOnce(ctx, req, at, landed, gen, body)
+		return err
+	})
+	if errors.Is(err, ErrFileReplaced) {
+		if landed != landedOwn {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: true}, nil
+		}
+		return p.gateStands(ctx, req, Result{Outcome: OutcomePending, Position: at, OpID: req.OpID, Waited: true})
+	}
+	return res, err
+}
+
+// resolveOnce answers what a durable record at `at` actually produced, for the
 // ambiguous path and for every acknowledged write, a successful wait included:
 // an evicted node's applier drops its own record well inside the budget, and
 // the wait alone would answer applied.
@@ -1394,7 +1443,7 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 // own, but for [landedCopy], which has no body. Past the acknowledgement only a conclusion the reads
 // reached is a failure; anything unfinished answers what is known of the
 // record ([Publisher.unresolved]) (package doc, "Resolving a durable record").
-func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (Result, error) {
+func (p *Publisher) resolveOnce(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (Result, error) {
 	payload := body // body becomes the record's below
 	if req.NoWait && landed != landedFound {
 		// THE ANSWER THE ACKNOWLEDGEMENT ESTABLISHES ([Request.NoWait]): the
@@ -1803,6 +1852,15 @@ func (p *Publisher) checkIdentity(req Request) error {
 	if err == nil || p.leftBehind(req) {
 		return nil
 	}
+	if errors.Is(err, ErrStoreUnreadable) {
+		return &Unavailable{
+			Reason: ReasonStoreUnreadable,
+			Detail: fmt.Sprintf("this node's database can't say how far its rows have this log, so nothing can be "+
+				"decided from them and %s was not published. The reason is in this node's log", req.Subject),
+			OpID:  req.OpID,
+			Cause: err,
+		}
+	}
 	first := ""
 	if req.NodeGate && (errors.Is(err, ErrLogDiverged) || errors.Is(err, ErrAheadOfLog)) {
 		// THE OTHER NODE'S REANCHOR IS HEARD OF BY THE NEXT HEARTBEAT, and re-anchoring here as well would be the wrong step.
@@ -1827,19 +1885,24 @@ func (p *Publisher) checkEvicted(ctx context.Context) error {
 
 // waitSession waits for this node's applier to reach what the write is decided
 // on, before any snapshot opens: the caller's own high-water mark, and all that
-// the log holds now where the write asks for that ([Request.WholeLog]).
+// the log held where the write asks for that ([Request.WholeLog]).
 func (p *Publisher) waitSession(ctx context.Context, req Request) error {
-	if err := p.waitDecidable(ctx, req, req.Session, "this caller's own write"); err != nil || !req.WholeLog {
+	if err := p.waitDecidable(ctx, req, req.Session, "this caller's own write"); err != nil {
 		return err
 	}
+	return p.waitDecidable(ctx, req, req.whole, "the last record of the log")
+}
+
+// wholeLogEnd is where the log ends now, proved by a barrier.
+func (p *Publisher) wholeLogEnd(ctx context.Context, req Request) (Position, error) {
 	// WITHIN WHAT THE ASKER LEFT, as a read's barrier is ([Reader.Read]).
 	proving, cancel, _ := untilAnswered(ctx)
+	defer cancel()
 	end, err := p.index.End(proving)
-	cancel()
 	if err != nil {
-		return endUnproved(ctx, req, err)
+		return Position{}, endUnproved(ctx, req, err)
 	}
-	return p.waitDecidable(ctx, req, end, "the last record of the log")
+	return end, nil
 }
 
 // endUnproved is what a write decided on the whole log is told where err kept a

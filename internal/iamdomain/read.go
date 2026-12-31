@@ -41,6 +41,7 @@ type Reader struct {
 	reachedOn func() (statelog.Position, time.Time)
 	lag       func() time.Duration
 	await     func(context.Context, statelog.Position) error
+	unread    func() error
 
 	// tx is the one snapshot every read is made in ([Reader.in]), nil for a
 	// reader that takes one per read.
@@ -84,6 +85,10 @@ type ReaderOptions struct {
 	// reader with no runner never reaches a position, and reporting arrival would
 	// send a caller to decide on rows that are not there.
 	Await func(context.Context, statelog.Position) error
+
+	// Unread is why the database can't say where these rows stand ([statelog.Stance.Unread]),
+	// and nil while it can. Nothing is answered from such rows: how old they are, nobody knows.
+	Unread func() error
 }
 
 // NewReader builds the identity estate's read side.
@@ -92,7 +97,7 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 		return nil, errors.New("iamdomain: a reader needs the replicated estate")
 	}
 	r := &Reader{db: opts.DB,
-		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await}
+		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await, unread: opts.Unread}
 	if r.reached == nil {
 		r.reached = func() statelog.Position { return statelog.Position{} }
 	}
@@ -101,6 +106,9 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 	}
 	if r.lag == nil {
 		r.lag = func() time.Duration { return 0 }
+	}
+	if r.unread == nil {
+		r.unread = func() error { return nil }
 	}
 	return r, nil
 }
@@ -140,13 +148,13 @@ var ErrNotFound = errors.New("no such person")
 func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 	session.Identity, error) {
 
-	through := r.Through()
-	out := session.Identity{
-		Applied:   uint64(through.At.Packed()),
-		AppliedOn: through.KeyedTo,
-		Lag:       r.lag(),
-	}
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var out session.Identity
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = session.Identity{
+			Applied:   uint64(stands.through.At.Packed()),
+			AppliedOn: stands.through.KeyedTo,
+			Lag:       stands.lag,
+		}
 		// THE DEFERRAL IS READ IN THE ROWS' OWN SNAPSHOT: a record this node
 		// could not decode whose scope covers this person's bucket. The read
 		// still succeeds, its rows just not known complete, so it is a field.
@@ -196,12 +204,18 @@ type Vouch struct {
 // [Reader.MachineToken] avoid too. An ABSENT row is vouched for over the ROOT:
 // an undecodable record may be the enrolment or rename that took this login.
 // Three-valued on the deferral: a failed index read says nothing either way.
+//
+// THE ONE READ THAT ANSWERS FROM ROWS NOBODY CAN PLACE IN THE LOG ([ReaderOptions.Unread]), and
+// vouches for none of them: a token no row binds is what a node is mended through.
 func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	Sighting, Vouch, error) {
 
-	var out Sighting
-	vouch := Vouch{Lag: r.lag()}
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var (
+		out   Sighting
+		vouch Vouch
+	)
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		vouch.Lag = stands.lag
 		if login != "" {
 			if err := sightingIn(ctx, tx, sightingByLogin, login, &out); err != nil {
 				return err
@@ -211,6 +225,13 @@ func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 		vouch.Deferred, err = deferredFor(ctx, tx, out.ID)
 		return err
 	})
+	if login != "" && r.unread() != nil && errors.Is(err, statelog.ErrStoreUnreadable) {
+		// The least lag that nobody goes by: how far behind they are isn't known.
+		out, vouch = Sighting{}, Vouch{Lag: max(r.lag(), statelog.StallGrace+time.Second)}
+		err = r.db.Read(store.Identity(ctx), func(tx *sql.Tx) error {
+			return sightingIn(ctx, tx, sightingByLogin, login, &out)
+		})
+	}
 	if err != nil {
 		return Sighting{}, Vouch{}, err
 	}
@@ -361,11 +382,13 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	through := r.Through()
-	out := credential.TokenRow{Applied: uint64(through.At.Packed()), AppliedOn: through.KeyedTo,
-		Lag: r.lag()}
-	var owner string
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var (
+		out   credential.TokenRow
+		owner string
+	)
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = credential.TokenRow{Applied: uint64(stands.through.At.Packed()), AppliedOn: stands.through.KeyedTo,
+			Lag: stands.lag}
 		var (
 			method           string
 			verifier         []byte
@@ -537,9 +560,8 @@ func (f rowFault) Is(target error) bool { return target == ErrRowUnreadable }
 // address would reach a seat and a different person.
 func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
 	var out SignIn
-	at, lag := r.reached(), r.lag()
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		out = SignIn{At: at, Lag: lag}
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = SignIn{At: stands.through.At, Lag: stands.lag}
 		var err error
 		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
 			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
@@ -626,8 +648,9 @@ func (r *Reader) SignInByIssuer(ctx context.Context, blind string, end uint64) (
 	if blind == "" {
 		return IssuerSignIn{}, errors.New("iamdomain: an issuer link is read by its blind")
 	}
-	out := IssuerSignIn{Through: r.Through(), Vouch: Vouch{Lag: r.lag()}}
-	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+	var out IssuerSignIn
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) (err error) {
+		out = IssuerSignIn{Through: stands.through, Vouch: Vouch{Lag: stands.lag}}
 		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &out.Person); err != nil {
 			return err
 		}
@@ -813,7 +836,7 @@ const anyPersonStatement = `SELECT EXISTS(SELECT 1 FROM iam_people WHERE kind = 
 // work: it decides nobody's request.
 func (r *Reader) PeopleCount(ctx context.Context, end uint64) (int, error) {
 	var held int
-	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+	err := r.read(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, countedPeopleStatement, string(iam.KindPerson),
 			string(iam.StageRetired)).Scan(&held); err != nil {
 			return fmt.Errorf("iamdomain: count the company's people: %w", err)
@@ -955,9 +978,27 @@ func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if r.tx != nil {
 		return fn(r.tx)
 	}
+	return r.read(store.Identity(ctx), fn)
+}
+
+// read is one read transaction on rows whose place in the log is known. Judged INSIDE it: the
+// places of a file are taken before anybody can read it, so this is the word on this file or on
+// a later one ([statelog.TakePlaces]).
+func (r *Reader) read(ctx context.Context, fn func(*sql.Tx) error) error {
 	// NO GUARD FOR A CLOSED ESTATE: Read answers [store.ErrNoEstate] while no
 	// file is open (an adoption between rename and reopen), the same answer.
-	if err := r.db.Read(store.Identity(ctx), fn); err != nil {
+	var unread error
+	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+		if unread = r.unread(); unread != nil {
+			return unread
+		}
+		return fn(tx)
+	})
+	if unread != nil {
+		return fmt.Errorf("%w: it can't say how far this node's rows have the identity log, so "+
+			"nothing can be established about any identity here: %w", statelog.ErrStoreUnreadable, unread)
+	}
+	if err != nil {
 		if errors.Is(err, store.ErrNoEstate) {
 			return fmt.Errorf("%w: the replicated estate is not open on this "+
 				"node, so nothing can be established about any identity here",
@@ -966,6 +1007,29 @@ func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return nil
+}
+
+// place is where this node's identity rows stood before a snapshot of them, which holds
+// at least that much: through what, and how far behind the log.
+type place struct {
+	through Through
+	lag     time.Duration
+}
+
+// withPlace is [Reader.withTx] for an answer that says how current its rows are: the place
+// is taken first, and both are of ONE FILE ([statelog.OnOneFile]), since a snapshot put in
+// place between the two can end before it. Over two swaps nothing is answered, which every
+// caller takes for the unknown arm.
+func (r *Reader) withPlace(ctx context.Context, fn func(*sql.Tx, place) error) error {
+	return statelog.OnOneFile(r.db, func(same func() error) error {
+		stands := place{through: r.Through(), lag: r.lag()}
+		return r.withTx(ctx, func(tx *sql.Tx) error {
+			if err := same(); err != nil {
+				return err
+			}
+			return fn(tx, stands)
+		})
+	})
 }
 
 // InvitationRow is one invitation as a redemption resolves it.
@@ -1325,9 +1389,10 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 	var (
 		owner string
 		out   HeldSession
+		lag   time.Duration
 	)
-	lag := r.lag()
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		lag = stands.lag
 		var epoch, start, expires, ended int64
 		err := tx.QueryRowContext(ctx, `
 			SELECT person_id, epoch, start_position, absolute_expires_at,
@@ -1471,11 +1536,12 @@ func (r *Reader) Requester(ctx context.Context, seat string) (Requester, bool, e
 		return Requester{}, false, fmt.Errorf("%w: a requester is asked of no seat", ErrInvalid)
 	}
 	var (
-		out  Requester
-		held bool
+		out   Requester
+		held  bool
+		vouch Vouch
 	)
-	vouch := Vouch{Lag: r.lag()}
-	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) (err error) {
+		vouch.Lag = stands.lag
 		if out, held, err = requesterIn(ctx, tx, seat); err != nil {
 			return err
 		}

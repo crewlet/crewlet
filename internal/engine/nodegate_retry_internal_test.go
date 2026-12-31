@@ -676,6 +676,7 @@ func TestEveryGateRefusalIsAdvisedInItsOwnClassAndWords(t *testing.T) {
 		statelog.ReasonBehind: true, statelog.ReasonDeferred: true,
 		statelog.ReasonFloorUnknown: true, statelog.ReasonBelowFloor: true,
 		statelog.ReasonEvictionUnknown: true, statelog.ReasonAbandoned: true,
+		statelog.ReasonStoreUnreadable: true,
 	}
 	for _, reason := range statelog.Reasons() {
 		remedy := DomainGate{Stream: "CREWLET_PAGES_LOG",

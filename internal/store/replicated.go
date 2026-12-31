@@ -45,6 +45,11 @@ type replicatedSlot struct {
 	// read a domain makes, and the file is opened and closed a handful of
 	// times in a node's life.
 	open atomic.Pointer[DB]
+
+	// opens counts the openings ([ReplicatedHandle.Opening]). Raised under mu,
+	// before the handle is published. A reanchor, in the same file, doesn't raise
+	// it: the rows keep all that a place taken before it names.
+	opens atomic.Uint64
 }
 
 // ErrNotANode is the replicated estate asked of a handle that is not a node's
@@ -111,24 +116,31 @@ func (d *DB) ReplicatedFile() string {
 	return ReplicatedPath(d.path, d.opened.ReplicatedPath)
 }
 
-// OpenReplicated opens the replicated estate's file — creating it, and
-// migrating it to this binary's schema, when it is absent or behind — under
-// this process's exclusive lock, and holds it on this node until
-// [DB.CloseReplicated] or [DB.Close]. logs is how many logs' apply loops run
-// on it, each of which PINS one writer for the life of the loop ([DB.Writer]),
-// so the pool is sized for exactly that many beside its readers.
+// OpenReplicated opens the replicated estate's file, creating or migrating it to this
+// binary's schema, under this process's exclusive lock, and holds it on this node until
+// [DB.CloseReplicated] or [DB.Close]. logs is how many logs' apply loops run on it, each of
+// which PINS one writer for the life of the loop ([DB.Writer]), so the pool is sized for
+// exactly that many beside its readers. IDEMPOTENT for the estate already open with the same
+// logs, which answers the handle it is open as; a different count is refused, because the
+// pool was sized for the other one.
 //
-// IDEMPOTENT for the estate already open with the same logs, which answers the
-// handle it is open as: a boot and a restore that both open it open what is
-// already open. A different count is refused, because the pool open now was
-// sized for the other one.
-func (d *DB) OpenReplicated(ctx context.Context, logs int) (*DB, error) {
+// before runs on the file it opens, and only then, ahead of anybody else who asks for it; its
+// error closes the file again. UNDER THE SLOT'S LOCK: it has the handle it is given, never the
+// node's, and takes no lock held while opening or closing it. ONE AT MOST: it may tell others
+// where the file stands, and after a later one's failure nobody could read it there.
+func (d *DB) OpenReplicated(ctx context.Context, logs int,
+	before ...func(context.Context, *DB) error) (*DB, error) {
+
 	if err := d.node("open the replicated estate"); err != nil {
 		return nil, err
 	}
 	if logs < 1 {
 		return nil, fmt.Errorf("store: open the replicated estate for %d logs: it "+
 			"carries at least one, and each pins a writer on the file", logs)
+	}
+	if len(before) > 1 {
+		return nil, fmt.Errorf("store: open the replicated estate with %d steps before it is read: it takes one, "+
+			"so that nothing fails after it", len(before))
 	}
 	path := d.ReplicatedFile()
 	// REFUSED BEFORE THE LOCK, for the reason [OpenNode] refused it before
@@ -158,7 +170,14 @@ func (d *DB) OpenReplicated(ctx context.Context, logs int) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open the replicated estate: %w", err)
 	}
+	for _, prepare := range before {
+		if err := prepare(ctx, db); err != nil {
+			return nil, errors.Join(fmt.Errorf("store: prepare the replicated estate before it is read: %w", err),
+				db.close())
+		}
+	}
 	db.owner = d
+	d.slot.opens.Add(1)
 	d.slot.open.Store(db)
 	return db, nil
 }
@@ -283,6 +302,15 @@ func (h ReplicatedHandle) DB() (*DB, error) {
 	return h.node.ReplicatedDB()
 }
 
+// Opening is how often this node has opened the estate: equal before and inside a
+// read, both are of one file, since a file closes only once nothing reads it.
+func (h ReplicatedHandle) Opening() uint64 {
+	if h.node == nil || h.node.slot == nil {
+		return 0
+	}
+	return h.node.slot.opens.Load()
+}
+
 // Read is [DB.Read] on the replicated estate as it is open now.
 func (h ReplicatedHandle) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	db, err := h.DB()
@@ -341,6 +369,9 @@ type ReplicatedReader struct{ h ReplicatedHandle }
 
 // IsZero reports a reader on no node — see [ReplicatedHandle.IsZero].
 func (r ReplicatedReader) IsZero() bool { return r.h.IsZero() }
+
+// Opening is [ReplicatedHandle.Opening].
+func (r ReplicatedReader) Opening() uint64 { return r.h.Opening() }
 
 // Read is [DB.Read] on the replicated estate as it is open now.
 func (r ReplicatedReader) Read(ctx context.Context, fn func(*sql.Tx) error) error {

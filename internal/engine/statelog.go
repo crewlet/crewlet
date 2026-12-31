@@ -661,20 +661,29 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
 		return nil
 	}
-	if err := openEstate(ctx, db); err != nil {
+	if err := openEstate(ctx, db, nil); err != nil {
 		return fmt.Errorf("engine: open the replicated estate this node holds: %w", err)
 	}
 	return nil
 }
 
-// openEstate opens the replicated estate and names a file the migrations just made
-// ([statelog.NameEstate]), before an applier writes to it or an index reads it. The
-// one way the engine opens it.
-func openEstate(ctx context.Context, db *store.DB) error {
-	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
-		return err
-	}
-	return statelog.NameEstate(ctx, db.Replicated(), time.Now())
+// openEstate opens the replicated estate, the one way the engine does. Before anybody
+// else can read the file it names one the migrations just made ([statelog.NameEstate]) and
+// has each of logs, whose loops are stopped, stand where the file does
+// ([statelog.TakePlaces]): it may be a snapshot's, with rows older than a log had reached.
+// THE PLACES LAST: nothing after them fails, so no log stands in a file that isn't opened.
+func openEstate(ctx context.Context, db *store.DB, logs []*runningLog) error {
+	_, err := db.OpenReplicated(ctx, estateLogs(), func(ctx context.Context, opened *store.DB) error {
+		if err := statelog.NameEstate(ctx, opened, time.Now()); err != nil {
+			return err
+		}
+		runners := make([]*statelog.Runner, len(logs))
+		for i, running := range logs {
+			runners[i] = running.runner
+		}
+		return statelog.TakePlaces(ctx, opened, runners)
+	})
+	return err
 }
 
 // domainEstate is the replicated estate as domain-level consumers read it; a
@@ -700,7 +709,7 @@ func (s *stateLog) reopenEstate(ctx context.Context) error {
 	if s.estateOpen() {
 		return nil
 	}
-	if err := openEstate(ctx, s.db); err != nil {
+	if err := openEstate(ctx, s.db, s.running()); err != nil {
 		return fmt.Errorf("engine: open the replicated estate: %w", err)
 	}
 	return nil
@@ -1981,8 +1990,12 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 // then: the one this node's rows are at, or one whose record the log holds past them, but for
 // a record that applies nowhere.
 func (s *stateLog) openGeneration(ctx context.Context, running *runningLog, created time.Time) (uint32, error) {
-	at := running.runner.Committed().Generation
-	if !sameStream(running.runner.Stance().KeyedTo, created) {
+	stance := running.runner.Stance()
+	if stance.Unread != nil {
+		return 0, stance.Unread
+	}
+	at := stance.At.Generation
+	if !sameStream(stance.KeyedTo, created) {
 		at = 0 // numbered on a stream that is gone
 	}
 	enc, err := generationEncoder(running.domain)
@@ -2198,7 +2211,8 @@ func readHealthsWith(ctx context.Context, runs []*runningLog,
 // whatever it declares: [statelog.Domain.GatesSeatAdmission] decides only the
 // seat copy ([estate.SeatCopy]). WRONG is rows that will not become right by
 // applying more ([statelog.Health.Fault]: stopped, evicted, below the log,
-// wrong stream, stalled, an undecodable record past [statelog.DeferralGrace]);
+// wrong stream, stalled, an undecodable record past [statelog.DeferralGrace]), or that can't say
+// where they stand ([statelog.Runner.Lost]);
 // being behind is admission's business ([stateLog.Established]). A health
 // nobody could read is UNREAD, not wrong, and keeps its last verdict
 // ([copyVerdict.carried]): an unreachable broker is when copies must answer.
@@ -2235,9 +2249,14 @@ func judgeReads(now time.Time, reads []healthRead) copyVerdict {
 		// A record these rows lack is this node's own finding, so a log whose
 		// ends couldn't be read says it too.
 		d := domainVerdict{gates: running.domain.GatesSeatAdmission(), deferred: read.health.Deferred > 0}
-		if read.err != nil {
+		switch {
+		case read.err != nil && running.runner != nil && running.runner.Lost() != nil:
+			// NOT UNREAD: the rows themselves can't say where they stand, which is this node's
+			// own finding and no broker's silence.
+			d.wrong, d.why = true, statelog.RefuseStoreUnreadable
+		case read.err != nil:
 			d.unread = true
-		} else {
+		default:
 			d.why = read.health.Fault(now, running.progress.deferredSinceValue())
 			d.wrong = d.why != ""
 			d.answers, _ = read.health.Answers()
@@ -2630,7 +2649,7 @@ func (e *Engine) adoptDeps(s *stateLog, conn *nats.Conn, want statelog.OfferRequ
 		},
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
-			return openEstate(ctx, e.backends.Store)
+			return openEstate(ctx, e.backends.Store, s.running())
 		},
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {
@@ -3054,8 +3073,9 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 }
 
 // resetConsumers re-keys every domain's runner to the checkpoint the
-// replicated file now keeps ([statelog.Runner.Rejoined], against the instant
-// live names) and moves its consumer there: a runner keyed to the replaced
+// replicated file now keeps, where it stands since that opened ([openEstate]),
+// against the instant live names ([statelog.Runner.Rejoined]), and moves its
+// consumer there, the half that needs the broker: a runner keyed to the replaced
 // history stops again on it, and a consumer left behind would deliver every
 // record between. A failure is a line, not a failed call: the relaunched loop
 // puts its reader at the checkpoint before it fetches ([statelog.Fetcher]), and
@@ -3065,6 +3085,9 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 	for _, running := range s.running() {
 		name := running.domain.Name()
 		at, keyed, _, err := statelog.CursorFor(ctx, s.estate().Reader(), running.spec.Name)
+		if unread := running.runner.Stance().Unread; err == nil && unread != nil {
+			err = unread // its checkpoint reads, and what goes with it doesn't: the load moves it
+		}
 		if err == nil {
 			// The runner first, against the live instant the caller judged
 			// the file by, or it stops again on the checkpoint it now holds.
@@ -5037,7 +5060,7 @@ func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, 
 		out[name] = func(ctx context.Context) (int64, error) {
 			floor, published, err := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
 			stance := runner.Stance()
-			if err != nil || !published || floor.TrimTo == 0 ||
+			if err != nil || stance.Unread != nil || !published || floor.TrimTo == 0 ||
 				floor.Generation != stance.At.Generation || ofAnotherStream(floor, stance.KeyedTo) {
 				return 0, err
 			}

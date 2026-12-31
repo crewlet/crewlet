@@ -170,6 +170,7 @@ var classified = map[string]struct {
 		"log, which reads no revision"},
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
 		"and its log, which read no revision"},
+	"estate.Backend.File":    {seamNone, "the replicated file, whose openings a read counts"},
 	"estate.Backend.Reached": {seamNone, "the applier's position"},
 	"estate.Backend.Beyond":  {seamNone, "the end of the log the applier follows"},
 	"estate.Backend.Answers": {seamNone, "the copy's distance from its log"},
@@ -343,6 +344,8 @@ var classified = map[string]struct {
 		"instant of the log it is on"},
 	"iamdomain.ReaderOptions.Lag":   {seamNone, "the applier's distance from its log"},
 	"iamdomain.ReaderOptions.Await": {seamNone, "the applier's wait for a position"},
+	"iamdomain.ReaderOptions.Unread": {seamNone, "why the replicated file can't say where the " +
+		"identity rows stand in their log"},
 
 	"artifactsdomain.ReaderOptions.DB":  {seamNone, "the replicated rows an artifact read answers from"},
 	"artifactsdomain.ReaderOptions.Log": {seamNone, "the artifacts log's read authority"},
