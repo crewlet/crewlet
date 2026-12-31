@@ -590,6 +590,8 @@ const MaxNameRunes = 128
 // another run of the seat ([RelationOwnRun]), its [RelationRequester], a
 // [RelationLead] of the seat by the chart, a [RelationColleague] (any other
 // seat, person or credential of the company), or [RelationOutside] the company.
+// WHOEVER WRITES FOR SOMEBODY STANDS AS THEM ([Wake.WritesFor]), but under another
+// pin as themselves ([Wake.OtherPin]).
 type Relation string
 
 const (
@@ -607,7 +609,7 @@ const (
 	// RelationRequester writes as whom the turn works for, under the run's
 	// pin.
 	RelationRequester Relation = "requester"
-	// RelationLead is a seat the chart puts above the turn's seat; never an
+	// RelationLead writes as a seat the chart puts above the turn's seat; never an
 	// administrator or a credential.
 	RelationLead Relation = "lead"
 	// RelationColleague is any other seat, person or credential.
@@ -677,15 +679,20 @@ func (w Wake) InAMeet() bool { return w.Meet != "" }
 // WritesForAnother reports whether w was written for somebody other than its
 // writer ([Wake.WritesFor], [Wake.By]): BY IDENTITY, never by the names they
 // are shown by, which a cut or a credential's login may make agree.
-func (w Wake) WritesForAnother() bool {
-	if w.WritesFor.Kind == "" {
-		return false
-	}
-	writer := types.ActsAsSeat
+func (w Wake) WritesForAnother() bool { return w.WritesFor.Kind != "" && !w.writtenBy(w.WritesFor) }
+
+// FromRequester reports whether whom its run works for wrote w ([Wake.RunsFor],
+// [Wake.By]), by identity too, WHOMEVER THEY WROTE IT FOR, which its relation goes
+// by ([Wake.Relation]).
+func (w Wake) FromRequester() bool { return w.writtenBy(w.RunsFor) }
+
+// writtenBy reports whether p is w's writer.
+func (w Wake) writtenBy(p Principal) bool {
+	kind := types.ActsAsSeat
 	if w.ByKind == iam.ActorOperator {
-		writer = types.ActsAsCredential
+		kind = types.ActsAsCredential
 	}
-	return w.By == "" || w.WritesFor.Kind != writer || w.WritesFor.ID != w.By
+	return w.By != "" && p.Kind == kind && p.ID == w.By
 }
 
 // Joined is the agent_turn_joined record of what became of w, handed to job:
