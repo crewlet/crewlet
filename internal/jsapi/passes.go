@@ -87,31 +87,78 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// Not for a stream that drops what was read, a mailbox stream above all: the pass counts as a reader
-// there ([Leader.Newest]'s file says what that does).
+// ONLY OVER A STREAM KEPT BY AGE OR LIMITS, any other is refused ([ErrOtherCopy]): one kept by interest
+// and a work queue remove what their readers are done with, a pass counts as a reader on the leader
+// alone, and what is acknowledged meanwhile can then go from the leader's copy alone.
 func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
+	return l.messages(ctx, server.DeliverAll, p)
+}
+
+// messages is [Leader.Messages], or no more than the first of them from [Pass.first] on.
+func (l *Leader) messages(ctx context.Context, policy server.DeliverPolicy, p Pass) ([]Delivery, error) {
 	var found []Delivery
 	if err := l.Passes(ctx, func() error {
 		found = nil
 		index, held, err := l.holds(ctx, p.Filters)
-		if err != nil || !held {
+		if err != nil || !held || index.Last < p.first {
 			return err
 		}
 		p.UpTo = index.Last
-		return l.over(ctx, server.DeliverAll, p, func(d Delivery) { found = append(found, d) })
+		return l.over(ctx, policy, p, func(d Delivery) { found = append(found, d) })
 	}, nil); err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's messages from its leader: %w", l.stream, err)
 	}
 	return found, nil
 }
 
+// NewestOn is the newest message on subject, never a filter, as the leader holds it, or [ErrNoMessage]:
+// for a stream that lets no member answer a direct read ([Leader.Proven] asks one), and a caller to
+// whom its place is enough. READ AS A LISTING IS, by p's own Term and Quiet, and headers alone with
+// p.HeadersOnly: two round trips, one where the leader names nothing there, and no word is kept.
+func (l *Leader) NewestOn(ctx context.Context, subject string, p Pass) (Delivery, error) {
+	p.Filters = []string{subject}
+	var newest Delivery
+	if err := l.Passes(ctx, func() error {
+		named := false
+		index, err := l.IndexAndNewest(ctx, subject, func(held map[string]uint64) error {
+			named = named || len(held) > 0
+			return nil
+		})
+		switch {
+		case err != nil:
+			return err
+		case !named:
+			return ErrNoMessage
+		}
+		p.UpTo, p.Mark, newest = index.Last, index.Newest, Delivery{}
+		err = l.Newest(ctx, p, func(d Delivery) { newest = d })
+		if err == nil && newest.Sequence == 0 {
+			err = fmt.Errorf("%w: written again or removed before its turn", ErrPassLost)
+		}
+		if errors.Is(err, ErrPassLost) && newest.Sequence == 0 {
+			// A message that its server can't read ends every pass so, and only asked for does it say it.
+			if _, why := l.Last(ctx, subject); errors.Is(why, ErrUnread) {
+				return why
+			}
+		}
+		return err
+	}, nil); err != nil {
+		return Delivery{}, fmt.Errorf("jsapi: read %s's newest message on %q from its leader: %w", l.stream, subject, err)
+	}
+	return newest, nil
+}
+
 // holds is what the leader says of itself with the first of filters that it holds a message under,
-// or with the last where it holds none under any: counted, never listed ([Leader.Names]).
+// or with the last where it holds none under any: counted, never listed ([Leader.Names]). For a pass,
+// so it refuses a stream that none may be made over.
 func (l *Leader) holds(ctx context.Context, filters []string) (index Index, held bool, err error) {
 	for _, filter := range filters {
 		info, err := l.stated(ctx, filter)
 		if err != nil {
 			return Index{}, false, err
+		}
+		if kept := info.Config.Retention; kept != server.LimitsPolicy {
+			return Index{}, false, fmt.Errorf("%w: %s is kept by %v, and a pass would count as a reader of it", ErrOtherCopy, l.stream, kept)
 		}
 		if index = indexOf(info); info.Total > 0 {
 			return index, true, nil

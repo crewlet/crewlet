@@ -1,5 +1,8 @@
 book.Shut domain
 book.Shut writer
+email.Encryption none
+email.Encryption to_relay
+email.Encryption to_server
 email.Kind answer
 email.Kind automatic
 email.Kind colleague

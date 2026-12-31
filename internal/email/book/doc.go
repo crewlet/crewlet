@@ -31,6 +31,10 @@
 // not listening. That an agent was told what became of its email, or was woken with a system's,
 // is believed once for each time that it is due: the next server to say so was slower.
 //
+// HOW AN EMAIL WENT IS KEPT OF THAT YES ALONE ([email.Message.Encryption]), also where its claim is over,
+// since a try before it may have gone another way. Where nobody heard a yes nothing is kept, also
+// where an answer from its receiver shows that the email arrived.
+//
 // A WAKE CAN BE LET GO BEFORE ITS TURN BEGAN, by an inbox that has no room left for it. An email
 // that somebody waits for an answer to wakes its agent again by itself. A system's or a site's
 // does it once, and so does what became of an email of the agent's. These are sent again, but

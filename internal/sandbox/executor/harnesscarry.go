@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -2224,6 +2225,20 @@ func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what stri
 	return nil
 }
 
+// agedCommands gives each file, by its path in the box, the time the seat last wrote it: a
+// launch writes every one anew, and a harness goes by that time. NEVER A LAUNCH'S FAILURE: a
+// file whose time is not known, or that the box's touch cannot set, stays as new as the launch.
+func agedCommands(written map[string]time.Time) []string {
+	var cmds []string
+	for _, at := range slices.Sorted(maps.Keys(written)) {
+		if when := written[at]; !when.IsZero() {
+			cmds = append(cmds, "{ TZ=UTC0 touch -c -t "+when.UTC().Format("200601021504.05")+" -- "+
+				shellword.Quote(at)+" 2> /dev/null || :; }")
+		}
+	}
+	return cmds
+}
+
 // judgeSetup judges each file setup lists against the box, never by its path
 // alone, since a job continuing in the box may have changed it. One is kept
 // where found, the clear's listing of the shared scopes, names it at its own
@@ -2482,6 +2497,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	var runnable []string
+	written := map[string]time.Time{}
 	for i, f := range files {
 		if f.Store != nil {
 			if err = restoreStore(ctx, box, f, boxPaths[i]); err != nil {
@@ -2502,7 +2518,8 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			continue
 		}
 		content := f.Content
-		if _, layered := row.Layered[f.Path]; layered {
+		_, layered := row.Layered[f.Path]
+		if layered {
 			if f, content = r.lay(ctx, box, paths, row, &rec, f, delivered.files, mem.Files); content == "" {
 				continue
 			}
@@ -2516,7 +2533,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 				if err = box.WriteFile(ctx, at, []byte(rest)); err != nil {
 					return "", fmt.Errorf("executor: restoring the rest of the seat's memory index %q: %w", f.Path, err)
 				}
-				rec.More = setIn(rec.More, f.Path, rest)
+				rec.More, written[at] = setIn(rec.More, f.Path, rest), f.WrittenAt
 			}
 			rec.First = setIn(rec.First, f.Path, content)
 		}
@@ -2524,6 +2541,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			err = s.putPart(ctx, box, paths, delivered.partOf[f.Path], content)
 		} else {
 			err = box.WriteFile(ctx, boxPaths[i], []byte(content))
+			if !layered { // which holds more than the seat's, and a home file's hold goes by its time ([heldReapBy])
+				written[boxPaths[i]] = f.WrittenAt
+			}
 		}
 		if err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
@@ -2544,6 +2564,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
+		return "", err
+	}
+	if err = execEach(ctx, box, agedCommands(written), "giving the seat's memory files their age"); err != nil {
 		return "", err
 	}
 	if row.Threads != nil {

@@ -37,7 +37,7 @@ import (
 // judgement of replaced rows shut out the others'; look for lost emails before the rest of that log's questions.
 func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 	t.Parallel()
-	e, srv := engineWithRecords(t)
+	e, srv, _ := engineWithRecords(t)
 	s := e.core.Load().log
 	holdHeartbeat(t, s) // The beats below are the only ones.
 	quietHeartbeat(s)   // And ask for no join of what they find.
@@ -198,7 +198,7 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 // Mutation: judge a log only while no other is judged.
 func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 	t.Parallel()
-	e, _ := engineWithRecords(t)
+	e, _, _ := engineWithRecords(t)
 	s := e.core.Load().log
 	holdHeartbeat(t, s) // The beat below is the only one.
 	quietHeartbeat(s)
@@ -247,7 +247,7 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 // Mutations: settle what the node had read as a log gives it up, or not at all; go by what it didn't give up alone.
 func TestNoLogsQuestionHangsOnWhichIsJudgedFirst(t *testing.T) {
 	t.Parallel()
-	e, srv := engineWithRecords(t)
+	e, srv, _ := engineWithRecords(t)
 	s := e.core.Load().log
 	holdHeartbeat(t, s) // The beats below are the only ones.
 	quietHeartbeat(s)

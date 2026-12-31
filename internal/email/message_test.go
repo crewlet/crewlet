@@ -21,6 +21,7 @@ func TestAnUnknownWordIsNone(t *testing.T) {
 		"state": func(s string) bool { return email.State(s).Valid() },
 		"word":  func(s string) bool { return email.Word(s).Valid() || email.Word(s).Rewrite() },
 		"may":   func(s string) bool { return email.May(s).Valid() },
+		"way":   func(s string) bool { return email.Encryption(s).Valid() },
 	} {
 		for _, said := range []string{"", "YES", "ok", "rewrite_"} {
 			if valid(said) {

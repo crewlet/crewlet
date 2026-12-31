@@ -58,7 +58,13 @@ func (h *history) watch() {
 		}
 		_, isWorking := working[m.State]
 		waits := m.State == email.StateAccepted || m.State == email.StateHanded
+		var went email.Encryption // nothing for an email that came in
+		if ours := h.ours[m.ID]; ours != nil {
+			went = ours.went
+		}
 		switch {
+		case m.Encryption != went:
+			h.breaks("a %s that is %s says that it left with %q, where the try whose yes the book took says %q", kindOf(m), m.State, m.Encryption, went)
 		case m.Reason != "" && !email.Word(m.Reason).Valid() && !slices.Contains(serversSay, m.Reason) &&
 			!slices.Contains(book.Reasons(m.Out), m.Reason):
 			h.breaks("a %s is %s for %q, which the book doesn't list", kindOf(m), m.State, m.Reason)
