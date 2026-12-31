@@ -296,7 +296,7 @@ var faceKeyRE = sync.OnceValue(func() *regexp.Regexp {
 
 // IndexForm is every key `deck.json` may carry and the type of each, derived
 // from [Index] ([jsonform.Of]): what [ParseIndex] admits and [Reference] lists.
-var IndexForm = jsonform.Of[Index]()
+var IndexForm = sync.OnceValue(jsonform.Of[Index])
 
 // ParseIndex reads `deck.json` as a publish holds it, answering nil with the
 // findings where it cannot be read at all.
@@ -310,7 +310,7 @@ func parseIndex(raw []byte, decode jsonform.Reader) (*Index, []Finding) {
 	var idx Index
 	// EVERY STRUCTURAL FAULT AT ONCE ([jsonform.Decode]): an unknown key
 	// names the keys its object takes, a wrong type the shape read there.
-	d := decode(raw, IndexForm, jsonform.Subject{File: IndexPath, Format: "the deck index"}, &idx)
+	d := decode(raw, IndexForm(), jsonform.Subject{File: IndexPath, Format: "the deck index"}, &idx)
 	for _, f := range d.Faults {
 		found = append(found, Finding{Path: IndexPath, Line: f.Line, Rule: RuleIndex, Message: f.Message})
 	}

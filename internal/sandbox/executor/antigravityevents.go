@@ -487,7 +487,9 @@ var agyAgentTools = []string{agySpawnTool, "send_message"}
 // agyUnspent matches the error of a search that cost nothing: one a hook refused,
 // one of an agent that does not have the tool, and one whose request the API
 // refused with a status (measured on 1.5.30 and 1.6.4).
-var agyUnspent = regexp.MustCompile(`^(tool call denied by pre-tool hook|unknown tool|GenerateContent failed: Error [0-9])`)
+var agyUnspent = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(tool call denied by pre-tool hook|unknown tool|GenerateContent failed: Error [0-9])`)
+})
 
 // agySearched reports whether s is a web search that ended, and made a request that was
 // answered, or may have been.
@@ -495,7 +497,7 @@ func agySearched(s *agyStep) bool {
 	if s.State == agyActive || firstNonBlank(s.Tool.Name, s.ToolName) != agyWebSearch {
 		return false
 	}
-	return s.State == agyDone || s.Tool.Error == nil || !agyUnspent.MatchString(s.Tool.Error.Message)
+	return s.State == agyDone || s.Tool.Error == nil || !agyUnspent().MatchString(s.Tool.Error.Message)
 }
 
 // agyExit is what the command of a finished run_command exited with and printed,

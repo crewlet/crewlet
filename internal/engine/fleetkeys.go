@@ -91,7 +91,12 @@ func (e *Engine) followKeys(ctx context.Context) {
 	e.keysMoved = moved
 	e.keysFollowed = startRunning(ctx, func(ctx context.Context) {
 		keys.Follow(ctx, fleet.WatchFleetKeys, func() {
-			e.statusRowsMoved() // While it takes no work, its entry among the nodes away has it at the next beat.
+			e.statusRowsMoved()
+			// While it takes no work, its entry among the nodes away says so. ONCE THE START IS OVER, which sets that beside this: until then
+			// the entry has it at the next beat.
+			if !e.starting() && e.away != nil {
+				e.away.wake()
+			}
 			moved.wake()
 		})
 	})

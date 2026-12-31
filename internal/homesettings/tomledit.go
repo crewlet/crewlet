@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/tomltext"
 )
@@ -136,7 +137,9 @@ func (s *tomlScan) lineOver() bool {
 	return false
 }
 
-var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+`)
+var bareKey = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]+`)
+})
 
 // key is the names of a key, dotted ones apart, up to what follows it.
 func (s *tomlScan) key() ([]string, error) {
@@ -147,7 +150,7 @@ func (s *tomlScan) key() ([]string, error) {
 		if rest == "" {
 			return nil, errTOMLScan
 		}
-		if name := bareKey.FindString(rest); name != "" {
+		if name := bareKey().FindString(rest); name != "" {
 			names = append(names, name)
 			s.at += len(name)
 		} else {
@@ -505,7 +508,7 @@ func holdsTable(value any) bool {
 
 // tomlKey is name as a key is written.
 func tomlKey(name string) string {
-	if bareKey.FindString(name) == name && name != "" {
+	if bareKey().FindString(name) == name && name != "" {
 		return name
 	}
 	b, _ := encodeTOML(map[string]any{name: false})

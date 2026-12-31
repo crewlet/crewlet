@@ -185,7 +185,7 @@ func (r *reader) refused() error { return &Refused{Findings: r.found} }
 // of each: derived from [Brand] itself ([jsonform.Of]), so the strict decode
 // admits exactly what the typed decode reads, and the reference an agent
 // reads before it writes a kit ([Reference]) is the same tree.
-var IndexForm = jsonform.Of[Brand]()
+var IndexForm = sync.OnceValue(jsonform.Of[Brand])
 
 // decode reads the index strictly: at most [MaxIndexBytes] of UTF-8 holding
 // one JSON object, no key twice in any object (encoding/json keeps the last of
@@ -204,7 +204,7 @@ func (r *reader) decode(raw []byte) (Brand, bool) {
 		return Brand{}, false
 	}
 	var b Brand
-	r.dec = jsonform.Decode(raw, IndexForm, jsonform.Subject{File: EntryPath, Format: "the brand format"}, &b)
+	r.dec = jsonform.Decode(raw, IndexForm(), jsonform.Subject{File: EntryPath, Format: "the brand format"}, &b)
 	for _, f := range r.dec.Faults {
 		r.bad(f.Line, RuleIndex, "%s", f.Message)
 	}

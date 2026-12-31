@@ -2,8 +2,10 @@ package host
 
 import (
 	"context"
+	"os/exec"
 	"slices"
 	"testing"
+	"time"
 )
 
 // queued waits until n runs wait for their turn.
@@ -44,8 +46,8 @@ func TestAHostHoldsProgramsToItsNodesLine(t *testing.T) {
 		{0, gib, 640 << 20}, {768 << 20, 768 << 20, 640 << 20}, {512 << 20, 512 << 20, 512 << 20}, {1, 512 << 20, 512 << 20},
 	} {
 		l := New(Config{Dir: programs, Memory: c.given}).limits
-		if l.line != c.line || l.compile != c.compile || l.line < l.program+l.run() {
-			t.Errorf("given %d bytes, a host has a line of %d MiB and a compile of %d", c.given, l.line>>20, l.compile>>20)
+		if l.line != c.line || l.mostCompile != c.compile || l.line < l.program+l.run() {
+			t.Errorf("given %d bytes, a host has a line of %d MiB and a compile of up to %d", c.given, l.line>>20, l.mostCompile>>20)
 		}
 	}
 }
@@ -150,32 +152,100 @@ func TestTheLeastRecentlyUsedWorkerGoes(t *testing.T) {
 	}
 }
 
-// WHAT WAITS FOR MEMORY IS NOT PASSED OVER, or smaller ones would go past it forever. On a
-// node that keeps the least, a compile takes the whole line, and what came after it waits
-// until it is done.
-func TestACompileIsNotPassedOver(t *testing.T) {
-	h := New(Config{Dir: programs, Memory: 1})
-	take := func(room int64) *ticket {
-		c := &ticket{room: room, turn: make(chan struct{})}
-		go func() {
-			if err := h.take(t.Context(), c); err != nil {
-				t.Error(err)
-			}
-		}()
-		return c
+// waits puts t in the line, and turned is whether it has had its turn.
+func (h *Host) waits(t *ticket) *ticket {
+	t.turn = make(chan struct{})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.join(t)
+	h.next()
+	return t
+}
+
+func (t *ticket) turned() bool {
+	select {
+	case <-t.turn:
+		return true
+	default:
+		return false
 	}
-	before := take(1)
-	<-before.turn
-	compile := take(h.limits.compile)
-	h.queued(t, 1)
-	after := take(1)
-	h.queued(t, 2)
-	h.leave(before)
-	<-compile.turn
-	h.queued(t, 1)
-	h.leave(compile)
-	<-after.turn
-	h.leave(after)
+}
+
+// loadedRun is a run of a program whose worker is there, so that it needs a run's memory alone.
+func loadedRun(module string) *ticket {
+	return &ticket{program: &installed{Program: Program{Module: module}, worker: &process{}}}
+}
+
+// WHAT WAITS FOR MEMORY IS NOT PASSED OVER, or smaller ones would go past it forever: a run that
+// came after a compile waits until that one is done, where the two do not fit.
+func TestACompileIsNotPassedOver(t *testing.T) {
+	h := New(Config{Dir: programs})
+	h.limits.line = h.limits.compile + h.limits.run() - 1
+	before := h.waits(loadedRun("before"))
+	compile := h.waits(&ticket{room: h.limits.compile, compiles: &preparation{wanted: true}})
+	after := h.waits(loadedRun("after"))
+	if !before.turned() || compile.turned() || after.turned() {
+		t.Fatalf("their turn have the first run: %v, the compile: %v, and the run after it: %v", before.turned(), compile.turned(), after.turned())
+	}
+	if h.leave(before); !compile.turned() || after.turned() {
+		t.Errorf("once there is room the compile has it: %v, and the run: %v", compile.turned(), after.turned())
+	}
+	if h.leave(compile); !after.turned() {
+		t.Error("the run waits though the compile is over")
+	}
+}
+
+// ONE PROGRAM IS COMPILED AT A TIME, HOWEVER MUCH ROOM THERE IS, and what is only waiting for that
+// holds nobody up: a start that lost all it had compiled has a dozen to compile, and an app whose
+// program is there goes on.
+//
+// Mutations: let a second compile begin; or have the runs wait behind it.
+func TestARunGoesPastACompileThatWaitsForAnother(t *testing.T) {
+	h := New(Config{Dir: programs})
+	compile := func() *ticket {
+		return h.waits(&ticket{room: h.limits.compile, compiles: &preparation{wanted: true}})
+	}
+	h.limits.line = 4 * h.limits.compile
+	first, second := compile(), compile()
+	run := h.waits(loadedRun("docs"))
+	if !first.turned() || second.turned() || !run.turned() {
+		t.Errorf("their turn have the first compile: %v, the second: %v, and the run: %v", first.turned(), second.turned(), run.turned())
+	}
+	if h.leave(first); !second.turned() {
+		t.Error("the second compile waits though the first is over")
+	}
+}
+
+// AN APP CONNECTED WHILE OTHERS ARE COMPILED ANSWERS AT ONCE on a node of 7 GiB: its program,
+// which never ran there, starts beside a compile.
+//
+// Mutation: charge the compile all that one may have.
+func TestAProgramStartsWhileAnotherIsCompiled(t *testing.T) {
+	h := alone(t, func(l *limits) { l.line = MemoryOf(7 << 30) })
+	h.prepared(t, shipped("docs", answers))
+	began, goOn := make(chan struct{}), make(chan struct{})
+	h.command = func(args []string) *exec.Cmd {
+		if compiles(args) {
+			close(began)
+			<-goOn
+		}
+		return workerProcess(args)
+	}
+	compiled := make(chan error, 1)
+	go func() { compiled <- h.Prepare(t.Context(), shipped("tracker", asks)) }()
+	<-began
+	v := newVendor()
+	answer := begun(t, h, shipped("docs", answers), `{"n":1}`, v)
+	select {
+	case o := <-answer:
+		wantAnswer(t, o, `{"protocol":1,"question":{"n":1}}`)
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Error("the program waits for the compile")
+	}
+	close(goOn)
+	if err := <-compiled; err != nil {
+		t.Error(err)
+	}
 }
 
 // THE LINE IS IN THE ORDER THAT SOMEBODY WAITS: what a run needs compiled, the last asked for
@@ -208,6 +278,21 @@ func TestWhatNobodyWaitsForWaits(t *testing.T) {
 	asked.compiles.wanted = true
 	h.join(asked)
 	want("with one that was wanted before it came", asked, third, second, one, two, first)
+}
+
+// NO WORKER IS ENDED FOR A RUN THAT WOULD STILL HAVE NO ROOM: its next run would only have to
+// start it again. Mutation: end them one by one, and see then.
+func TestNoWorkerIsEndedForNothing(t *testing.T) {
+	h := New(Config{Dir: programs})
+	idle := &installed{worker: &process{charge: 30}}
+	h.programs[programID{module: "docs"}] = idle
+	h.limits.line, h.charged = 100, 80
+	if h.room(51, nil) {
+		t.Error("a run has more than the line has")
+	}
+	if idle.worker == nil || h.leaving != 0 {
+		t.Error("the idle worker was ended, and the run still has no room")
+	}
 }
 
 // MEMORY IS GIVEN OUT AGAIN ONCE IT IS FREE, not as soon as the worker that holds it is

@@ -19,7 +19,7 @@ const (
 	mostMemory = 1 << 30
 
 	// leastMemory is one such program with every run its module may have, some
-	// 370 MiB, or a compile of all that was measured but the two largest.
+	// 370 MiB, or a compile beside one such program with a run.
 	leastMemory = 512 << 20
 
 	// memoryCap is what one run may have. Ten thousand accounts of a vendor's are 3 MB
@@ -36,10 +36,15 @@ const (
 	// 156.
 	programRoom = 256 << 20
 
-	// compileRoom is what a compile may map, or the whole line where that is less.
-	// CPython's 33 MB took 435 MiB, and the 57 MB above 540. A Go program of 52 MB, all
-	// of it code, would take 1.4 GiB, and is refused.
-	compileRoom = 640 << 20
+	// compileRoom is what a compile may map at first. On two processors each of the store's
+	// fourteen modules took 251 to 339 MiB. It leaves a node that keeps the least one loaded
+	// program with a run, and one of 7 GiB the first start of a program that never ran there.
+	compileRoom = 352 << 20
+
+	// mostCompileRoom is what one has that this was too little for, or the whole line where
+	// that is less. CPython's 33 MB took 435 MiB, and the 57 MB above 540. A Go program of
+	// 52 MB, all of it code, would take 1.4 GiB, and is refused.
+	mostCompileRoom = 640 << 20
 
 	// spareRoom is what a worker may map past what it is charged: a heap in pieces of
 	// 64 MiB, of which it holds a part, its threads' stacks, and a run's call stack at
@@ -56,7 +61,7 @@ var standard = limits{
 	// for them holding memory. Half of them is the most a module has.
 	runs: 8, each: 4,
 
-	memory: memoryCap, program: programRoom, compile: compileRoom, spare: spareRoom, line: mostMemory,
+	memory: memoryCap, program: programRoom, compile: compileRoom, mostCompile: mostCompileRoom, spare: spareRoom, line: mostMemory,
 
 	// An event takes 30 ms, and one in a Python that compiles its own library first,
 	// the slowest measured, 1.5 s. Three hundred pages of 500 KB, the most that a read
@@ -65,10 +70,11 @@ var standard = limits{
 	// processor for it.
 	own: 10 * time.Second, grace: 2 * time.Second,
 
-	// Four processors compile in a third of the time of one and two in a half, and need up
-	// to 130 MiB more (the package doc, "Measured"). They are the engine's where it wants
-	// them: a compile gives way to it ([walled.Niceness]).
-	compilers: 4,
+	// Two processors compile in half the time of one. Four save a third of that again, and
+	// need up to 80 MiB more, which the apps that go on meanwhile would not have (the package
+	// doc, "Measured"). They are the engine's where it wants them: a compile gives way to it
+	// ([walled.Niceness]).
+	compilers: 2,
 
 	// A start takes up to 0.7 s, which a module that hears something every few minutes
 	// is not to pay each time.
