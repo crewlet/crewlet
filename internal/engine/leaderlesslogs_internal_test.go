@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
@@ -101,6 +102,15 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 		t.Errorf("a read of %s, which nobody could hold its rows against, ends with %v, want it refused %s",
 			logs[0].domain.Name(), err, statelog.RefuseBrokerUnreachable)
 	}
+	writes := func(log *runningLog) error {
+		return next.core.Load().log.identityFor(log.domain, log.runner).Truncated()
+	}
+	if err := writes(logs[0]); !errors.Is(err, errUnverified) || statelog.TruncatedReason(err) != statelog.ReasonFloorUnknown {
+		t.Errorf("a write of %s is refused over %v, want it to wait as its reads do", logs[0].domain.Name(), err)
+	}
+	if err := writes(logs[1]); err != nil {
+		t.Errorf("a write of %s, whose rows were held against it, is refused over %v", logs[1].domain.Name(), err)
+	}
 	silent.Release()
 	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, next))
 }
@@ -112,13 +122,18 @@ func readOfLog(t *testing.T, log *runningLog) error {
 }
 
 // WHAT A NODE HAD READ IS HELD TO THE LOG TOO, once one that had no leader as the node started has one: with more of it
-// read than its rows and the log hold, not one read is served in between.
+// read than its rows and the log hold, not one read is served in between, AND NO WRITE GETS ON THE LOG: the rows it
+// would be decided from lack what was lost.
 //
-// Mutation: ask that at a start alone, or serve the rows once their checkpoint was verified.
+// Mutation: ask that at a start alone, or serve the rows once their checkpoint was verified; let a write go by them.
 func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 	t.Parallel()
 	e, srv, again := engineWithRecords(t)
-	stream := e.core.Load().log.running()[0].spec.Name
+	tracker := worklet.Domain{}.Name()
+	stream := e.core.Load().log.Domain(tracker).spec.Name
+	if res, err := writesProject(t, e, "before", "ENG"); err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("write a project: %+v, %v", res, err)
+	}
 	var unled *jsapitest.Held
 	next := again(func(b *config.Bootstrap) {
 		db, err := store.OpenNode(t.Context(), b.Store.Path, storeOptions(b, 0))
@@ -137,11 +152,28 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 		}
 		unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
 	})
-	log := next.core.Load().log.running()[0]
-	if log.spec.Name != stream || log.runner.LostRead() != nil {
+	s := next.core.Load().log
+	log := s.Domain(tracker)
+	if log.runner.LostRead() != nil {
 		t.Fatalf("premise: %s asks %+v with nobody who could say what the log holds", log.spec.Name, log.runner.LostRead())
 	}
-	unled.Release()
+	func() {
+		s.publishing.Lock() // Between two beats: the next one judges the rows.
+		defer s.publishing.Unlock()
+		unled.Release()
+		_, ends, err := log.log.Bounds(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := writesProject(t, next, "meanwhile", "ENG")
+		var unavailable *statelog.Unavailable
+		if !errors.As(err, &unavailable) || unavailable.Reason != statelog.ReasonFloorUnknown {
+			t.Errorf("a write by rows that were held against nothing ends with %+v, %v, want it refused %s", res, err, statelog.ReasonFloorUnknown)
+		}
+		if _, now, err := log.log.Bounds(t.Context()); err != nil || now != ends {
+			t.Errorf("the log ended at %d before that write and ends at %d (%v), want nothing of it stored", ends, now, err)
+		}
+	}()
 	waitUntil(t, 60*time.Second, "the node to ask about what it had read", func() bool {
 		if err := readOfLog(t, log); err == nil {
 			t.Fatalf("a read of %s was served before that", stream)

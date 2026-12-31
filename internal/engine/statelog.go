@@ -146,8 +146,8 @@ type runningLog struct {
 
 	// unverified is that this node started with nobody who leads the log, and no beat has held its
 	// rows, and what it had read, against it since ([stateLog.beatOn]). MEANWHILE NOTHING IS SERVED OF
-	// THEM ([readEnds]): the broker may have come back from an older copy, and rows it never held would
-	// pass for the log's.
+	// THEM ([readEnds]), and no write decided from them ([heldIdentity]): the broker may have come back
+	// from an older copy, and rows it never held would pass for the log's.
 	unverified atomic.Bool
 
 	// reader is this domain's read authority. Nil for a domain with no

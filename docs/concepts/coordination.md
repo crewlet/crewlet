@@ -480,9 +480,10 @@ needed. So:
   though nothing can be written there until one of the two is back. A start
   takes where a state log stands from such a member too. Its copy may lack the
   newest records, or still hold some that were trimmed, which the node finds at
-  its first heartbeat with a leader. Until it could hold its rows against the
-  log it serves nothing of them: a read is refused `broker_unreachable`, as on
-  any node while the log has no leader. **To come up
+  its first heartbeat with a leader. Until it
+  could hold its rows against the log it serves nothing of them: a read is
+  refused `broker_unreachable`, as on any node while the log has no leader, and
+  a write `floor_unknown`. Both clear by themselves. **To come up
   it still needs a leader** for what it reads and writes as it starts: the
   `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
   mailbox's consumer. Where one of them has none, the node ends, or for the
