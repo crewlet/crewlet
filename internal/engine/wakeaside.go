@@ -191,7 +191,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 				continue
 			}
 			if tells(ev) || about[0].rule == ruleHandedOver {
-				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
+				read, _, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
 				answered = read && answered
 			}
 			for _, at := range about {

@@ -8,10 +8,19 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // slowReads is a broker whose reads of an inbox each wait for one to be let go.
@@ -154,8 +163,8 @@ func TestARouterThatWaitsForItsSeatHoldsNoPlace(t *testing.T) {
 	}
 }
 
-// quietRuns, quietLedger and quietInbox are the parts a router's read asks, each
-// silent while the part it is asked for is the one that is.
+// quietRuns, quietLedger, quietInbox and quietMeets are what a router's read asks, each
+// silent while part names what it is asked for.
 type (
 	quietRuns struct {
 		sandbox.PendingStore
@@ -169,6 +178,10 @@ type (
 		queue.EventQueue
 		part *atomic.Value
 	}
+	quietMeets struct {
+		coord.Meets
+		part *atomic.Value
+	}
 )
 
 const (
@@ -177,6 +190,8 @@ const (
 	partLog    = "a run's log"
 	partLedger = "what runs gave back"
 	partRecord = "the run's record"
+	partAnswer = "the record of an answer"
+	partMeet   = "a meet's record"
 )
 
 func (s quietRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
@@ -200,6 +215,15 @@ func (s quietRuns) FileWake(ctx context.Context, turn string, w sandbox.WakeFili
 	return s.PendingStore.FileWake(ctx, turn, w)
 }
 
+func (s quietRuns) RecordAnswer(ctx context.Context, turn, launch string, answer sandbox.RecordedAnswer,
+	fence sandbox.Fence) (sandbox.PendingRun, bool, error) {
+
+	if s.part.Load() == partAnswer {
+		return sandbox.PendingRun{}, false, errSilent
+	}
+	return s.PendingStore.RecordAnswer(ctx, turn, launch, answer, fence)
+}
+
 func (s quietLedger) WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error) {
 	if s.part.Load() == partLedger {
 		return nil, errSilent
@@ -214,6 +238,13 @@ func (s quietInbox) Backlog(ctx context.Context, topic, group string, limit int)
 	return s.EventQueue.Backlog(ctx, topic, group, limit)
 }
 
+func (s quietMeets) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
+	if s.part.Load() == partMeet {
+		return coord.Meet{}, false, errSilent
+	}
+	return s.Meets.Meet(ctx, id)
+}
+
 // silence has every part of r a router's read asks silent while the returned value
 // names it.
 func (r *routerRig) silence() *atomic.Value {
@@ -222,6 +253,7 @@ func (r *routerRig) silence() *atomic.Value {
 	r.e.backends.Queue = quietInbox{r.q, part}
 	r.runs.store = quietRuns{r.runs.store, part}
 	r.runs.completions = quietLedger{r.runs.completions, part}
+	r.e.meets = meet.NewStore(quietMeets{r.e.backends.Fleet, part})
 	return part
 }
 
@@ -237,32 +269,95 @@ func (r *routerRig) route(t *testing.T) (end func()) {
 	}
 }
 
+// nodeHoldsSwe gives r's engine a model and a node that holds swe, as whoever decides a
+// meet's message is asked for. The node reads a queue of its own, never r's inbox.
+func (r *routerRig) nodeHoldsSwe(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	r.e.epoch.current.Store(&Company{Org: r.e.Company().Org, Models: &phase.Registry{}})
+	swe := placedSeat(t, r.e, "swe")
+	q := memory.New()
+	if err := q.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
+	n, err := node.New(node.Config{
+		Queue: q, Coord: coordmem.New(), NodeID: "node-a", Owner: "node-a:1",
+		Seats: func() []placement.Seat { return []placement.Seat{swe} },
+		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.node = n
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.Stop(context.WithoutCancel(ctx)) })
+	waitHeld(t, r.e, "swe")
+}
+
 // A LETTER WHOSE READ FAILED IS READ AGAIN WITHIN SECONDS, whichever part of the read
-// didn't answer: its router is nudged for it once, and the backstop is minutes away.
+// didn't answer: its router is nudged for it once, and the backstop is minutes away. So
+// is the answer to a question a held run put, and a meet's message to a run in it.
 //
 // Mutations: call a read that any one of the parts failed a good one, and that part's
 // case goes red; leave a failed read to the backstop, and all do.
 func TestALetterWhoseReadFailedIsReadAgainWithinSeconds(t *testing.T) {
 	t.Parallel()
-	for _, silent := range []string{partRuns, partInbox, partLog, partLedger, partRecord} {
-		t.Run(silent, func(t *testing.T) {
+	// Each sends swe one letter, and says whether run-1 has it.
+	type rig func(t *testing.T) (r *routerRig, part *atomic.Value, send func(), arrived func() bool)
+	comment := func(t *testing.T) (*routerRig, *atomic.Value, func(), func() bool) {
+		r := newRouterRig(t)
+		return r, r.silence(), func() { r.post(t, "lead", "chat:C1", "and fix the logo", 7) },
+			func() bool { return len(r.filed(t)) == 1 }
+	}
+	answer := func(t *testing.T) (*routerRig, *atomic.Value, func(), func() bool) {
+		r := newRouterRig(t)
+		part := r.silence()
+		r.putHeldQuestion(t, r.runs.store)
+		return r, part, func() { r.post(t, "lead", "chat:C1", "staging", 7) },
+			func() bool { return mustRow(t, r.store, "run-1").Answer != nil }
+	}
+	said := func(t *testing.T) (*routerRig, *atomic.Value, func(), func() bool) {
+		r, m, _ := fullMeetRig(t, false)
+		r.nodeHoldsSwe(t)
+		before := len(r.idsOn(t, "run-1"))
+		return r, r.silence(), func() {
+				r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "17:00 is fine", false, ""))
+			},
+			func() bool { return len(r.idsOn(t, "run-1")) == before+1 }
+	}
+	for _, tc := range []struct {
+		name, silent string
+		of           rig
+	}{
+		{"a comment", partRuns, comment},
+		{"a comment", partInbox, comment},
+		{"a comment", partLog, comment},
+		{"a comment", partLedger, comment},
+		{"a comment", partRecord, comment},
+		{"an answer", partAnswer, answer},
+		{"a meet's message", partMeet, said},
+		{"a meet's message", partRecord, said},
+	} {
+		t.Run(tc.name+", "+tc.silent, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				r := newRouterRig(t)
-				part := r.silence()
+				r, part, send, arrived := tc.of(t)
 				defer r.route(t)()
 				synctest.Wait()
-				part.Store(silent)
-				r.post(t, "lead", "chat:C1", "and fix the logo", 7)
+				part.Store(tc.silent)
+				send()
 				synctest.Wait()
 				part.Store("")
-				if got := r.filed(t); len(got) != 0 {
-					t.Fatalf("with %s silent the run holds %v, want nothing", silent, got)
+				if arrived() {
+					t.Fatalf("%s arrived while %s was silent", tc.name, tc.silent)
 				}
 				time.Sleep(routeRetryBase + routeRetryBase/5)
 				synctest.Wait()
-				if got := r.filed(t); len(got) != 1 {
-					t.Errorf("seconds after %s was silent the run holds %v, want the letter", silent, got)
+				if !arrived() {
+					t.Errorf("%s has not arrived seconds after %s was silent", tc.name, tc.silent)
 				}
 			})
 		})

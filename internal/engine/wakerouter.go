@@ -1145,7 +1145,8 @@ type routeRead struct {
 	// ([routeBackstopFor]), zero where the seat's runs were not listed.
 	next time.Duration
 	// failed is that something didn't answer, so mail it holds may be undecided: the
-	// seat's runs, its inbox, what a run worked on, or a run's record a wake is for.
+	// seat's runs, its inbox, what a run worked on, a meet's record, or the record of
+	// the run a wake, an answer or a meet's message is for.
 	failed bool
 }
 
@@ -1216,17 +1217,17 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
-	mail = e.routeMeets(ctx, handle, listed, mail)
+	mail, ok = e.routeMeets(ctx, handle, listed, mail)
 	mail = slices.DeleteFunc(mail, func(ev *events.Event) bool {
 		return ev == nil || !slices.ContainsFunc(listed, func(run sandbox.PendingRun) bool {
 			return run.LaunchID != "" && !memo.done(run.LaunchID, ev.ID.String())
 		})
 	})
 	if len(mail) == 0 {
-		return nil, true
+		return nil, ok
 	}
-	work, ok := e.workOf(ctx, handle, listed)
-	if !ok {
+	work, read := e.workOf(ctx, handle, listed)
+	if !read {
 		return nil, false
 	}
 	if err := e.addHandedOver(ctx, handle, listed, mail, work); err != nil {
@@ -1243,8 +1244,8 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		if e.findMaker(handle, listed, ev, workedOn(ev, worked), capped, memo, work, asks) {
 			continue
 		}
-		answered, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work)
-		ok = ok && answered
+		answered, parked, owed := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work)
+		ok = ok && answered && !owed
 		if parked && capped {
 			// AT THE CAP what a parked run is to get waits for a slot too, hours
 			// perhaps: its writer is told, as for any other mail. Below it the
@@ -1302,11 +1303,14 @@ func (e *Engine) workedOf(ctx context.Context, handle string, mail []*events.Eve
 // the question a run of the seat asked and put while held (ADR-0213), before
 // any routing: filed as a wake, the run would read the reply while its question
 // stayed open. Recorded, the delivery is the run's, recorded worked under its
-// turn so it runs no turn of its own once the seat is free. True too where the
-// record could not be read or written: the reply is the question's still, so it
-// is filed on no run and the next read offers it again. One the run may not
-// take is left to routing.
-func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
+// turn so it runs no turn of its own once the seat is free. Taken too, and owed,
+// where the record could not be read or written: the reply is the question's still,
+// so it is filed on no run and the next read offers it again, as often as
+// [sandbox.MaxAnswerAttempts] lets one be. One the run may not take is left to
+// routing.
+func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox.PendingRun,
+	ev *events.Event) (taken, owed bool) {
+
 	var held []sandbox.PendingRun
 	for _, run := range runs {
 		if run.AwaitsHeldAnswer(run.LaunchID) {
@@ -1315,17 +1319,17 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 	}
 	rt := e.sandbox.Load()
 	if len(held) == 0 || rt == nil || e.runSteers.completions == nil {
-		return false
+		return false, false
 	}
 	evs := []*events.Event{ev}
 	conv := sandbox.ConversationRef{Identity: conversationIdentityOf(evs), Partition: partitionKeyOf(evs)}
 	if !notify.Derived(conv.Identity) {
-		return false
+		return false, false
 	}
 	reply := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs)
 	run, ok := reply.Best(held)
 	if !ok {
-		return false
+		return false, false
 	}
 	disposition, err := rt.coordinator.AnswerHeldReply(ctx, handle, reply)
 	if disposition != sandbox.AnswerConsumed {
@@ -1335,7 +1339,8 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 					"question a held run asked was not recorded; deferred, the next read of the seat's "+
 					"inbox offers it again")
 		}
-		return disposition == sandbox.AnswerDeferred
+		owed = disposition == sandbox.AnswerDeferred
+		return owed, owed
 	}
 	at := e.runSteers.now().UTC()
 	for _, key := range deliveryKeys(ev) {
@@ -1346,7 +1351,7 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 			break
 		}
 	}
-	return true
+	return true, false
 }
 
 // forParked reports whether ev is the answer to the question one of runs is parked
@@ -1373,13 +1378,16 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 // that run's own, no other is asked meanwhile. While the seat's mail is held nothing is filed or decided: the
 // next read after the lift is. answered is false where the ledger or the run's
 // record did not answer, so the caller must see ev read again; parked says ev is
-// left for a run that holds no slot of the seat ([parkedRun]).
+// left for a run that holds no slot of the seat ([parkedRun]); owed that it answers a
+// held run's question whose record did not take it, so the next read offers it again.
 func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	worked map[string]bool, capped bool, memo *routeMemo, work map[string]runWork) (answered, parked bool) {
+	worked map[string]bool, capped bool, memo *routeMemo, work map[string]runWork) (answered, parked, owed bool) {
 
 	held := e.mailHeld(handle)
-	if !held && e.answeredHeld(ctx, handle, runs, ev) {
-		return true, false
+	if !held {
+		if taken, owed := e.answeredHeld(ctx, handle, runs, ev); taken {
+			return true, false, owed
+		}
 	}
 	id := ev.ID.String()
 	o := e.originOf(handle, ev)
@@ -1402,14 +1410,14 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			e.noteRouted(ctx, handle, to[0].run, id, routeLeftQueued, rulePaused, stayHeld, nil)
 		}
 		e.tellHeld(ctx, handle, ev, !isWorked && e.writesAsPerson(o, handle))
-		return true, false
+		return true, false, false
 	}
 	if len(to) == 0 {
 		e.leaveQueued(ctx, handle, runs, ev, o, why, capped, memo)
-		return true, false
+		return true, false, false
 	}
 	if tellsOwnEnd(ev) && !handed {
-		return e.tellEnd(ctx, handle, runs, to, ev, wake, o, capped, memo), false
+		return e.tellEnd(ctx, handle, runs, to, ev, wake, o, capped, memo), false, false
 	}
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
@@ -1418,13 +1426,13 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	// RUN GAVE ANOTHER AS IT ENDED IS THAT ONE'S while the giver's record stands: passed
 	// over now, it would wait aside for the run it is for, which nobody would tell of it.
 	if !handed && slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.keeps(run, id) }) {
-		return true, false
+		return true, false, false
 	}
 	if e.forParked(handle, runs, ev) {
-		return true, true
+		return true, true, false
 	}
 	if to[0].rule == ruleConversation && slices.ContainsFunc(to, func(at routed) bool { return !takesNow(at.run) }) {
-		return true, parkedRun(to[0].run)
+		return true, parkedRun(to[0].run), false
 	}
 	refused, waits := false, false
 	for _, at := range to {
@@ -1441,18 +1449,18 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			// LEFT TO DISPATCH, which drops it: a run told now of an item handed on
 			// since would act on one that is not the seat's.
 			e.leaveQueued(ctx, handle, runs, ev, o, stayMoot, capped, memo)
-			return true, false
+			return true, false, false
 		}
 		joined, answered := e.joinRun(ctx, handle, at, id, wake, o, memo)
 		if !answered || joined {
-			return answered, false
+			return answered, false, false
 		}
 		refused = true
 	}
 	if refused && !waits {
 		e.explainWait(ctx, handle, ev, id, e.writesAsPerson(o, handle), takesNoMoreLine, e.waitsTold.tell)
 	}
-	return true, waits && !refused && parkedRun(to[0].run)
+	return true, waits && !refused && parkedRun(to[0].run), false
 }
 
 // tellEnd files ev, the notice that a task is over for the seat, on EVERY run of to that
