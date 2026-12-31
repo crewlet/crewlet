@@ -307,7 +307,8 @@ func FuzzASettingsFileComesBackTheSame(f *testing.F) {
 		`{"hooks": {"Stop": [{"hooks": 1}, 2, {"hooks": [3, 3], "a": 1}, {"a": 1, "hooks": [4]}]}}`,
 		`{"permissions": {"allow": [1e400, -0.0, null, "\ud800", {"b": 1, "a": 2}]}, "env": []}`,
 		`{"env": {"a": 1, "a": {}}, "hooks": {"": []}}`, `{"additionalMarketplaces": {"a": 1}, "pluginConfigs": {"p@a": {}}}`,
-		`{"additionalMarketplaces": 1, "extraKnownMarketplaces": null}`} {
+		`{"additionalMarketplaces": 1, "extraKnownMarketplaces": null}`, `{"$schema": "s", "$a.b": {"c": 1}, "~schema": 2}`,
+		`{"permissions": {"deny": [{"hooks": [1]}, {"hooks": [2]}, {"hooks": [1]}]}}`} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, content string) { comesBackTheSame(t, ClaudeSettings, content) })
