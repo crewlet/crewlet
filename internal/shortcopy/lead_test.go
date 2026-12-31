@@ -53,6 +53,39 @@ func calledWhole(r *record) string {
 	return strings.Join(out, " ")
 }
 
+// A SERVER THAT NAMES ITSELF ALONE FOR A LOOK, as while it makes its copy anew, tells nothing of who leads: what was known is held against
+// the next look that names the group. A mailbox that keeps one copy has nobody to lead it.
+//
+// Mutation: forget who led where the group counts one.
+func TestALookThatNamesNobodyForgetsNoLeader(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		copies      int
+		term        uint64
+		leader      string
+		open, known bool
+	}{
+		"b leads since":       {copies: 3, term: 2, leader: "b", open: true, known: true},
+		"c leads again since": {copies: 3, term: 2, leader: "c", open: true, known: true},
+		"c still leads":       {copies: 3, term: 1, leader: "c", known: true},
+		"it keeps one copy":   {copies: 1},
+	} {
+		r := ledFleet()
+		alone := with(mail("a", 990), func(c *streamCopy) { c.members, c.copies, c.leads, c.leader = ids("a"), tc.copies, true, c.member })
+		r.newLeads(copies(alone, false), noon.Add(lookEvery))
+		if _, known := r.led["S"]; known != tc.known {
+			t.Errorf("%s: who led is known after the look that names nobody: %v, want %v", name, known, tc.known)
+		}
+		if !tc.known {
+			continue
+		}
+		r.newLeads(copies(underLead(mail("a", 990), tc.term, tc.leader), false), noon.Add(2*lookEvery))
+		if open := r.leadOpen("S"); open != tc.open {
+			t.Errorf("%s: its lead is to be judged: %v, want %v", name, open, tc.open)
+		}
+	}
+}
+
 // WHOEVER LEADS CUTS THE OTHERS DOWN TO ITS OWN COPY, with no start and no silence. So nothing is called whole from the moment a new
 // leader is there until it has answered, and what was met before it ends where its copy doesn't count as whole. Where a leader
 // can't be named, each member may be it.

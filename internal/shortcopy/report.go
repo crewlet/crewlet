@@ -99,8 +99,7 @@ func (r *record) untolds(now time.Time) {
 	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool {
 		_, short := reported[of.stream]
 		mine := r.own[of.stream]
-		unnamed := len(mine.members) == 1 && mine.copies > 1
-		return short || r.proofs[of.pair][of.against].stands() || !unnamed && !slices.Contains(mine.members, of.against) ||
+		return short || r.proofs[of.pair][of.against].stands() || !mine.unnamed() && !slices.Contains(mine.members, of.against) ||
 			mine.dropsOnAcks && r.doubtOf(of.stream, r.self) == doubtNone // Another one vouched for it.
 	})
 	if !r.runs[r.self].crashed {

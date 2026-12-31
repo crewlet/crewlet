@@ -506,6 +506,10 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 	return out, told
 }
 
+// unnamed is whether c's server names itself alone in a group of several, as while c's raft node isn't started: at its start, and
+// while it makes c anew. THAT TELLS NOTHING OF THE GROUP, nor who leads it: it names itself for that too.
+func (c streamCopy) unnamed() bool { return len(c.members) < 2 && c.copies > 1 }
+
 // verdict is what two copies' counts say about the first of them.
 type verdict struct {
 	// compared is false where the two are not copies of one stream, or the
