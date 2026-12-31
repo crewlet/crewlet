@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
@@ -125,6 +126,49 @@ func TestNoNodeTakesAnOlderKeyOnceEverybodyIsSignedOut(t *testing.T) {
 		synctest.Wait()
 		if said := onRecord(t, nodes...); !slices.Equal(said, []types.FleetKeyActed{cameByItself(another)}) {
 			t.Errorf("on record is %+v, want that %s came into use", said, another)
+		}
+	})
+}
+
+// WHOEVER IS IN IS DECIDED AGAIN AT EACH NODE as it goes by other keys, by those that count from then on. A page that is open shows its session
+// once, as it opens: one that was opened with an old key, at a node that hadn't heard of the new one yet, would stay open otherwise.
+//
+// Mutation: tell nobody of it.
+func TestWhoeverIsInIsDecidedAgainOnceTheKeysChange(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, file := newRenewingFleet(), fileWith("k1")
+		var mu sync.Mutex
+		decidedBy := map[string][]string{}
+		var nodes []*Engine
+		for _, name := range []string{"node-a", "node-b"} {
+			e, _ := f.runs(t, name, file, placement.RoleSeats)
+			e.SetOnIdentityMoved(func(moved iamdomain.Moved) {
+				if !moved.Recheck {
+					return
+				}
+				ring, _ := e.backends.Keys.SignIns().Ring()
+				ids := make([]string, 0, len(ring.Keys))
+				for _, key := range ring.Keys {
+					ids = append(ids, key.ID)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				decidedBy[name] = ids
+			})
+			nodes = append(nodes, e)
+		}
+		synctest.Wait()
+		if waits, err := nodes[0].FleetKeyring().SignOut(t.Context(), "an-operation"); err != nil || waits != nil {
+			t.Fatalf("everybody's end waits for %v (%v), want it over", waits, err)
+		}
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range nodes {
+			if want := []string{e.FleetKeyring().Stands().InUse.ID}; !slices.Equal(decidedBy[e.id], want) {
+				t.Errorf("whoever is in at %s was last decided on by the keys %v, want by %v", e.id, decidedBy[e.id], want)
+			}
 		}
 	})
 }
