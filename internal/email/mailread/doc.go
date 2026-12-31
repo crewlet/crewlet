@@ -111,7 +111,9 @@
 //
 // Behind the words of a link stands where it leads, unless they say just that. The address
 // is read as a browser reads it, which forgives much, and its host stands there in the
-// letters that it is asked for by. A sign says where the words name a host of another owner
+// letters that it is asked for by. What the copy would show as another sign, or not at all,
+// stands there as the browser asks for it too, such as %E2%80%8B for a blank without width: THE
+// COPY NAMES THE ADDRESS THAT OPENS. A sign says where the words name a host of another owner
 // ([SignLinkElsewhere]), or where one word of a host has letters of two alphabets
 // ([SignMixedLetters]).
 //

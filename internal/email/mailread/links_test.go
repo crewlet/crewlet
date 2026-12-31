@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
 )
@@ -205,7 +206,27 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		},
 		{
 			"an address with blanks and brackets", `<a href="https://example.com/a b` + "\u27e7" + ` me">x</a>`,
-			"x \u27e6link 1: https://example.com/a%20b]%20me\u27e7", "", "",
+			"x \u27e6link 1: https://example.com/a%20b%E2%9F%A7%20me\u27e7", "", "",
+		},
+		{
+			"an address with signs that nobody sees", "<a href=\"https://example.com/pay\u200bments\u202e/\u3000\U000e0041\">x</a>",
+			"x \u27e6link 1: https://example.com/pay%E2%80%8Bments%E2%80%AE/%E3%80%80%F3%A0%81%81\u27e7", "", "",
+		},
+		{
+			"words that are the address, with a sign that nobody sees", "<a href=\"https://example.com/pay\u200bments\">https://example.com/pay\u200bments</a>",
+			"https://example.com/payments \u27e6link 1: https://example.com/pay%E2%80%8Bments\u27e7", mailread.SignNoWidth, "U+200B",
+		},
+		{
+			"words that are the address, in letters of any alphabet", "<a href=\"https://example.com/\u8cc7\u6599\">https://example.com/\u8cc7\u6599</a>",
+			"https://example.com/\u8cc7\u6599", "", "",
+		},
+		{
+			"words that are the name of the file, in letters of another alphabet", `<a href="https://example.net/%E8%B3%87%E6%96%99.zip">` + "\u8cc7\u6599.zip</a>",
+			"\u8cc7\u6599.zip \u27e6link 1: https://example.net/%E8%B3%87%E6%96%99.zip\u27e7", "", "",
+		},
+		{
+			"words that are the name of the file, in brackets", "<a href=\"https://example.net/\u301a\u8cc7\u6599.zip\u301b\">\u301a\u8cc7\u6599.zip\u301b</a>",
+			"[\u8cc7\u6599.zip] \u27e6link 1: https://example.net/%E3%80%9A\u8cc7\u6599.zip%E3%80%9B\u27e7", "", "",
 		},
 		{
 			"paragraphs", `<a href="https://example.com/"><p>one</p><p>two</p></a><p>three</p>`,
@@ -277,6 +298,26 @@ func TestLongAddressesLeaveRoomForTheText(t *testing.T) {
 	long := textOf(t, readPage(t, `<a href="https://example.com/`+strings.Repeat("a", 5_000)+`">x</a>`))
 	if len(long) > 2_100 || !strings.HasSuffix(long, "aa\u2026\u27e7") {
 		t.Errorf("an address of 5,000 characters takes %d and ends with %q", len(long), long[len(long)-20:])
+	}
+}
+
+// AN ADDRESS THAT IS CUT SAYS SO, whatever letter the cut falls on, and words that are only its beginning
+// never pass for all of it.
+//
+// Mutation: keep of an address a byte more than is used, and not a letter.
+func TestAnAddressThatGoesOnSaysSo(t *testing.T) {
+	t.Parallel()
+	const letter = "\u4fa1" // of three bytes
+	for before := range len(letter) {
+		address := "https://example.com/" + strings.Repeat("a", before) + strings.Repeat(letter, 1_000)
+		if text := textOf(t, readPage(t, `<a href="`+address+`">x</a>`)); !strings.HasSuffix(text, letter+"\u2026\u27e7") {
+			t.Errorf("an address of %d letters ends with %q", utf8.RuneCountInString(address), text[len(text)-20:])
+		}
+		words := "example.com/" + strings.Repeat("a", 984+before) // which are read as far as a line goes, 998 bytes
+		want := words + " \u27e6link 1: https://" + words + letter + "\u27e7"
+		if text := textOf(t, readPage(t, `<a href="https://`+words+letter+`">`+words+`</a>`)); text != want {
+			t.Errorf("a letter behind words of %d bytes: ends with %q", len(words), text[len(text)-20:])
+		}
 	}
 }
 
