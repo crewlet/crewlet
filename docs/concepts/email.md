@@ -356,7 +356,7 @@ Every email is signed (DKIM), by which a receiver takes it for the company's own
 
 Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), or [through your relay](#through-a-relay) where you have one. Each server sends one email at a time to one receiving domain.
 
-**Crewlet encrypts it wherever the other server can**, and sends it in the clear to one that offers no encryption, or none that works, as mail servers do everywhere. It doesn't check whose certificate that server shows: the server's name comes from the DNS, and whoever can change what passes between two servers can often change that too, so encryption keeps out whoever only listens. [Beside each email](#who-can-read-it) stands how it left, through a relay as far as the relay.
+**Crewlet encrypts it wherever the other server can**, and sends it in the clear to one that offers no encryption, or none that works, as mail servers do everywhere. It doesn't check whose certificate that server shows: the server's name comes from the DNS, and whoever can change what passes between two servers can often change that too, so encryption keeps out whoever only listens. Once a mail server says that it took the email, [beside it](#who-can-read-it) stands how it got there, through a relay as far as the relay. If it [went twice](#until-it-has-arrived), that is about the copy that the server answered for, and not about the other one.
 
 ### Until it may leave
 
