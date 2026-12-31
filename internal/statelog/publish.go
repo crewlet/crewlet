@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -1750,9 +1751,10 @@ func TruncatedReason(err error) Reason {
 // attempt's fence 0 is next, so nothing is asked here.
 func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Position) error {
 	fenced := p.fence.ClearForZero(ctx, cursor)
-	if req.NodeGate && errors.Is(fenced, ErrFloorAhead) {
+	if req.NodeGate && (errors.Is(fenced, ErrFloorAhead) || errors.Is(fenced, coord.ErrFloorUnreadable)) {
 		// A PEER THAT RE-ANCHORED PAST THIS NODE leaves such a floor, for good where it is
-		// gone, and this gate is what ends the wait on it. It stands whatever a trimmed
+		// gone, and this gate is what ends the wait on it. A DAMAGED ROW WAITS FOR
+		// IT TOO: no trim writes one anew while such a peer counts. The gate stands whatever a trimmed
 		// earlier one said, and the log's own ends have cleared it. ONE GAP IS LEFT: a trim in
 		// the milliseconds from there to the append can take an eviction of THIS node it hadn't
 		// read, and then no node applies this gate though it is answered pending.

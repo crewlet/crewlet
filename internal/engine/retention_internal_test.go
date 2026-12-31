@@ -2763,14 +2763,14 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 
 // ONE DOMAIN'S UNREADABLE FLOOR STOPS THAT DOMAIN'S TRIM ALONE, on a real
 // node's tick. The trim carries each domain's floor forward from its row, so a
-// domain whose row does not read publishes and purges nothing; read as one
+// domain whose row nobody could ask for publishes and purges nothing; read as one
 // listing, that row would stop every log's trim, and every log would grow
 // toward its ceiling.
 func TestOneDomainsUnreadableFloorStopsThatDomainsTrimAlone(t *testing.T) {
 	t.Parallel()
 	e, back, _ := trimmedTracker(t)
 	unread := doclet.Domain{}.Name()
-	fleet := &oneFloorUnread{fleetRegister: back.Fleet, domain: unread}
+	fleet := silentFloor{back.Fleet, unread}
 	// A ROW IS JUDGED BY WHO WROTE IT, NEVER BY WHEN: the node's own boot
 	// tick publishes every floor and under load ends as late as the stop
 	// that waits it out, so a time window passes its rows for this tick's.

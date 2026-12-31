@@ -1062,7 +1062,7 @@ func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testi
 	asks := func(what string, want bool) {
 		t.Helper()
 		before := log.asked
-		if _, err := s.openedBy(t.Context(), running.domain, log, stats, 0, []string{"node-x"}); err != nil {
+		if _, err := s.openedBy(t.Context(), running.domain, log, stats, 0, []string{"node-x"}, false); err != nil {
 			t.Fatal(err)
 		}
 		if again := log.asked > before; again != want {

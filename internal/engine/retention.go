@@ -316,6 +316,10 @@ type retention struct {
 	// own logger. See [retention.sayBlock].
 	logger *slog.Logger
 
+	// wake has [retention.run] tick before its ticker, for a damaged row. Nil (a test's
+	// retention) is never woken.
+	wake chan struct{}
+
 	stop context.CancelFunc
 	done sync.WaitGroup
 }
@@ -376,6 +380,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		seats:         func() int { return seatCount(e.Company()) },
 		background:    e.backgroundBarriers,
 		pooled:        map[string]poolCounters{},
+		wake:          make(chan struct{}, 1),
 		floors: newFloorWatch(func(ctx context.Context, domains []string) publishedFloors {
 			return readFloorsOf(ctx, e.backends.Fleet, domains)
 		}),
@@ -533,6 +538,7 @@ func (r *retention) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-r.wake:
 		}
 	}
 }
@@ -776,6 +782,7 @@ func (r *retention) evaluate(ctx context.Context) {
 func (r *retention) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(statelog.AlarmInterval)
 	defer ticker.Stop()
+	var woke time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -783,7 +790,22 @@ func (r *retention) heartbeat(ctx context.Context) {
 		case <-ticker.C:
 		}
 		r.beat(ctx)
+		woke = r.wakeOverDamage(woke)
 	}
+}
+
+// wakeOverDamage wakes the trim where the latest beat found a damaged row, and answers when it last did, woke being the
+// time before. The trim writes the row anew, its log refuses until then, and the next tick can be a quarter hour off. AT
+// MOST ONCE IN [statelog.FloorCacheStale]: a tick that couldn't write the row may not write it now either.
+func (r *retention) wakeOverDamage(woke time.Time) time.Time {
+	if !r.floors.damaged() || !woke.IsZero() && time.Since(woke) < statelog.FloorCacheStale {
+		return woke
+	}
+	select {
+	case r.wake <- struct{}{}:
+	default: // a tick is due already
+	}
+	return time.Now()
 }
 
 // beat is one alarm evaluation: the trim floor observed, and the table
@@ -841,6 +863,10 @@ type fleetInputs struct {
 	// since the floor it carries forward is the row it could not read.
 	floorsUnread map[string]error
 
+	// damaged is what is wrong with each row that is there and can't be read as its
+	// domain's floor. previous has it as a row that says nothing.
+	damaged map[string]error
+
 	// holders is the live data nodes, read once for every log the tick
 	// evaluates — and holdersUnknown why they could not be listed, which
 	// leaves every log's counted set UNKNOWN: its trim blocks, and says so
@@ -888,11 +914,13 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 	// EACH DOMAIN'S FLOOR ON ITS OWN: a domain whose row did not read is
 	// that domain's trim's to refuse ([retention.domain]), while every other
 	// log trims. The register's listings above are every domain's at once,
-	// and so is their failure.
+	// and so is their failure. A DAMAGED ROW IS ONE THAT DOESN'T SAY, which
+	// this tick writes anew.
 	floors := readFloorsOf(ctx, r.fleet, registeredNames())
-	in.floorsUnread = map[string]error{}
+	said, damaged := floors.unsaid()
+	in.damaged, in.floorsUnread = damaged, map[string]error{}
 	for _, name := range registeredNames() {
-		row, published, unread := floors.row(name)
+		row, published, unread := said.row(name)
 		switch {
 		case unread != nil:
 			in.floorsUnread[name] = unread
@@ -951,6 +979,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		return statelog.Position{}, fmt.Errorf("its published floor could not be "+
 			"read, so this tick neither publishes over it nor purges: %w", err)
 	}
+	// A DAMAGED ROW IS NOT ONE OF THOSE: whatever was purged lies below the log's first
+	// record, which every writer reads beside the floor and the row written here starts at.
 	stats, err := running.log.Stats(ctx)
 	if err != nil {
 		// THE STREAM ITSELF IS UNREADABLE, so there is no ceiling to
@@ -980,6 +1010,14 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		return statelog.Position{}, fmt.Errorf("this node's rows are of the stream created %s and the log's "+
 			"was created %s, so it neither publishes a floor there nor purges until it is on that one",
 			statelog.ConfirmationOf(keyed), statelog.ConfirmationOf(stats.CreatedAt))
+	}
+
+	if shared.damaged[name] != nil && running.domain.ClaimsIdentity() && shared.upTo[name] > generation {
+		// THE ROW MAY BE OF THAT GENERATION, and one of this node's would hide it ([nextFloor]). A
+		// peer that stands there writes it, or its eviction leaves this node to.
+		return statelog.Position{}, fmt.Errorf("its row %s is damaged, and the fleet is past this node's generation %d "+
+			"or can't be told not to be, so this tick neither writes the row anew nor purges: %w",
+			coord.FloorKey(name), generation, shared.damaged[name])
 	}
 
 	in := statelog.TrimInputs{
@@ -1471,6 +1509,11 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 	row.UnpurgedSince = unpurgedSince(previous, had, row, ends)
 	if err := r.fleet.PutFloor(ctx, row); err != nil {
 		return fmt.Errorf("publish the trim floor: %w", err)
+	}
+	if was := shared.damaged[name]; was != nil {
+		r.logs().WarnContext(ctx, "retention_trim_row_replaced", "domain", name, "key", coord.FloorKey(name),
+			"floor", row.Floor, "removed", row.Removed, "was", was.Error(),
+			"detail", "something other than the engine wrote what was there")
 	}
 	r.sayBlock(ctx, name, previous, had, decision, row)
 	return nil

@@ -171,8 +171,8 @@ type FloorRegister interface {
 //
 // A FAULT OF THE ROW, NEVER OF THE STORE, with the opposite remedy: a store
 // that does not answer ([ErrUnavailable]) clears by itself, while such a row
-// clears only once somebody removes it, since the trim carries a floor
-// forward from the row it reads. A refusal names the two apart.
+// stays until the trim's next tick writes it anew. NEVER READ AS NO ROW, which
+// is a floor of zero to a write fence. A refusal names the two apart.
 var ErrFloorUnreadable = errors.New("coord: the trim floor row does not read as its domain's floor")
 
 // MaxTrimTerms bounds the terms a floor carries: internal/statelog evaluates

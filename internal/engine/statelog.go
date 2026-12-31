@@ -1713,6 +1713,19 @@ func (p publishedFloors) unread() error {
 	return errors.Join(errs...)
 }
 
+// unsaid is this read with each damaged row ([coord.ErrFloorUnreadable]) as one that is there and says nothing: no floor,
+// and what was removed [statelog.Removed.Unstated], never nothing. damaged is what is wrong with each. For whoever goes on
+// beside such a row: a start, and the trim that writes it anew. A row nobody could ask for stays an error.
+func (p publishedFloors) unsaid() (said publishedFloors, damaged map[string]error) {
+	said, damaged = publishedFloors{domains: maps.Clone(p.domains), at: p.at}, map[string]error{}
+	for domain, got := range p.domains {
+		if errors.Is(got.err, coord.ErrFloorUnreadable) {
+			said.domains[domain], damaged[domain] = domainFloor{row: coord.TrimFloor{Domain: domain}, found: true}, got.err
+		}
+	}
+	return said, damaged
+}
+
 // only is this read narrowed to one domain, as its read memo holds it.
 func (p publishedFloors) only(domain string) publishedFloors {
 	got, asked := p.domains[domain]
@@ -3242,14 +3255,20 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
 	held := map[string]jetstream.LogStats{}
-	floors := s.readFloors(ctx)
-	fleet := s.fleetGenerations(ctx, rows, floors, logs, statsAsked(logs), above)
+	read := s.readFloors(ctx)
+	fleet := s.fleetGenerations(ctx, rows, read, logs, statsAsked(logs), above)
 	// Every domain: an artefact covers them all, so a join with any domain
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
 		if err := fleet[name].err; err != nil {
 			return joinNeed{}, err
 		}
+	}
+	floors, damaged := read.unsaid()
+	for _, name := range slices.Sorted(maps.Keys(damaged)) {
+		log.WarnContext(ctx, "statelog_trim_row_damaged", "domain", name, "key", coord.FloorKey(name), "error", damaged[name].Error(),
+			"detail", "what the trim removed of this log can't be told, so everything below its first record counts as gone; "+
+				"the next trim writes the row anew")
 	}
 	for _, domain := range registeredDomains() {
 		name := domain.Name()

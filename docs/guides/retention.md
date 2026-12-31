@@ -490,7 +490,7 @@ Each domain's floor is a key of its own, `floor.<domain>` in the
 floor that cannot be read stops **that domain** only: its reads refuse
 `floor_unknown` once the floor has gone unread for four heartbeats (a minute),
 its writes at an expectation of zero refuse at once, its trim neither publishes
-nor purges, and the retention answer shows its floor `unreadable`; every other
+nor purges while the store does not answer, and the retention answer shows its floor `unreadable`; every other
 domain reads, writes and trims as before. The `floor_unknown` alarm names each
 domain whose reads it refuses (floor unread past the four heartbeats) with how
 long it has gone unread; a domain that began failing more recently is not named
@@ -509,21 +509,24 @@ There are two ways a floor cannot be read:
   because every key is in the one bucket. Nothing is wrong with the rows; the
   refusals clear when the store answers again. Check the node's connection to
   the broker, and that the bucket's stream has a leader.
-- **The row does not read as its floor.** Its bytes do not decode, or it is
-  filed under one domain's key and names another. Only that domain refuses, and
-  the refusal (on the trim's `retention_trim_failed` line and on every write it
-  refuses) names the key and the bucket, and says it clears once the key is
-  removed, not when coordination answers. `crewlet retention reanchor` sends you
-  here too, where it can't say which node can still be evicted. The remedy is to remove the key; the next
-  trim tick publishes the floor afresh from what every node has applied. On an
-  external NATS cluster (`stream.type: nats`) that is
-  `nats kv purge crewlet_statelog_positions floor.<domain>`, and so it is on an
-  embedded fleet, through a clustered member's loopback client listener with the
-  [operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool).
-  A broker that opens no client listener (a solo member's, or one serving only
-  leaves) has no socket an outside tool can reach, and no `crewlet` command
-  removes the key. The engine writes neither shape, so something else wrote the
-  row, and it stays until a client of the bucket removes it.
+- **The row is damaged.** Its bytes do not decode, or it is filed under one
+  domain's key and names another. The engine writes neither, so something else
+  did. **The trim's next run writes the row anew**, from the log's first record:
+  everything a trim ever purged lies below that. It logs `retention_trim_row_replaced`
+  with the key and what was wrong. The alarm's heartbeat wakes the trim for it, at
+  most once a minute, so there is nothing to do.
+
+A node starts beside a damaged row, and logs `statelog_trim_row_damaged`. It takes
+everything below the log's first record for gone, so on the usage log it may ask a
+peer for a snapshot it could have done without.
+
+Two things keep the trim from writing the row, and then the alarm stays:
+
+- **No node can run the trim.** It takes a data node with the `workers` role whose
+  own copies are in service. That node's `retention_trim_failed` line says what else is wrong.
+- **A node that re-anchored the log stands in a later generation.** The row may have
+  been its trim's, so only that node writes it. If it is gone for good, evict it
+  (`crewlet retention evict <node> -confirm <node>`), which works beside a damaged row.
 
 ### A node whose row can't be read
 
