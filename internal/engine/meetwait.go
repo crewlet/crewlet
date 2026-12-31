@@ -229,22 +229,12 @@ func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uu
 }
 
 // hearMeet holds run's job, as key's participant, in meet id for at most bound
-// ([Engine.holdInMeet]), over a watch of the meet's record, and answers what it
-// heard and how the meet stands by then.
+// ([Engine.holdInMeet]), and answers what it heard and how the meet stands by then.
 func (e *Engine) hearMeet(ctx context.Context, run sandbox.PendingRun, id uuid.UUID, key string,
 	bound time.Duration) (meetWaited, error) {
 
 	seat := run.AgentHandle
-	watch, stop := context.WithCancel(ctx)
-	defer stop()
-	states, err := e.meets.Watch(watch, id)
-	if err != nil {
-		// THE NOTES AND THE BOUND STILL END THE HOLD, and the closing word
-		// still reaches it: the record's watch only tells it sooner.
-		log.DebugContext(ctx, "meet_wait_unwatched", "seat", seat, "meet", id.String(), "error", err.Error())
-		states = nil
-	}
-	heard, ended, err := e.holdInMeet(ctx, seat, key, run.TurnID, run.LaunchID, id, bound, states)
+	heard, ended, err := e.holdInMeet(ctx, seat, key, run.TurnID, run.LaunchID, id, bound)
 	if err != nil {
 		return meetWaited{}, err
 	}

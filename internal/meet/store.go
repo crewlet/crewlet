@@ -136,7 +136,7 @@ func (s *Store) Purge(ctx context.Context, cutoff time.Time) (int64, error) {
 // after each write, a state the reader has not taken yet replaced rather than
 // queued. A meet not there is [ErrNoMeet]. The channel closes when ctx ends,
 // the watch fails or the meet is purged; a closed channel says nothing about
-// the meet, and the reader reads it again with [Store.Get].
+// the meet, and the reader watches it again, which answers for one that is gone.
 func (s *Store) Watch(ctx context.Context, id uuid.UUID) (<-chan Meet, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	updates, err := s.meets.WatchMeet(ctx, id)

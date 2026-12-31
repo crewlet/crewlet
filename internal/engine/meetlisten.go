@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -185,16 +184,15 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 // holdInMeet holds job of turn's run, on handle's seat, waiting as key's
 // participant, in meet id for at most bound: until the meet's next messages are
 // handed to it ([meetListens]), its job has other mail ([waitMail]), or the meet's
-// record, states (a [meet.Store.Watch]; nil watches none), says the seat is out of
-// it, or that it closed, heard as its closing word ([closingWord]): the record is
-// written before the word is sent. Registered before the first view, so no message
-// falls between the two. A hold cut, its call's context ended or its job moved on,
-// files what it was handed as notes for the job, each once by its id, and tells the
-// writer of one the job's record has no room for that it was not delivered
-// ([Engine.tellNotDelivered]), so no message a delivery acknowledged as heard is
-// lost unsaid to a call nobody returned.
+// record says the seat is out of it, or that it closed, heard as its closing word
+// ([closingWord]): the record is written before the word is sent. Registered before
+// the first view, so no message falls between the two. A hold cut, its call's
+// context ended or its job moved on, files what it was handed as notes for the job,
+// each once by its id, and tells the writer of one the job's record has no room for
+// that it was not delivered ([Engine.tellNotDelivered]), so no message a delivery
+// acknowledged as heard is lost unsaid to a call nobody returned.
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
-	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
+	bound time.Duration) ([]meetHeardMsg, meetHold, error) {
 
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
@@ -249,10 +247,12 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 		}
 		return heard, meetHeard, nil
 	}
-	views, err := e.runSteers.store.WatchNotes(watch, turn)
-	if err != nil {
-		return cut(err)
-	}
+	// THE END OF A WATCH IS NOT THE END OF THE HOLD: the notes and the meet's record are
+	// each watched again beside it ([rewatch]), on channels nobody closes, while it hears
+	// its messages, its bound and its call's end.
+	views, states := make(chan sandbox.NotesView), make(chan meet.Meet)
+	go e.runSteers.followNotes(watch, turn, handTo(watch, views))
+	go e.followMeet(watch, handle, id, handTo(watch, states))
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
 	for {
@@ -263,22 +263,16 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 				return cut(ctx.Err(), first)
 			}
 			return end(meetHeard, first)
-		case view, ok := <-views:
+		case view := <-views:
 			switch {
-			case !ok:
-				return cut(fmt.Errorf("engine: the notes of run %s stopped: %w", turn, ctx.Err()))
 			case !view.Found || view.EndingDecided || view.LaunchID != job:
 				return cut(errHoldCut)
 			case mail.ends(view):
 				return end(meetOtherMail)
 			}
-		case m, ok := <-states:
+		case m := <-states:
 			p, in := m.Participant(key)
 			switch {
-			case !ok:
-				// THE WATCH ENDED (its meet purged, or the call cut): the
-				// bound and the notes still end the hold.
-				states = nil
 			case ctx.Err() != nil:
 				// CUT AS THE RECORD CHANGED: nobody reads this call's answer.
 				return cut(ctx.Err())
@@ -291,6 +285,28 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 			return end(meetNothingYet)
 		case <-ctx.Done():
 			return cut(ctx.Err())
+		}
+	}
+}
+
+// followMeet hands take each state of meet id's record until ctx ends, for a hold of
+// handle's seat ([rewatch]). A MEET THAT IS GONE IS WATCHED NO MORE, since nothing writes
+// it again: the notes and the bound still end the hold.
+func (e *Engine) followMeet(ctx context.Context, handle string, id uuid.UUID, take func(meet.Meet)) {
+	rewatch(ctx, func(ctx context.Context) (<-chan meet.Meet, error) {
+		return e.meets.Watch(ctx, id)
+	}, func(err error) bool {
+		log.DebugContext(ctx, "meet_wait_unwatched", "seat", handle, "meet", id.String(), "error", err.Error())
+		return !errors.Is(err, meet.ErrNoMeet)
+	}, take)
+}
+
+// handTo hands each state on to out, but for one still in hand as ctx ends.
+func handTo[T any](ctx context.Context, out chan<- T) func(T) {
+	return func(state T) {
+		select {
+		case out <- state:
+		case <-ctx.Done():
 		}
 	}
 }

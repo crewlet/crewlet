@@ -108,7 +108,7 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 	ctx, cut := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() {
-		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "swe-work", row.LaunchID, m.ID, time.Minute, nil)
+		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "swe-work", row.LaunchID, m.ID, time.Minute)
 		ended <- err
 	}()
 	r.listening(t, m.ID)
