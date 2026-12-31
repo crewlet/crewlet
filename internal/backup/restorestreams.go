@@ -108,7 +108,7 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 		if err != nil {
 			return nil, err
 		}
-		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(readers, is.Retention, kept)})
+		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(readers, kept)})
 		progress.Say("restored stream %s: %d messages", artifact.Name, artifact.Messages)
 	}
 	return in, nil

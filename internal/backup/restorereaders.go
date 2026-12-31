@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -167,10 +168,14 @@ func (r *reader) stands(state []byte) error {
 	return nil
 }
 
-// ends is whether a consumer may be over by the time that a restore looks for it: one that isn't durable was read by a process that is
-// gone, and one that is over sooner than [restoreConsumersWait] once nobody reads through it.
+// over is whether nobody reads through it any more: one that isn't durable was made by a process for as long as it ran, as a watch of a
+// bucket is, and that one is gone. A backup of a running company has many, and WHERE ONE STANDS IS NO MATTER, or whether it is there.
+func (r reader) over() bool { return r.config.Durable == "" }
+
+// ends is whether a consumer may be gone by the time that a restore looks for it, sooner than [restoreConsumersWait] once nobody reads
+// through it.
 func (r reader) ends() bool {
-	return r.config.Durable == "" || r.config.InactiveThreshold > 0 && r.config.InactiveThreshold <= restoreConsumersWait
+	return r.config.InactiveThreshold > 0 && r.config.InactiveThreshold <= restoreConsumersWait
 }
 
 // at is whether is stands where r did, in a stream whose first message is first. EXACTLY THERE, since nobody reads yet: one that was made
@@ -190,26 +195,26 @@ func (r reader) at(is *jetstream.ConsumerInfo, first uint64) bool {
 	return stands(r.acked, is.AckFloor) && stands(r.delivered, is.Delivered) && is.NumAckPending >= out
 }
 
-// wanted is what every copy of the readers has to hold, whose stream is kept in so many copies and by retention.
-func wanted(readers map[string]reader, retention server.RetentionPolicy, copies int) (all []shortcopy.RestoredReader) {
+// wanted is what every copy of the readers has to hold, whose stream is kept in so many copies.
+func wanted(readers map[string]reader, copies int) (all []shortcopy.RestoredReader) {
 	for name, is := range readers {
 		all = append(all, shortcopy.RestoredReader{Name: name, Acked: is.acked.Stream, Delivered: is.delivered.Stream, Given: is.delivered.Consumer > 0,
-			Copies: consumerCopies(is.config, retention, copies), Ends: is.config.Durable == "" || is.config.InactiveThreshold > 0})
+			Copies: is.copies(copies), Ends: is.config.InactiveThreshold > 0})
 	}
 	slices.SortFunc(all, func(a, b shortcopy.RestoredReader) int { return strings.Compare(a.Name, b.Name) })
 	return all
 }
 
-// consumerCopies is in how many copies nats-server keeps the consumer is, of a stream that has so many (v2.15.4, consumer.go replicas):
-// ONE THAT ISN'T DURABLE IN ONE ALONE, as a reader is that an engine left behind.
-func consumerCopies(is server.ConsumerConfig, retention server.RetentionPolicy, copies int) int {
+// copies is on how many servers r has to be where it was, of a stream that has so many copies: as many as nats-server keeps of it
+// (v2.15.4, consumer.go replicas), and none for one that is [reader.over].
+func (r reader) copies(ofStream int) int {
 	switch {
-	case is.Replicas > 0:
-		return min(is.Replicas, copies)
-	case is.Durable == "" && retention == server.LimitsPolicy:
-		return 1
+	case r.over():
+		return 0
+	case r.config.Replicas > 0:
+		return min(r.config.Replicas, ofStream)
 	}
-	return copies
+	return ofStream
 }
 
 // restoreConsumersWait is how long a restored stream's consumers may take to be there, asked for restoreTakenStep apart: they
@@ -231,11 +236,13 @@ const restoreLook = 250 * time.Millisecond
 //
 // EACH IS ASKED FOR BY ITS NAME: a listing waits four seconds for every one whose servers haven't elected a leader yet
 // (jsClusteredConsumerListRequest), as right after each restore. The answer is what is wrong once all have answered, or whichever aren't
-// there after restoreConsumersWait; an error, that the broker didn't say.
+// there after restoreConsumersWait; an error, that the broker didn't say, or refused in a way that no wait ends ([passes]). One that is
+// [reader.over] isn't asked for.
 func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first uint64, readers map[string]reader) (lost []string, err error) {
 	wait, cancel := context.WithTimeout(ctx, restoreConsumersWait)
 	defer cancel()
-	left, missing := slices.Sorted(maps.Keys(readers)), map[string]bool{}
+	left := slices.DeleteFunc(slices.Sorted(maps.Keys(readers)), func(one string) bool { return readers[one].over() })
+	missing := map[string]bool{}
 	for term := restoreLook; len(left) > 0; {
 		var silent error
 		var again []string
@@ -243,6 +250,9 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 			look, end := context.WithTimeout(wait, term)
 			right, err := standsRight(look, js, name, one, first, readers[one])
 			end()
+			if err != nil && ctx.Err() == nil && !passes(ctx, err) {
+				return nil, fmt.Errorf("restore: ask where the consumer %s of %s is: %w", one, name, err)
+			}
 			switch missing[one] = missing[one] && err != nil || errors.Is(err, jetstream.ErrConsumerNotFound); {
 			case missing[one] && !readers[one].ends():
 				again = append(again, one)
@@ -276,13 +286,35 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 	return lost, nil
 }
 
+// passes is whether what kept the broker from saying where a consumer is can be over by the next question: nobody answered, a server
+// answered that it can't now, or doesn't know of the stream or the consumer yet. ANY OTHER ANSWER STAYS WHAT IT IS, and waiting for
+// another would end with a word about silence.
+func passes(ctx context.Context, err error) bool {
+	var refused *jetstream.APIError
+	return jsprovision.Unanswered(ctx, err) || jsprovision.Leaderless(err) || jsprovision.NotYetVisible(err) ||
+		errors.As(err, &refused) && refused.Code >= http.StatusInternalServerError
+}
+
 // standsRight is whether the consumer called so of the stream called name is where was is. BY WHERE THE STREAM BEGINS NOW if not by
 // first, where it began as it was restored: its age limit goes on.
 func standsRight(ctx context.Context, js jetstream.JetStream, name, called string, first uint64, was reader) (bool, error) {
-	is, err := jsprovision.Lookup(ctx, func(ctx context.Context) (jetstream.Consumer, error) { return js.Consumer(ctx, name, called) })
-	if err != nil || was.at(is.CachedInfo(), first) {
+	is, err := jsprovision.Lookup(ctx, func(ctx context.Context) (*jetstream.ConsumerInfo, error) {
+		if was.config.DeliverSubject != "" { // The client answers for one kind alone, and with an error for the other.
+			pushed, err := js.PushConsumer(ctx, name, called)
+			if err != nil {
+				return nil, err
+			}
+			return pushed.CachedInfo(), nil
+		}
+		pulled, err := js.Consumer(ctx, name, called)
+		if err != nil {
+			return nil, err
+		}
+		return pulled.CachedInfo(), nil
+	})
+	if err != nil || was.at(is, first) {
 		return err == nil, err
 	}
 	stream, err := jsapi.LookupStream(ctx, js, name)
-	return err == nil && was.at(is.CachedInfo(), stream.State.FirstSeq), err
+	return err == nil && was.at(is, stream.State.FirstSeq), err
 }

@@ -28,7 +28,7 @@ import (
 //
 // Mutations: count the readers by the broker's answer; don't look where they are; take one further on for one that is right, or one that
 // lost what was out; restore no second time; one time fewer than there are servers, or without end; hold what the age limit took against
-// it; ask only once; wait for one that a gone process left; delete a stream that the broker refused to restore over.
+// it; ask only once, or only for those that pull; count one that a gone process left; delete a stream that the broker refused to restore over.
 func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 	t.Parallel()
 	const servers = 2
@@ -38,16 +38,16 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 	was := map[string]server.SnapshotConsumerState{
 		"mail": {ConsumerConfig: &server.ConsumerConfig{Durable: "mail"}, ConsumerState: &server.ConsumerState{
 			Delivered: at(3, 7), AckFloor: at(1, 5), Pending: map[uint64]*server.Pending{6: {Sequence: 2}, 7: {Sequence: 3}}}},
-		"feed": {ConsumerConfig: &server.ConsumerConfig{Durable: "feed", DeliverPolicy: server.DeliverNew},
+		"feed": {ConsumerConfig: &server.ConsumerConfig{Durable: "feed", DeliverPolicy: server.DeliverNew, DeliverSubject: "feed"}, // As a bucket is watched.
 			ConsumerState: &server.ConsumerState{Delivered: at(0, 4), AckFloor: at(0, 4)}},
-		"left": {ConsumerConfig: &server.ConsumerConfig{Name: "left"}, ConsumerState: &server.ConsumerState{}},
+		"left": {ConsumerConfig: &server.ConsumerConfig{Name: "left"}, ConsumerState: &server.ConsumerState{Delivered: at(2, 2), AckFloor: at(2, 2)}},
 	}
 	info := func(name string, delivered, acked server.SequencePair, out int) *server.ConsumerInfo {
 		return &server.ConsumerInfo{Stream: logStream, Name: name, Config: was[name].ConsumerConfig, NumAckPending: out,
 			Delivered: server.SequenceInfo{Consumer: delivered.Consumer, Stream: delivered.Stream},
 			AckFloor:  server.SequenceInfo{Consumer: acked.Consumer, Stream: acked.Stream}}
 	}
-	mail, feed, left := info("mail", at(3, 7), at(1, 5), 2), info("feed", at(0, 4), at(0, 4), 0), info("left", at(0, 0), at(0, 0), 0)
+	mail, feed, left := info("mail", at(3, 7), at(1, 5), 2), info("feed", at(0, 4), at(0, 4), 0), info("left", at(2, 2), at(2, 2), 0)
 	right := []*server.ConsumerInfo{mail, feed, left}
 
 	for _, c := range []struct {
@@ -69,6 +69,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 		{name: "one forgot what was out", has: []*server.ConsumerInfo{info("mail", at(3, 7), at(1, 5), 1), feed, left}, times: 1, restores: 2},
 		{name: "one isn't there", has: []*server.ConsumerInfo{mail, left}, times: 1, restores: 2},
 		{name: "one that nobody reads through isn't", has: []*server.ConsumerInfo{mail, feed}, times: 1, restores: 1},
+		{name: "one that nobody reads through begins anew", has: []*server.ConsumerInfo{mail, feed, info("left", at(0, 0), at(0, 0), 0)}, times: 1, restores: 1},
 		{name: "age took what was out and unread", has: []*server.ConsumerInfo{info("mail", at(3, 7), at(3, 7), 0), info("feed", at(0, 7), at(0, 7), 0), left},
 			times: 1, first: 8, restores: 1},
 		{name: "age took it once the stream was in", has: []*server.ConsumerInfo{info("mail", at(3, 7), at(3, 7), 0), info("feed", at(0, 7), at(0, 7), 0), left},
