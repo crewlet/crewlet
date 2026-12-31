@@ -42,6 +42,9 @@ type PeopleRows struct {
 	// own is this node's reader.
 	own ownPeople
 
+	// file is where they are read from, counted so that a page is held to its place in one.
+	file statelog.Opened
+
 	// written is the last record those rows hold ([Engine.identityWritten]).
 	written func() iamdomain.Through
 
@@ -57,7 +60,7 @@ type PeopleRows struct {
 
 // PeopleRows is this engine's, over a directory it holds ([Engine.IAM]).
 func (e *Engine) PeopleRows() PeopleRows {
-	return PeopleRows{own: e.IAM(), written: e.identityWritten, out: e.identityOut, peers: e.router,
+	return PeopleRows{own: e.IAM(), file: e.domainEstate(), written: e.identityWritten, out: e.identityOut, peers: e.router,
 		shown: &e.peopleShown}
 }
 
@@ -149,24 +152,34 @@ func (p PeopleRows) ownAt() statelog.Position {
 func peoplePage[T any](ctx context.Context, p PeopleRows, own func(ownPeople) (T, error),
 	peers func(*estate.People) (T, error)) (T, error) {
 
-	from, err := p.through(ctx)
+	var (
+		rows T
+		from *estate.People
+		held [2]iamdomain.Through
+	)
+	// ON ONE FILE: that these rows hold what was shown before is said of a place in it.
+	err := statelog.WholeOnOneFile(p.file, func() (err error) {
+		if from, err = p.through(ctx); err != nil || from != nil {
+			return err
+		}
+		// BEFORE THE ROWS AND AFTER THEM: after, as another node's answer says it
+		// (estate's heldRows), and before, for a copy replaced meanwhile by an
+		// older one, whose position is short of what was read.
+		held[0] = p.written()
+		rows, err = own(p.own)
+		held[1] = p.written()
+		return err
+	})
 	switch {
 	case err != nil:
 		var none T
 		return none, err
-	case from == nil:
-		// BEFORE THE ROWS AND AFTER THEM: after, as another node's answer says it
-		// (estate's heldRows), and before, for a copy replaced meanwhile by an
-		// older one, whose position is short of what was read.
-		before := p.written()
-		rows, err := own(p.own)
-		if err == nil {
-			p.shown.saw(before)
-			p.shown.saw(p.written())
-		}
-		return rows, err
+	case from != nil:
+		return peers(from)
 	}
-	return peers(from)
+	p.shown.saw(held[0])
+	p.shown.saw(held[1])
+	return rows, nil
 }
 
 // People is one page of the directory.
