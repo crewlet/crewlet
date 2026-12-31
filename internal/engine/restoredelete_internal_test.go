@@ -55,7 +55,7 @@ func TestARestoresStreamDeletionIsGivenAWritesTerm(t *testing.T) {
 	}()
 	timing := jsprovision.Clustered(false).Timing()
 	timing.AskTerm = 4 * bound
-	err = deleteStream(t.Context(), js, timing, stream)
+	err = timing.DeleteStream(t.Context(), js, stream)
 	if aerr := <-answered; aerr != nil {
 		t.Fatalf("answer the deletion: %v", aerr)
 	}
@@ -65,7 +65,7 @@ func TestARestoresStreamDeletionIsGivenAWritesTerm(t *testing.T) {
 	if _, err := js.Stream(t.Context(), stream); !errors.Is(err, natsjs.ErrStreamNotFound) {
 		t.Fatalf("the stream after its deletion = %v, want it gone", err)
 	}
-	if err := deleteStream(t.Context(), js, timing, stream); err != nil {
+	if err := timing.DeleteStream(t.Context(), js, stream); err != nil {
 		t.Fatalf("a deletion of a stream already gone = %v, want the first ask's deletion", err)
 	}
 }

@@ -433,7 +433,7 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				from := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), 2*long)
 				defer cancel()
-				err := everyCopyWhole(ctx, 3, func(context.Context, int) ([]string, error) { return tc.short(time.Since(from)) },
+				err := everyCopyWhole(ctx, 3, func(context.Context) ([]string, error) { return tc.short(time.Since(from)) },
 					func(context.Context) uint64 { return tc.stored(time.Since(from)) }, func(string) {})
 				if took := time.Since(from); took < tc.ends || took > tc.ends+restoreAskEvery {
 					t.Errorf("it ends after %s, want %s", took, tc.ends)

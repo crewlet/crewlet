@@ -528,7 +528,12 @@ further for two minutes, as with a full disk on one server. Run `crewlet restore
 again on the others where it ended, and the same command with `-force` on the first. Every
 server starts empty for that, also one that still waits: nothing is left of the first try.
 
-**Once every copy is whole and synced on a server**, the note `<store.path>.restored`
+**Every copy is counted by its own server**, and held to what the restore put in: its last
+sequence, its messages and how far each reader had got. A server that doesn't answer has
+none. A server can lose a reader while its stream comes in: the restore then says that it
+restores that stream again, and does so at most once for each server before it gives up.
+
+Once all copies are whole and synced on a server, the note `<store.path>.restored`
 takes the marker's place there, on the first server before the others. What to do where
 one lost power just then:
 

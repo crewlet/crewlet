@@ -35,77 +35,53 @@ import (
 // Mutations: send the first chunk once; go on to the next stream with a restore's answer; keep the copies that the backup has.
 func TestABackupIsRestoredIntoACluster(t *testing.T) {
 	const streams, records, readers, read, copies = 36, 5, 4, 2, 3
-	one, err := js.StartServer(t.Context(), js.Config{ServerName: "crewlet-test-alone", StoreDir: brokertest.TempDir(t),
-		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: fleetAuth()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(one.Shutdown)
-	conn, err := one.Conn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	from, err := jsapi.Embedded().Client(conn)
-	if err != nil {
-		t.Fatal(err)
-	}
 	name := func(i int) string { return fmt.Sprintf("CREWLET_PROBE_%02d", i) }
 	reader := func(r int) natsjs.ConsumerConfig {
 		return natsjs.ConsumerConfig{Durable: fmt.Sprint("reader-", r), AckPolicy: natsjs.AckExplicitPolicy}
 	}
-	for i := range streams {
-		if _, err := from.CreateStream(t.Context(), natsjs.StreamConfig{Name: name(i), Subjects: []string{name(i)}}); err != nil {
-			t.Fatal(err)
-		}
-		for range records {
-			if _, err := from.Publish(t.Context(), name(i), []byte("record")); err != nil {
+	whole := backupOfAlone(t, name(0), func(from natsjs.JetStream) {
+		for i := range streams {
+			if _, err := from.CreateStream(t.Context(), natsjs.StreamConfig{Name: name(i), Subjects: []string{name(i)}}); err != nil {
 				t.Fatal(err)
 			}
-		}
-		for r := range readers {
-			from, err := from.CreateConsumer(t.Context(), name(i), reader(r))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for range read {
-				msg, err := from.Next()
-				if err == nil {
-					err = msg.DoubleAck(t.Context())
-				}
-				if err != nil {
+			for range records {
+				if _, err := from.Publish(t.Context(), name(i), []byte("record")); err != nil {
 					t.Fatal(err)
 				}
 			}
+			for r := range readers {
+				from, err := from.CreateConsumer(t.Context(), name(i), reader(r))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range read {
+					msg, err := from.Next()
+					if err == nil {
+						err = msg.DoubleAck(t.Context())
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 		}
-	}
-	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "store.db"), store.Options{}, 1)
-	t.Cleanup(func() { _ = db.Close() })
-	fleet, logs := memory.NewFleet(), logsOfABackup(name(0))
-	service, err := backup.New(backup.Options{Store: db, Estate: backup.HoldsReplicated, Conn: conn, API: jsapi.Embedded(),
-		Timing: jsprovision.Clustered(false).Timing(), NodeID: "alone", Holds: fleet, Register: fleet, Backups: fleet,
-		Keyring: recordseal.OneKey("alone", "alone-material"), Logs: logs, Clock: fleettime.New(time.Now, nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(t.TempDir(), "backup")
-	if _, err := service.Take(t.Context(), dir); err != nil {
-		t.Fatal(err)
-	}
-	whole, err := backup.Verify(t.Context(), dir, logs, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 
-	c := StartCluster(t, 3, js.Config{})
-	into, api := memberAPI(t, c, 1)
+	brokers := restoreMembers(t, StartCluster(t, 3, js.Config{}))
+	into, api := brokers[1].Conn(), brokers[1].JetStream()
 	meta, err := jsapi.NewMeta(api)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, given := range []int{0, copies} {
 		restored := 0
-		if err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, func(line string) {
-			stream, _, _ := strings.Cut(strings.TrimPrefix(line, "restored stream "), ":")
+		if _, err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, 3, func(line string) {
+			stream, in := strings.CutPrefix(line, "restored stream ")
+			if !in {
+				t.Log(line) // Again, since a server lost where a reader was.
+				return
+			}
+			stream, _, _ = strings.Cut(stream, ":")
 			restored++
 			if given == 0 {
 				return
@@ -152,7 +128,8 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 					t.Fatalf("read on from reader %d of %s: %v", r, name(i), err)
 				}
 				if at, err := next.Metadata(); err != nil || at.Sequence.Stream != read+1 {
-					t.Errorf("reader %d of %s goes on at %+v, want %d, after the %d that it had read: %v", r, name(i), at, read+1, read, err)
+					t.Errorf("reader %d of %s goes on at %+v, want %d, after the %d that it had read (%v): it stood at %+v, made %s",
+						r, name(i), at, read+1, read, err, from.CachedInfo().AckFloor, from.CachedInfo().Created)
 				}
 			}
 			if err := api.DeleteStream(t.Context(), name(i)); err != nil {
@@ -176,4 +153,42 @@ func madeSureOf(ctx context.Context, api natsjs.JetStream, stream string, is nat
 			return err
 		}
 	}
+}
+
+// backupOfAlone is the backup of a server on its own that has what fill put there, with the stream called log for the company's log.
+func backupOfAlone(t *testing.T, log string, fill func(from natsjs.JetStream)) backup.Verified {
+	t.Helper()
+	one, err := js.StartServer(t.Context(), js.Config{ServerName: "crewlet-test-alone", StoreDir: brokertest.TempDir(t),
+		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: fleetAuth()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(one.Shutdown)
+	conn, err := one.Conn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, err := jsapi.Embedded().Client(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill(from)
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "store.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	fleet, logs := memory.NewFleet(), logsOfABackup(log)
+	service, err := backup.New(backup.Options{Store: db, Estate: backup.HoldsReplicated, Conn: conn, API: jsapi.Embedded(),
+		Timing: jsprovision.Clustered(false).Timing(), NodeID: "alone", Holds: fleet, Register: fleet, Backups: fleet,
+		Keyring: recordseal.OneKey("alone", "alone-material"), Logs: logs, Clock: fleettime.New(time.Now, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "backup")
+	if _, err := service.Take(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	whole, err := backup.Verify(t.Context(), dir, logs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return whole
 }

@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -116,88 +115,37 @@ func (c *Coordination) Stored() uint64 {
 	return info.Store
 }
 
-// Short names each stream of the broker of which fewer than copies servers have everything, nil once none is left: only then
-// may its servers stop.
-//
-// ITS CONSUMERS COUNT WITH IT, each of which has copies of its own: one that stops short of them loses how far its reader had got.
-// THOSE THAT THE CLUSTER LISTS, which are all once a restore went on past the stream ([backup.Verified.RestoreStreams]). What a
-// stream's information says of their number is no check of that: nats-server puts the number of those it lists in there.
-func (c *Coordination) Short(ctx context.Context, copies int) ([]string, error) {
+// Counted is in, each with what it ends at now that the restore has written its last, and with it every other stream of the broker, which
+// the restore made itself: as its leader counts it, WHICH HAS EVERY WRITE THAT WAS CONFIRMED. Asked once, as a later leader may have less.
+func (c *Coordination) Counted(ctx context.Context, in []shortcopy.Restored) ([]shortcopy.Restored, error) {
 	meta, err := jsapi.NewMeta(c.js)
 	if err != nil {
 		return nil, err
 	}
-	var streams, short []string
-	if err = meta.StreamNames(ctx, func(name string) error { streams = append(streams, name); return nil }); err != nil {
-		return nil, err
-	}
-	for _, name := range streams {
-		whole, err := c.whole(ctx, meta, name, copies)
+	all := slices.Clone(in)
+	err = meta.StreamNames(ctx, func(name string) error {
+		info, err := jsapi.LookupStreamWith(ctx, c.timing, c.js, name)
 		if err != nil {
-			return nil, fmt.Errorf("jetstream: how many servers have all of %s: %w", name, err)
+			return fmt.Errorf("jetstream: count %s: %w", name, err)
 		}
-		if !whole {
-			short = append(short, name)
+		if i := slices.IndexFunc(all, func(r shortcopy.Restored) bool { return r.Stream == name }); i >= 0 {
+			all[i].Last = info.State.LastSeq
+			return nil
 		}
-	}
-	return short, nil
-}
-
-// whole is whether copies servers have all of the stream called name.
-func (c *Coordination) whole(ctx context.Context, meta *jsapi.Meta, name string, copies int) (bool, error) {
-	info, err := jsapi.LookupStreamWith(ctx, c.timing, c.js, name)
-	switch {
-	case errors.Is(err, jetstream.ErrStreamNotFound):
-		return true, nil // Gone since it was listed.
-	case err != nil:
-		return false, err
-	case !allHeld(info, nil, copies):
-		return false, nil // Whatever its consumers have.
-	}
-	var consumers []jsapi.Consumer
-	err = meta.Consumers(ctx, name, func(consumer jsapi.Consumer) error { consumers = append(consumers, consumer); return nil })
-	var unread *jsapi.UnreadError
-	switch {
-	case errors.As(err, &unread): // One that has no leader yet.
-		return false, nil
-	case errors.Is(err, jsapi.ErrNoStream):
-		return true, nil
-	case err != nil:
-		return false, err
-	}
-	return allHeld(info, consumers, copies), nil
-}
-
-// allHeld is whether copies servers have all of a stream, by what its leader says, and as many of each of its consumers as it has copies.
-func allHeld(stream *jetstream.StreamInfo, consumers []jsapi.Consumer, copies int) bool {
-	return everywhere(stream.Cluster, copies) && !slices.ContainsFunc(consumers, func(consumer jsapi.Consumer) bool {
-		return consumer.Info == nil ||
-			!everywhere(consumer.Info.Cluster, consumerCopies(consumer.Info.Config, stream.Config.Retention, copies))
+		all = append(all, shortcopy.Restored{Stream: name, State: server.StreamState{Msgs: info.State.Msgs, FirstSeq: info.State.FirstSeq,
+			FirstTime: info.State.FirstTime, LastSeq: info.State.LastSeq, LastTime: info.State.LastTime}})
+		return nil
 	})
+	return all, err
 }
 
-// consumerCopies is in how many copies nats-server keeps the consumer is, of a stream that has so many (v2.15.4, consumer.go replicas):
-// ONE THAT ISN'T DURABLE IN ONE ALONE, as a reader is that an engine left behind. It is over a while after nobody reads through it.
-func consumerCopies(is jetstream.ConsumerConfig, retention jetstream.RetentionPolicy, copies int) int {
-	switch {
-	case is.Replicas > 0:
-		return min(is.Replicas, copies)
-	case is.Durable == "" && retention == jetstream.LimitsPolicy:
-		return 1
+// Short names each of the restored streams in that fewer than copies of the cluster's servers have, nil once none is left: only then may
+// they stop. By each server's own word, as it is asked ([shortcopy.ShortOfRestored]).
+func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copies int) ([]string, error) {
+	system, err := c.owned.auth.system.connect(c.owned.ns)
+	if err != nil {
+		return nil, fmt.Errorf("jetstream: connect to ask the servers what they hold: %w", err)
 	}
-	return copies
-}
-
-// everywhere is whether is names a leader and copies-1 others that have all that it has.
-func everywhere(is *jetstream.ClusterInfo, copies int) bool {
-	if is == nil || is.Leader == "" || is.Desired != nil {
-		return false
-	}
-	has := 1
-	for _, other := range is.Replicas {
-		if other.Current && !other.Offline && !other.Pending && other.Lag == 0 {
-			has++
-		}
-	}
-	return has >= copies
+	defer system.Close()
+	return shortcopy.ShortOfRestored(ctx, system, in, copies)
 }

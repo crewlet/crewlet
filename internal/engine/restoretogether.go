@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -726,14 +727,14 @@ func (r *restoreCluster) stored(ctx context.Context, broker storingBroker) uint6
 // everyCopyWhole waits until short names no stream, whose copies the servers fill meanwhile. IT ENDS WHERE NOTHING MOVES for
 // restoreStands, neither what is short nor what stored says: a server whose disk is full or hangs takes no more, says so in its own log
 // alone, and answers as before.
-func everyCopyWhole(ctx context.Context, copies int, short func(context.Context, int) ([]string, error), stored func(context.Context) uint64,
+func everyCopyWhole(ctx context.Context, copies int, short func(context.Context) ([]string, error), stored func(context.Context) uint64,
 	progress backup.Progress) error {
 	said := false
 	var before []string
 	var held uint64
 	moved := time.Now()
 	for {
-		is, err := short(ctx, copies)
+		is, err := short(ctx)
 		if err == nil && len(is) == 0 {
 			progress.Say("every stream has its %s", words.Count(copies, "copy", "copies"))
 			return nil
@@ -760,6 +761,22 @@ func everyCopyWhole(ctx context.Context, copies int, short func(context.Context,
 			return context.Cause(ctx)
 		case <-time.After(restoreAskEvery):
 		}
+	}
+}
+
+// shortOf is what [everyCopyWhole] asks for: which streams are short of copies on broker's cluster, held against in and against what the
+// restore made itself, counted at the first look.
+func shortOf(broker *jetstream.Coordination, in []shortcopy.Restored, copies int) func(context.Context) ([]string, error) {
+	counted := false
+	return func(ctx context.Context) ([]string, error) {
+		if !counted {
+			all, err := broker.Counted(ctx, in)
+			if err != nil {
+				return nil, err
+			}
+			in, counted = all, true
+		}
+		return broker.Short(ctx, in, copies)
 	}
 }
 

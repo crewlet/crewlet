@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
@@ -335,7 +336,11 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if note := externalNote(broker); note != "" {
 		opts.Progress.Say("%s", strings.TrimPrefix(note, ". "))
 	}
-	if err = restoreAll(ctx, b, v, &report, into, opts.Progress); err != nil {
+	if cluster != nil {
+		into.servers = cluster.others + 1
+	}
+	in, err := restoreAll(ctx, b, v, &report, into, opts.Progress)
+	if err != nil {
 		return report, leftHalfway(ctx, cluster, broker, err)
 	}
 	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
@@ -350,8 +355,9 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		opts.Progress.Say("stopped the company's email: the backup holds emails, and what they did since is in none of them")
 	}
 	if cluster != nil {
-		if err = everyCopyWhole(ctx, cluster.copies, broker.Short, func(ctx context.Context) uint64 { return cluster.stored(ctx, broker) },
-			opts.Progress); err != nil {
+		if err = everyCopyWhole(ctx, cluster.copies, shortOf(broker, in, cluster.copies), func(ctx context.Context) uint64 {
+			return cluster.stored(ctx, broker)
+		}, opts.Progress); err != nil {
 			return report, leftHalfway(ctx, cluster, broker, err)
 		}
 		stopWatch()
@@ -445,6 +451,7 @@ func removeSnapshots(b *config.Bootstrap) error {
 type restoreInto struct {
 	broker  *jetstream.Coordination
 	replace []string // its streams that go first
+	servers int      // of its cluster, 0 where this is none or somebody else's
 
 	// objects is the S3 store that the backup's files go into, and bucket how much the
 	// broker's own may hold where they go into that one instead: nil and 0 for neither.
@@ -462,23 +469,22 @@ func (i *restoreInto) hasRoom(ctx context.Context, b *config.Bootstrap, m backup
 	return err
 }
 
-// restoreAll restores the objects, the streams and the object store's record,
-// and mints the usage totals a new epoch.
+// restoreAll restores the objects, the streams, which it answers as they went in, and the object
+// store's record, and mints the usage totals a new epoch.
 func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, report *RestoreReport,
-	into restoreInto, progress backup.Progress) error {
+	into restoreInto, progress backup.Progress) (in []shortcopy.Restored, err error) {
 	broker := into.broker
-	var err error
 	if into.objects != nil {
 		if report.Objects, err = v.RestoreObjects(ctx, into.objects, progress); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(v.Manifest().Streams) > 0 {
 		report.Broker = broker.Where()
 		timing := jsprovision.Clustered(clusteredStream(b)).Timing()
 		for _, name := range into.replace {
-			if err = deleteStream(ctx, broker.JetStream(), timing, name); err != nil {
-				return fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
+			if err = timing.DeleteStream(ctx, broker.JetStream(), name); err != nil {
+				return nil, fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
 			}
 			progress.Say("deleted the stream %s the node held", name)
 		}
@@ -486,13 +492,13 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		if ontoCluster(b) {
 			copies = copiesOnCluster(b)
 		}
-		if err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), copies, progress); err != nil {
-			return err
+		if in, err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), copies, into.servers, progress); err != nil {
+			return nil, err
 		}
 		// ONLY WHERE THIS RESTORE BROUGHT THE REGISTER BACK: one that a cluster kept, or got
 		// back with its own restore, knows more of what its nodes read than the backup does.
 		if err = restorePositions(ctx, b, broker, v.Manifest()); err != nil {
-			return err
+			return nil, err
 		}
 		progress.Say("put back where every node stood before the backup's first copy")
 	}
@@ -500,11 +506,11 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	// replace is gone.
 	if into.bucket > 0 {
 		if report.Objects, err = filesIntoBroker(ctx, b, v, broker, into.bucket, progress); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if changed, holdErr := holdToLogs(ctx, b, broker, v.Manifest()); holdErr != nil {
-		return holdErr
+		return nil, holdErr
 	} else if changed > 0 {
 		progress.Say("brought back %d record(s) of the coordination store that counted more than the restored logs hold",
 			changed)
@@ -512,7 +518,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	// WITH OR WITHOUT STREAMS IN THE BACKUP: on an external broker the record
 	// came back with the cluster's own restore, done before this one.
 	if report.MovedObjectStore, report.UntoldObjectStore, err = pointObjectStore(ctx, b, broker); err != nil {
-		return err
+		return nil, err
 	}
 	if report.MovedObjectStore != "" {
 		progress.Say("pointed the fleet's object store record at %s (the backup named %s)",
@@ -524,7 +530,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	}
 	if ontoCluster(b) {
 		if report.UntoldCopies, err = untellCopies(ctx, b, broker); err != nil {
-			return err
+			return nil, err
 		}
 		if report.UntoldCopies > 0 {
 			progress.Say("took stream.replicas=%d out of the settings of the whole fleet: this cluster's servers say %d", report.UntoldCopies, copiesOnCluster(b))
@@ -532,10 +538,10 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	}
 	if report.UsageTotalsEpoch, report.BackupUsageTotalsEpoch, err = renewUsageTotalsEpoch(ctx, b,
 		broker); err != nil {
-		return err
+		return nil, err
 	}
 	progress.Say("minted the usage totals epoch %s: the totals are the backup's again", report.UsageTotalsEpoch)
-	return nil
+	return in, nil
 }
 
 // openRestoredFleet is the coordination store as the restore left it.
@@ -858,20 +864,6 @@ func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coo
 type Leftover struct {
 	Name     string
 	Replaced bool
-}
-
-// deleteStream deletes the stream named name, a metadata write asked as one is
-// ([jsprovision.Timing.Write]): a loaded member's answer outlasts the client's
-// five seconds (#2482). A stream a second ask finds gone is the first ask's
-// deletion, answered to nobody.
-func deleteStream(ctx context.Context, js natsjs.JetStream, timing jsprovision.Timing, name string) error {
-	return timing.Write(ctx, func(ctx context.Context) error {
-		err := js.DeleteStream(ctx, name)
-		if errors.Is(err, natsjs.ErrStreamNotFound) {
-			return nil
-		}
-		return err
-	}, nil)
 }
 
 // streamsToReplace is what a forced restore deletes before restoring, and the

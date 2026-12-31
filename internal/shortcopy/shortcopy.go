@@ -1,6 +1,6 @@
 // Package shortcopy finds a member's copy of a stream that holds fewer
 // messages than another member's, takes every lead off it, and has it filled
-// anew.
+// anew. A restore asks every server for its count too ([ShortOfRestored]).
 //
 // # Why the engine compares what the broker replicates
 //
@@ -9,7 +9,7 @@
 // nats-server compares only the last sequence, so it never refills the copy and
 // lets it be elected. As the leader it answers every read, every count and
 // every conditional write from what it has left: a lease another node holds
-// reads as free, a stored file as missing (crewlet/crewlet#3267). As the
+// reads as free, a stored file as missing. As the
 // leader of a mailbox's consumer it steps over what it lacks, and what every
 // consumer has stepped over is deleted from the whole copies too: measured, 32
 // letters of one lost block never reached either of the two that waited for them.
@@ -23,7 +23,7 @@
 //
 // # Where the counts come from
 //
-// From the servers, over no protocol of the engine's: each member answers
+// Each member answers
 // `$SYS.REQ.SERVER.PING.JSZ` on the system account, which only this fleet's
 // members share, and is read in process for its own half. Just before, each says whether
 // it still writes its copies (HEALTHZ), below. An answer counts for

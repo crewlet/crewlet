@@ -701,6 +701,18 @@ func (t Timing) Ask(ctx context.Context, one func(context.Context) error, again 
 	}
 }
 
+// DeleteStream deletes the stream called name, a metadata write asked as one is ([Timing.Write]): a loaded member's answer outlasts
+// the client's five seconds (#2482). One that a second ask finds gone is the first ask's deletion, answered to nobody.
+func (t Timing) DeleteStream(ctx context.Context, js jetstream.JetStream, name string) error {
+	return t.Write(ctx, func(ctx context.Context) error {
+		err := js.DeleteStream(ctx, name)
+		if errors.Is(err, jetstream.ErrStreamNotFound) {
+			return nil
+		}
+		return err
+	}, nil)
+}
+
 // Write asks one idempotent metadata write ([Timing.Ask]): each request at
 // t.AskTerm, asked again while unanswered, within ctx's deadline or t.Budget,
 // whichever is sooner. A caller with no deadline is held to the budget, never
