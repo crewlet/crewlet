@@ -3,6 +3,8 @@ package door
 import (
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,10 +13,39 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // ip is the network of an address.
 func ip(address string) email.Network { return email.NetworkOf(netip.MustParseAddr(address)) }
+
+// TestThePageHasTheBounds: an operator goes by what it says of how much one address may have at once, and each block
+// around it.
+func TestThePageHasTheBounds(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, p := connectionsOf, placesOf
+	for _, want := range []string{
+		fmt.Sprintf("One mail server takes %d connections at once and checks %d emails at once.", MaxConnections, maxPlaces),
+		fmt.Sprintf("| One address | %d | %d, then one every four seconds | %d |\n"+
+			"| Its network: 256 addresses of IPv4, a /64 of IPv6 | %d | %d, then one every two seconds | %d |\n"+
+			"| A /48 of IPv6, which one customer can have whole | %d | %d, then one a second | %d |\n"+
+			"| A /32 of IPv6, the least that a hoster gets | %d | | %d |\n",
+			c[email.Host], newOfAddress, p[email.Host], c[email.Near], newOfNetwork, p[email.Near],
+			c[email.Wide], 2*newOfNetwork, p[email.Wide], c[email.Far], p[email.Far]),
+		fmt.Sprintf("So %d connections and four places are kept for addresses", keptConnections),
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("the page doesn't say\n%s", want)
+		}
+	}
+	if time.Minute/newOfAddress != 4*time.Second || time.Minute/newOfNetwork != 2*time.Second || keptPlaces != 4 {
+		t.Error("what the page says in words is another number here")
+	}
+}
 
 // TestACrowdHoldsNobodyTwice: a place is one until it is given back, and then it is free
 // again, for the network too.
