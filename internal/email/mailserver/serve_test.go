@@ -67,8 +67,6 @@ func (p *porter) Rcpt(_ context.Context, to mailtext.Address) smtptalk.Answer {
 	return p.ask("rcpt", to.String())
 }
 
-func (p *porter) Unheard(context.Context) { p.ask("unheard", "") }
-
 func (p *porter) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
 	a := p.ask("message", "")
 	if p.unread {
@@ -262,37 +260,31 @@ func TestATalkDoesNotGoOnForever(t *testing.T) {
 	}
 }
 
-// late is a door that says yes to an email, and keeps the context by which it hears that nobody
-// heard that.
-type late struct {
-	porter
-	by []error
-}
-
-func (d *late) Unheard(ctx context.Context) {
-	d.by = append(d.by, ctx.Err())
-	d.porter.Unheard(ctx)
-}
-
-// A DOOR THAT HEARS THAT NOBODY HEARD IT HAS TIME TO WRITE THAT DOWN ([smtptalk.Door]), though the
-// server stops: also where the engine says so itself, since the door read nothing of the email.
-func TestThatNobodyHeardItOutlivesTheTalk(t *testing.T) {
-	for name, unread := range map[string]bool{"by the process": false, "by the engine": true} {
+// A YES IS FOR A TEXT THAT THE DOOR HAS READ TO ITS END, and the process can't know that: it only
+// handed it on. So the engine says itself that such a one is none, which has the email come again.
+// The door's last word stays the last, and a no needs no text.
+func TestAYesToATextThatNobodyReadIsNone(t *testing.T) {
+	yes, no := smtptalk.Answer{Code: 250, Enhanced: "2.0.0", Text: "Yes"}, smtptalk.Answer{Code: 550, Enhanced: "5.1.1", Text: "No"}
+	last := func(a smtptalk.Answer) smtptalk.Answer { a.End = true; return a }
+	for name, c := range map[string]struct {
+		unread     bool
+		says, want smtptalk.Answer
+	}{
+		"a yes":                     {false, yes, yes},
+		"a yes, unread":             {true, yes, smtptalk.Answer{}},
+		"a yes and the end, unread": {true, last(yes), last(smtptalk.Answer{})},
+		"a no, unread":              {true, no, no},
+		"a no and the end, unread":  {true, last(no), last(no)},
+	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ctx, stop := context.WithCancel(t.Context())
-				door := &late{porter: porter{unread: unread}}
-				_, err := acts(ctx, t, door, func(p *acted) {
-					if unread {
-						stop()
-					}
-					p.ask(talking{What: askedMessage})
-					stop()
-					p.ask(talking{What: askedUnheard})
+				var got smtptalk.Answer
+				_, err := acts(t.Context(), t, &porter{unread: c.unread, answers: map[string]smtptalk.Answer{"message": c.says}}, func(p *acted) {
+					got, _ = p.ask(talking{What: askedMessage})
 					close(p.says)
 				}, func() {})
-				if err != nil || !slices.Equal(door.by, []error{nil}) {
-					t.Errorf("the talk is %v, and the door hears so once, by a context that lives: %v", err, door.by)
+				if err != nil || got != c.want {
+					t.Errorf("the process hears %+v, want %+v; the talk is %v", got, c.want, err)
 				}
 			})
 		})

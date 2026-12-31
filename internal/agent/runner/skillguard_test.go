@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -38,6 +39,11 @@ func (c *capture) Publish(_ context.Context, _ string, ev *events.Event) error {
 	c.events = append(c.events, ev)
 	c.mu.Unlock()
 	return nil
+}
+
+// EmailsHeld is what the engine reads off the run's row for the tools' own events.
+func (c *capture) EmailsHeld(context.Context, *turnctx.Turn) executorkeep.EmailHeld {
+	return executorkeep.EmailOfMany
 }
 
 func (c *capture) blocked() []*types.ToolSkillGuardBlocked {

@@ -20,8 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// The work pickup's wiring (ADR-0112): every node that publishes runs one loop
-// over the agent seats IT holds, and hands each idle seat its next ready item.
+// The work pickup's wiring (ADR-0112): every node runs one loop over the agent
+// seats IT holds, and hands each idle seat its next ready item.
 // What a pickup is, and when a seat is idle, is internal/pickup's; what this
 // file adds is the facts only the holder has and the effects only it may take.
 
@@ -39,11 +39,10 @@ type pickupLoop struct {
 	unread map[string]bool
 }
 
-// startPickups arms the loop on a node that publishes wakes. The company is
-// read on every pass, so an apply that switches the pickup off or on needs no
-// re-arm.
+// startPickups arms the loop. The company is read on every pass, so an apply
+// that switches the pickup off or on needs no re-arm.
 func (e *Engine) startPickups(ctx context.Context) {
-	if !e.mode.Publishes() || e.node == nil || e.router == nil || e.backends == nil ||
+	if e.node == nil || e.router == nil || e.backends == nil ||
 		e.backends.Fleet == nil || e.backends.Queue == nil {
 		return
 	}

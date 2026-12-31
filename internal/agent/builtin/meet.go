@@ -365,6 +365,9 @@ const (
 	MeetRefusedMeetsFull MeetRefusal = "meets_full"
 	// MeetRefusedCallerDone is a caller whose own job is no longer running.
 	MeetRefusedCallerDone MeetRefusal = "caller_done"
+	// MeetRefusedApart is a word of a run to which an outsider's words came
+	// after it joined, in a meet whose own work has none.
+	MeetRefusedApart MeetRefusal = "apart"
 	// MeetRefusedInvalid is an argument the record does not take: `to` naming
 	// a seat not in the meet.
 	MeetRefusedInvalid MeetRefusal = "invalid"
@@ -373,7 +376,7 @@ const (
 // MeetRefusals is the closed set.
 var MeetRefusals = []MeetRefusal{MeetRefusedUnknown, MeetRefusedNotIn, MeetRefusedLeft, MeetRefusedClosed,
 	MeetRefusedNoOutcome, MeetRefusedOutcomeStands, MeetRefusedBudget, MeetRefusedEveryoneWaits, MeetRefusedAwaited,
-	MeetRefusedMeetsFull, MeetRefusedCallerDone, MeetRefusedInvalid}
+	MeetRefusedMeetsFull, MeetRefusedCallerDone, MeetRefusedApart, MeetRefusedInvalid}
 
 // Valid reports whether r is one of [MeetRefusals].
 func (r MeetRefusal) Valid() bool { return slices.Contains(MeetRefusals, r) }
@@ -383,7 +386,7 @@ func (r MeetRefusal) class() tools.Refusal {
 	switch r {
 	case MeetRefusedUnknown:
 		return tools.RefusalNotFound
-	case MeetRefusedNotIn:
+	case MeetRefusedNotIn, MeetRefusedApart:
 		return tools.RefusalForbidden
 	case MeetRefusedLeft, MeetRefusedCallerDone:
 		return tools.RefusalNotRunning

@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // loungeCompany is a revision of e's company that has the made-up chat installed, its
@@ -133,6 +132,29 @@ func TestATurnIsShownAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	}
 	if s := e.beginWorkingStatus(t.Context(), "ada", "turn-2", []*events.Event{loungeTrigger("another")}); s != nil {
 		t.Error("a message of another app is shown there")
+	}
+}
+
+// WHETHER THE COMPANY HAS EMAIL REACHES WHAT IS READ THERE, from each revision: whom another of its agents wrote for
+// can then not be told ([notify.Message.WorkingForUntold]).
+//
+// Mutation: make its chats without a word of its email.
+func TestAConnectedChatKnowsWhetherTheCompanyHasEmail(t *testing.T) {
+	t.Parallel()
+	config.RunEmailInTests()
+	e, _ := loungeEngine(t, asktest.Program{"chat_thread": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{"messages": []any{map[string]string{"id": "2.0", "by": "u-bo", "text": "The build is red."}}}, nil
+	}})
+	e.notify.accounts = notify.Accounts{"team_talk": {"ada": {IDs: []string{"u-ada"}}, "bo": {IDs: []string{"u-bo"}}}}
+	for _, on := range []bool{false, true, false} {
+		c := loungeCompany(t, e, onLounge, moduletest.Lounge)
+		c.Config.Email.Enabled = on
+		e.refreshParties(t.Context(), c)
+		e.applyChatStatus(t.Context(), c)
+		got, ok := e.ChatThreads().ReadThread(t.Context(), "ada", notify.Thread{Backend: "team_talk", Channel: "C-1", Root: "2.0"})
+		if !ok || len(got.Messages) != 1 || got.Messages[0].WorkingForUntold != on {
+			t.Errorf("with email %v ada reads what Bo wrote as %+v (%v)", on, got, ok)
+		}
 	}
 }
 
@@ -251,7 +273,6 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	if got, want := on(), []string{"team_talk", "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("with Bo's app made and not let in, they can post on %q, want %q", got, want)
 	}
-	e.mode = statelog.ModeNormal
 	e.native.Store(&native{})
 	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != chatlet.Source {

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -19,7 +20,7 @@ import (
 
 // A CONVERSATION'S NEXT TURN, AS ITS DISPATCH READS IT: the head, read ONCE at
 // dispatch through the estate router at `linearizable`
-// (internal/executordomain's Reader.Head), so an end another node published is
+// (internal/executordomain's Reader.SeenHead), so an end another node published is
 // in the answering copy. The turn renders how earlier turns ended
 // (internal/agent/prompts' BuildConversationEndings), and its first launch
 // freezes the read on the run record (internal/sandbox's conversationbase.go);
@@ -31,10 +32,13 @@ import (
 // conversation (internal/notify's ScheduleConversation).
 
 // headReader is the one read a turn's dispatch makes of its conversation on the
-// executor log ([estate.ExecutorReads.Head]): the router's on every node, a
-// case's own in a test.
+// executor log ([estate.ExecutorReads.SeenHead]), and what a box's keeping
+// weighs its line by (keptboxes.go): the router's on every node, a case's own in
+// a test.
 type headReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
+		fresh statelog.Freshness) (executordomain.Head, error)
+	SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
 		fresh statelog.Freshness) (executordomain.Head, error)
 }
 
@@ -44,9 +48,10 @@ type headReader interface {
 // or why it read none.
 type conversationRead struct {
 	// why is why the turn read no head of its conversation: no key, a company
-	// that keeps no session, no router, or a read that failed. "" where it
-	// read one.
-	why string
+	// that keeps no session, no router, or a read that failed, by failed. ""
+	// where it read one.
+	why    string
+	failed error
 
 	// lost is the newest session of the conversation the read did not hand
 	// out, and why ([conversationLoss]); with no head, a read that failed
@@ -61,6 +66,19 @@ type conversationRead struct {
 	// base is the read as the turn's first launch freezes it
 	// ([sandbox.LaunchRequest.Base]), nil where the turn read none.
 	base *sandbox.ConversationBase
+
+	// emails is what the turn holds of its agent's emails from its first launch on
+	// ([sandbox.TurnRef.Emails]).
+	emails executorkeep.EmailHeld
+}
+
+// holds is what a turn's first launch says that it holds of its agent's emails, none on a resumed
+// segment, whose run's row says it.
+func (r *conversationRead) holds() executorkeep.EmailHeld {
+	if r == nil {
+		return executorkeep.EmailNone
+	}
+	return r.emails
 }
 
 // endingsBlock is the rendered block a turn's runner is handed, "" for a turn
@@ -225,8 +243,13 @@ func baseBasis(base sandbox.BaseSession, copyContext int64) runner.SessionBasis 
 
 // readConversation reads the conversation req's turn serves, once, under the
 // turn's pinned company, and renders how its earlier turns ended under the
-// turn's token boundary — see the file comment.
-func (e *Engine) readConversation(ctx context.Context, company *Company, req Request,
+// turn's token boundary — see the file comment. A TURN THAT HOLDS AN EMAIL THIS
+// ONE MAY NOT SEE is neither gone on with nor told of ([Engine.goesOnWith]): its
+// session has the email word for word, and in a shared chat the next turn may
+// work for somebody else. NOR IS ONE WHOSE WORK CAME WITH OTHER WORDS from outside
+// the company, where a meet starts this one in another conversation than its own
+// ([goesOnElsewhere]). What the ones it takes up hold, this turn holds too.
+func (e *Engine) readConversation(ctx context.Context, company *Company, req Request, turn *turnctx.Turn,
 	boundary provenance.Boundary) *conversationRead {
 
 	switch {
@@ -239,7 +262,11 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh,
 				"this node has no estate router to read the turn's conversation through")}
 	}
-	head, err := e.executorHeads.Head(ctx, req.Handle, req.ConversationKey,
+	seen, elsewhere := e.goesOnWith(ctx, turn), startsElsewhere(req.Events)
+	if elsewhere {
+		seen = goesOnElsewhere(seen, asRun(turn, turn.Handle()))
+	}
+	head, err := e.executorHeads.SeenHead(ctx, req.Handle, req.ConversationKey, seen,
 		statelog.Freshness{Level: statelog.ReadLinearizable})
 	if err != nil {
 		log.WarnContext(ctx, "executor_conversation_unread", "seat", req.Handle, "turn_id", req.RunID,
@@ -247,12 +274,47 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			"detail", "the turn runs with no account of how its conversation's earlier turns ended, and its "+
 				"executor starts a session of its own")
 		why := fmt.Sprintf("the turn's conversation could not be read: %v", err)
-		return &conversationRead{why: why,
+		return &conversationRead{why: why, failed: err,
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh, why)}
 	}
 	endings, told := conversationEndings(head, req.Handle, notify.Scheduled(req.ConversationKey), boundary)
-	return &conversationRead{endings: endings, told: told,
-		base: sandbox.NewConversationBase(head.Kept(), told), lost: conversationLoss(head)}
+	lost, base := conversationLoss(head), sandbox.NewConversationBase(head.Kept(), told)
+	if base != nil {
+		base.Elsewhere = elsewhere // for its relaunches, which no wake tells ([Engine.goesOnWithRun])
+	}
+	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told, lost), base: base, lost: lost}
+}
+
+// goesOnFromNothing is why the turn of req may not start, nil where it may. ONE THAT A MEET STARTS IN ANOTHER
+// CONVERSATION THAN ITS OWN is there for what its seat did there ([startsElsewhere]): with nothing of that to go on
+// from it would begin a session there that the conversation's next turn takes up.
+func (r *conversationRead) goesOnFromNothing(req Request) error {
+	switch {
+	case !startsElsewhere(req.Events) || len(r.told) > 0:
+		return nil
+	case r.failed != nil:
+		return fmt.Errorf("engine: what %s's turn %s would go on from in %s could not be read: %w", req.Handle, req.RunID,
+			req.ConversationKey, r.failed)
+	}
+	return fmt.Errorf("engine: %s's turn %s has nothing to go on from in %s: %w", req.Handle, req.RunID,
+		req.ConversationKey, errSessionApart)
+}
+
+// emailsTold is what the turns of head that a next turn has something of hold of
+// their agent's emails: the head it goes on with, those it was told, and the one
+// that lost names, whose summary its run is handed though it was told nothing of
+// that turn ([handedSummary]).
+func emailsTold(head executordomain.Head, told []string, lost *executorkeep.NotContinued) executorkeep.EmailHeld {
+	var held executorkeep.EmailHeld
+	if head.Session != nil {
+		held = head.Session.Emails
+	}
+	for _, ended := range head.Endings {
+		if slices.Contains(told, ended.Turn) || lost != nil && lost.LostTurn == ended.Turn {
+			held = held.With(ended.Emails)
+		}
+	}
+	return held
 }
 
 // keepsSessions reports whether c keeps executor sessions, the switch that also

@@ -9,11 +9,12 @@ import type { BuiltInService } from "./model.ts";
 import { CATALOG, type Entry } from "./entries.ts";
 
 /**
- * One line of the directory: a built-in service, an app, or a connection to an
- * installed module.
+ * One line of the directory: a built-in service, agents' email, an app, or a
+ * connection to an installed module.
  */
 export type Line =
   | { kind: "service"; key: BuiltInService["key"] }
+  | { kind: "email"; key: "email" }
   | { kind: "app"; key: string }
   | { kind: "module"; key: string; entry: Entry };
 
@@ -29,7 +30,10 @@ export const DIRECTORY: Group[] = [
   {
     key: "chat",
     label: "Chat",
-    lines: [{ kind: "service", key: "chat" }],
+    lines: [
+      { kind: "service", key: "chat" },
+      { kind: "email", key: "email" },
+    ],
   },
   {
     key: "work",
@@ -62,7 +66,7 @@ export function moduleLines(entries: readonly Entry[]): Line[] {
 
 /** The catalogue entry an app line stands for. */
 export function entryOf(line: Line): Entry | undefined {
-  if (line.kind === "service") return undefined;
+  if (line.kind === "service" || line.kind === "email") return undefined;
   if (line.kind === "module") return line.entry;
   return CATALOG.find((e) => e.key === line.key);
 }

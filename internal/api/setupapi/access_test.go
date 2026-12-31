@@ -66,8 +66,10 @@ type fakeAccess struct {
 	// that stops answering after a save landed; answerErr fails every one.
 	unreadAfterSync bool
 	answerErr       error
-	syncs           []setupapi.AccessSync
-	plans           []seataccess.Draft
+	// asked, where a case sets it, is run by a read before it answers.
+	asked func()
+	syncs []setupapi.AccessSync
+	plans []seataccess.Draft
 	// requests are the agents' stored grant requests, by id, and grants
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
@@ -77,6 +79,9 @@ type fakeAccess struct {
 func (f *fakeAccess) LastNamed(context.Context, *config.Company, integration.Kind) (seataccess.Options, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.asked != nil {
+		f.asked()
+	}
 	return f.lastNamed, f.answerErr
 }
 
@@ -114,6 +119,9 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shown = append(f.shown, q.Shown)
+	if f.asked != nil {
+		f.asked()
+	}
 	if f.unreadAfterSync && len(f.syncs) > 0 {
 		return seataccess.Answer{}, errors.New("the ledger did not answer")
 	}

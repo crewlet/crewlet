@@ -53,7 +53,8 @@ func (a *Applier) applyChangeOpen(ctx context.Context, tx *sql.Tx, at applyConte
 	}
 	res, err := tx.ExecContext(ctx, openChangeSQL, o.ChangeID, o.RepoID, next, o.Title, len(o.Body),
 		string(state), o.SourceRef, o.TargetRef, o.Head, owner, string(kind), operator, string(work.Backend),
-		work.ID, work.Key, work.Project, o.TurnID, o.RunID, at.at(), at.packed, at.packed, at.at())
+		work.ID, work.Key, work.Project, o.TurnID, o.RunID, at.at(), at.packed, at.packed, at.at(),
+		o.TitleFromOutside)
 	if err != nil {
 		return 0, fmt.Errorf("gitlet: open change %s at %s: %w", o.ChangeID, at.position, err)
 	}
@@ -123,7 +124,7 @@ func (a *Applier) applyChangeWrite(ctx context.Context, tx *sql.Tx, at applyCont
 			return changeNotApplied(ctx, at, repoID, changeID, "an edit takes a live change, and it is "+string(row.state))
 		}
 		if p.Title != nil {
-			next.title = *p.Title
+			next.title, next.titleFromOutside = *p.Title, p.TitleFromOutside
 		}
 		if p.Body != nil {
 			// Measured through body, never p: internal/sourcetree/decltype
@@ -321,7 +322,7 @@ func writeChanges(ctx context.Context, tx store.Execer, maxVariables int, w chan
 				r.work.Key, r.work.Project, r.turn, r.run, r.openedAt, r.opened, r.closedAt, r.closeReason,
 				r.closedBy, string(r.closedByKind), r.mergedAt, string(r.mergedVia), r.mergeOID, r.mergedBy,
 				string(r.mergedByKind), r.mergedOperator, r.overrideReason, r.version, r.position, r.updatedAt,
-				r.reverts}
+				r.reverts, r.titleFromOutside}
 		})
 	return err
 }
@@ -486,9 +487,11 @@ const (
 		head_oid = excluded.head_oid, revision = excluded.revision, version = excluded.version,
 		position = excluded.position, updated_at = excluded.updated_at`
 	changeEdited changeWrite = `ON CONFLICT (id) DO UPDATE SET title = excluded.title,
+		title_from_outside = excluded.title_from_outside,
 		body_bytes = excluded.body_bytes, version = excluded.version,
 		position = excluded.position, updated_at = excluded.updated_at`
 	changeItemEdited changeWrite = `ON CONFLICT (id) DO UPDATE SET title = excluded.title,
+		title_from_outside = excluded.title_from_outside,
 		body_bytes = excluded.body_bytes, work_backend = excluded.work_backend, work_id = excluded.work_id,
 		work_key = excluded.work_key, work_project = excluded.work_project, version = excluded.version,
 		position = excluded.position, updated_at = excluded.updated_at`
@@ -504,8 +507,9 @@ const (
 	nextChangeSQL = `SELECT next_change FROM code_repos WHERE id = ?`
 	openChangeSQL = `INSERT INTO code_changes (id, repo_id, number, title, body_bytes, state, source_ref, target_ref,
 			head_oid, revision, owner, owner_kind, owner_operator_id, work_backend, work_id, work_key, work_project,
-			created_turn, created_run, opened_at, opened_position, version, position, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+			created_turn, created_run, opened_at, opened_position, version, position, updated_at,
+			title_from_outside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`
 	openedSQL  = `UPDATE code_repos SET next_change = next_change + 1, version = ? WHERE id = ?`
 	touchedSQL = `UPDATE code_repos SET version = ? WHERE id = ?`
@@ -527,5 +531,5 @@ const (
 	// chunk each: every column [changeColumns] names, in its order.
 	insertChangesSQL = `INSERT INTO code_changes (` + changeColumns + `) VALUES `
 	changeValuesSQL  = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		?, ?, ?)`
+		?, ?, ?, ?)`
 )

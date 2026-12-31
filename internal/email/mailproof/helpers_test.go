@@ -235,8 +235,8 @@ func check(t testing.TB, z *zone, e mailproof.Envelope, message string) mailproo
 	if !r.Valid() {
 		t.Errorf("this is no result that Check can give: %+v", r)
 	}
-	if (r.Domain != "") != (r.Proven == mailproof.Yes) || (r.Reason == "") != (r.Proven == mailproof.Yes) {
-		t.Errorf("proven %q with the domain %q and the reason %q", r.Proven, r.Domain, r.Reason)
+	if (r.Reason == "") != (r.Proven == mailproof.Yes) {
+		t.Errorf("proven %q with the reason %q", r.Proven, r.Reason)
 	}
 	if len(z.asked) > mailproof.MaxQuestions {
 		t.Errorf("it took %d questions", len(z.asked))

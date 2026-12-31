@@ -680,9 +680,9 @@ func checkIdentityEntry(entry registration) error {
 // checkFeedEntry is [checkRegister]'s check that an entry runs a wake feed
 // exactly when its domain declares one, under the declared group
 // ([checkFeed]). At boot on every data node, because [Engine.feedFor] checks
-// only where a feed starts, which a node in maintenance or before its first
-// company never reaches. A zero engine and empty log suffice: the group is the
-// translator's own constant, and nothing is started or read.
+// only where a feed starts, which a node before its first company never reaches.
+// A zero engine and empty log suffice: the group is the translator's own
+// constant, and nothing is started or read.
 func checkFeedEntry(entry registration) error {
 	var translator changefeed.Translator
 	if entry.Feed != nil {

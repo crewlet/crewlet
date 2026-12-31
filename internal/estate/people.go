@@ -14,7 +14,7 @@ import (
 // THE PEOPLE PAGES THROUGH ANOTHER DATA NODE, for one whose own identity copy is
 // out of service, and for a node that holds none: the directory, one person and what they hold, the
 // invitations, the seats and the trail; and who holds each seat, for the party
-// registry.
+// registry, and who has an address, for an agent's email.
 //
 // ROWS CROSS AS THEY ARE STORED: a name and an address sealed, opened on the
 // asking node; a credential's row and an invitation's without what a secret is
@@ -30,6 +30,7 @@ type PeopleReader interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
 	PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error)
+	PersonAtAddress(ctx context.Context, blind string, end uint64) (iamdomain.PersonRow, error)
 	Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error)
 	Credentials(ctx context.Context, personID string) ([]iamdomain.CredentialRow, error)
 	SessionsHeld(ctx context.Context, personID string, after iamdomain.SessionCursor) (
@@ -140,6 +141,16 @@ var (
 		func(ctx context.Context, p PeopleHalf, login string) (Binding, error) {
 			seen, err := p.Reader.PersonByLogin(ctx, login)
 			return bindingOf(seen), err
+		}).oneAnswer()
+
+	// WHO HAS AN ADDRESS, by its blind ([iamdomain.Blinder.Email]) and never by the
+	// address, for an agent that writes to somebody first from a node that holds no rows.
+	// One blind is many addresses, so whoever asks opens the one in the row. HELD TO NO
+	// END OF THE LOG, since nothing is decided on it: the server that checks and delivers
+	// the email looks the receiver up again, in rows of its own.
+	opPeopleByAddress = definePeople("identity.person_at_address",
+		func(ctx context.Context, p PeopleHalf, blind string) (iamdomain.PersonRow, error) {
+			return p.Reader.PersonAtAddress(ctx, blind, 0)
 		}).oneAnswer()
 
 	// At most [iamdomain.MaxHeldCredentials] rows, each of a label, its grants
@@ -281,6 +292,12 @@ func (p People) Person(ctx context.Context, id string) (iamdomain.PersonRow, err
 // PersonByLogin is the binding of the row a login names.
 func (p People) PersonByLogin(ctx context.Context, login string) (Binding, error) {
 	return askPeople(ctx, p, opPeopleByLogin, login)
+}
+
+// PersonAtAddress is the row of whoever has an address that blinds so, and the zero row for
+// nobody.
+func (p People) PersonAtAddress(ctx context.Context, blind string) (iamdomain.PersonRow, error) {
+	return askPeople(ctx, p, opPeopleByAddress, blind)
 }
 
 // Credentials is what one person proves themselves with.

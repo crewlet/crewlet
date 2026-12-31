@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -34,7 +33,6 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -326,8 +324,6 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		"a start of a node that is stopped": {func(_ *testing.T, _ *toldFleet, e *Engine) { e.StopInstead() }, start,
 			ErrNodeStopping, ""},
 		"a start beside a drained node": {otherAway, start, ErrNodeRunning, ""},
-		"a start in a mode, of a node at work": {nil, with(start, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }),
-			ErrNodeRunning, ""},
 		// Which stays on the record until it holds its presence, and runs.
 		"a restart of one that joins": {joins, restart, nil, coord.AwayRestart},
 		"a drain of one that joins":   {joins, drain, nil, coord.AwayDrain},
@@ -380,12 +376,9 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		"a hurried stop for good beside a drained node": {otherAway, with(removes(stop), func(o *NodeOrder) { o.Now = true }),
 			&OthersAway{}, ""},
 		"a stop for good of a node that is told to stop already": {besideOne(stop), removes(stop), nil, coord.AwayStop},
-		"a restart for good":  {nil, removes(restart), ErrInvalidNodeOrder, ""},
-		"a forced one":        {nil, forced(removes(stop)), ErrInvalidNodeOrder, ""},
-		"a stop in a mode":    {nil, with(stop, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
-		"a mode nobody knows": {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
-		"a drain in a mode":   {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
-		"no order at all":     {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
+		"a restart for good": {nil, removes(restart), ErrInvalidNodeOrder, ""},
+		"a forced one":       {nil, forced(removes(stop)), ErrInvalidNodeOrder, ""},
+		"no order at all":    {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -481,11 +474,11 @@ func mustTake(t *testing.T, e *Engine, order NodeOrder) {
 }
 
 // A NODE THAT HASN'T STARTED IS TOLD NOTHING, or the start would take the order for its
-// own: its mode is forgotten and its entry ended as the node comes up. To start is what it
-// does already, unless it is to be in another mode or is being stopped.
+// own: its entry is ended as the node comes up. To start is what it does already, unless it
+// is being stopped.
 //
-// Mutation: take orders from the first moment; refuse a start, or take one in any mode; say
-// that a node which is being stopped starts.
+// Mutation: take orders from the first moment; refuse a start; say that a node which is being
+// stopped starts.
 func TestANodeThatStartsTakesNoOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -498,7 +491,7 @@ func TestANodeThatStartsTakesNoOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := f.node(t, "node-a", "1", nil)
-		for _, order := range []NodeOrder{restart, drain, {Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}} {
+		for _, order := range []NodeOrder{restart, drain} {
 			if _, err := e.orderSelf(t.Context(), order, "node-a"); !errors.Is(err, ErrNodeStarting) {
 				t.Errorf("a node that is starting answered %+v with %v", order, err)
 			}
@@ -626,15 +619,12 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		e := f.started(t, "node-a", f.needed(t))
-		_, err := e.orderSelf(t.Context(), NodeOrder{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}, "node-a")
+		_, err := e.orderSelf(t.Context(), restart, "node-a")
 		if needs, is := errors.AsType[*BrokerNeedsNode](err); !is || needs.Down[0] != "node-c" {
 			t.Fatalf("answered %v, want node-c named as down", err)
 		}
 		if entry, on := f.says(t, "node-a"); on || e.orders.down.is() {
 			t.Fatalf("a refused order left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.down.is())
-		}
-		if mode, err := e.starts.AskedMode(); err != nil || mode != "" {
-			t.Fatalf("a refused order left the next start the mode %q (%v)", mode, err)
 		}
 		mustTake(t, e, drain)
 		mustTake(t, e, NodeOrder{Op: NodeRestart, Force: true, By: ada})
@@ -1239,54 +1229,6 @@ func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
 	}
 }
 
-// THE NEXT START'S MODE IS KEPT BEFORE THE NODE IS TOLD TO GO, and where it can't be
-// kept the node stays as it was: gone without it, it would come back at work where
-// somebody asked for maintenance.
-//
-// Mutation: say the restart first, or go on without the mode; keep it through a stop.
-func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newToldFleet()
-		e := f.started(t, "node-a", nil)
-		dir := t.TempDir()
-		moving := NodeOrder{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}
-
-		// A FOLDER THAT IS A FILE, which refuses root's write too.
-		file := filepath.Join(dir, "file")
-		if err := os.WriteFile(file, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		e.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
-		if _, err := e.orderSelf(t.Context(), moving, "node-a"); err == nil {
-			t.Fatal("a restart whose mode couldn't be kept was taken")
-		}
-		if entry, on := f.says(t, "node-a"); on || e.orders.down.is() {
-			t.Fatalf("it left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.down.is())
-		}
-		e.starts = nodestart.Beside(filepath.Join(dir, "crewlet.db"))
-
-		asked := func(want statelog.MaintenanceMode) {
-			t.Helper()
-			if mode, err := e.starts.AskedMode(); err != nil || mode != want {
-				t.Errorf("the next start was asked for %q (%v), want %q", mode, err, want)
-			}
-			if entry, _ := f.says(t, "node-a"); entry.Mode != string(want) {
-				t.Errorf("the record says the next start runs as %q, want %q", entry.Mode, want)
-			}
-		}
-		mustTake(t, e, moving)
-		asked(statelog.ModeMaintenance)
-		// THE NEWEST ORDER'S MODE, a restart as usual included, and a stop, which has none: the
-		// node is started as its command line says.
-		mustTake(t, e, restart)
-		asked("")
-		mustTake(t, e, moving)
-		mustTake(t, e, NodeOrder{Op: NodeStop, Force: true, By: ada})
-		asked("")
-	})
-}
-
 // A DRAINED NODE GOES ONCE THE FLEET CAN SPARE IT and it would start again, judged again
 // as it goes: a drain can take longer than whatever was well at the order stays well. It
 // is told not to wait by a person, by whatever runs it, and by an order that is forced; a
@@ -1658,8 +1600,10 @@ func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
 		"told otherwise as it is": {order: &restart, said: []string{"asks", "back", "goes", "goes"},
 			spared: func(t *testing.T, _ *toldFleet, e *Engine) { takes(t, e) }},
 		"stopped by its machine as it is, while an order is taken": {order: &restart, said: []string{"asks", "back", "goes"},
-			spared: func(_ *testing.T, _ *toldFleet, e *Engine) {
-				e.orders.taking <- struct{}{}
+			spared: func(t *testing.T, _ *toldFleet, e *Engine) {
+				if _, err := e.orders.taking.take(t.Context()); err != nil {
+					t.Error(err)
+				}
 				e.StopInstead()
 			}},
 		"another goes past it as it is": {order: &restart, keeps: 1, waits: kept, then: "node-b is restarting",

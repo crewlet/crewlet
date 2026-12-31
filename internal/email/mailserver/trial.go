@@ -162,7 +162,6 @@ type trialDoor struct {
 func (*trialDoor) Connect(context.Context, netip.Addr) smtptalk.Answer     { return takes }
 func (*trialDoor) Mail(context.Context, smtptalk.Envelope) smtptalk.Answer { return takes }
 func (*trialDoor) Rcpt(context.Context, mailtext.Address) smtptalk.Answer  { return takes }
-func (*trialDoor) Unheard(context.Context)                                 {}
 
 func (d *trialDoor) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
 	d.Envelope = e

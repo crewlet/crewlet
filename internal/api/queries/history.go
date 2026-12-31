@@ -51,6 +51,8 @@ var _ FleetEvents = (*eventfan.Fleet)(nil)
 type EventAnswer struct {
 	store.EventRecord
 	Coverage eventfan.Coverage `json:"coverage"`
+	// EmailsWithheld says why the record's words are missing, absent where none are ([emailWords]).
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 }
 
 // SeriesAnswer is the `event_series` answer: the fleet's summed axis, and which

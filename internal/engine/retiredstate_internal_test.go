@@ -94,6 +94,16 @@ func TestANodeWhoseOwnPresenceSaysNothingYetSettlesARetiredState(t *testing.T) {
 	}
 }
 
+// blindPresence is a lease store that cannot list the presence leases.
+type blindPresence struct{ coord.Backend }
+
+func (b blindPresence) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if class == coord.ClassNode {
+		return nil, errors.New("coordination timed out")
+	}
+	return b.Backend.ListLive(ctx, class)
+}
+
 // A FLEET THAT CANNOT BE READ SETTLES NOTHING: the error is the answer, and
 // the run keeps waiting.
 func TestAnUnreadableFleetSettlesNoParkedRun(t *testing.T) {

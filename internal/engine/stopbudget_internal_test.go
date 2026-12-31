@@ -18,7 +18,6 @@ import (
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A STOP'S LAST EVENTS SPEND NONE OF ITS ALLOWANCE, AND EACH HAS A BOUND OF
@@ -161,9 +160,8 @@ func TestAHoldGivenBackDuringTheTeardownIsAStepOfItsAllowance(t *testing.T) {
 		id:       "node-0", incarnation: "node-0:first",
 		leaseTTL: ttl,
 	}
-	allowance := seat.StopAllowance(ttl)
-	budget := allowance - e.admissionShare()
-	stall := 4 * allowance
+	budget := seat.StopAllowance(ttl)
+	stall := 4 * budget
 	hold := e.workerHold("hold-probe", time.Minute)
 	held := func() func() {
 		t.Helper()
@@ -363,71 +361,4 @@ func (s *slowReleases) lastStalled() stalledRelease {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.last
-}
-
-// AN ADMISSION IS WITHDRAWN ON A SHARE NO GIVE-BACK BEFORE IT CAN SPEND.
-//
-// A lease a stop misses lapses on its TTL; an admission has none, so one missed
-// stays until an operator excludes the node. Here the store is silent while the
-// leases are given back, spending their whole allowance, and answers again for
-// the withdrawal, which lands. The share is CARVED OUT of the allowance, not
-// added beside it, so a stop against a silent store still spends one allowance.
-func TestAnAdmissionIsWithdrawnOnAShareNoGiveBackCanSpend(t *testing.T) {
-	t.Parallel()
-	const ttl = 3 * time.Second
-	fleet := expiringFleet{memFleet: coordmemory.NewFleet()}
-	e := &Engine{
-		backends: &Backends{Fleet: fleet},
-		mode:     statelog.ModeNormal,
-		id:       "node-0", incarnation: "node-0:first",
-		leaseTTL: ttl,
-	}
-	if err := fleet.PutAdmission(t.Context(), coord.Admission{
-		NodeID: e.id, Incarnation: e.incarnation, At: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("PutAdmission: %v", err)
-	}
-
-	ctx := seat.WithStopBudget(context.Background(), e.stopping())
-	// THE GIVE-BACKS' WHOLE ALLOWANCE, spent by a step that waited out a
-	// store answering nothing.
-	spent, done := seat.StopStep(ctx)
-	<-spent.Done()
-	done()
-	if err := e.withdraw(ctx); err != nil {
-		t.Fatalf("withdraw after the give-backs spent their allowance: %v — the "+
-			"admission has no TTL, and stands until a process of this node takes it back", err)
-	}
-	admissions, err := fleet.Admissions(t.Context())
-	if err != nil {
-		t.Fatalf("Admissions: %v", err)
-	}
-	if len(admissions) != 0 {
-		t.Fatalf("admissions = %+v after the withdrawal, want none", admissions)
-	}
-
-	// ONE ALLOWANCE IN TOTAL: a fresh stop's give-back budget plus the
-	// admission's share, never more, and less only by the moment before the
-	// clock is read, which a quarter of the allowance covers.
-	fresh := &Engine{leaseTTL: ttl}
-	step, end := seat.StopStep(seat.WithStopBudget(context.Background(), fresh.stopping()))
-	defer end()
-	deadline, _ := step.Deadline()
-	total := time.Until(deadline) + fresh.admissionShare()
-	if want := seat.StopAllowance(ttl); total > want || total < want-want/4 {
-		t.Fatalf("the give-backs' budget and the admission's share come to %v, "+
-			"want the one stop allowance of %v", total, want)
-	}
-}
-
-// expiringFleet is the in-memory fleet with the one property every real store
-// has and the twin does not need: a request on a context that has ended fails.
-// Embedded through [memFleet], as [failingFleet] is.
-type expiringFleet struct{ *memFleet }
-
-func (f expiringFleet) ForgetAdmission(ctx context.Context, nodeID, incarnation string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return f.memFleet.ForgetAdmission(ctx, nodeID, incarnation)
 }

@@ -179,7 +179,7 @@ To renew credentials that the whole fleet was told, [store the new ones](../refe
 
 ### Moving the files to a bucket
 
-One request moves them while the company works. No node restarts, and no node's file changes:
+One request moves them while the company works. No node restarts, and no node's file changes. In the dashboard, change the store on **Settings › File storage**. By command:
 
 ```sh
 crewlet secrets set FILES_KEY_ID
@@ -210,16 +210,6 @@ One node with [`data` and `workers`](../guides/fleet.md#node-roles) that can use
 - **Leave each node's own `store.objects` as it is until the files are all there.** Where that is how the nodes reach the old bucket, one that starts without it can't read what is still there. Afterwards the block says nothing any more, and may stay.
 - **Nodes [seal boxes to move](code-sandbox.md#a-box-sealed-to-move) once the files are in a bucket**, and restore one at a time until their next start. On the way back to the fleet's own bucket the sealed ones stay behind.
 - **Delete a provider's bucket yourself**, after the first [backup](../guides/backup.md#moving-the-files-to-a-bucket) on the new store, and not where the two are one bucket by two addresses. `-check` says so once a [collection](#another-company-in-the-same-place) has left its mark there, within an hour.
-
-#### Maintenance mode
-
-A node started with `-mode maintenance` serves what it holds and publishes nothing, as the last pass of [`crewlet objects migrate`](../reference/cli.md#crewlet-objects-migrate) needs of all of them. The mode is for one start: the next [restart](../guides/fleet.md#restarting-or-draining-a-node) brings the node back into service. In it the node keeps its presence lease, claims no seat and hands no writer to any surface, whether it holds data or not:
-
-- **Served:** reads, a file's download among them, at every level but `linearizable`, which [adds a record](../guides/consistency.md#the-refusals); knowledge search and answers; what the coordination store alone keeps, such as pausing a seat, steering a running turn, answering a parked run, or how far a person has read in Chatlet; and a backup somebody asks for, while the node's [own schedule](../guides/backup.md#every-data-node-backs-itself-up) takes none.
-- **Not served:** whatever writes to the tracker, the knowledge base, chat or the agents' emails: the purges, an erase of emails and a project file's upload among it. A data node answers "not here" to a write that another node routes to it.
-- **Refused:** an [eviction and a readmission](../guides/retention.md#eviction) (`409 not_publishing`) and a [reanchor](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) (`409 reanchor_refused`), since each adds a record to a log.
-- **Left for its next start in service:** the chart's projects and containers, and the repositories that `code.repos` declares. A company revision activated meanwhile is applied, and its webhooks and schedules start then too.
-- **Not run:** this store's [collection and audit](#collection-and-audit), and the purge of a [deleted repository](gitlet.md#deletion-and-purge). Whatever came due runs once the node is back.
 
 ---
 
@@ -361,7 +351,7 @@ A collection reads the tables **its own build** declares, and another build can 
 - **The register's row of a data node the fleet counts can't be read** (it is damaged, or a newer build wrote it in another shape): which logs that node runs can't be told. Collection resumes once this node is upgraded to that build, or that node has started once, which writes its row again. One that is gone for good is evicted (`crewlet retention evict`).
 - **This node's own copy of the estate was migrated by a newer build**: the node was rolled back. The migration runner steps over a version this build does not carry, so the node boots but cannot read the tables that version made, and its own row names only the logs it runs now; on a one-data-node fleet its copy is the only witness. Collection resumes when a build carrying those versions runs on it again, or after you restore a [backup](../guides/backup.md) this build took.
 
-An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A final pass of [`crewlet objects migrate`](#moving-the-files-to-a-bucket) asks the same question and refuses on the same answer.
+An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A [move to another store](#moving-the-files-to-a-bucket) asks the same question before it lets go of the one that the files left, and waits on the same answers.
 
 ---
 
@@ -370,7 +360,7 @@ An answer the node cannot get (coordination store unreachable, its copy of the e
 | Alarm | Fires when |
 |---|---|
 | `objects_bucket_near_ceiling` | the fleet's NATS bucket holds more than four fifths of its byte reservation, as the collector-duty node last read it: once full every upload is refused. Give the bucket more (`crewlet fleet set store.objects.nats_max_bytes=…`), or move the files to a bucket of its own |
-| `email_space_near_limit` | the files of the agents' [emails](email.md#how-much-room-the-files-have) take four fifths of the room they have in the store, or those of outsiders whom no agent has answered yet four fifths of their half: once it is full, a new email has to come again later. Raised on the collector-duty node, and only while the company has email |
+| `email_space_near_limit` | the files of the agents' [emails](email.md#how-much-room-the-files-have) take four fifths of the room they have in the store, or those of outsiders, or of writers no agent has answered yet, four fifths of the part of it that they have: once it is full, a new email has to come again later. Raised on the collector-duty node, and only while the company has email |
 | `objects_missing` | the collector's last completed audit found files whose object the store does not hold, holds at the wrong size, under the wrong digest or as nothing it can read, or would not answer for twice while it answered for the rest; raised on the collector-duty node, since one node's audit of a shared store is the fleet's |
 | `object_store_shared` | the collector of another company, or of a copy of this one, works in the same bucket and prefix, so that neither deletes anything there ([Another company in the same place](#another-company-in-the-same-place)); raised on the collector-duty node until the other one has been away for a few hours |
 | `files_left_behind` | what the files left in the fleet's own bucket is still there more than a day past the time it was to be deleted ([Moving the files to a bucket](#moving-the-files-to-a-bucket)); raised on the node that moves them, naming what keeps it, such as an object that isn't the company's, or an upload that only a newer build can read |

@@ -495,6 +495,10 @@ type Wake struct {
 	Text string `untrusted:"fence"`
 	Cut  int
 
+	// Emails is what it brings of its agent's emails, which the run that takes it
+	// holds from its filing on: said to the record, so a wake read back has none.
+	Emails executorkeep.EmailHeld
+
 	// Relation is its writer's relation to the turn ([Relation]), and
 	// OtherPin says it was written for the turn's requester under other
 	// permissions than the run's, more or fewer.

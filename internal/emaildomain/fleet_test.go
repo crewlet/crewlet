@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -28,7 +30,7 @@ func arrival(t testing.TB, i int) email.Arrival {
 	seat := fmt.Sprintf("person-%d", i)
 	text := fmt.Sprintf("Text %d", i)
 	return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Seat: seat, Name: seat,
-		Address: address(t, seat+"@example.com"), Proof: "dkim"}, Copy: text}, With: "prompt 1", SPF: true,
+		Address: address(t, seat+"@example.com"), Proof: "dkim"}, Copy: text}, With: "prompt 1", SPF: true, Own: true,
 		Kind: email.KindMail, Subject: "Subject", MessageID: fmt.Sprintf("%d@mail.example", i), Date: monday,
 		To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
@@ -239,7 +241,7 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	if h := <-erased; !errors.Is(h.err, email.ErrLost) {
 		t.Errorf("a wait for an erased email: %+v", h)
 	}
-	if s, said, err := a.rows.Said(t.Context(), second.ID); said || s != (email.Standing{}) || !errors.Is(err, email.ErrLost) {
+	if s, said, err := a.rows.Said(t.Context(), second.ID); said || !reflect.DeepEqual(s, email.Standing{}) || !errors.Is(err, email.ErrLost) {
 		t.Errorf("the word about it is %+v, %t, %v, want none", s, said, err)
 	}
 }
@@ -463,7 +465,7 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	found := n.answers.lose()
-	if s, err := n.Take(t.Context(), arrival(t, 1)); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+	if s, err := n.Take(t.Context(), arrival(t, 1)); !errors.Is(err, emaildomain.ErrUnsure) || !reflect.DeepEqual(s, email.Standing{}) {
 		t.Errorf("an email whose record nobody answered for: %+v, %v", s, err)
 	}
 	found()
@@ -474,7 +476,7 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	}
 	found = n.answers.lose()
 	draft := answer(in)
-	if s, err := n.Write(t.Context(), draft); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+	if s, err := n.Write(t.Context(), draft); !errors.Is(err, emaildomain.ErrUnsure) || !reflect.DeepEqual(s, email.Standing{}) {
 		t.Errorf("an answer whose record nobody answered for: %+v, %v", s, err)
 	}
 	found()
@@ -523,6 +525,36 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	}
 	if gone, err := n.Delete(t.Context(), email.Filter{ID: in}); err != nil || gone != 1 {
 		t.Errorf("Delete: %d went, %v", gone, err)
+	}
+}
+
+// AN END WAITS FOR NOBODY WHO ASKS HOW MUCH ROOM THERE IS, though a process makes one decision after the
+// other: that an agent was woken is written down while the file store still says nothing to somebody else.
+//
+// Mutation: ask for the room under the turn in Log.decide, or at an end too.
+func TestAnEndWaitsForNobodyWhoAsksForTheRoom(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	in, keys := n.accepted(t, 1), testKeys(t)
+	var log *emaildomain.Log
+	asked, ended := 0, errors.New("it wasn't tried")
+	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
+		Keys:   func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+		Limits: func(context.Context) (book.Limits, error) { return atMonday(), nil },
+		Room: func(ctx context.Context) (int64, error) {
+			if asked++; asked == 1 {
+				_, ended = log.End(ctx, in, "", email.Outcome{State: email.StateHanded})
+			}
+			return 1 << 30, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute) // or a wait for its turn would have no end
+	defer stop()
+	if _, err := log.Close(ctx, in, false); err != nil || ended != nil || asked != 1 {
+		t.Errorf("an end while somebody asks for the room: %v; the room was asked for %d times, want once; and the other decision: %v",
+			ended, asked, err)
 	}
 }
 

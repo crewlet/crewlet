@@ -16,19 +16,19 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // mergingClaude is a stand-in for Claude Code whose agent merges each text its hooks hand
 // it into the note of that name in $dir, removes the text's file as it is told to, and
-// ends. $after is what it does last.
-const mergingClaude = `#!/bin/sh
-[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
+// ends. $after is what it does last. A case puts both before it, after [sandboxtest.ClaudeFires].
+const mergingClaude = `[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
 plugin=
 while [ $# -gt 0 ]; do
 	case $1 in --plugin-dir) case $2 in */claude-memory-saves) plugin=$2 ;; esac ;; esac
 	shift
 done
-fire() { echo '{}' | sh -c "$(sed -n 's/.*"command": "\(.* -event '"$1"'\)".*/\1/p' "$plugin/hooks/hooks.json")"; }
+fire() { echo '{}' | fires "$plugin" "$1"; }
 if [ -n "$plugin" ]; then
 	told=$(fire PostToolBatch)
 	for text in "${plugin%/*}"/memory-saves/merge/*; do
@@ -104,8 +104,8 @@ func TestAMergedTextGoesOnlyWithTheNoteThatHoldsIt(t *testing.T) {
 			t.Cleanup(func() { box.Close(context.WithoutCancel(t.Context())) })
 			paths := executor.PathsFor(box)
 			dir := filepath.Join(paths.Home, tc.dir)
-			files := map[string]string{paths.BinDir() + "/claude": strings.Replace(mergingClaude, "plugin=\n",
-				"plugin= dir='"+dir+"' after='"+strings.ReplaceAll(tc.after, "'", `'\''`)+"'\n", 1)}
+			files := map[string]string{paths.BinDir() + "/claude": "#!/bin/sh\n" + sandboxtest.ClaudeFires(t) +
+				"dir='" + dir + "' after='" + strings.ReplaceAll(tc.after, "'", `'\''`) + "'\n" + mergingClaude}
 			if tc.settings != "" {
 				files[paths.Home+"/.claude/settings.json"] = tc.settings
 				files[paths.Home+"/workspace/repo/.git/HEAD"] = "ref: refs/heads/main\n"

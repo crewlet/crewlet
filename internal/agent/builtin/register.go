@@ -108,13 +108,22 @@ type Deps struct {
 	// enabled: false`), and a node with no object store. See sessions.go.
 	Sessions SessionDeps
 
+	// SaidSince is what was written to a turn's run since that began. The
+	// order that the check of an email goes by, and that a follow-up takes
+	// along, goes on with it. Nil on a node that keeps no runs.
+	SaidSince SaidSince
+
 	// FollowUps is the seat's own follow-ups (ADR-0212): scheduled, listed
 	// and cancelled by the seat itself. The zero value omits the three.
 	FollowUps FollowUpDeps
 
-	// Email is the seat's own email: answered, read and closed by the seat it was written to.
-	// The zero value omits the three.
+	// Email is the seat's own email: what it writes, answers, reads and closes. The zero value
+	// omits its tools.
 	Email EmailDeps
+
+	// Emails is what every tool that reads the seat's past asks about the emails in it, and where a
+	// run says that it holds some (emailsight.go). [Register] sets its requesters.
+	Emails EmailPast
 
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
@@ -169,6 +178,8 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		deps.Health.Requesters = deps.Requesters
 	}
 
+	deps.Emails.Requesters, deps.Emails.Said = deps.Requesters, deps.SaidSince
+	deps.Email.Past = deps.Emails
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw
@@ -180,11 +191,12 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		{&lookupColleague{env: deps.Env}, true},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
-		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
-		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
+		{&listSessions{deps: deps.Sessions, past: deps.Emails}, deps.Sessions.serves()},
+		{&readSession{deps: deps.Sessions, past: deps.Emails, within: SessionReadWithin}, deps.Sessions.serves()},
 		// AND ITS OWN FOLLOW-UPS (ADR-0212), the cancel a person's tool too.
-		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters}, deps.FollowUps.serves()},
-		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
+		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince, past: deps.Emails},
+			deps.FollowUps.serves()},
+		{&listFollowUps{deps: deps.FollowUps, past: deps.Emails}, deps.FollowUps.serves()},
 		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
 		{&searchKnowledge{search: deps.Knowledge, events: deps.Events},
@@ -385,7 +397,7 @@ func annotationsFor(name string) tools.Annotations {
 	}
 	switch name {
 	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
-		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool:
+		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool, ListEmailsTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}

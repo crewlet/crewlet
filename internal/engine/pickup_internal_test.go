@@ -37,7 +37,7 @@ func TestAPickupIsWorkedForWhomItsItemIsFor(t *testing.T) {
 		"a schedule's fire": {[]*events.Event{events.New(types.TaskAssigned{
 			Schedule: "standup", Description: "Post the standup."}, events.TraceContext{})}, nil},
 	} {
-		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
+		if got := workingForIn(tc.evs, "swe"); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want %+v", name, got, tc.want)
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
@@ -90,6 +91,8 @@ func TestMain(m *testing.M) {
 	jobsupervisor.DispatchIfSupervisor()
 	// And an email is taken and opened in processes of this binary.
 	mailserver.DispatchIfWorker()
+	// And a pod of the cluster that stands in for one runs its commands below it.
+	kubetest.RunReaper()
 	// GITLET'S HOOK FIRST: an engine test that pushes for real names this
 	// binary as its proc-receive hook (gitlettest.HookCommand).
 	if status, ok := gitlettest.RunHookIfAsked(); ok {

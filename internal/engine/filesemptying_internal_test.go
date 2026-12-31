@@ -230,7 +230,7 @@ func TestTheBrokersBucketTakesFilesOnceEachServerHasRoom(t *testing.T) {
 
 // A BUCKET THAT NOBODY CAN EMPTY IS NONE, as where it is closed for good, or was never made. One that nobody can read isn't said to be anything.
 //
-// Mutations: take one that is closed for one with files; take one that can't be read for none.
+// Mutation: take one that can't be read for none.
 func TestABucketThatNobodyCanEmptyIsNone(t *testing.T) {
 	t.Parallel()
 	b := newServedBucket(t)
@@ -247,8 +247,6 @@ func TestABucketThatNobodyCanEmptyIsNone(t *testing.T) {
 		t.Errorf("it is emptied with %v, and writes %q", err, b.wrote)
 	}
 	state("it holds nothing", move.OwnState{Kept: true, Rests: true, First: 101, Last: 100}, nil)
-	stream.Sealed = true
-	state("it is closed for good", move.OwnState{}, nil)
 	delete(b.streams, natsobj.Stream)
 	state("there is none", move.OwnState{}, nil)
 	b.wakes("")

@@ -388,10 +388,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"the files of emails near the room they have": {
 			statelog.KindEmailSpaceNearLimit,
-			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28,
+			statelog.Reading{EmailSpace: []statelog.EmailSpace{{Bytes: 9 << 28, MaxBytes: 10 << 28},
+				{Whose: "outsiders", Bytes: 2 << 28, MaxBytes: 8 << 28}, {Whose: "new writers", Bytes: 1 << 28, MaxBytes: 5 << 28}},
 				EmailSpaceLargestBytes: 24 << 20, EmailSpaceLargestOf: "swe"},
-			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
-				"the largest takes 24.0 MiB and is an email of swe",
+			"take 2.2 GiB of the 2.5 GiB they may, those of outsiders 512.0 MiB of 2.0 GiB, those of new writers " +
+				"256.0 MiB of 1.2 GiB; the largest takes 24.0 MiB and is an email of swe",
 		},
 		"an email of a listed system that was stopped": {
 			statelog.KindEmailSystemStopped,
@@ -401,12 +402,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a company whose mail server says no to itself": {
 			statelog.KindEmailNotTaken,
 			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
-			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+			"emails to the agents have not come in for 7m, though email is on. Another program has port 25 on this server.",
 		},
 		"a mail server behind a load balancer": {
 			statelog.KindEmailNotTaken,
-			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
-			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12, EmailHiddenWhy: "They came from an address inside a network."},
+			"this mail server has turned 12 connection(s) away for 40m, since nobody can tell whose they are. They came from an address inside a network.",
 		},
 		"a wall that does not hold": {
 			statelog.KindEmailLockOpen,
@@ -1987,22 +1988,28 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 	}
 }
 
-// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF NEW WRITERS' HALF, which is full
-// first where strangers write the most; and not where nobody has email.
+// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF A PART OF IT THAT SOME HAVE, which is
+// full first where strangers write the most; and not where nobody has email.
 //
-// Mutation: judge one of the two alone, or new writers against the whole room.
-func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
+// Mutation: judge the first of them alone, or a part against the whole room.
+func TestTheEmailSpaceAlarmFiresBeforeAnyRoomIsFull(t *testing.T) {
 	t.Parallel()
+	of := func(bytes, most int64) statelog.EmailSpace {
+		return statelog.EmailSpace{Bytes: bytes << 20, MaxBytes: most << 20}
+	}
 	for _, c := range []struct {
-		all, ofNew, may int64
-		fires           bool
+		space []statelog.EmailSpace
+		fires bool
 	}{
-		{79, 39, 100, false}, {80, 0, 100, true}, {41, 40, 100, true}, {100, 0, 100, true}, {5, 5, 0, false}, {0, 0, 0, false},
+		{[]statelog.EmailSpace{of(79, 100), of(59, 75), of(39, 50)}, false},
+		{[]statelog.EmailSpace{of(80, 100), of(0, 75), of(0, 50)}, true},
+		{[]statelog.EmailSpace{of(61, 100), of(60, 75), of(0, 50)}, true},
+		{[]statelog.EmailSpace{of(41, 100), of(40, 75), of(40, 50)}, true},
+		{[]statelog.EmailSpace{of(5, 0), of(5, 0), of(5, 0)}, false},
+		{nil, false},
 	} {
-		_, fired := find(statelog.Evaluate(statelog.Reading{EmailSpaceBytes: c.all << 20, EmailSpaceNewBytes: c.ofNew << 20,
-			EmailSpaceMaxBytes: c.may << 20}), statelog.KindEmailSpaceNearLimit)
-		if fired != c.fires {
-			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
+		if _, fired := find(statelog.Evaluate(statelog.Reading{EmailSpace: c.space}), statelog.KindEmailSpaceNearLimit); fired != c.fires {
+			t.Errorf("%+v: fired %v, want %v", c.space, fired, c.fires)
 		}
 	}
 }

@@ -156,42 +156,27 @@ func TestTheCompanyHearsWhatANodesScheduleDoes(t *testing.T) {
 	}
 }
 
-// ONLY A NODE THAT SHOULD RUNS A SCHEDULE: not one told not to, and not one in a
-// maintenance mode, whose window ends with a stop that would wait for its copy.
-// Each still answers whoever asks it for a backup.
+// A NODE TOLD NOT TO RUNS NO SCHEDULE, and still answers whoever asks it for a backup.
 //
-// Mutations: start one whatever the node's settings say, or before a maintenance
-// mode's boot returns; build the service only after it.
+// Mutations: start one whatever the node's settings say; build the service only
+// where a schedule runs.
 func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 	t.Parallel()
-	for name, boot := range map[string]func(*testing.T) *Engine{
-		"switched off": func(t *testing.T) *Engine {
-			return bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
-				off := false
-				b.Backup.Enabled = &off
-			})
-		},
-		"in a maintenance mode": func(t *testing.T) *Engine {
-			e, _ := aNodeInMode(t, statelog.ModeMaintenance)
-			return e
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := boot(t)
-			if e.backupLoop != nil {
-				t.Error("a schedule runs")
-			}
-			if at := e.statusRecordRows(t.Context()).Backups; at != nil {
-				t.Errorf("its record carries a schedule: %+v", at)
-			}
-			if e.Backups().Service == nil {
-				t.Error("nobody can ask this node for a backup")
-			}
-			if dir, _, err := e.Backups().TakeNow(t.Context()); !errors.Is(err, backupschedule.ErrOff) {
-				t.Errorf("a backup beside its scheduled ones went to %q (%v), want %v", dir, err, backupschedule.ErrOff)
-			}
-		})
+	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
+		off := false
+		b.Backup.Enabled = &off
+	})
+	if e.backupLoop != nil {
+		t.Error("a schedule runs")
+	}
+	if at := e.statusRecordRows(t.Context()).Backups; at != nil {
+		t.Errorf("its record carries a schedule: %+v", at)
+	}
+	if e.Backups().Service == nil {
+		t.Error("nobody can ask this node for a backup")
+	}
+	if dir, _, err := e.Backups().TakeNow(t.Context()); !errors.Is(err, backupschedule.ErrOff) {
+		t.Errorf("a backup beside its scheduled ones went to %q (%v), want %v", dir, err, backupschedule.ErrOff)
 	}
 }
 

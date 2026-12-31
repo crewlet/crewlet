@@ -1257,6 +1257,9 @@ type SandboxRuns interface {
 	// lifetime.
 	SessionClaims
 
+	// OutsidersRuns is what stays of a run that came with an outsider's words.
+	OutsidersRuns
+
 	// ValueCrossing is how long a change of a run's value at what one key
 	// holds ([MaxValueBytes]) takes to cross this store's connection, for the
 	// read its decision is taken on and every send of the write:
@@ -1777,6 +1780,7 @@ type Fleet interface {
 	EmailStops
 	NodesAwayRecords
 	FleetSettingsRecords
+	FleetKeyRecords
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
@@ -1786,7 +1790,6 @@ type Fleet interface {
 	FloorRegister
 	FeedMarkRegister
 	BackupRegister
-	AdmissionRecords
 	NodeRemovals
 	CaptureStampRecords
 	RecordReadsRegister

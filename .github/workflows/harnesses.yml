@@ -207,7 +207,8 @@ jobs:
               const harness = file.replace(/\.status$/, '');
               const status = fs.readFileSync(`${REPORTS}/${file}`, 'utf8').trim();
               const report = fs.readFileSync(`${REPORTS}/${harness}.txt`, 'utf8').trim();
-              const [, broken] = /^broken: ([a-z]+(?:, [a-z]+)*)$/m.exec(report) || [];
+              // The names alone: a vendor's program could write a report too, and they go into a comment.
+              const [, broken] = /^broken: ([\w, -]+)$/m.exec(report) || [];
               if (status !== '0' && !(status === '1' && broken)) {
                 core.warning(`${harness}: the check could not tell; its issue is left as it was`);
                 continue;

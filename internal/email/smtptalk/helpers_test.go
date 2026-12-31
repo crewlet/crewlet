@@ -36,9 +36,8 @@ type record struct {
 	rcpt    func(mailtext.Address) Answer
 	message func(context.Context, Envelope, io.Reader) Answer
 
-	asked   []string // a word for each question
-	mails   []mail
-	unheard int
+	asked []string // a word for each question
+	mails []mail
 }
 
 func (r *record) Connect(_ context.Context, client netip.Addr) Answer {
@@ -83,21 +82,12 @@ func (r *record) read(envelope Envelope, message io.Reader) Answer {
 	return taken
 }
 
-func (r *record) Unheard(ctx context.Context) {
-	r.asked = append(r.asked, "unheard")
-	r.unheard++
-	if ctx.Err() != nil {
-		panic("the door is told that nobody heard it in a context that is over")
-	}
-}
-
 // discards is a door that takes everything and keeps nothing.
 type discards struct{}
 
 func (discards) Connect(context.Context, netip.Addr) Answer    { return taken }
 func (discards) Mail(context.Context, Envelope) Answer         { return taken }
 func (discards) Rcpt(context.Context, mailtext.Address) Answer { return taken }
-func (discards) Unheard(context.Context)                       {}
 func (discards) Message(_ context.Context, _ Envelope, message io.Reader) Answer {
 	if _, err := io.Copy(io.Discard, message); err != nil {
 		return Answer{}

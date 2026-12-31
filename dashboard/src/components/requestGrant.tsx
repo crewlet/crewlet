@@ -6,10 +6,10 @@
  * ([readThroughWaits]), the dialog still reading meanwhile.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Button, Callout, DescriptionList, Link, Stack, Text } from "@crewlethq/ui";
 import type { AccessAnswer, AccessGrantRequest } from "~/contract/access.ts";
-import { Modal } from "./Modal.tsx";
+import { Modal, type ModalProps } from "./Modal.tsx";
 import { pathSegment, readThroughWaits, rest } from "~/protocol/rest.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import {
@@ -33,7 +33,7 @@ export function RequestGrantDialog({
   onClose,
   onGrant,
   granting,
-  refusal,
+  outcome,
 }: {
   /** The option chosen: the request's id, and whether for good. */
   option: RequestOption;
@@ -44,8 +44,8 @@ export function RequestGrantDialog({
   onGrant: () => void;
   /** Whether that answer is on its way. */
   granting: boolean;
-  /** Why the answer was refused, drawn under the grant; nothing while it was not. */
-  refusal?: ReactNode;
+  /** Why the answer was refused. */
+  outcome?: ModalProps["outcome"];
 }) {
   const [read, setRead] = useState<Read>({ state: "reading" });
   useEffect(() => {
@@ -118,6 +118,7 @@ export function RequestGrantDialog({
           </Button>
         </>
       }
+      outcome={outcome}
     >
       <Stack gap={3}>
         {missing ? (
@@ -166,7 +167,6 @@ export function RequestGrantDialog({
             {`${entry.unavailable}. Add ${(entry.missing ?? [entry.name]).join(", ")} to it, then grant.`}
           </Callout>
         )}
-        {refusal}
       </Stack>
     </Modal>
   );

@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/version"
@@ -250,24 +249,6 @@ func TestAFileRewrittenWholeIsAFewLinesAndACount(t *testing.T) {
 	if len(got) != maxSettingsSaid+2 || !strings.HasPrefix(got[0], "Crewlet went from v0.0.1") ||
 		got[maxSettingsSaid+1] != "5 more settings of its own file changed" {
 		t.Errorf("a start says %q; want its release, %d settings and that 5 more changed", got, maxSettingsSaid)
-	}
-}
-
-// A NODE IN A MAINTENANCE MODE PUBLISHES NOTHING, and keeps nothing either: the next
-// normal start says what changed since the last one.
-func TestAMaintenanceStartSaysNothingOfWhatChanged(t *testing.T) {
-	t.Parallel()
-	e, q := changingNode(t)
-	b := testBootstrap(t)
-	starts(t, e, q, b, nil)
-	moved := func(b *config.Bootstrap) { b.API.Port = 9000 }
-	e.mode = statelog.ModeMaintenance
-	if got := starts(t, e, q, b, moved); len(got) != 0 {
-		t.Errorf("a maintenance start says %q", got)
-	}
-	e.mode = statelog.ModeNormal
-	if got := starts(t, e, q, b, moved); !slices.Equal(got, []string{"`api.port` was set to 9000"}) {
-		t.Errorf("the next start says %q, want the port that moved", got)
 	}
 }
 

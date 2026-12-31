@@ -87,9 +87,8 @@ var (
 	_ AdvisorWriter = (*advisordomain.Writer)(nil)
 )
 
-// AdvisorHalf is the advisor log a data node serves; a nil writer beside a
-// reader is a node that publishes nothing, whose writes move on to one that
-// does.
+// AdvisorHalf is the advisor log a data node serves: both sides, or neither
+// until its core runtime is up.
 type AdvisorHalf struct {
 	Reader AdvisorReader
 	Writer AdvisorWriter

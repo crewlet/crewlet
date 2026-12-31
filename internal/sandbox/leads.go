@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -164,12 +165,17 @@ type LeadAnswer struct {
 	Words string `json:"words"`
 	Cut   int    `json:"cut"`
 
-	// By is who answered, "" where the reply's route did not say; Label who
-	// wrote the words, as a chat reply's fence labelled them or as the
-	// delegates who denied a held call, nil for a person's answer by turn
-	// (ADR-0040, ADR-0068).
-	By    string            `json:"by"`
-	Label *provenance.Label `json:"label"`
+	// Chosen is what a person chose of an approval, in the engine's words ([AskedRun.Chosen]): Words is then
+	// what they said themselves, "" for nothing, and all of the answer that anybody may take for an order.
+	Chosen string `json:"chosen"`
+
+	// By is who answered, "" where the reply's route did not say, and ByKind
+	// what they are ([AskedRun.ByKind]); Label who wrote the words, as a chat
+	// reply's fence labelled them or as the delegates who denied a held call,
+	// nil for a person's answer by turn (ADR-0040, ADR-0068).
+	By     string            `json:"by"`
+	ByKind iam.ActorKind     `json:"by_kind"`
+	Label  *provenance.Label `json:"label"`
 
 	// Withdrawn says the seat withdrew the question or held call itself
 	// (ADR-0111); Refused that a reply too large to hand the run was refused

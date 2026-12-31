@@ -24,7 +24,7 @@ func (s *Service) accessSeatRead(w http.ResponseWriter, r *http.Request) {
 	}
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unread", err)
+		s.accessUnread(w, r, kind, "setup_access_unread", err)
 		return
 	}
 	lookup := strings.TrimSpace(r.URL.Query().Get("permission"))
@@ -37,7 +37,7 @@ func (s *Service) accessSeatRead(w http.ResponseWriter, r *http.Request) {
 	}
 	requests, err := s.access.GrantRequests(r.Context(), kind)
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_requests_unread", err)
+		s.accessUnread(w, r, kind, "setup_access_requests_unread", err)
 		return
 	}
 	view, found := seataccess.ViewOf(answer, handle, lane, seataccess.ViewQuery{Company: q.Company, Requests: requests,

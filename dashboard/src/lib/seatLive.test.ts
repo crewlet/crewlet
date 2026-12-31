@@ -72,6 +72,22 @@ describe("a seat's problems are what a person would act on, worst first", () => 
     expect(problems[1]!.sentence).toContain("in 1h 35m");
   });
 
+  // A FAILURE'S OWN TEXT can repeat an email its turn held: the kind's sentence
+  // stands in for it. Mutation: say the detail whatever the turn held.
+  test("a failed turn of an email is said by its kind", () => {
+    const failed = (emails?: string) =>
+      problemsOf(
+        row({
+          last_turn: { outcome: "failed" },
+          last_error: { kind: "provider_auth", detail: "zebra", ...(emails ? { emails } : {}) },
+        }),
+        NOW,
+      )[0]!.sentence;
+    expect(failed()).toBe("zebra");
+    expect(failed("written")).not.toContain("zebra");
+    expect(failed("written")).not.toBe("");
+  });
+
   test("a model on its fallback is information, and a near ceiling a warning", () => {
     const problems = problemsOf(
       row({
@@ -181,6 +197,11 @@ test("what a seat is doing names a held call, a question, or a pause's reason", 
   );
   const asked = { question: "Which branch?" } as ExecutorEntry;
   expect(doingLine(live(row({ activity: "needs" }), {}, asked))).toBe("Asks: Which branch?");
+  // ONE OUT OF AN EMAIL IS NOT QUOTED: this line is in the names of cards and
+  // rows, which go along with a question to Ask Crewlet. Mutation: quote it.
+  expect(doingLine(live(row({ activity: "needs" }), {}, { ...asked, emails: "written" }))).toBe(
+    "Asks a question",
+  );
   const paused = live(
     row({ activity: "stopped", stopped_reason: "paused", paused: { by: "ana", reason: "Audit" } }),
   );

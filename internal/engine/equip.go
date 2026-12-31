@@ -56,6 +56,9 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// somebody woke: each app verb is held to the apps that somebody uses
 	// (ADR-0109). Left out, a seat would use every app for anybody.
 	deps.Requesters = turnRequesters{engine: e}
+	// AND WHICH EMAILS EACH TURN SEES IN ITS AGENT'S PAST, whether the company has email now
+	// or not: a session holds what was read while it had (emailpast.go).
+	deps.Emails = e.emailPast()
 	deps.Work = e.workDeps(c)
 	deps.Pages = e.pageDeps(c)
 	// AND WITHDRAWING A SEAT'S OWN QUESTION (ADR-0111): resolved as its
@@ -101,10 +104,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// leaving a `chat.backend: chatlet` company's seats woken about messages
 	// they have no tool to answer.
 	deps.Chat = e.chatDeps(c)
-	_, _, c.chatlet = e.agentHalves(c)
+	c.chatlet = e.usedHalves(c).chat
 	// AND THE SEAT'S OWN SESSIONS, which its executor lists and reads back,
 	// where this epoch keeps them — see [Engine.sessionDeps].
 	deps.Sessions = e.sessionDeps(c)
+	// AND WHAT WAS WRITTEN TO A RUN SINCE IT BEGAN, off its record.
+	deps.SaidSince = e.saidSince
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
 	// AND ITS OWN EMAIL, where this epoch has email on: see [Engine.emailToolDeps].
@@ -221,7 +226,7 @@ func (e *Engine) telemetry() builtin.Telemetry {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
 	}
-	return e.backends.Queue
+	return toolEvents{e}
 }
 
 // tuneBatching writes the company's inbox coalescing knobs into the value

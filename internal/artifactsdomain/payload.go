@@ -78,6 +78,9 @@ type CreatePayload struct {
 	Description string         `json:"description,omitempty"`
 	Icon        string         `json:"icon,omitempty"`
 
+	// TitleFromOutside is [Head.TitleFromOutside] of that title.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
+
 	// Owner is the seat handle (or machine login) that owns the artifact,
 	// and OwnerKind its actor kind, which is what opens the lead arm (D12).
 	Owner     string        `json:"owner"`
@@ -123,6 +126,9 @@ type PatchPayload struct {
 	Description *string       `json:"description,omitempty"`
 	Icon        *string       `json:"icon,omitempty"`
 	Label       *VersionLabel `json:"label,omitempty"`
+
+	// TitleFromOutside is [Head.TitleFromOutside] of a Title it sets.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 
 	// Prune is the versions a label's removal pushed past retention, retired
 	// in this record so the bound holds after every write, not the next

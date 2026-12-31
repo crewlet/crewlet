@@ -1356,7 +1356,7 @@ func inviteMailNote(answer map[string]any) string {
 		return "This link could not be mailed (" + strings.TrimSuffix(str(answer["mail_detail"]), ".") +
 			"). It is shown once: send it to them yourself."
 	}
-	return "This link is shown once. Send it to them yourself; Crewlet doesn't send email."
+	return "This link is shown once. Send it to them yourself; Crewlet doesn't email this link."
 }
 
 // invitations prints the invitations a listing answered — never a link, which
@@ -1530,7 +1530,7 @@ func (p *iamPrinter) reset(answer map[string]any, err error) error {
 	fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 	fmt.Fprintln(p.w, "This link is shown once. It sets a new password "+
 		"and signs them out everywhere. Send it to them yourself (Crewlet "+
-		"doesn't send email).")
+		"doesn't email this link).")
 	return nil
 }
 
@@ -1632,7 +1632,7 @@ func (p *iamPrinter) created(answer map[string]any, err error) error {
 		fmt.Fprintf(p.w, "\npassword link for %s\n%s\n\n", id, link)
 		fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
 		fmt.Fprintf(p.w, "This link is shown once. Send it to them yourself "+
-			"(Crewlet doesn't send email). Run this again with "+
+			"(Crewlet doesn't email this link). Run this again with "+
 			"-op-id %s to show the same link.\n",
 			dash(str(answer["op_id"])))
 	case iam.Kind(str(answer["kind"])) == iam.KindMachine:

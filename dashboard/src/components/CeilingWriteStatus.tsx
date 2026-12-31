@@ -1,8 +1,7 @@
 /**
- * What a token ceiling's write came to, said under the ceiling being changed:
- * one line both shapes of the write draw, the dialog a stopped seat's row
- * opens (`budgetWrite.tsx`) and the Budgets screen's editor in place
- * (`routes/spend/CeilingEditor.tsx`).
+ * What a token ceiling's write came to: one line both shapes of the write
+ * draw, the dialog a stopped seat's row opens on its foot (`budgetWrite.tsx`)
+ * and the Budgets screen's editor under the ceiling (`routes/spend/CeilingEditor.tsx`).
  */
 
 import { Button, Callout } from "@crewlethq/ui";
@@ -11,7 +10,7 @@ import { brings, ConfigWarnings } from "./ConfigWarnings.tsx";
 import { PlanLink } from "./WithheldNotice.tsx";
 
 /**
- * The line under a ceiling being changed: checking, what the change would
+ * The line of a ceiling being changed: checking, what the change would
  * introduce, why it was refused — each with the one control that answers it.
  *
  * A LIVE REGION, because each of these arrives after the press with nothing
@@ -34,7 +33,7 @@ export function CeilingWriteStatus({
       {state.kind === "warned" && <ConfigWarnings warnings={state.warnings} title={brings} />}
       {state.kind === "refused" && (
         <Callout
-          variant="danger"
+          variant={state.unconfirmed ? "warning" : "danger"}
           action={
             state.planPage ? (
               <PlanLink planPage={state.planPage} />

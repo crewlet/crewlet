@@ -269,6 +269,9 @@ type Followed struct {
 	Lost []ReanchoredRows
 	Gone *GoneRecords
 
+	// Held is who may still hold what each of Lost was opened over ([WhoHolds]).
+	Held []LostRecord
+
 	// without is, below the log's first record, what these rows went on without and the rows of a reanchor they don't
 	// know had read. It takes that flag too.
 	without missedRecords
@@ -299,6 +302,10 @@ type Followed struct {
 	// Unread is that these rows differ and whether this node ever stood in it isn't known
 	// ([FollowFacts.Unread]), so nothing says that its database was replaced.
 	Unread bool
+
+	// Readmitted is that this node had a part in it by its readmission alone: its rows are older since it stood evicted as that was
+	// opened. NOTHING SHOWS WHETHER ITS DATABASE WAS REPLACED SINCE, where its row in the register says of no more than these hold.
+	Readmitted bool
 
 	// Lacks is, where Off, the first record below Cursor that writes rows and these don't hold. THE
 	// LOG'S COPY NEED NOT BE A PREFIX OF THEIR HISTORY: that generation's rows may have read it from the
@@ -439,6 +446,13 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 	return f.Wrote(gen) || found && !word.evicts && word.gen == gen
 }
 
+// readPast is whether a node that stood where its row says had read more than rows at cp did of the same log, so that they aren't the
+// ones it had. ONE THAT SAYS NO MORE SHOWS NOTHING: a node that was only readmitted leaves the same row as one whose database was
+// replaced and whose heartbeats stayed away since the copy, so neither may be said ([Followed.putsBack]).
+func readPast(stood coord.StoodIn, cp Checkpoint) bool {
+	return SameRecord(stood.StreamCreatedAt, cp.KeyedTo) && stood.Generation == cp.At.Generation && stood.Seq > cp.At.Seq
+}
+
 // FollowOf is the generation of the log these rows go on into, or open the next one over
 // ([Followed.Differs]), nil where there is none: none is past them that this node had a part in,
 // whoever opened it, or that an evicted node opened, its record says nothing of its rows, the reanchor that opened it
@@ -476,6 +490,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	// The newest one this node had a part in, and the newest any evicted node opened past it.
 	var part, newest followable
 	unread := false // that part is one only because the register can't say otherwise
+	readmitted := false
 	for _, r := range records {
 		// BY THE NUMBER THESE ROWS HAVE ON THIS LOG: one they carry from a deleted log is past nothing
 		// here. Where that is no lower they hold more, so the next they open is past both.
@@ -510,6 +525,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		switch {
 		case r.writer == in.Node || facts.belongs(gates, subject, r.gen) || stood:
 			part, unread = newest, false
+			readmitted = r.writer != in.Node && !facts.Wrote(r.gen) && !stood && !facts.Unread && !readPast(facts.Stood, cp)
 		case facts.Unread:
 			part, unread = newest, true
 		}
@@ -562,7 +578,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	f, err := follow(part)
 	if f != nil {
 		f.weigh(gates, at)
-		f.Unread = unread && f.Differs()
+		f.Unread, f.Readmitted = unread && f.Differs(), readmitted
 	}
 	return f, err
 }
@@ -686,6 +702,12 @@ func (in ReanchorInputs) Beside(gen uint32) bool {
 	return gen == in.Generation || in.Followed != nil && gen > in.Generation && gen < in.Followed.Generation
 }
 
+// Weighs is whether a peer's last record at generation gen is held against these rows: beside them, or in an earlier one, where
+// a tail of its own was lost to all others. Not there on a log that each node re-anchors for itself.
+func (in ReanchorInputs) Weighs(gen uint32) bool {
+	return in.Beside(gen) || in.ClaimsIdentity && gen < in.Generation
+}
+
 // PassesFrom is the generation from which on others are past rows that go on in f. IT MAKES VOID what a
 // node left below it holds, but only once somebody stood in it, so 0 for one nobody was seen in.
 func (f *Followed) PassesFrom() uint32 {
@@ -781,7 +803,7 @@ func (f *Followed) dropping(in ReanchorInputs, lost SkippedRecords) error {
 			"they count beside it was said by the records that opened those generations, and a trim removed one. A reanchor "+
 			"here drops them.%s The newest is %s, stored at %s. %s. Otherwise re-run with the discard flag, which gives them "+
 			"up for good", stream, lost.count(), words.And(lost.Writers), f.Generation, unsure, *lost.Newest,
-			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), putBack)
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), in.putBack())
 	}
 	if f.Off && lost.Newest.Seq <= f.Cursor && lost.Newest.Seq >= f.Lacks && !f.Unseen {
 		return refuseReanchor("%s holds %s by %s that the rows in generation %d had read and this node's don't. This "+
@@ -1004,8 +1026,32 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 
 // putBack comes first wherever a node whose database was replaced is asked for a flag. BY A BACKUP TOO: rows
 // that stood in the generation the log goes on in read on in it, with nothing to answer.
-const putBack = "If you still have the replaced database, stop this node, put that one back and start it again, which " +
-	"loses nothing. If you don't, do the same with this node's newest backup, which can hold more than the rows it has now"
+//
+// NEVER THAT IT LOSES NOTHING. The present database holds the rows of every log, and this answer is about one: another's may have a tail
+// that its log lost and the replaced one lacks. Of this log too it can be the one without it, as where this node had taken another's
+// snapshot, and an older copy of its database came after that. NOBODY ELSE SAYS IT, or one of the answers promises what isn't so.
+func (in ReanchorInputs) putBack() string {
+	return "If you still have the replaced database, " + in.back("that one") + ". If you don't have it, do the same with this node's " +
+		"newest backup, which can hold more than the rows it has now"
+}
+
+// back is the step of [ReanchorInputs.putBack] for the database that which names, naming this log's own tail where these rows have one.
+func (in ReanchorInputs) back(which string) string {
+	if in.OwnTail != nil {
+		return keptAside(which, in.OwnTail.String()+", which the log lost and the moved one holds, or records of another log")
+	}
+	return keptAside(which, onlyMoved)
+}
+
+// onlyMoved is what nobody can name of the database that is moved aside.
+const onlyMoved = "records that only the moved one holds, of this log or another"
+
+// keptAside is the step that puts which in the place of the present database. THE PRESENT ONE IS KEPT, and put back in turn where it
+// alone holds lacks: the node then asks what it asks now.
+func keptAside(which, lacks string) string {
+	return "stop this node, " + MoveAside + ", put " + which + " back and start it again. KEEP WHAT YOU MOVED, which holds the rows of " +
+		"every log: the one put back may lack " + lacks + ". If it does, put the moved one back the same way"
+}
 
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless
 // the operator accepts what is lost for good; nil where the log holds all of it.
@@ -1020,29 +1066,59 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if !f.Asks() {
 		return nil
 	}
-	also := ""
-	if len(f.Also) > 0 {
-		also = fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you "+
-			"pass that flag for one.", words.And(f.Also))
+	stop := ""
+	if nodes := in.stopsFirst(); len(nodes) > 0 {
+		stop = "stop " + words.And(nodes) + " first, and "
 	}
-	return refuseReanchor("this node's database was replaced since generation %d of %s was opened. "+putBack+". The rows it "+
-		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
+	return refuseReanchor("%s since generation %d of %s was opened.%s%s The rows it "+
+		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: %sre-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
-		"afterwards takes this one's rows.%s", f.Generation, in.Stream, in.Position, in.Generation, f.missing(in),
-		f.held(), also)
+		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), " "+f.putsBack(in), in.Position, in.Generation, f.missing(in),
+		f.held(in), stop, f.also())
 }
 
-// held says whose rows may still hold what f lacks, and how this node takes them.
-func (f *Followed) held() string {
-	switch len(f.Holders) {
-	case 0:
-		return "No other node was seen in that generation, so none is known to hold it."
-	case 1:
-		return fmt.Sprintf("%s stood in that generation, so its rows may still hold it. If it can come back, start it "+
-			"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit(f.Holders[0]))
+// behind is how this node's rows came to be from before f was opened, though it had a part in that.
+func (f *Followed) behind() string {
+	if f.Readmitted {
+		return "this node was readmitted"
 	}
-	return fmt.Sprintf("%s stood in that generation, so their rows may still hold it. If one can come back, start it "+
-		"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit("<node>"))
+	return "this node's database was replaced"
+}
+
+// putsBack is [ReanchorInputs.putBack], as far as anything shows that there is a replaced database.
+func (f *Followed) putsBack(in ReanchorInputs) string {
+	if f.Readmitted {
+		return "Nothing shows whether its database was replaced too. If it was, " + in.back("the replaced one") + "."
+	}
+	return in.putBack() + "."
+}
+
+// also is which other logs the replaced database held.
+func (f *Followed) also() string {
+	if len(f.Also) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you pass that flag for one.",
+		words.And(f.Also))
+}
+
+// besides is refusal, which speaks of something else, and what these rows lack and who holds it: THE SAME FLAGS ACCEPT BOTH, so
+// one answer says both.
+func (f *Followed) besides(in ReanchorInputs, refusal error) error {
+	if !f.Asks() || f.Unread {
+		return refusal
+	}
+	return joined(refusal, fmt.Sprintf("going on from this node also gives up what its rows lack of generation %d of %s.%s %s%s",
+		f.Generation, in.Stream, f.missing(in), f.held(in), f.also()))
+}
+
+// stoodThere is who else was seen in the generation f opened, "" where a trim took of it: what those may hold says it then
+// ([Followed.seenThere]).
+func (f *Followed) stoodThere() string {
+	if len(f.Holders) == 0 || f.gone() != nil {
+		return ""
+	}
+	return fmt.Sprintf(" %s stood in that generation.", words.And(f.Holders))
 }
 
 // missing says what the log lacks of the rows f was opened over.

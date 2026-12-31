@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +67,72 @@ func TestTwoCopiesWentApartWhereOneAloneWentThroughAReanchor(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: they went apart in %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A NODE THAT HOLDS WHAT THE LOG LOST ISN'T PASSED, in whatever generation it stands: no reanchor goes past it while it
+// runs. One that is evicted, or whose row nobody read, isn't counted among those: the question names it.
+//
+// Mutations: count only peers that a trim makes fuller; count the evicted, or the unread.
+func TestWhoHoldsWhatTheLogLostIsNotPassed(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
+	rows := []ReanchoredRows{{Opened: 1, Held: record, Restored: true, Seq: 4}}
+	stands := func(gen uint32) HeldRecord { return HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: 4} }
+	for name, tc := range map[string]struct {
+		holders []LostHolder
+		passes  []string
+	}{
+		"in an earlier generation": {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(1)}, Proven: true}}, []string{"b"}},
+		"in a later one":           {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(3)}, Proven: true}}, []string{"b"}},
+		"evicted":                  {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(1), Evicted: true}, Proven: true}}, nil},
+		"its row isn't read":       {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Unread: true}}}, nil},
+		"nobody":                   {nil, nil},
+	} {
+		in := ReanchorInputs{Node: "a", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5,
+			Followed: &Followed{Opener: Opener{Generation: 2, Seq: 5}, Rows: rows, Lost: rows,
+				Held: []LostRecord{{Held: record, Holders: tc.holders}}}}
+		if got := in.Passes(); !slices.Equal(got, tc.passes) {
+			t.Errorf("%s: it goes past %q, want %q", name, got, tc.passes)
+		}
+	}
+}
+
+// WHOEVER MAY HOLD IT IS NAMED WITH THE STEP THAT BRINGS IT BACK, by whether it runs and whether it's evicted: nobody is told to
+// start a node that runs, nor to go on with rows that the fleet evicted.
+//
+// Mutation: take an evicted node that runs for one that doesn't, or for one that isn't evicted.
+func TestAHolderIsNamedWithTheStepThatFitsIt(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
+	const start, readmit = "start it FIRST", "readmit b"
+	for name, tc := range map[string]struct {
+		evicted, runs bool
+		says, never   []string
+	}{
+		"it runs":           {runs: true, never: []string{start, readmit}},
+		"it doesn't run":    {says: []string{start}, never: []string{readmit}},
+		"evicted, and runs": {evicted: true, runs: true, says: []string{"Evicted and running", readmit}, never: []string{start}},
+		"evicted, and doesn't run": {evicted: true, says: []string{"is evicted", start, readmit},
+			never: []string{"Evicted and running"}},
+	} {
+		row := RegisterRow{Node: "b", Held: HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 4}, Evicted: tc.evicted, Runs: tc.runs}
+		f := &Followed{Opener: Opener{Generation: 2, Seq: 5},
+			Held: []LostRecord{{Held: record, Records: 1, Holders: []LostHolder{{RegisterRow: row, Proven: true}}}}}
+		said := f.held(ReanchorInputs{Node: "a", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5,
+			RegisterReadable: true, Others: []RegisterRow{row}, Followed: f})
+		for _, part := range append([]string{`"b" may still hold`}, tc.says...) {
+			if !strings.Contains(said, part) {
+				t.Errorf("%s: the answer doesn't say %q: %s", name, part, said)
+			}
+		}
+		for _, part := range tc.never {
+			if strings.Contains(said, part) {
+				t.Errorf("%s: the answer says %q: %s", name, part, said)
+			}
 		}
 	}
 }

@@ -210,8 +210,9 @@ var (
 		{keys: fireClaimKeys, class: smallValue},
 	}, rest: smallValue}
 	// ledgerHolding is the completion ledger's: a completion's detail
-	// ([coord.MaxLedgerDetailBytes]) and instant, or a seen-through mark
-	// ([coord.MaxSeenMarkBytes]).
+	// ([coord.MaxLedgerDetailBytes]) and instant, a seen-through mark
+	// ([coord.MaxSeenMarkBytes]), or a seat's runs that are over
+	// ([coord.MaxRunsOver] of them, 5,237 bytes).
 	ledgerHolding = holding{rest: smallValue}
 	// applyStatusHolding is the config-apply status bucket's: a node's three
 	// revisions and status ([coord.MaxApplyNameBytes]) and its error, cut to
@@ -256,9 +257,9 @@ var (
 
 	// positionsHolding is the positions register's: a class for every key
 	// family it holds, each record's widest within its bound. Every class a
-	// boot waits on (a node's row, a floor, an admission) is
-	// small, read at the term, so no boot window moves; its read of the nodes
-	// away has a window of its own. No key the store writes falls to the rest.
+	// boot waits on (a node's row, a floor) is small, read at the term, so no
+	// boot window moves; its read of the nodes away has a window of its own.
+	// No key the store writes falls to the rest.
 	positionsHolding = holding{classes: []keyClass{
 		{keys: coord.DocumentFilter(coord.MCPListingClass), class: mcpListingValue},
 		{keys: coord.DocumentFilter(coord.MCPDefinitionClass), class: mcpDefinitionValue},
@@ -280,7 +281,6 @@ var (
 		{keys: coord.DocumentFilter(coord.HoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FloorClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BackupPointClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.AdmissionClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodeRemovalClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RecordReadsClass), class: smallValue},
@@ -309,6 +309,7 @@ var (
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.FleetKeyClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsStandClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FilesMoveClass), class: smallValue},

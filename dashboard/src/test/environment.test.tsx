@@ -100,10 +100,7 @@ describe("the bounds", () => {
     // `beforeEach` it registers with the bound it was registered under, under
     // a registered symbol, because the hook's clean-up runs under the same
     // one. No public call reports it, and a release that stopped stamping it
-    // would fail this line by reading nothing rather than pass it. The bound
-    // sized happens to be Vitest's own default today (`bounds.ts` says why),
-    // so this holds the figure in effect rather than the line that sets it: a
-    // configuration naming another, or a release moving the default, fails it.
+    // would fail this line by reading nothing rather than pass it.
     const [hook] = TestRunner.getSuiteHooks(task.suite!).beforeEach;
     expect((hook as unknown as Record<symbol, unknown>)[Symbol.for("VITEST_CLEANUP_TIMEOUT")]).toBe(
       HOOK_BOUND_MS,

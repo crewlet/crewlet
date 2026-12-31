@@ -430,6 +430,9 @@ export interface AdvisorSteps {
   /** How many turns were looked for: one that has left the event log has no step. */
   turns: number;
   coverage: Coverage;
+  /** Why a step is without what was tried and printed: its turn held emails this
+   *  reader may not read. The engine's own sentence, absent where none is. */
+  emails_withheld?: string;
 }
 
 /** A finding's notice names the finding whose fix ends it. */

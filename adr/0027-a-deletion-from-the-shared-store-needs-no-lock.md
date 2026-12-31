@@ -162,10 +162,10 @@ judges nothing while one may (`collect.Options.Unseen`):
   ship: a newer build migrated it before the node was rolled back, and the
   node's own row names only the logs it runs now.
 
-An answer the node cannot get is a failed pass, never one that went ahead. An
-object migration's final pass asks the same question, since it copies only
-what this build's tables name and the store it leaves behind is deleted after
-it. This is the older-peer rule (`CLAUDE.md`) applied to the one duty whose
+An answer the node cannot get is a failed pass, never one that went ahead. A
+move of the files to another store asks the same question before it lets go of
+the one that they left, since a row that nobody here can read may name what only
+that one has. This is the older-peer rule (`CLAUDE.md`) applied to the one duty whose
 mistake cannot be undone: the next build's objects are not this build's to
 delete.
 

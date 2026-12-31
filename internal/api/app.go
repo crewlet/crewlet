@@ -145,8 +145,6 @@ type App struct {
 	operate            OperateSources
 	operateStaging     string
 	operateBackupLimit int
-	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
-	objects objectsMigrator
 
 	// audit publishes the runtime audit record every backup leaves; see
 	// [operator.Audit].
@@ -738,10 +736,6 @@ type Options struct {
 	// names.
 	Backup backupTaker
 
-	// Objects moves the company's files from the fleet's object store to
-	// an S3 bucket (`crewlet objects migrate --to s3`).
-	Objects objectsMigrator
-
 	// Identity says whether anybody is enrolled, for /health. See
 	// [Identity].
 	//
@@ -1217,7 +1211,6 @@ func New(opts Options) (*App, error) {
 	queries.Register(a.queries, sources)
 	a.sources = sources
 	a.backup, a.audit = opts.Backup, opts.Audit
-	a.objects = opts.Objects
 	a.retention, a.nodes = opts.Retention, opts.Nodes
 	// WHETHER THIS NODE SERVES GIT is its Tier A roles' answer, never the
 	// company's: a node that lists its roles serves git only if it names
@@ -1628,7 +1621,6 @@ func (o Options) missing() error {
 		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
-		{"Objects", o.Objects == nil},
 		{"Nodes", o.Nodes == nil},
 		{"AuthEvents", o.AuthEvents == nil},
 		{"FleetTime", o.FleetTime.IsZero()},
@@ -1683,9 +1675,7 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// caller-named path is not a read. No budget reset sits beside it: a
 	// window's turnover IS the reset (ADR-0019).
 	mount("POST /backup", authz.EffectCreates, a.serveBackup)
-	// The move of the company's files to an S3 bucket. See objectsmigrate.go.
-	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
-	// A store that they were in and that is gone for good. See objectsgiveup.go.
+	// A store that the company's files were in and that is gone for good. See objectsgiveup.go.
 	mount(giveUpStore, authz.EffectDestroys, a.giveUpObjectStore)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)

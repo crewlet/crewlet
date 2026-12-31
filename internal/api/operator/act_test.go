@@ -970,7 +970,7 @@ func (*unansweredPages) Create(context.Context, doclet.Actor, doclet.NewPage) (d
 // AN INTERRUPTED CALL SAYS, IN A FIELD, THAT NOBODY KNOWS WHETHER IT LANDED.
 //
 // Two of the transport's 503s carry the class `unavailable`: a tool that
-// refused before writing anything (a node in maintenance, a sealed log), and
+// refused before writing anything (a full log, a sealed one), and
 // a call whose context ended while the write was in flight. They mean
 // opposite things to a person — "nothing happened, try again" and "it may
 // have happened" — and the sentence alone is prose no client should parse.

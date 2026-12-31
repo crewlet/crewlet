@@ -13,8 +13,9 @@
  *
  * # The address is the route
  *
- * `#/company/integrations/{kind}` selects a line: an app's key or a
- * service (`worklet`, `doclet`, `chat`, `gitlet`); an app's tab and form are its query (`address.ts`).
+ * `#/company/integrations/{kind}` selects a line: an app's key, a service
+ * (`worklet`, `doclet`, `chat`, `gitlet`) or `email`, the agents' own
+ * addresses; an app's tab and form are its query (`address.ts`).
  * The bare address shows what the company has active, and `store` everything
  * it can add (`store/Store.tsx`).
  *
@@ -84,6 +85,9 @@ import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
 import { connectionTo } from "./address.ts";
+import { EmailPane } from "./email/EmailPane.tsx";
+import { emailListed, useEmail } from "./email/use.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailDot, EmailMark } from "./email/words.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref, useShelf } from "./store/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
@@ -124,6 +128,17 @@ export function directoryGroups(
           status: <ServiceDot service={s} />,
         };
       }
+      if (line.kind === "email") {
+        return {
+          key: line.key,
+          href: itemHref,
+          selected,
+          mark: <EmailMark size="md" />,
+          label: EMAIL_NAME,
+          hint: "Crewlet",
+          ...(model?.email ? { status: <EmailDot reading={model.email} /> } : {}),
+        };
+      }
       const app = entryOf(line)!;
       const appTool = model?.byKey.get(app.key);
       const words = appTool?.configured ? BUCKET_WORDS[appTool.bucket] : undefined;
@@ -139,7 +154,7 @@ export function directoryGroups(
   }));
 }
 
-/** The groups of an Admin's list: each line in use, and a group with one left. */
+/** The groups of an Admin's list: each line in use, email set up, and a group with one left. */
 export function groupsInUse(
   shown: readonly Group[],
   model: Model,
@@ -148,7 +163,11 @@ export function groupsInUse(
   return shown
     .map((group) => ({
       ...group,
-      lines: group.lines.filter((line) => active(line, model, services)),
+      lines: group.lines.filter((line) =>
+        line.kind === "email"
+          ? model.email !== undefined && emailListed(model.email)
+          : active(line, model, services),
+      ),
     }))
     .filter((group) => group.lines.length > 0);
 }
@@ -235,8 +254,11 @@ export function Integrations({
  * A reader without Admin never builds one.
  */
 function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
-  const model = useIntegrations();
-  if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
+  // EMAIL'S PAGE RESTS ON ANSWERS OF ITS OWN, so it and its stop stand while the apps' can't be read.
+  const alone = kind === EMAIL;
+  const model = { ...useIntegrations(), email: useEmail(alone) };
+  if (model.loading && !alone)
+    return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (
     <>
       {model.managed !== null && <Callout variant="neutral">{model.managed}</Callout>}
@@ -245,7 +267,7 @@ function AdminPage({ kind, module }: { kind?: string | undefined; module?: strin
           {authorityWords("Reading the integrations' setup state", model.refused)}
         </Callout>
       )}
-      <QueryState error={model.error} refusal={model.refusal} loading={false}>
+      <QueryState error={model.error} refusal={model.refusal} loading={false} held={alone}>
         <Directory kind={kind} module={module} model={model} />
       </QueryState>
     </>
@@ -271,7 +293,11 @@ function Directory({
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
-  const crumb = store ? "Store" : (service?.name ?? entry?.name ?? tool?.entry.name);
+  const crumb = store
+    ? "Store"
+    : kind === EMAIL
+      ? EMAIL_NAME
+      : (service?.name ?? entry?.name ?? tool?.entry.name);
   const shelf = useShelf(store && model !== null);
   const title = [...(installed ?? []), ...(shelf.data?.modules ?? [])].find(
     (m) => m.name === module,
@@ -314,6 +340,8 @@ function Directory({
     );
   } else if (service) {
     pane = <ServicePane key={service.key} service={service} />;
+  } else if (kind === EMAIL) {
+    pane = model?.email ? <EmailPane reading={model.email} /> : <EmailHeld />;
   } else if (tool && model) {
     pane = (
       <AppPane
@@ -424,6 +452,22 @@ function HeldPane({ entry }: { entry: Entry }) {
   return (
     <>
       <ObjectHeader {...appHeading(entry, 36)} description={entry.description} />
+      <AdminNote />
+    </>
+  );
+}
+
+/** Email's page for a reader without Admin. */
+function EmailHeld() {
+  return (
+    <>
+      <ObjectHeader
+        kind="Built into Crewlet"
+        icon="plug"
+        mark={<EmailMark size={36} />}
+        title={EMAIL_NAME}
+        description={EMAIL_LINE}
+      />
       <AdminNote />
     </>
   );

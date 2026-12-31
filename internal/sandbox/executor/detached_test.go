@@ -55,7 +55,7 @@ func TestEveryArtefactPathIsUnderTheBoxsOwnHome(t *testing.T) {
 		p.MCPConfig(), p.Findings(), p.BinDir(),
 		p.Brief(), p.System(), p.ClaudeNotesSystem(), p.ClaudeSettings(), p.ClaudeNotesSettings(),
 		p.ClaudeHooksOff(), p.ClaudeHooksOffBy(), p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
-		p.ClaudeSettingsGuarded(),
+		p.ClaudeSettingsGuarded(), p.ClaudeSettingsGuardedLine(),
 		p.ClaudeNotesSettingsGuarded(), p.ClaudeBridgeGuard(), p.ClaudeUnbridged(), p.ClaudeMarks(), p.CommitAttribution(),
 		p.AttributionHook(), p.GitHooks(), p.ProgramStaging(),
 		p.SessionRecord(), p.SessionCapture(), p.SessionCarried(), p.SessionStaging(), p.SessionDigests(),
@@ -211,7 +211,7 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 		// hooks name a bridge session its end closed.
 		p.Brief(), p.System(), p.ClaudeNotesSystem(), p.ClaudeSettings(), p.ClaudeNotesSettings(),
 		p.ClaudeHooksOff(), p.ClaudeHooksOffBy(), p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
-		p.ClaudeSettingsGuarded(),
+		p.ClaudeSettingsGuarded(), p.ClaudeSettingsGuardedLine(),
 		p.ClaudeNotesSettingsGuarded(), p.ClaudeBridgeGuard(), p.ClaudeUnbridged(), p.ClaudeMarks(), p.OpenCodeConfig(),
 		// And its MCP configuration under either token, which names a bridge
 		// session that is over, and which this run's start writes as a new file.

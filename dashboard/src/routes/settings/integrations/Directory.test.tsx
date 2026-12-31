@@ -330,7 +330,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
       ];
     });
   expect(groups).toEqual([
-    ["Chat", ["Chatlet (Crewlet)"]],
+    ["Chat", ["Chatlet (Crewlet)", "Email (Crewlet)"]],
     ["Work tracking", ["Worklet (Crewlet)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)"]],
     ["Code", ["Gitlet (Crewlet)"]],
@@ -692,6 +692,11 @@ test("an app's page offers Replace key, which opens its form in the Settings tab
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   expect(location.hash).toBe("#/company/integrations/acme_ads?edit=key");
   expect(await line(/Acme Ads/)).toBeTruthy();
+  // OPENED FROM AGENTS IT IS A MOVE, which Back undoes and that tab's guard is asked about.
+  // Mutation: open it by a replace.
+  history.back();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/acme_ads"));
+  expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
 });
 
 // CHECK NOW SITS AT THE FAR END OF THE TAB ROW, beside the tabs and never
@@ -1138,6 +1143,32 @@ test("leaving the settings asks first where something was typed", async () => {
   fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
   await waitFor(() => expect(location.hash).toContain("tab=activity"));
+});
+
+// "LEAVE" SAVES NOTHING, pressed or answered with Enter: the question is a form of its own, and
+// its submit is not the settings'. The form here is complete, so a submit of it would be sent.
+// Mutation: draw the question inside the settings' form.
+test.each([
+  ["pressed", (leave: HTMLElement) => fireEvent.click(leave)],
+  ["answered with Enter", (leave: HTMLElement) => fireEvent.submit(leave.closest("form")!)],
+])("leaving a changed form writes nothing, %s", async (_how, answered) => {
+  const writes = (m: Mounted) => m.fetched.filter((path) => path.endsWith("/inputs"));
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  const page = mount(ADMIN, ROUTED);
+  fireEvent.change(await screen.findByLabelText(/Admin token/), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  answered(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => expect(location.hash).toContain("tab=activity"));
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  expect(writes(page)).toEqual([]);
+  cleanup();
+
+  // The same form, saved, is sent: what the silence above is worth.
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  const saved = mount(ADMIN, ROUTED);
+  fireEvent.change(await screen.findByLabelText(/Admin token/), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes(saved)).toHaveLength(1));
 });
 
 // WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own

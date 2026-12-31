@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -56,7 +57,9 @@ func (s *mailLoop) wakeOf(id uuid.UUID) *events.Event {
 		s.Fatalf("the email is in the book %d times: %v", len(found), err)
 	}
 	r := emailwake.Of(found[0], "Text.", "")
-	r.Account = "account of dana"
+	if r.Account, _, err = s.e.stillAColleague(s.Context(), found[0]); err != nil {
+		s.Fatal(err)
+	}
 	w, err := emailwake.Encode(r)
 	if err != nil {
 		s.Fatal(err)
@@ -231,6 +234,54 @@ func TestWhoHasLeftIsWorkedForNoMore(t *testing.T) {
 		time.Sleep(emailEvery)
 		if got := ran(); !slices.Equal(got, []string{outside.ID.String(), wakes[2].ID.String()}) {
 			t.Errorf("once they answer turns started on %v, want on the colleague's too", got)
+		}
+	})
+}
+
+// WHOEVER ASKED FOR AN EMAIL DECIDES WHETHER ITS NEWS STARTS A TURN, which can wait in the inbox for hours,
+// and whoever got it does not: they can have left. No turn starts once the one who asked may not act, or
+// somebody else is in their seat, or the company has no such agent any more. One who had no account and got
+// one meanwhile is the same. The agent's own accord has nobody who could leave, and asks no accounts. Of a
+// colleague's the turn waits while nobody can tell.
+//
+// Mutation: ask for the seat of the receiver, start it for whoever is in the seat by now, or want no account
+// of one who had none.
+func TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := gateOf(t, emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, twoAgentsDoc)))
+		s.people.alsoSit(map[string]string{"lena": "account of lena", "ben": ""})
+		var batch []*events.Event
+		for _, by := range []string{"lena", "ben", "maya"} {
+			first := s.beginsFor(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: by}, email.WhoPerson, "for-"+by+"@parts.example", "Ask them.", email.WordRewriteSecret)
+			batch = append(batch, s.wakeOf(first))
+		}
+		lenas, bens, own := batch[0].ID, batch[1].ID, batch[2].ID
+		for name, c := range map[string]struct {
+			sits map[string]string
+			want []uuid.UUID
+		}{
+			"everybody is there":              {map[string]string{"lena": "account of lena", "ben": ""}, []uuid.UUID{lenas, bens, own}},
+			"nobody is there":                 {nil, []uuid.UUID{own}},
+			"somebody else is in the seat":    {map[string]string{"lena": "account of lee", "ben": ""}, []uuid.UUID{bens, own}},
+			"one who had an account has none": {map[string]string{"lena": "", "ben": ""}, []uuid.UUID{bens, own}},
+			"one who had none has got one":    {map[string]string{"lena": "account of lena", "ben": "account of ben"}, []uuid.UUID{lenas, bens, own}},
+		} {
+			s.people.alsoSit(c.sits)
+			for _, receiver := range []string{"account of dana", ""} { // who got it is still there, or has left
+				s.people.says(receiver, "dana", nil)
+				if got := turnsOn(t, s.e.standingEmails, oneByOne(batch)...); !slices.Equal(got, c.want) {
+					t.Errorf("where %s and the receiver is %q turns started on %v, want %v", name, receiver, got, c.want)
+				}
+			}
+		}
+		s.people.says("", "", errors.New("the accounts are away"))
+		d := &Dispatcher{Completions: ledgerstore.NewMemoryCompletions(), Ledgered: inbox.Ledgered, StandingEmails: s.e.standingEmails}
+		if res := d.Dispatch(t.Context(), "maya", batch[:1]); res.Outcome != queue.OutcomeAside || res.Key != sandbox.EmailKey {
+			t.Errorf("where nobody can tell whether lena has left the news is answered %+v, want that it waits aside", res)
+		}
+		if got := turnsOn(t, s.e.standingEmails, batch[2:]); !slices.Equal(got, []uuid.UUID{own}) {
+			t.Errorf("without the accounts the news of maya's own work started %v", got)
 		}
 	})
 }

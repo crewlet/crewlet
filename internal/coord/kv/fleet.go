@@ -499,9 +499,9 @@ type FleetStore struct {
 	deliveries     jetstream.KeyValue
 
 	// positions is the register the ageless key classes share (log
-	// positions, trim holds, backup points, published floors, admissions,
-	// seat pauses): none may ever expire, since each decides what somebody
-	// ELSE may delete, publish or run, and every listing over it filters by class. Chat read state stays
+	// positions, trim holds, backup points, published floors, seat pauses):
+	// none may ever expire, since each decides what somebody ELSE may delete
+	// or run, and every listing over it filters by class. Chat read state stays
 	// out, in chatReads, so the busiest record never shares this register's
 	// raft group and leader with the trim (coord's chatread.go).
 	positions jetstream.KeyValue
@@ -552,7 +552,7 @@ type FleetStore struct {
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
 	claimTrips, spendTrips, noticeTrips, custodyTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                                          roundTrip
+	positionTrips, nodeStatusTrips, ledgerTrips                                             roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward

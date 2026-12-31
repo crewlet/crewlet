@@ -149,10 +149,9 @@ func TestAVisitsErrorComesBackUnwrapped(t *testing.T) {
 	}
 }
 
-// A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: eight key
+// A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: many key
 // classes share the positions register, and "read crewlet_positions" names
-// none of the trim floors, trim holds or admissions, three
-// very different outages.
+// neither the trim floors nor the trim holds, two very different outages.
 func TestAFailedListingNamesTheListingRatherThanTheBucket(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)

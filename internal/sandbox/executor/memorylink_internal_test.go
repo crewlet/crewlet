@@ -33,9 +33,15 @@ type linkedStore struct {
 	scope  memoryScope
 	files  [2]string // stored paths
 
-	// stands is a scope no clear empties, a shared one in the workspace: a
-	// link there outlives every launch.
-	stands bool
+	// beside is a shared scope in the workspace that is the seat's where the workspace
+	// is itself a repository too: no launch empties it there ([repoScopes.Beside]).
+	beside bool
+}
+
+// repositoryWorkspace makes box's workspace a repository's own checkout.
+func repositoryWorkspace(t *testing.T, box sandbox.Sandbox) {
+	t.Helper()
+	put(t, filepath.Join(PathsFor(box).Home, sandbox.WorkspaceSubdir), ".git/HEAD", "ref: refs/heads/main\n")
 }
 
 // storesBox is a box in which every store has its directory: Qwen Code names
@@ -65,8 +71,8 @@ func linkedStores(t *testing.T) map[string]linkedStore {
 				continue // one path, never a directory: TestAFileScopeIsOneFileAtEverySite
 			}
 			s := linkedStore{runner: New(h), row: row, scope: sc}
-			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row, nil),
-				func(l memoryListScope) bool { return l.stored == sc.stored() })
+			s.beside = sc.Shared && !sc.WorkspaceRepo &&
+				within(path.Join(row.Root(paths), sc.Dir), path.Join(paths.Home, sandbox.WorkspaceSubdir))
 			for _, names := range [][2]string{{"deploy/SKILL.md", "deploy/notes.md"}, {"first.md", "second.md"}} {
 				a, b := path.Join(sc.stored(), names[0]), path.Join(sc.stored(), names[1])
 				_, inA := row.scopeOf(paths, a)
@@ -174,7 +180,7 @@ const theOwnFile, theOwnText = "a-persons-own.txt", "a person's own\n"
 // CANNOT BE READ LOSES NOTHING: over every store but a harness's own folder, a
 // take reads the files behind the scope's own link, or changes nothing and
 // names it unlisted. The next launch replaces the link and restores the seat's
-// files, touching nothing it led to; one no clear lists is left out.
+// files, touching nothing it led to.
 //
 // Mutations, each red: list with no -H; end a scope whose link leads nowhere,
 // or whose directory will not open; report no unlisted scope; let the clear's
@@ -239,11 +245,11 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
 				open()
 				fi, err := os.Lstat(dir)
-				if err != nil || fi.IsDir() == s.stands {
-					t.Fatalf("the memory directory after the next launch is %v (%v), want one of its own: %v", fi, err, !s.stands)
+				if err != nil || !fi.IsDir() {
+					t.Fatalf("the memory directory after the next launch is %v (%v), want one of its own", fi, err)
 				}
 				for i, f := range s.files {
-					if got := readBoxFile(dir, s.under(f)); !s.stands && got != mem.Files[i].Content {
+					if got := readBoxFile(dir, s.under(f)); got != mem.Files[i].Content {
 						t.Errorf("the next launch left %s reading %q, want the seat's", f, got)
 					}
 				}
@@ -254,14 +260,10 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 						}
 					}
 				}
-				left := map[string]executorkeep.LeftOutReason{}
-				if s.stands {
-					left[s.scope.stored()] = executorkeep.LeftPlaceUnusable
-				}
 				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil || len(take.Changes) != 0 ||
-					!maps.Equal(leftByPath(take), left) {
-					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing and %v",
-						keysOf(changesByPath(take)), take.LeftOut.Files, err, left)
+					!take.LeftOut.Empty() {
+					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing of either",
+						keysOf(changesByPath(take)), take.LeftOut.Files, err)
 				}
 			})
 		}
@@ -482,7 +484,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
 				box, mem := storesBox(t), s.memory()
-				setups, setup := s.scope.Shared && !s.stands, "setup.md"
+				setups, setup := s.scope.Shared, "setup.md"
 				if s.scope.Kind == executorkeep.FileSkill {
 					setup = "setup/SKILL.md"
 				}
@@ -532,8 +534,8 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 						restored = s.holds(moved, mem)
 					}
 				}
-				if lead == fileItself && restored == s.stands {
-					t.Errorf("the next launch restored the seat's files: %v, want it wherever a clear empties the scope", restored)
+				if lead == fileItself && !restored {
+					t.Error("the next launch did not restore the seat's files where a file stood")
 				}
 				if setups && restored != (readBoxFile(dir, setup) == "the setup's\n") {
 					t.Errorf("the next launch restored the seat's files: %v, and not so the setup's", restored)
@@ -611,7 +613,7 @@ func (s linkedStore) below(paths Paths) (belowStore, *sandbox.HarnessMemory, boo
 // ([memoryStore.linkedSkills]), over every store that carries directories: a take keeps
 // what the seat holds behind it, a skill whole where any part of it is, and takes the rest
 // but its removals, their text maybe behind the link; a configuration file's land. They
-// land again the next turn, the link replaced or, where no clear empties, standing.
+// land again the next turn, the link replaced.
 //
 // Mutations, each red: judge what is behind a link as deleted; keep every file
 // of the scope; take the rest of a skill half of which is; let a clear keep a
@@ -698,11 +700,11 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 						}
 					}
 					fi, err := os.Lstat(filepath.Join(dir, at))
-					if linked := err == nil && fi.Mode()&os.ModeSymlink != 0; linked != s.stands {
-						t.Errorf("after the next launch a link stands there: %v (%v), want %v", linked, err, s.stands)
+					if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+						t.Errorf("after the next launch %v stands there (%v), want no link", fi, err)
 					}
 					for _, f := range mem.Files {
-						if got := readBoxFile(dir, s.under(f.Path)); !s.stands && got != f.Content {
+						if got := readBoxFile(dir, s.under(f.Path)); got != f.Content {
 							t.Errorf("the next launch left %s reading %q, want the seat's", f.Path, got)
 						}
 					}
@@ -741,7 +743,7 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 	stood := 0
 	for name, s := range linkedStores(t) {
 		b, mem, ok := s.below(PathsFor(storesBox(t)))
-		if !ok || !s.stands {
+		if !ok || !s.beside {
 			continue
 		}
 		stood++
@@ -749,6 +751,7 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 			t.Run(name+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 				box := storesBox(t)
+				repositoryWorkspace(t, box)
 				dir := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
 				target := leadTarget(t, box, leadsHome)
 				put(t, target, theOwnFile, theOwnText)
@@ -777,10 +780,11 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				left := leftByPath(take)
+				maps.DeleteFunc(left, func(p string, _ executorkeep.LeftOutReason) bool { return !within(p, s.scope.stored()) })
 				want := map[string]executorkeep.LeftOutReason{s.scope.stored() + "/" + b.top: executorkeep.LeftDelivered}
-				if len(take.Changes) != 0 || !maps.Equal(leftByPath(take), want) {
-					t.Errorf("the take changes %v and leaves out %v, want none and %v", keysOf(changesByPath(take)),
-						leftByPath(take), want)
+				if len(take.Changes) != 0 || !maps.Equal(left, want) {
+					t.Errorf("the take changes %v and leaves out %v there, want none and %v", keysOf(changesByPath(take)), left, want)
 				}
 			})
 		}
@@ -863,7 +867,8 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 }
 
 // A LISTING OF THE MOST FILES ENDS INSIDE ITS COMMAND'S TIME, read the slowest
-// way each was measured to be, and has room for every scope of a row.
+// way each was measured to be, and the first scope of a row, which leaves each
+// after it its room, has half of it still.
 //
 // Mutation, red: double either files' bound.
 func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
@@ -877,12 +882,12 @@ func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 			continue
 		}
 		var left int
-		for _, sc := range row.Scopes {
+		for _, sc := range row.Scopes[1:] {
 			left += memoryListBounds.left(sc.File)
 		}
 		if 2*left > memoryListingMaxFiles {
-			t.Errorf("%s's %d scopes are left %d files of a listing's %d, more than half", h.Name(),
-				len(row.Scopes), left, memoryListingMaxFiles)
+			t.Errorf("%s's first scope leaves the %d after it %d files of a listing's %d, more than half", h.Name(),
+				len(row.Scopes)-1, left, memoryListingMaxFiles)
 		}
 	}
 }

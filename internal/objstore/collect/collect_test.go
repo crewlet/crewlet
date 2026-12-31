@@ -78,10 +78,6 @@ func (s *fakeSource) Required(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&fakeWalk{s: s}}
 }
 
-// Moved is the same walk: every reference the source names is a required
-// table's, and a store move walks the required tables too.
-func (s *fakeSource) Moved(at statelog.Position) []objstore.Walk { return s.Required(at) }
-
 // Named is each of among that the source names, every one of them a required table's.
 func (s *fakeSource) Named(_ context.Context, among []objstore.Key,
 	_ statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {

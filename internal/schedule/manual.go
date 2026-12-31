@@ -183,8 +183,7 @@ var (
 	// their inboxes until one exists: a run sent now would wait behind that
 	// hold and start whenever a provider arrived.
 	ErrNoModel = errors.New("schedule: the company configures no model to run a fire on")
-	// ErrNotPublishing is a node that wakes no seats: one running no
-	// company, or in a maintenance mode.
+	// ErrNotPublishing is a node that wakes no seats: one running no company.
 	ErrNotPublishing = errors.New("schedule: this node publishes no fires")
 )
 

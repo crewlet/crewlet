@@ -15,7 +15,7 @@
  * picked as Admin — one switch that includes every app — and one box per app.
  */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { useState } from "react";
@@ -708,6 +708,21 @@ describe("a person created on a seat", () => {
     expect(
       within(dialog).getByText("https://crewlet.example.com/dashboard#/reset/c-first.s3cret"),
     ).toBeTruthy();
+  });
+
+  // Mutation: only mark the field, which may stand out of sight of the button.
+  test("a login no person can have posts nothing, says so on the foot, and is gone to", async () => {
+    const eng = engine({ "POST /iam/people": [json(201, CREATED)] });
+    const dialog = create();
+    fireEvent.change(within(dialog).getByLabelText("Email address"), {
+      target: { value: "dee.ray@example.com" },
+    });
+    const login = within(dialog).getByLabelText(/^Login/);
+    fireEvent.change(login, { target: { value: "ci:release" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add person" }));
+    expect(dialog.querySelector(".modal-outcome")!.textContent).toMatch(/^Nothing was saved/);
+    await waitFor(() => expect(document.activeElement).toBe(login));
+    expect(eng.writes()).toEqual([]);
   });
 
   // RECORDED AND NOT YET APPLIED HERE (202) is still a create the engine

@@ -112,6 +112,7 @@ import { RedirectStep } from "./RedirectStep.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import { agentAddress, type ConnectionTo } from "./integrations/address.ts";
+import "~/styles/integrations.css";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -1416,7 +1417,7 @@ export function SetupForm({
   const checks = onForm().filter(({ section, r }) =>
     testOffered(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? [])),
   );
-  return (
+  const form = (
     // IN PLACE, in the tool's own pane: the directory stays beside it, and the
     // header above it already names the tool, so the form's heading names
     // the gesture. A form, so Enter in a field submits as the dialog did.
@@ -1634,6 +1635,13 @@ export function SetupForm({
           )}
         </div>
       </div>
+    </form>
+  );
+  return (
+    <>
+      {form}
+      {/* BESIDE THE FORM, NEVER IN IT: the question is a form of its own, whose
+          submit React hands up through the portal, so in it "Leave" saved. */}
       <ConfirmModal
         open={leaving !== null}
         destructive
@@ -1647,7 +1655,7 @@ export function SetupForm({
           leaving?.();
         }}
       />
-    </form>
+    </>
   );
 
   /** The requirement a `{field}` reference in a section's words names. */

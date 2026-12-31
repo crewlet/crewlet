@@ -69,12 +69,12 @@ type closedDecision[D ~string] struct {
 	boundary     provenance.Boundary
 }
 
-// decided is what a model submitted, the words beside it, and which model of which entry
-// that was, known also where it submitted nothing.
+// decided is what a model submitted, the words beside it, and which entry it was, known also
+// where it submitted nothing.
 type decided[D ~string] struct {
-	answer       D
-	words        string
-	entry, model string
+	answer D
+	words  string
+	entry  string
 }
 
 // decide asks q on d and answers what was submitted, within [decisionRounds] and
@@ -97,7 +97,7 @@ func decide[D ~string](ctx context.Context, d decisionDeps, q closedDecision[D])
 	surf.mu.Lock()
 	defer surf.mu.Unlock()
 	got := surf.got
-	got.entry, got.model = run.ProviderKey, run.Model
+	got.entry = run.ProviderKey
 	if got.answer == "" {
 		return got, errUndecided
 	}

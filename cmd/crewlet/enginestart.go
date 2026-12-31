@@ -261,7 +261,7 @@ func checkStart(ctx context.Context, flags *nodeFlags, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.InfoContext(ctx, "start_checked", "node", planned.nodeID, "mode", planned.mode, "company_masked", masked,
+	log.InfoContext(ctx, "start_checked", "node", planned.nodeID, "company_masked", masked,
 		"detail", "the node's files, its flags and its keyring let it start; what its store, its log file "+
 			"and its ports would keep it from is the start's to find, and so are the rules of a "+
 			"company file whose credentials are masked")

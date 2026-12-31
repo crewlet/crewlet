@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -1137,6 +1138,10 @@ type runIdentity struct {
 	turn         steer.Turn
 	trace        events.TraceContext
 	conversation string
+
+	// emails is what the turn holds of its agent's emails, as far as the record it is read off says
+	// ([events.Event.Emails]).
+	emails executorkeep.EmailHeld
 }
 
 func identityOfRef(ref sandbox.TurnRef) runIdentity {
@@ -1144,7 +1149,7 @@ func identityOfRef(ref sandbox.TurnRef) runIdentity {
 		turn: steer.Turn{Agent: ref.AgentID, AgentHandle: ref.AgentHandle, Role: ref.Role,
 			TurnID: ref.TurnID, WorkKey: ref.WorkKey},
 		trace:        events.TraceContext{TraceID: ref.TraceID, ParentSpanID: ref.SpanID},
-		conversation: ref.ConversationKey,
+		conversation: ref.ConversationKey, emails: executorkeep.EmailOf(ref.ConversationKey).With(ref.Emails),
 	}
 }
 
@@ -1153,7 +1158,7 @@ func identityOfRun(run sandbox.PendingRun) runIdentity {
 		turn: steer.Turn{Agent: run.AgentID, AgentHandle: run.AgentHandle, Role: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey},
 		trace:        events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID},
-		conversation: run.ConversationKey,
+		conversation: run.ConversationKey, emails: run.EmailsHeld(),
 	}
 }
 
@@ -1172,7 +1177,7 @@ func (s *runSteers) publish(ctx context.Context, ident runIdentity, note steer.N
 	if !at.IsZero() {
 		ev.Timestamp = at.UTC()
 	}
-	ev.Source = ident.turn.Role
+	ev.Source, ev.Emails = ident.turn.Role, ident.emails
 	return s.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }
 
@@ -2564,9 +2569,23 @@ func (i *runInbox) confirm(ctx context.Context, launch string, candidates []open
 		// RECORDED, ITS ANSWER LOST: reported now.
 		taken = settled
 	}
-	i.steers.delivered(ctx, i.ident, taken, notesTaken(candidates, taken))
-	i.steers.joined(ctx, i.ident, wakesTaken(candidates, taken))
+	ident := i.identity(ctx)
+	i.steers.delivered(ctx, ident, taken, notesTaken(candidates, taken))
+	i.steers.joined(ctx, ident, wakesTaken(candidates, taken))
 	return taken, nil
+}
+
+// identity is whom the notes that i reports were read by, WITH WHAT THE TURN HOLDS OF ITS AGENT'S EMAILS BY ITS ROW
+// NOW: a run comes to hold them as it works, long after its inbox opened. Where the row can't be read it holds some,
+// as [toolEvents.EmailsHeld] has it.
+func (i *runInbox) identity(ctx context.Context) runIdentity {
+	out := i.ident
+	held, err := i.steers.store.HoldEmails(ctx, out.turn.TurnID, executorkeep.EmailNone)
+	if err != nil {
+		held = executorkeep.EmailOfMany
+	}
+	out.emails = executorkeep.EmailOf(out.conversation).With(held)
+	return out
 }
 
 // wakesTaken is the wake items of candidates a take recorded read, each with
@@ -2617,8 +2636,8 @@ func (i *runInbox) confirmedBefore(ctx context.Context, run sandbox.PendingRun, 
 			}
 		}
 	}
-	i.steers.delivered(ctx, i.ident, held, notes)
-	i.steers.joined(ctx, i.ident, wakes)
+	i.steers.delivered(ctx, identityOfRun(run), held, notes)
+	i.steers.joined(ctx, identityOfRun(run), wakes)
 }
 
 // Close ends the inbox — see [mcpbridge.SteerInbox].

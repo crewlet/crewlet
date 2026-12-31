@@ -20,12 +20,34 @@ import (
 // server ([Engine.emailTests]). A model's sign-in and its limits are known without asking it,
 // and don't say that it answers. So each gets ONE REAL QUESTION, about an invented email, after
 // a start and after a change of the model or of what signs it in, and is asked again each hour
-// until it answers one. Any other time a test costs nothing, however long the door waits for
-// another one, such as a DNS entry that somebody has yet to write.
+// until it answers one, or every few minutes where emails may wait for it. Any other time a test costs
+// nothing, however long the door waits for another one, such as a DNS entry that somebody has yet
+// to write.
+//
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that was asked about one and broke off, was too late, or
+// gave none of the words may do so with every email or have choked on that one alone, so the next test asks
+// it itself. One that has answered an email since needs no question.
 
-// emailTrialEvery is how often a model that gave no answer is asked again. What keeps it from
-// answering is somebody's to mend, and a mended sign-in or another model is tried at once.
-const emailTrialEvery = time.Hour
+// The tests of the two models.
+const (
+	emailModelTest       = "check_model"
+	emailSecondModelTest = "check_second_model"
+)
+
+const (
+	// emailTrialEvery is how often a model that gave no answer is asked again while no email here needs it.
+	// What keeps it from answering is somebody's to mend, and a mended sign-in or another model is tried at
+	// once.
+	emailTrialEvery = time.Hour
+
+	// emailTrialAtWork is the same while emails may wait for it. For the first model that is wherever this
+	// server works on emails: what agents write waits for its next trial ([Engine.emailModelHeld]). THE SECOND
+	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is behind an open door. An email that comes in there is
+	// checked whatever the last trial found, and an operator hears of a no after five minutes (the alarm
+	// `email_not_taken`): one that is over within three raises none. A question is some 3,000 tokens at most,
+	// and none for a model that breaks off at once.
+	emailTrialAtWork = 3 * time.Minute
+)
 
 // emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
 // how each of the two was tried.
@@ -33,9 +55,20 @@ type emailChecks struct {
 	line checkLine
 	// first and second are touched by the worker that asks their tests, and by nobody else.
 	first, second emailTrial
-	// stamped is the minute in which a full budget last heard that it turned an email away
-	// ([emailChecker.Ready]).
-	stamped atomic.Int64
+	// heard is how the first and the second did at the last email they were asked about, nil where none has
+	// shown it since the test last looked.
+	heard [2]atomic.Pointer[emailHeard]
+	// stamped is the minute in which each full budget last heard that it turned an email away, by the
+	// scope that a refusal of a [checkMeter] names.
+	stamped sync.Map
+}
+
+// isNews is whether the budget with this scope hears now that it turned an email away, which it does
+// once a minute.
+func (c *emailChecks) isNews(scope string, now time.Time) bool {
+	minute := now.Unix() / 60
+	last, _ := c.stamped.Swap(scope, minute)
+	return last != minute
 }
 
 // of is how the first or the second model was tried.
@@ -44,6 +77,21 @@ func (c *emailChecks) of(second bool) *emailTrial {
 		return &c.second
 	}
 	return &c.first
+}
+
+// emailHeard is whether a model answered an email with one of the words, and which one that was
+// ([checkModel.identity]): the settings can name another one, or its sign-in change, while it reads.
+type emailHeard struct {
+	of       string
+	answered bool
+}
+
+// hears is where the checks of emails tell the test of the first or the second model how it did.
+func (c *emailChecks) hears(second bool) *atomic.Pointer[emailHeard] {
+	if second {
+		return &c.heard[1]
+	}
+	return &c.heard[0]
 }
 
 // emailModels is what c runs each of the two checks on, an entry or a fleet, or why none
@@ -78,19 +126,35 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	if err != nil {
 		return m.told(err)
 	}
-	if err = c.meter(company, checkFirst).room(ctx); err != nil {
+	if err = c.meter(company, checkFirstOfAll).room(ctx); err != nil {
 		return m.told(err)
 	}
-	of, now := m.identity(), e.now()
-	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < emailTrialEvery) {
+	of, now, every := m.identity(), e.now(), emailTrialEvery
+	if e.emailDoorOpen() || !second && e.emailWorks() {
+		every = emailTrialAtWork
+	}
+	// WHAT EMAILS HAVE SHOWN of this very model since the last test: an answer is as good as a trial's, and
+	// after a failure the yes of the last trial says nothing more.
+	switch heard := e.email.checks.hears(second).Swap(nil); {
+	case heard == nil || heard.of != of:
+	case heard.answered:
+		*last = emailTrial{of: of, at: now, MailTest: m.told(nil)}
+	case last.Answer == coord.MailYes:
+		*last = emailTrial{}
+	}
+	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < every) {
 		return last.MailTest
 	}
 	if err = c.trial(ctx, company, second); err != nil {
 		switch noWordIn(err).Why {
 		case noWordSilent, noWordLate, noWordFailed:
+			until := "; until it answers no email is taken"
+			if !second {
+				until += ", and what agents write waits for its check"
+			}
 			log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
-				"detail", "it was asked about an invented email, and is asked again in an hour, or as soon as "+
-					"the model or its sign-in changes; no email is taken until it answers")
+				"detail", "it was asked about an invented email, and is asked again in "+statelog.SpokenWait(every)+
+					", or as soon as the model or its sign-in changes"+until)
 		default:
 			// That says nothing of the model. What it was is seen without a question for as long as it
 			// lasts, so the first test after it asks the model.
@@ -106,7 +170,7 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 func (c emailChecker) trial(ctx context.Context, company *Company, second bool) error {
 	ctx, cancel := context.WithTimeout(ctx, emailCheckTime)
 	defer cancel()
-	a := checkAsker{emailChecker: c, company: company, rank: checkFirst, trial: true}
+	a := checkAsker{emailChecker: c, company: company, checkFor: checkFirstOfAll, trial: true}
 	_, _, err := mailcheck.In(ctx, func(ctx context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
 		if q.Second != second {
 			// The other one isn't asked, and an objection of its lets this one be.
@@ -169,6 +233,9 @@ func (m checkModel) told(err error) coord.MailTest {
 	case noWordUncounted:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "The coordination store doesn't answer, so nobody can " +
 			"say whether the budget " + no.Of + " has room for the checks of email."}
+	case noWordUnread:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "What was written before an email can't be read, so the " +
+			"model was not asked about it."}
 	case noWordOff:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "Email went off before the model answered."}
 	}

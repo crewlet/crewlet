@@ -43,7 +43,7 @@ func TestTheSuiteTakesEveryStep(t *testing.T) {
 	taken := &steps{taken: map[book.Arrow]bool{}}
 	t.Run("suite", func(t *testing.T) {
 		booktest.Run(t, func(_ *testing.T, l func() book.Limits) booktest.Book {
-			return &noted{Book: booktest.New(l), steps: taken, before: map[uuid.UUID]email.State{}}
+			return &noted{Book: booktest.New(l), steps: taken, before: map[uuid.UUID]email.Message{}}
 		})
 	})
 	for _, a := range book.Arrows() {
@@ -64,30 +64,30 @@ type noted struct {
 	booktest.Book
 	steps  *steps
 	mu     sync.Mutex
-	before map[uuid.UUID]email.State
+	before map[uuid.UUID]email.Message
 }
 
 // note calls a verb, which returns the email it was about, and compares the book with what
-// it was before.
+// it was before. One that a verb about another email only puts off has taken a step as well.
 func (n *noted) note(ctx context.Context, by book.Verb, call func() (uuid.UUID, error)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	at, err := call()
 	list, _, _ := n.List(ctx, email.Filter{})
-	now := map[uuid.UUID]email.State{}
+	now := map[uuid.UUID]email.Message{}
 	for _, m := range list {
-		now[m.ID] = m.State
+		now[m.ID] = m
 	}
 	n.steps.mu.Lock()
 	defer n.steps.mu.Unlock()
-	for id, state := range now {
-		if old := n.before[id]; old != state || id == at && err == nil {
-			n.steps.taken[book.Arrow{From: old, To: state, By: by}] = true
+	for id, m := range now {
+		if old := n.before[id]; old.State != m.State || !old.Due.Equal(m.Due) || old.Reason != m.Reason || id == at && err == nil {
+			n.steps.taken[book.Arrow{From: old.State, To: m.State, By: by}] = true
 		}
 	}
 	for id, old := range n.before {
-		if now[id] == "" {
-			n.steps.taken[book.Arrow{From: old, By: by}] = true
+		if now[id].State == "" {
+			n.steps.taken[book.Arrow{From: old.State, By: by}] = true
 		}
 	}
 	n.before = now
@@ -155,7 +155,7 @@ func (n *noted) Delete(ctx context.Context, f email.Filter) (deleted int, err er
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, m := range had {
-		if n.before[m.ID] == m.State {
+		if n.before[m.ID].State == m.State {
 			n.steps.mu.Lock()
 			n.steps.taken[book.Arrow{From: m.State, To: m.State, By: book.VerbDelete}] = true
 			n.steps.mu.Unlock()

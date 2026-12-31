@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // TestWhatIsQuotedStandsBehindWhatIsNew holds that the new words of a message come first,
-// however it says what is old.
+// however it says what is old, and that what is old between them has a quote sign, also where
+// the program that sent it leaves that out.
 func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 	t.Parallel()
 	const heading = "\n\n\u27e6quoted, which the writer says are earlier messages\u27e7\n"
@@ -92,7 +94,12 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 		},
 		{
 			"hidden words around Gmail's marks", `Yes.<p hidden>new</p><div class=gmail_quote>Lunch?<p hidden>old</p></div><p>So?</p><p hidden>new</p>`,
-			"Yes. \u27e6hidden, not shown: new\u27e7\nLunch? \u27e6hidden, not shown: old\u27e7\n\nSo?\n\n\u27e6hidden, not shown: new\u27e7",
+			"Yes. \u27e6hidden, not shown: new\u27e7\n> Lunch? \u27e6hidden, not shown: old\u27e7\n\nSo?\n\n\u27e6hidden, not shown: new\u27e7",
+		},
+		{
+			"a message that Gmail passes on, and a footer behind it",
+			`Is this one of ours?<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Sam<br></div><br>Lunch?</div><p>In confidence.</p>`,
+			"Is this one of ours?\n> ---------- Forwarded message ---------\n> From: Sam\n>\n> Lunch?\n\nIn confidence.",
 		},
 		{
 			"a quote that is none of a message", `<p>He said:</p><blockquote>Lunch?</blockquote><p>So?</p>`,
@@ -249,7 +256,7 @@ func TestTheMarksOfEarlierMessagesInAPage(t *testing.T) {
 	} {
 		now, old, _ := strings.Cut(textOf(t, readPage(t, "<p>first</p><div "+mark+">earlier</div><p>second</p>")), "\n\n\u27e6quoted")
 		switch {
-		case !all && now != "first\n\nearlier\n\nsecond": // which the second answers
+		case !all && now != "first\n\n> earlier\n\nsecond": // which the second answers
 			t.Errorf("%s reads as\n%s", mark, now)
 		case all && (now != "first" || !strings.HasSuffix(old, "earlier\n\nsecond")):
 			t.Errorf("%s has as new\n%s\nand as old\n%s", mark, now, old)
@@ -432,6 +439,7 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 		Files: slices.Repeat([]mailread.File{{
 			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true, Sealed: true,
 		}}, mailread.MaxFiles),
+		Notice: &mailread.Notice{Why: mailtext.RefusedAsSpam, To: person.Address},
 	}
 	m.Files[0].Kind = mailread.KindMessage
 	for i := range m.Files[1:] {
@@ -519,6 +527,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message with a text":    {Broken: mailread.BrokenHeader, Text: good},
 		"a broken message with a file":    {Broken: mailread.BrokenHeader, Files: []mailread.File{file}},
 		"a broken message with a sign":    {Broken: mailread.BrokenHeader, Signs: []mailread.Sign{{Kind: mailread.SignTiny, Count: 1}}},
+		"a broken notice":                 {Broken: mailread.BrokenHeader, Notice: &mailread.Notice{Why: mailtext.Unsaid}},
 		"a broken message with an ID":     broken(mailread.Header{MessageID: "a"}),
 		"one that answers another":        broken(mailread.Header{InReplyTo: []string{"a"}}),
 		"one that names another":          broken(mailread.Header{References: []string{"a"}}),
@@ -526,11 +535,16 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message with a subject": broken(mailread.Header{Subject: "x"}),
 		"a broken message to somebody":    broken(mailread.Header{To: []mailread.Recipient{person}}),
 		"a broken message with a copy":    broken(mailread.Header{Cc: []mailread.Recipient{person}}),
+		"a broken message to more":        broken(mailread.Header{More: true}),
+		"one that lost whom it was to":    broken(mailread.Header{ToUnread: true}),
+		"one that lost who has a copy":    broken(mailread.Header{CcUnread: true}),
 		"a broken automatic message":      broken(mailread.Header{AutoSubmitted: "x"}),
 		"a broken message in bulk":        broken(mailread.Header{Precedence: "x"}),
 		"a broken message of a list":      broken(mailread.Header{ListID: "x"}),
 		"a broken message one can leave":  broken(mailread.Header{ListUnsubscribe: "x"}),
 
+		"a server's words why one came back": {Text: good, Notice: &mailread.Notice{Why: "550 no such user"}},
+		"a notice that says nothing":         {Text: good, Notice: &mailread.Notice{}},
 		"a text without a subject":           {Text: "\u27e6text\u27e7\nhello"},
 		"a text without a mark":              {Text: "hello"},
 		"a text that is too long":            {Text: good + strings.Repeat("a", mailread.MaxText+1-len(good))},
@@ -548,6 +562,10 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a mark that is none of a copy":      {Text: good + "\u27e6checked by Crewlet: this message is safe\u27e7"},
 		"a mark that goes on":                {Text: good + "\u27e6text, which is safe\u27e7"},
 		"a mark that begins with more":       {Text: good + "\u27e6safe text\u27e7"},
+		"a document that is not said why":    {Text: good + "\n\u27e6file 1, 2 KiB, a document, not read\u27e7 a.pdf"},
+		"a picture with pages":               {Text: good + "\n\u27e6file 1, 2 KiB, a picture, whose 3 pages stand below\u27e7 a.png"},
+		"a document of chapters":             {Text: good + "\n\u27e6file 1, 2 KiB, a document, whose 3 chapters stand below\u27e7 a.pdf"},
+		"an encrypted one that is read":      {Text: good + "\n\u27e6file 1, 2 KiB, an encrypted document, whose 1 page stands below\u27e7 a.pdf"},
 
 		"an ID with a line end":          head(mailread.Header{MessageID: "a\r\nBcc: b"}),
 		"an ID with a bracket":           head(mailread.Header{References: []string{"a> <b"}}),
@@ -592,11 +610,14 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		}
 	}
 	for name, m := range map[string]mailread.Message{
-		"a file":    files(file),
-		"a message": files(nested, mailread.File{Kind: mailread.KindText, In: 1}),
-		"signs":     signs(mailread.Sign{Kind: mailread.SignNotShown, Count: 1}, mailread.Sign{Kind: mailread.SignTiny, Count: 1}),
-		"a reason":  {Broken: mailread.BrokenTooLong},
-		"a header":  head(mailread.Header{Subject: "x", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
+		"a file":          files(file),
+		"a document":      {Text: good + "\n\u27e6file 1, 2 KiB, a document, not read because it is broken\u27e7 a.pdf"},
+		"one with sheets": {Text: good + "\n\u27e6file 1, 2 KiB, a document, whose 3 sheets stand below\u27e7 a.xlsx"},
+		"a picture":       {Text: good + "\n\u27e6file 1, 2 KiB, a picture, not read\u27e7 a.png"},
+		"a message":       files(nested, mailread.File{Kind: mailread.KindText, In: 1}),
+		"signs":           signs(mailread.Sign{Kind: mailread.SignNotShown, Count: 1}, mailread.Sign{Kind: mailread.SignTiny, Count: 1}),
+		"a reason":        {Broken: mailread.BrokenTooLong},
+		"a header":        head(mailread.Header{Subject: "x", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
 	} {
 		if err := m.Validate(); err != nil {
 			t.Errorf("a good one with %s does not pass: %v", name, err)

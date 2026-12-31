@@ -161,7 +161,7 @@ func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
 		if name == "no witness can be read" || name == "nor its row" {
 			continue
 		}
-		for _, want := range []string{"emptied the broker on purpose", "where any node raises stream_copy_short or stream_writes_stopped", "copy this node's stream.store_dir before that start"} {
+		for _, want := range []string{"emptied the broker on purpose", "Where any node raises stream_copy_short or stream_writes_stopped", "copy this node's stream.store_dir before that start"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s says %q, want %q in it", name, said, want)
 			}

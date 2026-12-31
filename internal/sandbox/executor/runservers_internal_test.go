@@ -318,7 +318,7 @@ func TestARunNamesTheServersItWentWithout(t *testing.T) {
 			t.Parallel()
 			p := Paths{Home: t.TempDir(), Box: "b"}
 			servers := map[string]sandbox.MCPServer{"crewlet": {AlwaysLoaded: true}}
-			for _, name := range []string{"bare", "file", "dir", "fine", "down", "reached", "said", "odd", "both"} {
+			for _, name := range []string{"bare", "file", "dir", "fine", "down", "reached", "said", "odd", "both", "mute"} {
 				servers[name] = sandbox.MCPServer{Command: "true"}
 			}
 			// One of the seat's own over the engine's bridge, which stays an address.
@@ -341,13 +341,14 @@ func TestARunNamesTheServersItWentWithout(t *testing.T) {
 				run(serverScript(sandbox.MCPServer{Command: command}, outcome(name)))
 			}
 			write(outcome("down"), "could not be reached")
+			write(outcome("mute"), "did not answer")
 			write(outcome("reached"), "answered")
 			write(outcome("odd"), madeUp)
 			write(outcome("both"), "refused the sign-in")
 			write(p.mcpMissing(), "said\nboth\nreached\ncrewlet\n"+madeUp+"\n")
 			want := ""
 			for _, line := range []string{"bare could not be started", "both refused the sign-in", "dir could not be started",
-				"down could not be reached", "file could not be started", "said did not start"} {
+				"down could not be reached", "file could not be started", "mute did not answer", "said did not start"} {
 				want += "crewlet: the MCP server " + line + ", so the run went without its tools\n"
 			}
 			if got := run(serversSaid(p, servers)); got != want {

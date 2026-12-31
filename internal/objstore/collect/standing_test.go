@@ -205,58 +205,6 @@ func TestTheAuditAsksOnlyAfterRequiredReferences(t *testing.T) {
 	}
 }
 
-// A STORE MOVE WALKS THE REQUIRED AND THE DERIVED TABLES, AND NEVER A RETIRED
-// ONE (ADR-0081), while the audit walks the Required tables alone: a derived
-// object left behind by a move is one every node of the moved fleet builds
-// again, and a retired one is one no reader of the moved fleet is left to
-// want. Every reference a move's walk hands on carries its table's standing,
-// which is how the move tells an object it owes the target from one it copies
-// where the source has it.
-func TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone(t *testing.T) {
-	t.Parallel()
-	h := newStandingHarness(t)
-	live := h.putObject("a file's bytes")
-	h.name(liveRefs, live, "file.md")
-	replaced := h.putObject("the bytes a rewrite replaced")
-	h.name(retiredRefs, replaced, "replaced.md")
-	index := h.putObject("an index the engine builds again")
-	h.name(derivedRefs, index, "index")
-	box := h.putObject("a sealed box a reader goes on without")
-	h.name(expendableRefs, box, "box")
-
-	walked := func(walks []objstore.Walk) map[objstore.Key]objstore.Standing {
-		t.Helper()
-		out := map[objstore.Key]objstore.Standing{}
-		for _, w := range walks {
-			for {
-				page, whole, err := w.Next(t.Context())
-				if err != nil || !whole {
-					t.Fatalf("a walk's page = %v (whole %v)", err, whole)
-				}
-				if len(page) == 0 {
-					break
-				}
-				for _, ref := range page {
-					out[ref.Object.Key] = ref.Standing
-				}
-			}
-		}
-		return out
-	}
-	src := h.c.opts.References[0]
-	if got, want := walked(src.Moved(statelog.Position{})), map[objstore.Key]objstore.Standing{
-		live.Key: objstore.Required, index.Key: objstore.Derived,
-	}; !maps.Equal(got, want) {
-		t.Errorf("a store move walked %v; want the live object and the derived one, each with "+
-			"its table's standing, and neither the retired nor the expendable one", got)
-	}
-	if got, want := walked(src.Required(statelog.Position{})), map[objstore.Key]objstore.Standing{
-		live.Key: objstore.Required,
-	}; !maps.Equal(got, want) {
-		t.Errorf("the audit walked %v; want the live object alone", got)
-	}
-}
-
 // WHAT AN OBJECT HAS TO BE IS SAID BY THE REQUIRED TABLES' ROWS ALONE: the company is owed no object that another names.
 func TestARequiredRowSaysWhatItsObjectHasToBe(t *testing.T) {
 	t.Parallel()
@@ -272,8 +220,7 @@ func TestARequiredRowSaysWhatItsObjectHasToBe(t *testing.T) {
 	}
 	h.name(liveRefs, h.putObject("another file's bytes"), "another.md")
 	among = append(among, h.putObject("what no row names").Key)
-	want := map[objstore.Key]objstore.Reference{live.Key: {Object: live, NamedBy: "live_refs.md", Table: "live_refs",
-		Standing: objstore.Required}}
+	want := map[objstore.Key]objstore.Reference{live.Key: {Object: live, NamedBy: "live_refs.md", Table: "live_refs"}}
 	if got, whole, err := h.c.opts.References.Named(t.Context(), among, false); err != nil || !whole || !maps.Equal(got, want) {
 		t.Errorf("of all these the rows say %+v (all of them: %t), %v; want %+v", got, whole, err, want)
 	}
@@ -456,9 +403,8 @@ func TestADerivedReferenceIsKeptAndNeverAudited(t *testing.T) {
 // ELSE (ADR-0081): a sealed box a conversation's next turn may restore is kept
 // from collection while its row names it, and goes at the next pass once the
 // row does, with no grace of its own. The audit never asks after it (covered
-// with the other standings in TestTheAuditAsksOnlyAfterRequiredReferences), a
-// store move never walks it (TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone),
-// and no backup carries it (internal/backup).
+// with the other standings in TestTheAuditAsksOnlyAfterRequiredReferences), and
+// no backup carries it (internal/backup).
 func TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands(t *testing.T) {
 	t.Parallel()
 	h := newStandingHarness(t)

@@ -36,9 +36,9 @@ const atlasCollectDutyName = collect.DutyName
 // peer read the same vendor beside it.
 const atlasCollectDutyTTL = collect.VisitDeadline + 2*collect.Tick
 
-// startAtlasCollect arms the duty on a data node that publishes, the holder
-// of the atlas log's writer; a node without one, or without a coordination
-// store, runs no loop and says so once. Registration is static and the
+// startAtlasCollect arms the duty on a data node, the holder of the atlas
+// log's writer; a node without one, or without a coordination store, runs no
+// loop and says so once. Registration is static and the
 // document read per tick: connected integrations move under a running loop,
 // and a source whose block is gone answers [integration.ErrNotConfigured].
 func (e *Engine) startAtlasCollect(ctx context.Context) {
@@ -50,7 +50,7 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 	reader, writer, ok := e.atlasLogSides()
 	if !ok {
 		log.InfoContext(ctx, "atlas_collect_idle",
-			"detail", "this node holds no atlas log it publishes to, so a data node reads the vendors for the atlas")
+			"detail", "this node holds no atlas log, so a data node reads the vendors for the atlas")
 		return
 	}
 	store, err := collect.NewCoordStore(e.backends.Fleet)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
@@ -40,6 +41,10 @@ type SessionPlansAnswer struct {
 	// Plans is what the session's harness keeps them as, whether a person may
 	// reset them, and the files read where State is `read`.
 	Plans executor.Plans `json:"plans"`
+
+	// EmailsWithheld says why the plans are missing, absent where they are not
+	// ([emailWords]).
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 
 	// Reset is the conversation's newest plan reset, null where none is kept.
 	Reset *PlansResetShown `json:"reset"`
@@ -104,11 +109,15 @@ func (s Sources) executorSessionPlans(ctx context.Context, p Params) (any, error
 	if page.Reread {
 		level = executorread.ReadAgain()
 	}
-	shown := sessionRowOf(read.Session)
+	words := s.emailWords()
+	shown, whole := words.session(ctx, read.Session, read.Session.Emails)
 	shown.NotContinuable = plansContinuity
+	if !whole {
+		page.Why, page.Plans.Files = types.ReasonLine(page.Why), []executor.PlanFile{}
+	}
 	return SessionPlansAnswer{
 		Handle: seat.Handle, Session: shown, State: page.State, Why: page.Why, Plans: page.Plans,
-		Reset:     resetShown(read.Session),
+		Reset: resetShown(read.Session), EmailsWithheld: words.note(),
 		Bounds:    PlansBounds{Bytes: executorkeep.SessionPlansMaxBytes, Files: executor.PlansMaxFiles},
 		ReadLevel: level.Level, Position: read.Position, Complete: read.Complete,
 	}, nil

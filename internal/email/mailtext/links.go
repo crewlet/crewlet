@@ -22,10 +22,10 @@ type Link struct {
 	Key string
 }
 
-// Links are the addresses in a text, in their order: whatever has a scheme before it, and each
-// name that ends as a host's does (publicsuffix.org), with its port, its path and the name
-// before its @. Stops and brackets around one are the sentence's, and one inside another is
-// one of its own.
+// Links are the addresses in a text, in their order: whatever has a scheme before it, each name
+// that ends as a host's does (publicsuffix.org), with its port, its path and the name before its
+// @, and an email address WHATEVER IT ENDS IN, since programs make a link of that by its shape.
+// Stops and brackets around one are the sentence's, and one inside another is one of its own.
 //
 // Programs differ in what they make a link of, so this takes what any of them would: rather
 // setup.sh, which is a file, than none in "evil.com's page". So a host counts wherever it ends,
@@ -111,7 +111,14 @@ func linksIn(run string) []Link {
 		if part := cmp.Or(fourNumbers(name), knownScheme(name, behind)); part != "" { // whatever touches it
 			from, name = from+len(name)-len(part), part
 		}
+		local := from // where the name before its @ begins
+		if from > last && run[from-1] == '@' {
+			local = last + len(strings.TrimRightFunc(run[last:from-1], isBeforeAt))
+		}
 		host := hostIn(name)
+		if host == "" && local < from-1 {
+			host = mailHostIn(name)
+		}
 		begin, to := from, from+len(host) // of the address, which stands behind the scheme
 		switch scheme := schemeLength(name, behind); {
 		case host == "" && scheme > 0:
@@ -120,10 +127,8 @@ func linksIn(run string) []Link {
 		case host == "" || isLocal:
 			continue
 		default:
-			if from > last && run[from-1] == '@' { // of email, with the name before it
-				if local := last + len(strings.TrimRightFunc(run[last:from-1], isBeforeAt)); local < from-1 {
-					from, begin = local, local
-				}
+			if local < from-1 { // of email
+				from, begin = local, local
 			}
 			if host == name {
 				to += pathLength(behind)
@@ -267,6 +272,19 @@ func hostIn(name string) string {
 		return name
 	}
 	return ""
+}
+
+// mailHostIn is the longest beginning of a name behind an @ that is a domain of email, whatever its
+// ending: without a word that touches it.
+func mailHostIn(name string) string {
+	if dot := strings.LastIndexAny(name, dots); dot >= 0 {
+		_, size := utf8.DecodeRuneInString(name[dot:])
+		name = name[:dot+size+wordLength(name[dot+size:])]
+	}
+	if !isDomain(name) {
+		return ""
+	}
+	return name
 }
 
 // isEnding is whether a label is the last one of names that somebody can have.

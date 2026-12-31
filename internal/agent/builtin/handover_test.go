@@ -98,6 +98,7 @@ var handsOverWords = map[string]string{
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
+	builtin.ListEmailsTool:           "TestTheListOfConversationsSaysWhoseWordsItHolds",
 	builtin.SignUpEmailTool:          "TestWhatASiteSentIsNobodysOrder",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
@@ -481,11 +482,13 @@ func newSweepRig(t *testing.T) *sweepRig {
 	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+	mailed.WorkingFor = types.OutsiderOf(came.Thread)
 
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		Email:      emailDepsOver(emails),
+		Emails:     emailPastOver(&heldRows{}),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),

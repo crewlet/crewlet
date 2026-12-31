@@ -12,7 +12,7 @@ import (
 // EVERY FILTER WITH AN INDEX OF ITS OWN SEEKS IT, rather than walking the whole
 // log newest-first until a page fills.
 //
-// All but the agent's index are PARTIAL (`WHERE x <> ”`, or `= 1` for a flag),
+// All but the agent's index and the two of who acted are PARTIAL (`WHERE x <> ”`, or `= 1` for a flag),
 // and the planner uses one only when the query states its predicate: it cannot
 // prove `x = ?` implies `x <> ”` for a value bound after planning. Without it
 // the filter reads the primary key, every row of the thirty-day window. The plan
@@ -43,6 +43,9 @@ func TestEveryPartiallyIndexedFilterSeeksItsIndex(t *testing.T) {
 		{"turn_id and a type", ListQuery{TurnID: "t-1", Type: "executor_collected"}, "crewlet_events_turn_idx"},
 		{"marked", ListQuery{Marked: true, Since: now().Add(-7 * 24 * time.Hour), Until: now()},
 			"crewlet_events_step_marked_idx"},
+		// WHO ACTED, AS A READER WITHOUT THE EMAILS IS SHOWN IT: by two columns, each by its own index.
+		{"actor, emails hidden", ListQuery{Actor: "Support", HideEmailActors: true},
+			"crewlet_events_actor_time_idx, crewlet_events_source_time_idx"},
 	} {
 		query, args := c.q.listSQL(DefaultListLimit, now())
 		plan := planOf(t, db, query, args)

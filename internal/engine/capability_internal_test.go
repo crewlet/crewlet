@@ -326,7 +326,7 @@ roles: [{name: Site Reliability Engineer, handle: sre, integrations: {desk: {ena
 			Words: &seataccess.GrantWords{Level: &seataccess.Level{ID: "build", Name: "Pipelines"}}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Acme Robots: Pipelines.") {
+	if got := told(); !strings.Contains(got, `- Acme Robots: "Pipelines".`) {
 		t.Errorf("once a sync recorded the level's name the seat is told\n%s", got)
 	}
 

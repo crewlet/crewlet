@@ -28,11 +28,16 @@ type fakeConsents struct {
 	// held are the kinds whose grant is held; unread answers every read an error.
 	held   map[integration.Kind]bool
 	unread bool
+	// asked, where a case sets it, is run by a read before it answers.
+	asked func()
 }
 
 func (f *fakeConsents) ConsentHeld(_ context.Context, kind integration.Kind) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.asked != nil {
+		f.asked()
+	}
 	if f.unread {
 		return false, errors.New("the fleet store is away")
 	}

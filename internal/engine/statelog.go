@@ -104,6 +104,9 @@ type runningLog struct {
 	// for a domain with no gate: "not evicted".
 	evicted func(ctx context.Context) (bool, error)
 
+	// evicts is who its log is taken to evict beside whom it does, for [runningLog.evicting] alone.
+	evicts []string
+
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
 	// and how long an undecodable record has been held ([progress] says why
 	// it is not in [statelog.Health]).
@@ -161,7 +164,19 @@ type runningLog struct {
 // opened under its domain's verifier. Never the raw signed frames (ADR-0031),
 // whose signature a standing read would decode as the envelope.
 func (d *runningLog) standing() statelog.StandingLog {
-	return statelog.StandingOf(d.log, d.verifier)
+	log := statelog.StandingOf(d.log, d.verifier)
+	if len(d.evicts) > 0 {
+		return statelog.Evicting(log, d.evicts)
+	}
+	return log
+}
+
+// evicting is d as a reanchor's facts are read of it once nodes are evicted too ([statelog.Evicting]): a view, and never run.
+// further is whether any of them isn't taken as evicted there already: where none is, the facts would be the same again.
+func (d *runningLog) evicting(nodes []string) (view *runningLog, further bool) {
+	all := slices.Compact(slices.Sorted(slices.Values(slices.Concat(d.evicts, nodes))))
+	further = slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(d.evicts, node) })
+	return &runningLog{domain: d.domain, spec: d.spec, runner: d.runner, log: d.log, verifier: d.verifier, evicts: all}, further
 }
 
 // observeLag stores this applier's distance behind the log as a duration.
@@ -209,14 +224,6 @@ func (d *runningLog) lagAt(now time.Time) time.Duration {
 
 // stateLog is this node's whole state-log runtime.
 type stateLog struct {
-	// mode is what this node started for. In a mode that publishes nothing
-	// the logs still apply, heartbeat and serve reads but append nothing: no
-	// reader gets a read index, so a linearizable read is refused
-	// `maintenance` ([statelog.ReaderDeps.Mode]), and the operator gestures
-	// that append ([NodeGate], [Engine.Reanchor]) are refused through
-	// [stateLog.appends].
-	mode statelog.MaintenanceMode
-
 	// logs is every log this node runs ([logSet]), written once after every
 	// log started and before any loop reading it is launched. Nothing starts
 	// or stops a log while the node runs (an adoption relaunches the appliers
@@ -758,7 +765,6 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
-		mode:   e.Mode(),
 		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		starting: e.starting,
@@ -1453,7 +1459,6 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 	deps := statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   spec,
-		Mode:   s.mode,
 		DB:     s.estate().Reader(),
 		Waiter: runner,
 		// Assembled on every read: a captured value would freeze the
@@ -1472,9 +1477,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
 	}
-	// No read index in a mode that publishes nothing: it is an appender, and
-	// the reader refuses a linearizable read there (see the mode field).
-	if encode != nil && s.mode.Publishes() {
+	if encode != nil {
 		// Signed like every record, and admitted through the gate reserve: a
 		// barrier bypassing it would spend the room a node gate is promised.
 		var admission statelog.Admission

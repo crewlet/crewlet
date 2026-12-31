@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -31,8 +32,11 @@ type FollowUpRow struct {
 	ID              string `json:"id"`
 	Turn            string `json:"turn_id"`
 	ConversationKey string `json:"conversation_key"`
-	// Task is the seat's model's words, redacted where they were recorded.
+	// Task is the seat's model's words, redacted where they were recorded, and
+	// empty where they can repeat emails its reader may not read ([emailWords]).
 	Task string `json:"task" untrusted:"fence"`
+	// Emails is what the turn that scheduled it held of its agent's emails.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 	// At is a one-shot's instant, null for a recurrence, which fires on Cron
 	// in Timezone ("" is UTC) until Until.
 	At       *time.Time `json:"at"`
@@ -58,6 +62,8 @@ type FollowUpRow struct {
 type FollowUpsAnswer struct {
 	Handle    string        `json:"handle"`
 	FollowUps []FollowUpRow `json:"followups"`
+	// EmailsWithheld says why a task is missing, absent where none is.
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 }
 
 // FollowUpsForMeAnswer is one page of the follow-ups working for the caller,
@@ -66,6 +72,8 @@ type FollowUpsAnswer struct {
 type FollowUpsForMeAnswer struct {
 	FollowUps []FollowUpRow `json:"followups"`
 	Next      string        `json:"next_cursor,omitempty"`
+	// EmailsWithheld says why a task is missing, absent where none is.
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 }
 
 // followUpsForMe answers the pending follow-ups of every agent seat that work
@@ -88,11 +96,9 @@ func (s Sources) followUpsForMe(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, executorRefusal(err)
 	}
-	rows := make([]FollowUpRow, 0, len(page.FollowUps))
-	for _, f := range page.FollowUps {
-		rows = append(rows, followUpRowOf(f))
-	}
-	return FollowUpsForMeAnswer{FollowUps: rows, Next: page.Next}, nil
+	words := s.emailWords()
+	return FollowUpsForMeAnswer{FollowUps: words.followUps(ctx, page.FollowUps), Next: page.Next,
+		EmailsWithheld: words.note()}, nil
 }
 
 // seatFollowUps answers a seat's pending follow-ups: its trail, as its
@@ -116,11 +122,9 @@ func (s Sources) seatFollowUps(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, executorRefusal(err)
 	}
-	rows := make([]FollowUpRow, 0, len(pending))
-	for _, f := range pending {
-		rows = append(rows, followUpRowOf(f))
-	}
-	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows}, nil
+	words := s.emailWords()
+	rows := words.followUps(ctx, pending)
+	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows, EmailsWithheld: words.note()}, nil
 }
 
 // followUpsFor is the pending follow-ups of the agent seat asked that work
@@ -147,7 +151,7 @@ func (s Sources) followUpsFor(ctx context.Context, asked string, p Params, refus
 	if err != nil {
 		return nil, executorRefusal(err)
 	}
-	var rows []FollowUpRow
+	var theirs []executordomain.FollowUp
 	for _, f := range pending {
 		w := f.WorkingFor
 		if w == nil || w.Kind != types.WorkingForSeat {
@@ -156,19 +160,34 @@ func (s Sources) followUpsFor(ctx context.Context, asked string, p Params, refus
 		d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{Kind: authz.KindPerson,
 			ID: seat.Handle, Owner: seat.Handle, Named: []string{w.Seat}}, s.Chart, s.FleetTime)
 		if d.Allowed {
-			rows = append(rows, followUpRowOf(f))
+			theirs = append(theirs, f)
 		}
 	}
-	if len(rows) == 0 {
+	if len(theirs) == 0 {
 		return nil, refused
 	}
-	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows}, nil
+	words := s.emailWords()
+	rows := words.followUps(ctx, theirs)
+	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows, EmailsWithheld: words.note()}, nil
+}
+
+// followUps is a list of follow-ups as its reader is shown it.
+func (w *emailWords) followUps(ctx context.Context, all []executordomain.FollowUp) []FollowUpRow {
+	rows := make([]FollowUpRow, 0, len(all))
+	for _, f := range all {
+		row := followUpRowOf(f)
+		if !w.shown(ctx, f.Handle, f.Emails) {
+			row.Task = ""
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // followUpRowOf is f as this surface shows it.
 func followUpRowOf(f executordomain.FollowUp) FollowUpRow {
-	row := FollowUpRow{Handle: f.Handle, ID: f.ID.String(), Turn: f.Turn, ConversationKey: f.ConversationKey, Task: f.Task,
-		Cron: f.Cron, Timezone: f.Timezone, Until: f.Until, NextFire: f.Next, WorkingFor: f.WorkingFor,
+	row := FollowUpRow{Handle: f.Handle, ID: f.ID.String(), Turn: f.Turn, ConversationKey: f.ConversationKey,
+		Task: f.Task, Emails: f.Emails, Cron: f.Cron, Timezone: f.Timezone, Until: f.Until, NextFire: f.Next, WorkingFor: f.WorkingFor,
 		ScheduledBy: f.By, ScheduledByKind: f.ByKind, ScheduledAt: f.ScheduledAt}
 	if !f.Recurring() {
 		at := f.At

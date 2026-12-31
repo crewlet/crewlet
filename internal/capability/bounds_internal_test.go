@@ -58,6 +58,20 @@ func largestSnapshot(scopeTail string) Snapshot {
 		}
 		return out
 	}(), ",")
+	// Every grant there can be, each with a whole scope, and the words for them.
+	var held []seataccess.Grant
+	for i := range MaxGrants {
+		g := seataccess.Grant{Permission: fmt.Sprintf("%s-%02d", long("grant", 190), i)}
+		for j := range 1000 {
+			g.Scope = append(g.Scope, fmt.Sprintf("%s-%04d", long("scope", 200), j))
+		}
+		held = append(held, g)
+	}
+	lines, more, digest := grantLines(nil, held)
+	terms := &seataccess.GrantTerms{Refusal: long("r", 159), Permission: long("p", 159), Scope: long("s", 159)}
+	granted := func(in *Integration) {
+		in.Grants, in.GrantsMore, in.GrantsDigest, in.GrantTerms = lines, more, digest, terms
+	}
 	s := Snapshot{V: Version}
 	for _, lane := range seataccess.Lanes() {
 		in := Integration{Kind: string(lane.Kind()), Lane: string(lane), On: true,
@@ -71,6 +85,7 @@ func largestSnapshot(scopeTail string) Snapshot {
 			in.Scope = append(in.Scope, entry)
 			in.ScopeLabels[entry] = long("label", 400)
 		}
+		granted(&in)
 		s.Integrations = append(s.Integrations, in)
 		s.NotGranted = append(s.NotGranted, string(lane))
 	}
@@ -81,6 +96,7 @@ func largestSnapshot(scopeTail string) Snapshot {
 		if i == 0 {
 			in.Permissions, in.PermissionNames, in.Pending = permissions, names, pending
 		}
+		granted(&in)
 		s.Integrations = append(s.Integrations, in)
 		s.NotGranted = append(s.NotGranted, name)
 		s.Names[name] = strings.Repeat("வ", 40) + " (" + name + ")"
@@ -198,5 +214,138 @@ func TestAHostsReadCommandsAreBounded(t *testing.T) {
 	}
 	if short := whole.at(1); short.Integrations[0].Commands != nil {
 		t.Error("the shorter level keeps the read commands")
+	}
+}
+
+// holding is a seat on one lane whose credential holds grants, at compaction level.
+func holding(level int, grants ...seataccess.Grant) Snapshot {
+	in := Integration{Kind: "robots", Lane: "robots", On: true, Level: "view", Tool: "live"}
+	in.Grants, in.GrantsMore, in.GrantsDigest = grantLines(nil, grants)
+	return bound(Snapshot{V: Version, Integrations: []Integration{in}}).at(level)
+}
+
+// grantsNamed is a grant of each permission from to to, by its number.
+func grantsNamed(from, to int) []seataccess.Grant {
+	var out []seataccess.Grant
+	for i := from; i <= to; i++ {
+		out = append(out, seataccess.Grant{Permission: fmt.Sprintf("logs.%02d", i)})
+	}
+	return out
+}
+
+// across is one grant on entries of its scope.
+func across(entries ...string) seataccess.Grant {
+	return seataccess.Grant{Permission: "logs.read", Scope: entries}
+}
+
+// GRANTS PAST THE FOLD ARE COUNTED, AND ONE THAT COMES OR GOES THERE IS TOLD AND MOVES
+// THE DIGEST, whichever way it is folded: past the grants shown, or past the entries
+// shown of one grant's scope. One that only moved past the fold is told as nothing.
+//
+// Mutation: leave the digest out of the comparison and what is folded changes in
+// silence; name whatever left the shown ones and a grant that is held is told as gone.
+func TestAGrantPastTheFoldIsTold(t *testing.T) {
+	t.Parallel()
+	zones := func(from, to int) []string {
+		var out []string
+		for i := from; i <= to; i++ {
+			out = append(out, fmt.Sprintf("zone-%02d", i))
+		}
+		return out
+	}
+	const folded = "what your Crewlet grant adds beside your level changed, and some of that might be " +
+		"missing here; you now hold %s there."
+	some := func(n int) string { return fmt.Sprintf(folded, count(n, "permission")) }
+	long := strings.Repeat("logs ", 60)
+	for name, tc := range map[string]struct {
+		level   int
+		was, is []seataccess.Grant
+		says    []string
+		kind    ChangeKind
+	}{
+		"one more": {1, grantsNamed(1, 9), grantsNamed(1, 10), []string{some(10)}, ChangeGrantAdded},
+		"one less": {1, grantsNamed(1, 10), grantsNamed(1, 9), []string{some(9)}, ChangeGrantRemoved},
+		"one for another": {1, append(grantsNamed(1, 9), across("a")), append(grantsNamed(1, 9), across("b")),
+			[]string{some(10)}, ChangeGrantAdded},
+		"one more among the shown": {1, grantsNamed(1, 9), grantsNamed(0, 9), []string{
+			"your Crewlet grant now adds logs.00 beside your level.", some(10)}, ChangeGrantAdded},
+		"one less among the shown": {1, grantsNamed(0, 9), grantsNamed(1, 9), []string{
+			"logs.00 is no longer in your Crewlet grant.", some(9)}, ChangeGrantRemoved},
+		"one more, each counted alone": {2, grantsNamed(1, 1), grantsNamed(1, 2), []string{some(2)}, ChangeGrantAdded},
+		"an entry of one grant's scope for another": {0, []seataccess.Grant{across(zones(1, 20)...)},
+			[]seataccess.Grant{across(append(zones(1, 19), "zone-99")...)}, []string{some(1)}, ChangeGrantAdded},
+		"one more that reads like another": {0, []seataccess.Grant{across(zones(1, 20)...)},
+			[]seataccess.Grant{across(zones(1, 20)...), across(append(zones(1, 19), "zone-99")...)},
+			[]string{some(2)}, ChangeGrantAdded},
+		"a long name for another": {0, []seataccess.Grant{{Permission: long + "read"}},
+			[]seataccess.Grant{{Permission: long + "write"}}, []string{
+				"your Crewlet grant now adds " + seataccess.SaidID(shortened(long+"write")) + " beside your level.",
+				seataccess.SaidID(shortened(long+"read")) + " is no longer in your Crewlet grant."}, ChangeGrantAdded},
+		"the same grants": {1, grantsNamed(1, 9), grantsNamed(1, 9), nil, ""},
+	} {
+		was, is := holding(tc.level, tc.was...), holding(tc.level, tc.is...)
+		var lines []string
+		changes := Diff(was, is)
+		for _, c := range changes {
+			_, line, _ := strings.Cut(c.Line, ": ")
+			lines = append(lines, line)
+		}
+		if got, want := strings.Join(lines, "\n"), strings.Join(tc.says, "\n"); got != want {
+			t.Errorf("%s is told as\n%s\nwant\n%s", name, got, want)
+		}
+		if len(changes) > 0 && changes[0].Kind != tc.kind {
+			t.Errorf("%s is told as %s, want %s", name, changes[0].Kind, tc.kind)
+		}
+		if moved := was.Digest() != is.Digest(); moved != (tc.says != nil) {
+			t.Errorf("%s: the digest moved: %v", name, moved)
+		}
+	}
+	if changes := Diff(holding(0, grantsNamed(1, 9)...), holding(1, grantsNamed(1, 9)...)); len(changes) != 0 {
+		t.Errorf("one seat's grants at two levels are told as %+v", changes)
+	}
+}
+
+// WHAT A FOLDED GRANT SAYS: the first by name and how many more, and a name that is
+// shortened still ends where its quotes do.
+//
+// Mutation: shorten a grant's line in place of its name and the quote stays open.
+func TestAFoldedGrantSaysHowManyMore(t *testing.T) {
+	t.Parallel()
+	var wide []string
+	for i := range MaxScope + 3 {
+		wide = append(wide, fmt.Sprintf("z%02d", i))
+	}
+	long := seataccess.Grant{Permission: "Read " + strings.Repeat("logs ", 60), Scope: []string{"acme-prod"}}
+	for name, tc := range map[string]struct {
+		s    Snapshot
+		says string
+	}{
+		"many grants":       {holding(1, grantsNamed(1, 9)...), "Beside it: logs.01; logs.02; logs.03; logs.04; and 5 more. "},
+		"none by name":      {holding(2, grantsNamed(1, 9)...), "Beside it: 9 more permissions. "},
+		"a long scope":      {holding(0, across(wide...)), ", z14, z15, and 3 more. "},
+		"a long permission": {holding(0, long), `" on acme-prod. `},
+	} {
+		if got := YourAccess(tc.s, nil); !strings.Contains(got, tc.says) {
+			t.Errorf("%s: the brief says\n%s\nwant it to hold\n%s", name, got, tc.says)
+		}
+	}
+	line := holding(0, long).Integrations[0].Grants[0]
+	if grantNamed(line) != line || strings.Count(line, `"`) != 2 || len(line) > 2*ItemMaxBytes {
+		t.Errorf("a long permission is said as %q", line)
+	}
+}
+
+// WHEN A GRANT LAPSES IS NO CHANGE OF ACCESS, and neither are a module's own words for
+// its grants: either moving leaves the digest, so a pending review stays as it was.
+//
+// Mutation: digest a grant's line whole, or keep the words, and this is red.
+func TestWhenAGrantLapsesIsNoChange(t *testing.T) {
+	t.Parallel()
+	was := holding(0, grantsNamed(1, 2)...)
+	is := holding(0, grantsNamed(1, 2)...)
+	is.Integrations[0].Grants[0] += " until 2026-11-15 18:00 UTC, for one change to orders"
+	is.Integrations[0].GrantTerms = &seataccess.GrantTerms{Refusal: "403"}
+	if changes := Diff(was, is); len(changes) != 0 || was.Digest() != is.Digest() {
+		t.Errorf("a grant's lapse is told as %+v and moves the digest: %v", changes, was.Digest() != is.Digest())
 	}
 }

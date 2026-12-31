@@ -215,6 +215,10 @@ func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState(s), nil
 }
 
+func (s emailState) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
+	return s.Budgets, nil
+}
+
 // EmailIsOff is off where a case has a reason why.
 func (f *fakeRuntime) EmailIsOff(context.Context) (bool, error) { return len(f.email.Off) > 0, nil }
 
@@ -592,9 +596,6 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.Backup == nil {
 		opts.Backup = &fakeBackup{}
-	}
-	if opts.Objects == nil {
-		opts.Objects = &fakeMigrator{}
 	}
 	if opts.Nodes == nil {
 		opts.Nodes = &fakeNodeGate{}

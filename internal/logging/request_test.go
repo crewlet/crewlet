@@ -36,15 +36,18 @@ func TestAReadThatFailedIsAWarningUnlessWhoeverAskedHasGone(t *testing.T) {
 	late, end := context.WithDeadline(context.Background(), time.Unix(0, 0))
 	defer end()
 	for name, c := range map[string]struct {
-		ctx  context.Context
-		want slog.Level
+		ctx         context.Context
+		want, fault slog.Level
 	}{
-		"somebody waits": {context.Background(), slog.LevelWarn},
-		"nobody does":    {left, slog.LevelDebug},
-		"it took long":   {late, slog.LevelWarn},
+		"somebody waits": {context.Background(), slog.LevelWarn, slog.LevelError},
+		"nobody does":    {left, slog.LevelDebug, slog.LevelDebug},
+		"it took long":   {late, slog.LevelWarn, slog.LevelError},
 	} {
 		if got := UnreadLevel(c.ctx); got != c.want {
 			t.Errorf("%s: logged at %s, want %s", name, got, c.want)
+		}
+		if got := UnreadFaultLevel(c.ctx); got != c.fault {
+			t.Errorf("%s: a fault is logged at %s, want %s", name, got, c.fault)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import { Callout, Copyable, FormField, InlineCode, Stack } from "@crewlethq/ui";
 import { RedirectStale } from "~/components/RedirectMoved.tsx";
 import type { SetupRequirement } from "~/protocol/index.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
+import "~/styles/integrations.css";
 
 /** `integrations` are the kinds signing in as this address's client, whose stale redirect is said under it. */
 export function RedirectStep({

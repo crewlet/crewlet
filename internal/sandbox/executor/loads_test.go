@@ -101,8 +101,13 @@ func checkHome(t *testing.T, box sandbox.Sandbox, c homeCase, above string) {
 // observedEnv is the stand-in harness's environment, by name.
 func observedEnv(t *testing.T, box sandbox.Sandbox) map[string]string {
 	t.Helper()
+	return envOf(boxFile(t, box, box.Home()+"/observed.env"))
+}
+
+// envOf is what env(1) printed, by name.
+func envOf(printed string) map[string]string {
 	env := map[string]string{}
-	for _, line := range strings.Split(boxFile(t, box, box.Home()+"/observed.env"), "\n") {
+	for _, line := range strings.Split(printed, "\n") {
 		if name, value, ok := strings.Cut(line, "="); ok {
 			env[name] = value
 		}

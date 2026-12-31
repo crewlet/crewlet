@@ -19,17 +19,25 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// shelf is a book that lists what it is given, the newest first, whatever a real one would.
+// shelf is a book that lists what it is given, the newest first, in whatever state it is. Of kinds it
+// lists those it is asked for, as every book does.
 type shelf struct {
 	emails []email.Message
 	texts  map[uuid.UUID]string
 	more   bool
+	most   int // of emails in one list, where that is not all
 }
 
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
-	return slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
-		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
-	}), s.more, nil
+	after := 1 + slices.IndexFunc(s.emails, func(m email.Message) bool { return m.ID == f.BeforeID }) // 0 for none
+	all := slices.DeleteFunc(slices.Clone(s.emails[after:]), func(m email.Message) bool {
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent ||
+			len(f.Kinds) > 0 && !slices.Contains(f.Kinds, m.Kind)
+	})
+	if s.most > 0 && len(all) > s.most {
+		return all[:s.most], true, nil
+	}
+	return all, s.more, nil
 }
 
 func (s *shelf) Body(_ context.Context, id uuid.UUID) (email.Body, error) {
@@ -65,7 +73,10 @@ func (s *shelf) puts(m email.Message, text string) email.Message {
 func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from string) tools.Result, turn *turnctx.Turn) {
 	t.Helper()
 	deps := gated(fullDeps(t))
-	deps.Email = emailDepsOver(s)
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(&heldRows{})
+	if woke.Out {
+		woke.State = email.StateUnsure // as its agent heard of it: of one that is on its way it hears nothing
+	}
 	tool, turn := registered(t, deps, builtin.ReadEmailTool), (&mails{T: t}).turnOf(woke)
 	return func(from string) tools.Result {
 		args := map[string]any{}
@@ -79,10 +90,10 @@ func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from strin
 // readAnswer is what read_email shows.
 type readAnswer struct {
 	Emails []struct {
-		ID                                              uuid.UUID
-		From, Address, Name, Colleague, Subject, Stands string
-		Text, Part                                      string
-		AnswerBy                                        *time.Time `json:"answer_by"`
+		ID                                                  uuid.UUID
+		From, To, Address, Name, Colleague, Subject, Stands string
+		Text, Part, Doubt                                   string
+		AnswerBy                                            *time.Time `json:"answer_by"`
 	}
 	Next, Older string
 	HowToRead   string `json:"how_to_read"`
@@ -97,11 +108,11 @@ func readAnswerOf(t *testing.T, res tools.Result) (a readAnswer) {
 }
 
 // AN AGENT READS ONLY WHAT THE CHECK LET THROUGH. Of an email that was refused, that nobody
-// has taken yet, that is held, that a program sent, or that came back, it sees neither the text
-// nor the subject nor the names of its files, and not that there is one. Of its own it sees
-// what has left: one that the check stopped, or that is to be written anew, is no part of the
-// conversation. Another agent's emails are not there at all, though the turn works for the
-// person who wrote them.
+// has taken yet, that is held, that a program sent, or that says that another one came back, it
+// sees neither the text nor the subject nor the names of its files, and not that there is one. Of
+// its own it sees what the check let leave, also where that still waits or came back: one that the
+// check stopped, or that is to be written anew, is no part of the conversation. Another agent's
+// emails are not there at all, though the turn works for the person who wrote them.
 //
 // Mutation: show one more state or one more kind, or leave the agent out of the question.
 func TestAnAgentReadsOnlyWhatTheCheckLetThrough(t *testing.T) {
@@ -118,7 +129,8 @@ func TestAnAgentReadsOnlyWhatTheCheckLetThrough(t *testing.T) {
 			for _, out := range []bool{false, true} {
 				for _, agent := range []string{"agent-cto", "agent-ceo"} {
 					n++
-					word, let := fmt.Sprintf("word%03d.", n), slices.Contains(ours, state)
+					word := fmt.Sprintf("word%03d.", n)
+					let := slices.Contains(ours, state) && kind != email.KindAutomatic && kind != email.KindReturned
 					if !out {
 						let = kind == email.KindMail && slices.Contains(theirs, state)
 					}
@@ -164,13 +176,19 @@ func describe(s *shelf, word string) string {
 // EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
 // somebody outside and a colleague's in theirs, a system's and a site's are nobody's of the
 // company, and the whole answer says so once more. Only of somebody who still waits it is said
-// that they do. Of the fixed sentence there is no text.
+// that they do, and of one that a budget holds back, not that it is on its way. Of the fixed sentence
+// there is no text. Of one of the agent's own that answers nobody it says to whom it went, and about what.
+// Whoever writes from a colleague's address without a sign that they sent it here is an outsider, and it says why.
+// Of an email that nothing shows was sent to the company it says that too, and that nobody waits.
 //
-// Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words.
+// Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words; or
+// leave out whom the agent wrote to, that an email has no room, that one is a stray, or why nobody can
+// tell what became of one.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
 	outsiders, colleagues := partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson)
+	doubted := email.Party{Who: email.WhoOutsider, Address: colleagues.Address, Doubt: email.DoubtReceiver}
 	for name, c := range map[string]struct {
 		m                    email.Message
 		from, stands, fenced string
@@ -181,6 +199,16 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"they", "they wait for your answer", "source=email trust=colleague authors=human:founder"},
 		"an outsider who doesn't": {email.Message{State: email.StateClosed, Reason: book.ReasonNoAnswer, Party: outsiders},
 			"they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a colleague's address, of which nothing shows that they sent it": {email.Message{State: email.StateHanded, AnswerBy: by, Party: doubted},
+			"they", "they wait for your answer", "source=email trust=external authors=unknown"},
+		"one that nothing shows was sent here": {email.Message{State: email.StateHanded, AnswerBy: by, Party: outsiders, Stray: true},
+			"they", "you can answer it, but nobody was promised an answer", "source=email trust=external authors=unknown"},
+		"the same from a colleague's address": {email.Message{State: email.StateAccepted, AnswerBy: by, Party: doubted, Stray: true},
+			"they", "you can answer it, but nobody was promised an answer", "source=email trust=external authors=unknown"},
+		"the same after its day": {email.Message{State: email.StateClosed, Reason: book.ReasonStray, Party: outsiders, Stray: true},
+			"they", "nobody answered it, and they were told nothing", "source=email trust=external authors=unknown"},
+		"an answer to such an address": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: doubted},
+			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
 		"a system": {email.Message{State: email.StateHanded, Party: partyOf(t, email.WhoSystem)},
 			"they", "it needs no answer", "source=email trust=external authors=unknown"},
 		"a site": {email.Message{State: email.StateAccepted, Party: partyOf(t, email.WhoSite)},
@@ -191,6 +219,18 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"they", "they got a fixed sentence of the company's instead of an answer", "source=email trust=external authors=unknown"},
 		"its own": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: outsiders},
 			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
+		"its own that answers nobody": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindFirst, Party: outsiders},
+			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
+		"its own to a colleague": {email.Message{State: email.StateWaiting, Out: true, Kind: email.KindColleague, Party: colleagues},
+			"you", "on its way", "source=email trust=own authors=agent:agent-cto"},
+		"its own that has no room": {email.Message{State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: by, Out: true,
+			Kind: email.KindAnswer, Party: outsiders}, "you",
+			"it has not left: the limit for emails is used up. It leaves by itself, not before 8 December, 09:00 UTC",
+			"source=email trust=own authors=agent:agent-cto"},
+		"its own that may have arrived": {email.Message{State: email.StateUnsure, Reason: book.ReasonLeft, Out: true, Kind: email.KindColleague,
+			Party: colleagues}, "you",
+			"it may have arrived, and nobody can tell: a mail server took all of it once, and gave no answer. Nobody active in the company has this address any more.",
+			"source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
 			"the company", "delivered", ""},
 	} {
@@ -211,9 +251,29 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 				t.Fatalf("%d emails are shown, want one: %s", len(a.Emails), res.Output)
 			}
 			e := a.Emails[0]
+			// Whom one went to, and about what, is said of an email that answers nobody: of any other, the one
+			// that it answers says both.
+			to, subject := "", "Our order"
+			switch begins := c.m.Kind == email.KindFirst || c.m.Kind == email.KindColleague; {
+			case begins:
+				to = c.m.Party.Address.String()
+			case c.m.Out:
+				subject = ""
+			}
 			if e.From != c.from || e.Stands != c.stands || (e.AnswerBy != nil) != !c.m.AnswerBy.IsZero() ||
-				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (c.m.Party.Who == email.WhoPerson) || (a.HowToRead == "") != c.m.Out {
+				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (!c.m.Out && c.m.Party.Who == email.WhoPerson) ||
+				(a.HowToRead == "") != c.m.Out || e.To != to || e.Subject != subject {
 				t.Errorf("the email is shown as %+v, read as %q", e, a.HowToRead)
+			}
+			var doubts []string
+			if c.m.Party.Doubt != "" && !c.m.Out {
+				doubts = append(doubts, "the address is a colleague's, but nothing shows that they sent it to you then, since neither To nor Cc names the agent")
+			}
+			if c.m.Stray {
+				doubts = append(doubts, "nothing shows that they sent it to the company: it may be a copy that somebody else sent on")
+			}
+			if want := strings.Join(doubts, ", and "); e.Doubt != want {
+				t.Errorf("what nothing shows of the email is told as %q, want %q", e.Doubt, want)
 			}
 			if text == "" {
 				if e.Text != "" {

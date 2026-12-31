@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -218,10 +219,24 @@ func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 		Subject: subject, Op: op, Gen: 1, Writer: "suite-node"}, Mutation: body})
 }
 
-// carryingSuiteRecord is a record carrying exactly one versioned field. The email log has
-// none but the framework's own, which the suite carries itself.
+// carryingSuiteRecord is a record carrying exactly one versioned field. The framework's own
+// the suite carries itself.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
-	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
+	change := suiteChange("carrying")
+	switch field.Name {
+	case "Row.WorkingFor":
+		change.Rows[0].WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}}
+	case "Row.WorkingFor.WordsOf":
+		change.Rows[0].WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana",
+			WordsOf: types.EmailConversation(uuid.NewSHA1(uuid.Nil, []byte("carrying")))}
+	case "Row.WorkingForAccount":
+		change.Rows[0].WorkingForAccount = "0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63"
+	case "Row.Stray":
+		change.Rows[0].Stray = true
+	default:
+		return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
+	}
+	return rawRecord(emaildomain.BookSubject(), "suite-node", "suite-carrying", emaildomain.OpChange, change)
 }
 
 // evictionOf is node's eviction, or its readmission.

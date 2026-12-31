@@ -71,6 +71,7 @@ export function TurnCard({
 
   const trigger = group.trigger;
   const headline = triggerHeadline(trigger);
+  const emails = row?.emails || group.phases.some((p) => p.emails !== "");
 
   return (
     <article className={cx("turn-card", group.live && "live", group.failed && "failed")}>
@@ -93,7 +94,7 @@ export function TurnCard({
               affordance only — a clamp is visual, so the whole sentence stays in
               the DOM and a screen reader has it either way. */}
           <span className="clamp t-cell secondary" title={headline}>
-            <EngineLine text={headline} refs={trigger?.refs} />
+            <EngineLine text={headline} refs={trigger?.refs} emails={emails} />
           </span>
           <div className="row gap-1 wrap">
             {group.phases.map((p) => (

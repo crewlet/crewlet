@@ -343,6 +343,7 @@ var filed = []struct {
 
 	{LookupColleagueTool, GroupColleagues, GateEverybody},
 
+	{ListEmailsTool, GroupEmail, GateSelf},
 	{ReadEmailTool, GroupEmail, GateSelf},
 	{SendEmailTool, GroupEmail, GateSelf},
 	{CloseEmailTool, GroupEmail, GateSelf},

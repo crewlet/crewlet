@@ -238,7 +238,7 @@ func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wa
 	if err != nil {
 		return err
 	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w)})
+	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w), Emails: w.Emails})
 	return err
 }
 
@@ -493,7 +493,7 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 	if !when.IsZero() {
 		ev.Timestamp = when.UTC()
 	}
-	ev.Source = ident.turn.Role
+	ev.Source, ev.Emails = ident.turn.Role, ident.emails.With(w.Emails)
 	return s.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }
 

@@ -134,8 +134,6 @@ func (e *Engine) brokerLacks(ctx context.Context, given int64, ahead bool) strin
 		bucket.MaxBytes = uint64(e.newBucketTakes(ctx))
 	case !there:
 		return "the broker has no bucket for the files any more: have them stay where they are, and ask again, so that a node makes one"
-	case bucket.Sealed:
-		return "the broker's bucket is sealed, and takes no file ever again: have the files stay where they are"
 	}
 	if given > 0 {
 		bucket.MaxBytes = uint64(given)

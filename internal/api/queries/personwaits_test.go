@@ -739,6 +739,18 @@ func TestAnAdvisorsRunThatReadLessHidesNoNotice(t *testing.T) {
 	same(asAda(t), t, w.Sources, but(), nil)
 }
 
+// WHAT WAITS IS READ WITHOUT THE COMPANY'S EMAILS: no device is told of a
+// budget of theirs, and while their book says nothing an administrator would
+// hear of nothing else either, and whoever is told after them would wait.
+//
+// Mutation: read every notice that the Inbox shows.
+func TestWhatWaitsIsReadWithoutTheEmails(t *testing.T) {
+	t.Parallel()
+	w := everyWait(t)
+	w.Email = unreadStop{}
+	same(asAda(t), t, w.Sources, but(), nil)
+}
+
 // A PART LEFT OUT IS NOT READ, and is said to be: nothing of it is told, and
 // nobody takes that for nothing waiting there.
 //

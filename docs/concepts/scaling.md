@@ -325,13 +325,12 @@ flowchart TD
     or it stalled, holds a record it cannot decode, was evicted, or lost its
     broker or quorum. The next data node is asked; the refusal is the answer only
     where none does better.
-  - Four refusals hold for every node alike and are answered at once by the
+  - Three refusals hold for every node alike and are answered at once by the
     first node that gives them: the log is full (`log_full`); the broker refused
     to store the barrier on the log every node appends to (`broker_refused`: a
     sealed stream, a store with no resources left); the one member a log is
     stored on did not complete the barrier's write in time (`broker_stalled`:
-    every node's barrier waits on that member's disk); the fleet is in
-    [maintenance mode](object-store.md#maintenance-mode) (`maintenance`).
+    every node's barrier waits on that member's disk).
   - The next node is handed what the read already paid for (the barrier, the
     position it waited its read budget for), so a walk past every data node
     appends one barrier and waits one read budget.

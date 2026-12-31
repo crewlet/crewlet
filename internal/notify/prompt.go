@@ -17,7 +17,7 @@ import (
 //
 // Eight questions, each asked by a different part of the spine (Build,
 // Provenance, SubjectIsLabel, Addressed, PartitionKey, ConversationIdentity,
-// WakesActor, DigestBody), so one interface rather than eight registries that
+// WakesActor, DigestNote), so one interface rather than eight registries that
 // could drift about what a source is. Each method's doc
 // names who asks and why its conservative answer is what it is.
 //
@@ -33,7 +33,9 @@ type Prompt interface {
 	// n.Body ARRIVES FENCED: [Render], the one caller, has already put it
 	// inside a fence of the wake's token labelled by [Prompt.Provenance]
 	// (ADR-0040), so a prompt renders it where it likes and cannot hand a
-	// seat somebody's words bare. A blank body arrives as it is.
+	// seat somebody's words bare. A blank body arrives as it is. What a prompt
+	// fences of its own AHEAD of the body is what the conversation began with,
+	// which a merged trigger tells once ([Coalesce]).
 	//
 	// Parties resolves external ids to colleagues; a nil one is valid and
 	// means the raw ids are rendered, which is what a node with no org
@@ -117,18 +119,6 @@ type Prompt interface {
 	// type-only answer is no for every copy.
 	WakesActor(n Inbound) bool
 
-	// DigestBody is the per-source supersede rule for one constituent of a
-	// merged trigger.
-	//
-	// Some third-party apps re-emit their whole current state on every
-	// event (a tracker sending the full issue description each time a
-	// field changes), so rendering N copies of it buries the one line
-	// that actually changed. Such a source returns "" for those event
-	// types and the digest line collapses to its lead; only the latest
-	// state, rendered in full below the digest, matters. A source whose
-	// every event IS a message keeps them all.
-	DigestBody(eventType, body string) string
-
 	// DigestNote is what the ENGINE says of one earlier constituent of a merged
 	// trigger beside its sender, on one line: what holds for that one alone, so
 	// that the latest one's own lines can't say it, such as until when whoever
@@ -160,11 +150,19 @@ type Inbound struct {
 	// [types.NotificationWriter].
 	Writer *types.NotificationWriter
 
+	// SentFor is [types.ExternalNotification.SentFor], which the service finds out as it
+	// delivers ([Options.WordsBetween]). A parser never sets it: its payload doesn't say.
+	SentFor *types.WorkingFor
+
 	Subject string
 
 	// SubjectRefs is what Subject names, set by a first-party parser that
 	// built the subject as a [named.Line] (package named).
 	SubjectRefs []named.Ref
+
+	// SubjectFromOutside is [types.ExternalNotification.SubjectFromOutside], set by a
+	// first-party parser off the record, which its writer read it into.
+	SubjectFromOutside bool
 
 	// Body is the message as it arrived, raw. The prompt turns it into the
 	// enriched trigger and is handed it fenced ([Render]); every other
