@@ -264,6 +264,38 @@ func TestAChangeIsMadeOfWhatIsSetRightBeforeIt(t *testing.T) {
 	}
 }
 
+// A REFUSAL TO PLACE A COPY IS THE ANSWER TO WHOEVER TRIES BY ITSELF, and waited out for everybody else.
+//
+// Mutation: have [TryChangeSettings] ask as [ChangeSettings] does.
+func TestOnlyAChangeThatWaitsAsksAgainWhereNoCopyCanBePlaced(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("a", 500*time.Millisecond, "before")} })
+	refusal := &jetstream.APIError{Code: 400, ErrorCode: 10005, Description: "no suitable peers for placement"}
+	if !jsprovision.Unplaceable(refusal) {
+		t.Fatalf("premise: %v is a refusal to place a copy", refusal)
+	}
+	for name, tc := range map[string]struct {
+		change func(context.Context, jsprovision.Timing, jetstream.JetStream, string, func(context.Context, *jetstream.StreamInfo) error) error
+		asks   int
+	}{"tried": {TryChangeSettings, 1}, "waited for": {ChangeSettings, 2}} {
+		asked := 0
+		err := tc.change(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(context.Context, *jetstream.StreamInfo) error {
+			if asked++; asked == 1 {
+				return refusal
+			}
+			return nil
+		})
+		if asked != tc.asks || jsprovision.Unplaceable(err) != (tc.asks == 1) {
+			t.Errorf("a change that is %s was asked for %d times and ended with %v, want %d", name, asked, err, tc.asks)
+		}
+	}
+}
+
 // A MEMBER'S WORD IS HELD FOR THE LEADER'S to come as far as the member's came, and for no
 // election.
 //
