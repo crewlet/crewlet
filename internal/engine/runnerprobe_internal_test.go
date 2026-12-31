@@ -64,18 +64,20 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 }
 
 // A CONTAINER RUNTIME IS PROBED WITH THE runtime_env ITS BACKEND WOULD HAND IT, its
-// references resolved: a daemon reached with a declared variable is ready.
+// references resolved by this engine's own chain: a daemon reached with a declared
+// variable is ready.
 //
-// Mutation: leave runtime_env out, or hand its reference on as it is written, and the
-// daemon does not answer.
+// Mutations, each red: leave runtime_env out; hand its reference on as it is written;
+// resolve it with no resolver, which reads the process's environment alone.
 func TestTheContainerRuntimeIsProbedWithWhatIsDeclaredForIt(t *testing.T) {
 	bin := t.TempDir()
 	writeTool(t, bin, "docker", `[ "$SSH_AUTH_SOCK" = /run/agent.sock ] && echo 24.0.7`)
 	t.Setenv("PATH", bin)
+	e := &Engine{environ: config.MapSource{"AGENT_SOCKET": "/run/agent.sock"}}
 	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir(), Runtime: "docker",
 		Image: "example.com/box:1", RuntimeEnv: map[string]string{"SSH_AUTH_SOCK": "${AGENT_SOCKET}"}}}
-	env := config.NewResolver(config.MapSource{"AGENT_SOCKET": "/run/agent.sock"})
-	got := probeCells(t.Context(), declared, env, nil, nil, time.Now().UTC()).Container
+	e.epoch.current.Store(&Company{Config: &config.Company{Providers: config.Providers{Sandbox: declared}}})
+	got := e.probeRunners(t.Context()).Container
 	if got.State != coord.RunnerReady || got.Detail != "Docker 24.0.7" {
 		t.Errorf("container = %+v, want its daemon's answer", got)
 	}
