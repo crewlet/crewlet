@@ -2905,52 +2905,51 @@ func diskSizes(ctx context.Context, box sandbox.Sandbox, root string, dirs []str
 	return sizes
 }
 
-// shadowing is each file read lists in a skill of a shared skill scope that
-// takes, from another directory, the name of a skill the launch left there
+// shadowing is each file read lists in a skill of row's shared skill scopes that
+// takes, from another directory, the name of a skill the launch left in one of them
 // (launched: its config's, the box's setup's or the run's script's, by stored
 // path), even one the run has since removed, or a name the row reserves for
-// the launch's skills kept elsewhere ([memoryStore.Reserved]). Hermes,
-// Antigravity CLI and Qwen Code each load one skill of a name, so a seat's
-// would hide the launch's, and is never the seat's
-// ([executorkeep.LeftDelivered]; condition 4 of #2612). A skill the harness
+// the launch's skills ([memoryStore.Reserved]). ONE NAME, WHICHEVER FOLDER: Hermes,
+// Antigravity CLI and Qwen Code each load one skill of a name, and Claude Code the
+// home's before the start directory's, so a seat's would hide the launch's, and is
+// never the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612). A skill the harness
 // never loads ([memoryStore.Unloaded]) hides none.
 func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[string]string) map[string]bool {
-	out := map[string]bool{}
+	inSkills := func(p string) bool {
+		return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+			return s.Shared && s.Kind == executorkeep.FileSkill && s.holds(p)
+		})
+	}
 	listed := read.listed()
-	for _, sc := range row.Scopes {
-		if !sc.Shared || sc.Kind != executorkeep.FileSkill {
-			continue
+	names := map[string]string{} // a skill's directory: its name
+	for p := range listed {
+		if path.Base(p) == executorkeep.SkillFile && inSkills(p) && !row.unloaded(paths, p) {
+			names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 		}
-		names := map[string]string{} // a skill's directory: its name
-		for p := range listed {
-			if path.Base(p) == executorkeep.SkillFile && sc.holds(p) &&
-				!row.unloaded(paths, p) {
-				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
+	}
+	launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
+	isLaunched := func(p string) bool { _, ok := launched[p]; return ok }
+	for p, digest := range launched {
+		dir := path.Dir(p)
+		if path.Base(p) != executorkeep.SkillFile {
+			// A LINK IN A SKILL'S PLACE, whose SKILL.md no listing reads, takes the name
+			// it stands at.
+			if _, inSkill := executorkeep.SkillDir(p, isLaunched); digest != "" || inSkill {
+				continue
 			}
+			dir = p
 		}
-		launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
-		isLaunched := func(p string) bool { _, ok := launched[p]; return ok }
-		for p, digest := range launched {
-			dir := path.Dir(p)
-			if path.Base(p) != executorkeep.SkillFile {
-				// A LINK IN A SKILL'S PLACE, whose SKILL.md no listing reads, takes the name
-				// it stands at.
-				if _, inSkill := executorkeep.SkillDir(p, isLaunched); digest != "" || inSkill {
-					continue
-				}
-				dir = p
-			}
-			if sc.holds(p) {
-				launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
-			}
+		if inSkills(p) {
+			launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
 		}
-		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
-		for p := range listed {
-			dir, ok := executorkeep.SkillDir(p, isSkill)
-			reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
-			if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
-				out[p] = true
-			}
+	}
+	out := map[string]bool{}
+	isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
+	for p := range listed {
+		dir, ok := executorkeep.SkillDir(p, isSkill)
+		reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
+		if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
+			out[p] = true
 		}
 	}
 	return out

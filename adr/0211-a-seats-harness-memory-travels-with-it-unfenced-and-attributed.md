@@ -184,6 +184,7 @@
   - `internal/executorkeep.TestAMarketplaceIsOneSettingByEitherName`
   - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
   - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
+  - `internal/sandbox/executor.TestASkillUnderALaunchedSkillsNameIsNotTheSeats`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -799,6 +800,10 @@ that then did not load the run's transcript says so, since the harness goes on w
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own.
+
+**A skill's name is one across the folders its harness reads.** A harness that reads
+several starts the first skill it lists by a name, so a seat's in one could stand in for
+the launch's in another. It is not the seat's under such a name, wherever it lies.
 
 **Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
 the MCP servers somebody added in its state, with an account, the machine's ids and
