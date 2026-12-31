@@ -33,10 +33,9 @@ const (
 	// lookedFor is the most messages one look finds, several reads' worth; the next one
 	// goes on behind them.
 	lookedFor = 64
-	// emptyLooks is how many looks may find nothing while something is missing, about a
-	// second apart: after the same break a leader that was replaced can still be believed
-	// for two (jsapi's package doc, "WHAT IS LEFT"). What is missing still is a
-	// redelivery, which no look finds.
+	// emptyLooks is how many looks may find nothing while something is missing: the copy
+	// one reads may be behind the leader's after the same break. What is missing still is
+	// a redelivery, which no look finds.
 	emptyLooks = 3
 )
 
@@ -224,18 +223,33 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 }
 
 // placesOf is where the messages of subject lie in stream from from on, limit of them at
-// most, by their headers alone from the leader's own copy ([Queue.fromLeader]): on another
-// member's, one behind, a delivery that was lost would look as if it had never been stored.
+// most: their headers alone, so none is too large for the link it is read over.
 func (q *Queue) placesOf(ctx context.Context, stream, subject string, from uint64, limit int) ([]uint64, error) {
-	held, err := q.fromLeader(ctx, stream, []string{subject}, from, limit, true)
+	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
+		FilterSubjects: []string{subject},
+		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:    from,
+		HeadersOnly:    true,
+	})
 	if err != nil {
 		return nil, err
 	}
-	places := make([]uint64, len(held))
-	for i, d := range held {
-		places[i] = d.Sequence
+	defer drop()
+	pending := cons.CachedInfo().NumPending
+	if pending == 0 {
+		return nil, nil
 	}
-	return places, nil
+	p, err := q.pulls(stream, cons)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Stop()
+	var out []uint64
+	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
+		out = append(out, d.Meta.Sequence.Stream)
+		return nil
+	})
+	return out, err
 }
 
 // overdue is how many messages a handed back to box and misses: each may be a delivery

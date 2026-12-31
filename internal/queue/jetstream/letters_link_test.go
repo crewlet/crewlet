@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync"
@@ -14,18 +15,19 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// A LOOK ACROSS A LINK THAT GOES DOWN IN ITS MIDDLE IS MADE AGAIN, and whoever asked for it hears
+// A READING OF DEAD LETTERS ACROSS A LINK THAT GOES DOWN IN ITS MIDDLE IS MADE AGAIN, and whoever asked for it hears
 // nothing of that. The link is down until the member has let go of what nobody listens to, so
-// the look has to begin again. That is found out in seconds: the largest message a link may carry
-// takes it four minutes, and the look waits that long only while the member may be sending one.
+// the reading has to begin again. That is found out in seconds: the largest message a link may carry
+// takes it four minutes, and the reading waits that long only while the member may be sending one.
 //
 // Mutations: in jsapi's word wait for the crossing whatever the leader answers; take a pass that was
 // lost for the reading's end; keep what it brought for the next one.
-func TestALookAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
+func TestAReadingAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
 	t.Parallel()
-	const topic, group, mail, each = "seat.across", "grp", 48, 64 << 10
+	const topic, group, kept, each = "seat.across", "grp", 48, 64 << 10
 	link := linktest.SharedEachWay(t, "", 1<<20)
 	cfg := testTimings(Config{FleetAuth: testFleetAuth()})
 	memberCfg := cfg
@@ -46,23 +48,20 @@ func TestALookAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a leaf across a link did not reach the fleet: %v", err)
 	}
-	if _, err := near.EnsureSubscription(t.Context(), topic, group); err != nil {
-		t.Fatal(err)
-	}
 	var want []string
-	for i := range mail {
-		want = append(want, fmt.Sprintf("mail-%02d", i))
-		if err := near.Publish(t.Context(), topic, &events.Event{Type: want[i], Payload: map[string]any{
-			"text": base64.StdEncoding.EncodeToString(incompressible(t, each*3/4))}}); err != nil {
+	for i := range kept {
+		want = append(want, fmt.Sprintf("letter-%02d", i))
+		body, err := json.Marshal(&events.Event{Type: want[i], Payload: map[string]any{
+			"text": base64.StdEncoding.EncodeToString(incompressible(t, each*3/4))}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := near.KeepDeadLetter(t.Context(), topics.DeadLetter(topic, group), want[i], nil, body); err != nil {
 			t.Fatal(err)
 		}
 	}
-	stream, err := near.streamFor(t.Context(), topic)
-	if err != nil {
-		t.Fatal(err)
-	}
 	passes := func() int {
-		n, err := member.PassesOver(stream)
+		n, err := member.PassesOver(streamDeadLetter)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +69,7 @@ func TestALookAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
 	}
 
 	// PARTLY IS 40 OF 48: the member sends two megabytes before it hears that the reader took some, so
-	// by then the look holds a part of the mail.
+	// by then the reading holds a part of them.
 	partly, began := make(chan struct{}), link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
 	var once sync.Once
 	link.Watch(func(c linktest.Crossing) {
@@ -80,34 +79,34 @@ func TestALookAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	type look struct {
-		mail []*events.Event
+	type reading struct {
+		dead []*events.Event
 		err  error
 	}
-	looked := make(chan look, 1)
+	read := make(chan reading, 1)
 	go func() {
-		mail, err := far.Backlog(ctx, topic, group, mail)
-		looked <- look{mail, err}
+		dead, err := far.DeadLetters(ctx, topic, group)
+		read <- reading{dead, err}
 	}()
 	select {
 	case <-partly:
-	case got := <-looked:
-		t.Fatalf("premise: the look ended with %d and %v before the link went down", len(got.mail), got.err)
+	case got := <-read:
+		t.Fatalf("premise: the reading ended with %d and %v before the link went down", len(got.dead), got.err)
 	}
 	if n := passes(); n != 1 {
-		t.Fatalf("premise: the member reads for %d looks, want this one", n)
+		t.Fatalf("premise: the member reads for %d, want this one", n)
 	}
 	link.Cut(server.DEFAULT_GLOBAL_ACCOUNT)
-	until(t, "the member to let go of the look", func() bool { return passes() == 0 })
+	until(t, "the member to let go of the reading", func() bool { return passes() == 0 })
 	link.Mend(server.DEFAULT_GLOBAL_ACCOUNT)
 
-	got := <-looked
+	got := <-read
 	var held []string
-	for _, ev := range got.mail {
+	for _, ev := range got.dead {
 		held = append(held, ev.Type)
 	}
 	if got.err != nil || !slices.Equal(held, want) {
-		t.Errorf("the look = %q, %v; want all of the mail, once", held, got.err)
+		t.Errorf("the reading = %q, %v; want all of them, once", held, got.err)
 	}
-	until(t, "the member to let go of the second look", func() bool { return passes() == 0 })
+	until(t, "the member to let go of the second one", func() bool { return passes() == 0 })
 }

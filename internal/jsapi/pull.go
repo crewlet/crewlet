@@ -514,6 +514,12 @@ func (p *Pulls) Quiet(ctx context.Context, arrival time.Duration) (QuietSays, *j
 	return Unpulled, info, nil
 }
 
+// Owed is how many deliveries the consumer info describes still owes its
+// reader: what it holds, and what it delivered that has not arrived.
+func (p *Pulls) Owed(info *jetstream.ConsumerInfo) uint64 {
+	return info.NumPending + (info.Delivered.Consumer - p.arrived)
+}
+
 // FirstPullRemakes is how many times a reader makes its consumer again after
 // one never got its first pull ([Unpulled]), before it waits for that
 // consumer's delivery like any other. Every reader of one holds it

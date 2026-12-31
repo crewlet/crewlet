@@ -18,14 +18,16 @@ import (
 )
 
 // A STREAM'S MESSAGES IN ONE PASS, FROM THE LEADER'S OWN COPY: the newest of every subject
-// ([Leader.Newest]), or all from a sequence on ([Leader.Messages]).
+// ([Leader.Newest]), or all of them ([Leader.Messages]).
 //
-// The broker puts an ordinary consumer on any member's copy, one that stopped being
-// written among them. A DIRECT one ([server.ConsumerConfig.Direct]) only the stream's
-// leader makes, from its own copy and by the check a message read passes
-// (JetStreamIsStreamLeader). Nothing is proposed to the metadata group and nothing is
-// stored, so none is removed either: the leader drops it once nobody has listened to it for
-// [passStays].
+// The broker puts an ordinary consumer on any member's copy, one that stopped being written among
+// them. A DIRECT one ([server.ConsumerConfig.Direct]) only the stream's leader makes, over its own
+// and by the check a message read passes (JetStreamIsStreamLeader). It proposes and stores nothing,
+// so nobody removes it: the leader drops it once unheard for [passStays].
+//
+// NEVER OVER A STREAM KEPT BY INTEREST. The leader alone counts it as a reader that wants the rest:
+// a message acknowledged while it stands goes from the leader's copy when it goes, and stays on
+// every other member's (measured on v2.15.4).
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.
@@ -62,11 +64,6 @@ type Pass struct {
 	// its way on top ([PassQuiet]). Where the leader shows that nothing is, it is taken for lost after
 	// [PassIdle] ([word]).
 	Quiet time.Duration
-
-	// from has the pass deliver every message from that sequence on, and 0 the newest of every
-	// subject. most ends it after that many, and the server sends no more; 0 is no limit.
-	from uint64
-	most int
 }
 
 // Delivery is one message a pass delivered.
@@ -289,7 +286,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
 			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
 		reached = reached || meta.Sequence.Stream >= p.UpTo
-		if meta.NumPending == 0 && reached || p.most > 0 && read == uint64(p.most) {
+		if meta.NumPending == 0 && reached {
 			return nil
 		}
 	}
@@ -343,14 +340,9 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 		return 0, err
 	}
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
-		DeliverPolicy: policy, OptStartSeq: p.from, AckPolicy: server.AckNone, MaxDeliver: 1,
+		DeliverPolicy: policy, AckPolicy: server.AckNone, MaxDeliver: 1,
 		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
-		MemoryStorage: true}
-	if p.most > 0 {
-		// THE SERVER STOPS AT THE LIMIT: it sends no more than it waits to hear of, and nobody
-		// tells it of any. By its flow control alone it sends two megabytes before it waits.
-		config.AckPolicy, config.MaxAckPending = server.AckExplicit, p.most
-	}
+		MemoryStorage: true, Replicas: 1}
 	if len(p.Filters) == 1 {
 		config.FilterSubject = p.Filters[0]
 	} else {

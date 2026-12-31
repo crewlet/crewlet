@@ -78,26 +78,25 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 	return min(l.timeout, jsprovision.LookupBudget)
 }
 
-// Messages is every message under p's filters from sequence from on, in stream order, most of
-// them at the most (0 is all), as the leader holds them: none that was stored before the call is
-// missing, whichever member it is asked through, but for the two seconds that [heardWithin] leaves
-// a leader which was replaced. p's UpTo is filled in here.
+// Messages is every message under p's filters, in stream order, as the leader holds them: none
+// that was stored before the call is missing, whichever member it is asked through, but for the two
+// seconds that [heardWithin] leaves a leader which was replaced. p's UpTo is filled in here.
 //
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// Its consumer counts as a reader of the stream for [passStays] past its end, and no longer.
-func (l *Leader) Messages(ctx context.Context, p Pass, from uint64, most int) ([]Delivery, error) {
-	p.from, p.most = max(from, 1), most
+// Not for a stream kept by interest: what everybody else is done with meanwhile is then removed
+// from the leader's copy alone ([Leader.Newest]'s file says why).
+func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
 	var found []Delivery
 	if err := l.Passes(ctx, func() error {
 		found = nil
 		index, held, err := l.holds(ctx, p.Filters)
-		if err != nil || !held || index.Last < p.from {
+		if err != nil || !held {
 			return err
 		}
 		p.UpTo = index.Last
-		return l.over(ctx, server.DeliverByStartSequence, p, func(d Delivery) { found = append(found, d) })
+		return l.over(ctx, server.DeliverAll, p, func(d Delivery) { found = append(found, d) })
 	}, nil); err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's messages from its leader: %w", l.stream, err)
 	}

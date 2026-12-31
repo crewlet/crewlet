@@ -113,8 +113,8 @@
 // a leader that states less until it does so again after [lessFor], and against no other stream of
 // the name, told by when the broker made it ([Index.Made]).
 //
-// A stream's messages from a sequence on ([Leader.Messages]) are a pass held to the same: after
-// an index, and up to that index's end.
+// A stream's messages ([Leader.Messages]) are a pass held to the same: after an index, and up to
+// that index's end.
 //
 // WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
 // successor alone, or whose machine was paused, is believed for about two seconds.
