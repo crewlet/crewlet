@@ -19,8 +19,8 @@ import (
 const MaxWakeText = 2 << 20
 
 // cutWakeText is what a text past [MaxWakeText] is cut to weigh. THREE QUARTERS OF
-// IT, some 500 KiB for the text: cut to the edge, it would leave the turn's state no room
-// for the rest of its context, and the turn would end as it does on the whole text.
+// IT, 450 to 500 KiB for the text, which leaves the turn's state 512 KiB for the rest of
+// its context: cut to the edge, the turn would end as it does on the whole text.
 const cutWakeText = MaxWakeText / 4 * 3
 
 // wakeWeight is what a turn's state holds of the wake that started it, as JSON
