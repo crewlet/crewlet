@@ -228,8 +228,13 @@ func refuseWhileRestored(ctx context.Context, b *config.Bootstrap, conn *nats.Co
 	if err = json.Unmarshal(msg.Data, &is); err != nil {
 		return fmt.Errorf("engine: read what a server of the cluster that waits for a restore's end says: %w", err)
 	}
-	return fmt.Errorf("%w: %s waits for the end of one (`crewlet restore -serve`). Where the backup is, run the same `crewlet restore` again. "+
-		"Start the engines once every server has said that it is done there", ErrRestoreIncomplete, is.Node)
+	const goOn = "where the backup is, run the same `crewlet restore` again, and start the engines once every server has said that it is done there"
+	if is.Restore != "" {
+		return fmt.Errorf("%w: %s waits for the end of one. To go on, %s", ErrRestoreIncomplete, is.Node, goOn)
+	}
+	// ONE THAT WAS STARTED AGAIN SAYS THE SAME as one that nobody restores onto.
+	return fmt.Errorf("%w, or `crewlet restore -serve` runs on %s for none. If a restore was begun: %s. If this cluster is in use and none was, "+
+		"end `crewlet restore -serve` on %s", ErrRestoreIncomplete, is.Node, goOn, is.Node)
 }
 
 // ownStreams refuses a server of a cluster that has streams of its own. ANEW is that what it has is a restore's that isn't over

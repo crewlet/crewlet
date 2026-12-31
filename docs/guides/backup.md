@@ -540,6 +540,8 @@ one lost power just then:
 - **The first is done, and the others still wait:** run the same command there again,
   without `-force`. It only tells them. An engine that starts there before that ends and
   says so.
+- **An engine says that a restore waits, and none was begun:** `crewlet restore -serve` was
+  left running on the server that it names. End it there.
 - **A server kept its marker, and no engine has run on the others since:** restore again,
   with `-force`.
 - **A server kept its marker, and the engines of all others run:** give it a new, empty

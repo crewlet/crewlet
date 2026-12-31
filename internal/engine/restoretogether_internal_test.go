@@ -490,6 +490,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waits := dial()
+	const inUse = "If this cluster is in use and none was, end `crewlet restore -serve` on node-1"
 	for _, is := range []restoreServer{{Ready: "this"}, {Restore: "this"}, {}} { // Between the two words, after both, and before any.
 		is.Node, is.Copies = "node-1", 3
 		sub, err := answerRestore(waiterBroker{conn: waits}, is, make(chan restoreAsk, 1))
@@ -498,6 +499,8 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 		}
 		if err := cfg.MayMeet(t.Context(), conn); !errors.Is(err, ErrRestoreIncomplete) {
 			t.Errorf("it joins one that is as %+v: %v, want ErrRestoreIncomplete", is, err)
+		} else if said := err.Error(); !strings.Contains(said, "run the same `crewlet restore` again") || strings.Contains(said, inUse) != (is.Restore == "") {
+			t.Errorf("beside one that is as %+v it says %q, want how a restore goes on, and how to end one that nobody began only where none is known", is, said)
 		}
 		if err := cfg.MayStay(t.Context(), js, jetstream.MetaGroup{}); !errors.Is(err, ErrRestoreIncomplete) {
 			t.Errorf("it stays with one that is as %+v: %v, want ErrRestoreIncomplete", is, err)
@@ -508,7 +511,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 			}
 		}
 	}
-	if err := refuseWhileRestored(t.Context(), &member, conn); !errors.Is(err, ErrRestoreIncomplete) || !strings.Contains(err.Error(), "node-1 waits") {
+	if err := refuseWhileRestored(t.Context(), &member, conn); !errors.Is(err, ErrRestoreIncomplete) || !strings.Contains(err.Error(), "on node-1") {
 		t.Errorf("while node-1 waits: %v, want ErrRestoreIncomplete by its name", err)
 	}
 	if err := refuseWhileRestored(t.Context(), &alone, conn); err != nil {
@@ -526,10 +529,11 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 		t.Error("one that doesn't answer is taken for one that doesn't wait")
 	}
 	silent.Close()
-	if _, err := dial().Subscribe(restoreSubject, func(msg *nats.Msg) { _ = msg.Respond([]byte("?")) }); err != nil {
+	unread := dial()
+	if _, err := unread.Subscribe(restoreSubject, func(msg *nats.Msg) { _ = msg.Respond([]byte("?")) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Flush(); err != nil {
+	if err := unread.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	if err := refuseWhileRestored(t.Context(), &member, conn); err == nil {
