@@ -107,11 +107,11 @@ A writer no agent has answered yet never gets the last free place. A network who
 
 **Strangers never have all of it.** Until it is proven who wrote, the address stands for the writer. So 20 connections and four places are kept for addresses from which one of your people, or a system or a site that you listed, has written since the server opened its door. Such an address is counted by itself, so its neighbours can't use up what it may have, and other addresses of its network may use half of what is kept. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-**Until then its neighbours can stand in its way.** Somebody who holds several addresses in the same network can keep a mail server out that hasn't brought you such an email yet. Over IPv6 others at the same hoster can too, at the port as at the check, once they have all that the /48 or the /32 around it may. No alarm says so, since everybody else still finds room.
+**Until then its neighbours can stand in its way.** Somebody who holds several addresses in the same network can keep a mail server out that hasn't brought you such an email yet. One address can for some of the time, with two emails at once that each take long at the check. Over IPv6 others at the same hoster can too, at the port as at the check, once they have all that the /48 or the /32 around it may. No alarm says so, since everybody else still finds room.
 
 **Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
 
-After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both say so until there has been room for as long as there was none, two and a half minutes at most. Where networks that the server knows fill it, that is more email than it can take: give another one the role `mail`.
+After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both say so until there has been room for as long as there was none, two and a half minutes at most. Where addresses that the server knows fill it, that is more email than it can take: give another one the role `mail`.
 
 ## The checks
 
@@ -526,13 +526,16 @@ In a file without a name, beside the engine's store. It is gone once the email i
 
 | | At most |
 |---|---|
-| One email | 25 MB |
-| Emails of one [network](#what-is-turned-away) | 50 MiB |
+| One email | 25 MiB |
+| Emails of one address | 25 MiB, and 50 MiB for one that [the server knows](#how-much-at-once) |
+| Emails of one [network](#how-much-at-once) | 50 MiB |
 | All of them | 300 MiB |
 
 A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.
 
-Where the room is all taken, an email that is still coming in from the network with the most gives way to one from a network with less, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
+Of two large emails that one address brings at once the second may find no room. Its sender is told so once the text has been sent, and brings it again.
+
+Where the room is all taken, an email that is still coming in from the address or the network that takes the most gives way to one from where less is taken, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
 
 ## What is kept
 
@@ -856,7 +859,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 
 **After a start a server takes email once both models have answered**, some seconds later. A mail server that comes before that finds nobody at the port and tries again, as with any that is away for a moment.
 
-**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from a network that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
+**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from an address that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
 **It is the same while no DNS server answers a server.** It can't tell [who wrote](#who-wrote) then, and doesn't find the mail server of whoever an agent writes to. So nothing leaves there either, but through a relay, whose name the machine's own resolver looks up. A DNS server goes on saying what it has in its cache while the line behind it is down, so `dns_answers` asks for a new name each time, such as `dns-answers-k3v….gmail.com`, and where nobody says anything of that for one below `outlook.com`. It says no after five minutes, since a DNS server that starts anew is back sooner. Then the alarm [`email_not_sent`](../reference/alarms.md) says so as well. Both ways go on within a minute after one answers again.
 

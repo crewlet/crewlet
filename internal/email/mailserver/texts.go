@@ -29,8 +29,9 @@ const (
 )
 
 // halves is how much of the disk those of one address may take, and of each block around it
-// ([email.Network]), in halves of what one network may: as at the door (internal/email/door), where the
-// reasons are. All that one hoster has of IPv6 is half of the whole here too.
+// ([email.Network]), in halves of what one network may: 25 MiB, 50, 100, and 150 for all that one hoster has of
+// IPv6, which is half of the whole. Why each has a bound says the door (internal/email/door). AN ADDRESS THAT IT
+// KNOWS COUNTS AS A NETWORK OF ITS OWN ([email.Network.Alone]), so two of the longest from there find room.
 var halves = [len(email.Network{})]int64{1, 2, 4, 6}
 
 // ErrNoRoom is an email for which there is no place on the disk now. The error says why.
@@ -139,13 +140,13 @@ func (all *texts) finish(t *text, err error) error {
 	all.mu.Lock()
 	defer all.mu.Unlock()
 	if t.done = true; t.gone {
-		return fmt.Errorf("%w: it gave way to one from a network that takes less", ErrNoRoom)
+		return fmt.Errorf("%w: it gave way to one from where less is taken", ErrNoRoom)
 	}
 	return err
 }
 
-// room is nil where there is some for one more from a network, or would be: nobody gives way to
-// one that has not come yet.
+// room is nil where there is some for one more from there, or would be: nobody gives way to one
+// that has not come yet.
 func (all *texts) room(from email.Network) error {
 	disk, err := all.disk()
 	if err != nil {
@@ -198,9 +199,9 @@ func (all *texts) grow(t *text, more int64) error {
 // fits is which texts give way where one takes so many bytes more, on a disk that has so many
 // for them all.
 //
-// WHERE NO ROOM IS LEFT THE NETWORK THAT TAKES THE MOST GIVES WAY to one that would still take less:
-// its oldest text first, and none that is there whole. Six networks could else keep everybody's
-// email out, since a text has no place at the check before it is whole (internal/email/door), and
+// WHERE NO ROOM IS LEFT THE ADDRESS OR BLOCK THAT TAKES THE MOST OF WHAT IT MAY GIVES WAY to one that would
+// still take less: its oldest text first, and none that is there whole. Six networks could else keep
+// everybody's email out, since a text has no place at the check before it is whole (internal/email/door), and
 // whoever sends one slowly has half an hour for it.
 func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 	if t.size+more > mailread.MaxMessage {

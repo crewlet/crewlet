@@ -167,8 +167,9 @@
 // the book.
 //
 // WHAT REMAINS: until a server has brought one such email, somebody with a few addresses beside it can keep it out,
-// and so can those at its hoster who have all that the /48 or the /32 around it may. While others find room that is
-// no shortage, so [Door.Full] says nothing of it.
+// and with a single one for some of the time, by two emails at once that each take long at the check. So can those at
+// its hoster who have all that the /48 or the /32 around it may. While others find room that is no shortage, so
+// [Door.Full] says nothing of it.
 //
 // Somebody with enough networks can still fill the strangers' part, and only the operator can shut him
 // out. So the door knows since when strangers have found no room, and which networks have it

@@ -166,7 +166,7 @@ func TestWhoSaysNothingGivesWay(t *testing.T) {
 				activeTold.Load(), silentTold.Load(), halfwayTold.Load(), lateTold.Load())
 		}
 		if knownTold.Load() != 0 {
-			t.Error("somebody whose network is known was told goodbye")
+			t.Error("somebody whose address is known was told goodbye")
 		}
 
 		for _, talk := range slices.Concat(others, []*Talk{silent, halfway, late, active}) {
@@ -247,7 +247,7 @@ func TestWhoGoesOnWithAnEmailStays(t *testing.T) {
 	})
 }
 
-// TestWhoIsKnownIsNoStrangerAnyMore: from the moment on in which somebody known has written from a network, those
+// TestWhoIsKnownIsNoStrangerAnyMore: from the moment on in which somebody known has written from an address, those
 // who are in from there already give a stranger room, are not said to hold the server, and may stay.
 func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
 	t.Parallel()
@@ -267,7 +267,7 @@ func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
 		}
 		time.Sleep(time.Hour)
 		if synctest.Wait(); told.Load() != 0 {
-			t.Error("somebody was told goodbye whose network is known by now")
+			t.Error("somebody was told goodbye whose address is known by now")
 		}
 	})
 }
@@ -419,9 +419,9 @@ func TestAHosterIsNamedAtTheCheckToo(t *testing.T) {
 	})
 }
 
-// TestKnownNetworksCanFillADoorToo, since they have the strangers' part as well while no stranger needs it. Strangers
+// TestKnownAddressesCanFillADoorToo, since they have the strangers' part as well while no stranger needs it. Strangers
 // find no room then either, and whoever is asked who has it sees that no stranger does.
-func TestKnownNetworksCanFillADoorToo(t *testing.T) {
+func TestKnownAddressesCanFillADoorToo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := newWorld(t).door()
@@ -435,7 +435,7 @@ func TestKnownNetworksCanFillADoorToo(t *testing.T) {
 		}
 		want := Full{Since: since, AtCheck: true, Most: 12, Kept: 4, Held: 1, From: []Holder{{ip("94.1.1.1")[email.Near], 1}}}
 		if got := d.Full(); !reflect.DeepEqual(got, &want) {
-			t.Errorf("with eleven places of twelve taken by networks that are known the door says %+v, want %+v", got, want)
+			t.Errorf("with eleven places of twelve taken from addresses that are known the door says %+v, want %+v", got, want)
 		}
 	})
 }

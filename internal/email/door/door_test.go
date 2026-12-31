@@ -1360,12 +1360,12 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	}
 }
 
-// TestANetworkIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
+// TestAnAddressIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
 // listed. NOBODY ELSE, HOWEVER OFTEN AN AGENT HAS ANSWERED HIM: anybody can bring that about, and he would
 // have what is kept from strangers. A server of theirs has to bring it, under whatever return address:
 // what a signature alone proves can be a copy that somebody sends on, and so can the email of a colleague's
 // who isn't seen to have sent it. Whoever is known is so at the port and at the check.
-func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
+func TestAnAddressIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
 	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
@@ -1376,7 +1376,7 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		returns      string
 		word         email.Word
 		heard        Outcome
-		knowsNetwork bool
+		knowsAddress bool
 	}{
 		{"a colleague", "maya", email.WhoPerson, false, false, toms, email.WordFine, Accepted, true},
 		{"a colleague no agent has answered yet", "maya", email.WhoPerson, true, false, toms, email.WordFine, Accepted, true},
@@ -1406,8 +1406,8 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		v.from = c.returns
 		w.hears(brings(d, v), c.heard)
 		for where, in := range map[string]*crowd{"port": d.connections, "check": d.places} {
-			if known := in.known[email.NetworkOf(tom)[email.Host]]; known != c.knowsNetwork {
-				t.Errorf("%s has written, and the network is known at the %s: %v", c.what, where, known)
+			if known := in.known[email.NetworkOf(tom)[email.Host]]; known != c.knowsAddress {
+				t.Errorf("%s has written, and the address is known at the %s: %v", c.what, where, known)
 			}
 		}
 	}

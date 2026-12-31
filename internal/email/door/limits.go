@@ -19,8 +19,8 @@ const (
 	// strangers out from fewer than eighteen, or from nine wide ones.
 	maxOfNetwork = 10
 	// keptConnections is how many of them are for addresses that are known ([crowd.know]), so that
-	// strangers never keep out those the company wants to hear from. Twenty are two of them with all
-	// that each may have, as keptPlaces are.
+	// strangers never keep out those the company wants to hear from. The neighbours of these may have half
+	// of them ([crowd.counted]), and the other half is as many as one that is known may have.
 	keptConnections = 2 * maxOfNetwork
 	// newOfNetwork is how many one network may open at once, and in each minute behind that.
 	// Ten messages fit into each, and a company takes 200 a day where it says nothing.
@@ -33,9 +33,9 @@ const (
 	maxPlaces = 12
 	// placesOfNetwork is how many of those one network may have.
 	placesOfNetwork = 2
-	// keptPlaces is how many of them are for addresses that are known ([crowd.know]). Before a
-	// message is proven nobody can tell whether a stranger wrote it, so its address stands for
-	// him: strangers never have all, and four are two known ones beside each other.
+	// keptPlaces is how many of them are for addresses that are known ([crowd.know]), in the same two
+	// halves. Before a message is proven nobody can tell whether a stranger wrote it, so its address
+	// stands for him: strangers never have all.
 	keptPlaces = 2 * placesOfNetwork
 	// maxWrong is how many addresses that aren't there a client may name. Stalwart hangs up
 	// after as many, and whoever tries names one by one needs a connection for each five.

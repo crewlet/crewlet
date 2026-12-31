@@ -276,7 +276,7 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 // TestAnotherReturnAddressMakesNoCopy: a listed system or a help desk has each email go back to
 // an address of its own if it can't be delivered, as one does that somebody sends on, and signs few
 // lines. A server that its domain lists brought it all the same. So two notices with the same words
-// on one day are two, the check hears of nothing odd, and the network of the listed one is known from
+// on one day are two, the check hears of nothing odd, and the address of the listed one is known from
 // the first on.
 func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 	t.Parallel()
@@ -298,7 +298,7 @@ func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 			})
 			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
 			if known := d.places.known[email.NetworkOf(tom)[email.Host]]; known != c.known {
-				t.Errorf("%s has written, and its network is known: %v", c.at, known)
+				t.Errorf("%s has written, and its address is known: %v", c.at, known)
 			}
 		}
 		if n := len(w.has()); n != 2 {

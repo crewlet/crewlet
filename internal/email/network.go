@@ -9,8 +9,8 @@ type Network [4]netip.Prefix
 
 // The blocks of a [Network], each inside the next one.
 const (
-	// Host is the address itself. Others in the same block can be other people's, so one alone may
-	// never have all that the block may.
+	// Host is the address itself. Others in the same block can be other people's, so what one of them has
+	// is counted by itself too.
 	Host = iota
 	// Near is what a hoster gives one customer. IPv4 he hands out in blocks of 256 addresses, and of
 	// IPv6 a /64 to each.
