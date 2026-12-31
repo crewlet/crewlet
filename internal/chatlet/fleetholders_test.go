@@ -1565,7 +1565,7 @@ func TestALossBetweenTwoCopiesIsCountedWhole(t *testing.T) {
 // Mutations: go by what the question names alone, in the answer without a flag, or in the one with force; say that a node was given
 // another database which was only readmitted, or that nothing shows it where its row had read further; leave the replaced database
 // out; send a node whose rows were given up already to choose, by one evicted since or by its own eviction too; go by a reanchor of
-// one that is gone.
+// one that is gone; not say to one evicted before it read them that it takes another eviction.
 func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 	t.Parallel()
 	const two = "2 records up to record 5 of generation 0"
@@ -1731,7 +1731,43 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 			b.adoptsFrom("c")
 		})
 	}
-	t.Run("evicted itself", func(t *testing.T) {
+	const already = "This node is evicted already, but that eviction doesn't cover all it has read. Only one made now does"
+	t.Run("evicted on another database, and on its older one now", func(t *testing.T) {
+		t.Parallel()
+		w := newFleetWorld(t, "a", "b")
+		a, b := w.nodes[0], w.nodes[1]
+		for room := 1; room <= 3; room++ {
+			b.opensRoom(room)
+		}
+		a.sync()
+		w.quiet["b"] = true // so a doesn't hear of what b reads next
+		b.opensRoom(9)
+		b.opensRoom(10)
+		b.sync()
+		kept := b.copied()
+		w.restored(3)
+		a.build()
+		a.sync()
+		w.onlyRuns("a")
+		a.lostTo(31) // generation 1, without room-9 and room-10
+		delete(w.quiet, "b")
+		b.build()
+		b.adoptsFrom("a")
+		b.opensRoom(41)
+		a.sync()
+		a.takes("b", false) // which knows of the rows that b took, and not of the older ones
+		a.sync()
+		b.sync()
+		b.replaced(kept)
+		w.onlyRuns("a", "b")
+		b.says(b.asksUnflagged(), "This node's rows hold "+two, already, "stop this node. Then evict it, start it")
+
+		a.takes("b", false) // as that says
+		b.staysOutBeside(`This node takes a snapshot of "a" by itself`, "as was decided when this node was evicted")
+		b.adoptsFrom("a")
+		w.holdsRooms(b, 1, 41)
+	})
+	t.Run("evicted itself, once more for what it read since", func(t *testing.T) {
 		t.Parallel()
 		w := newFleetWorld(t, "a", "b", "c")
 		a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
@@ -1757,8 +1793,14 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 		w.onlyRuns("a", "b")
 		a.goesOn(false) // generation 1, without room-9 and room-10
 		b.sync()
+		if by := b.givenUpBy(); by.Made() || !by.Since {
+			w.fails("the premise: b's rows were given up by %+v, want nobody, and an eviction that came before what it read", by)
+		}
+		b.staysOutBeside("so it takes no snapshot of theirs by itself. " + already)
+
+		a.takes("b", false) // as that says
 		if by := b.givenUpBy(); !by.Evicted {
-			w.fails("the premise: b's rows were given up by %+v, want its eviction", by)
+			w.fails("evicted once more, b's rows were given up by %+v, want its eviction", by)
 		}
 		b.staysOutBeside(`This node takes a snapshot of "a" by itself`, "as was decided when this node was evicted")
 		b.adoptsFrom("a")

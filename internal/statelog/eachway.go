@@ -234,14 +234,15 @@ func (in ReanchorInputs) tailBeside(nodes []string) (own *LostRecord) {
 	return own
 }
 
-// tailKeepsOut says what a snapshot of nodes' takes from this node, and that it doesn't take one by itself for it.
+// tailKeepsOut says what a snapshot of nodes' takes from this node, that it doesn't take one by itself for it, and of a node evicted
+// before it read that, that it takes another eviction ([evictedAlready]).
 func (in ReanchorInputs) tailKeepsOut(own *LostRecord, snapshot string, nodes []string) string {
 	arent := "isn't"
 	if len(nodes) > 1 {
 		arent = "aren't"
 	}
 	return fmt.Sprintf("This node's rows hold %s, which the log doesn't hold any more and %s %s known to hold. So this node doesn't "+
-		"adopt %s by itself: that would give it up", own, words.And(nodes), arent, snapshot)
+		"adopt %s by itself: that would give it up%s", own, words.And(nodes), arent, snapshot, in.TailGivenUp.evictedAlready())
 }
 
 // eachWaySaid is the choice between these rows and those of each node that would make void what the log holds, "" for none.

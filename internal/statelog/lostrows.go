@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/words"
@@ -28,6 +29,9 @@ type LostRows struct {
 	// Count is how many are lost where the log still holds others between From and To,
 	// zero where all of them are.
 	Count uint64
+
+	// SinceEvicted is that this node is evicted, and that its eviction doesn't cover the newest of them ([Standings.EvictedForGood]).
+	SinceEvicted bool
 }
 
 // String names the records as an operator reads them.
@@ -64,6 +68,19 @@ func UnreadSaid(streams []string) string {
 		said[i] = words.Said(stream)
 	}
 	return ". Whether this node's rows also hold records that " + words.And(said) + " lost couldn't be read yet"
+}
+
+// evictedAlready is WHAT ENDS IT for a node whose eviction doesn't cover all it holds, after the words that say so: told to evict it,
+// somebody who sees that it is would do nothing.
+const evictedAlready = ". This node is evicted already, but that eviction doesn't cover all it has read. Only one made now does"
+
+// BesidesSaid is what follows [LostRowsSaid] of kept: [UnreadSaid] of unread, and [evictedAlready] of a node that is.
+func BesidesSaid(kept []LostRows, unread []string) string {
+	said := UnreadSaid(unread)
+	if slices.ContainsFunc(kept, func(l LostRows) bool { return l.SinceEvicted }) {
+		said += evictedAlready
+	}
+	return said
 }
 
 // RowsTheLogLost is what the rows at checkpoint cp hold of its log that the log,

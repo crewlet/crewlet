@@ -274,7 +274,7 @@ type Halt struct {
 	At    Position
 
 	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
-	// what is said of the logs that could not be asked ([UnreadSaid]).
+	// what is said of the logs that could not be asked, and of a node evicted already ([BesidesSaid]).
 	Kept, Besides string
 
 	// Why is the error [StopNotOpen] and [StopRetrying] stand on, and what [StopReadBefore] is over.

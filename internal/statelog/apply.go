@@ -1636,7 +1636,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 // streams that could not be asked, which may have lost more of them.
 func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
 	r.shortAsked(false)
-	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
+	said, besides := LostRowsSaid(kept), BesidesSaid(kept, unread)
 	r.updatePassed(func(p *passedGeneration) {
 		p.waits, p.kept, p.besides, p.unasked, p.coming = StopUndecided, said, besides, failures{}, time.Time{}
 	})
