@@ -111,20 +111,26 @@ func TestALineOfManyPasswordKeysIsLinear(t *testing.T) {
 }
 
 // A LONG ADDRESS COSTS WHAT ITS BYTES COST, whatever in it could end its
-// password: addresses of 60 KiB, of `@`s, of a password's key's name or of
-// markers, are read in what those of 1 KiB are ([withinFactor]). Each is read to
-// its end once ([addressPassword]).
+// password or its user: addresses of 60 KiB, of `@`s, of a password's key's
+// name, of markers or of what a program fills in, closed or not, are read in
+// what those of 1 KiB are ([withinFactor]). Each is read to its end once
+// ([addressPassword]).
 //
-// Mutation: read an address on to its end from each key's name in it, and a long
-// one of them costs many times what the short ones do.
+// Mutation: read an address on to its end from each key's name in it, or a place
+// to its end from each key in it, and a long one costs many times what the short
+// ones do.
 func TestALongAddressIsLinear(t *testing.T) {
 	t.Parallel()
-	addresses := func(piece string, size int) string {
-		address := "https://tom:" + strings.Repeat(piece, size/len(piece)) + "@h/\n"
+	addresses := func(opens, piece, ends string, size int) string {
+		address := "https://" + opens + strings.Repeat(piece, size/len(piece)) + ends + "@h/\n"
 		return strings.Repeat(address, 512<<10/len(address))
 	}
-	for name, piece := range map[string]string{"signs that end one": "@", "a key's name": "pwd", "markers": passwordMarker} {
-		short, long := addresses(piece, 1<<10), addresses(piece, 60<<10)
+	for name, c := range map[string][3]string{
+		"signs that end one": {"tom:", "@"}, "a key's name": {"tom:", "pwd"}, "markers": {"tom:", passwordMarker},
+		"keys in places": {"tom:", "${pwd:-x}"}, "keys in one place": {"tom:${", "pwd:", "}"},
+		"a user's places": {"", "${A:-x}", ":x"}, "a user's open places": {"", "${A", ":x"},
+	} {
+		short, long := addresses(c[0], c[1], c[2], 1<<10), addresses(c[0], c[1], c[2], 60<<10)
 		if ok, shortCost, longCost := withinFactor(func(text string) { _ = Secrets(text) }, short, long, 3); !ok {
 			t.Errorf("%s: %v in addresses of 60 KiB against %v in ones of 1 KiB: each reads the address again",
 				name, longCost, shortCost)

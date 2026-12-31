@@ -65,6 +65,14 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 		"on lines":            {"https://a:one1@h.example.com\nhttps://b:two2@h.example.com\n", "https://a:§@h.example.com\nhttps://b:§@h.example.com\n"},
 		"a variable's own":    {"postgres://app:${DB_PASS:-hunter2}@db.example.com/x", "postgres://app:§@db.example.com/x"},
 		"beside a variable":   {"postgres://app:${DB_PASS}hunter2@db.example.com/x", "postgres://app:§@db.example.com/x"},
+		"a password's own":    {"postgres://app:${DB_PASSWORD:-hunter2}@db.example.com/x", "postgres://app:§@db.example.com/x"},
+		"a default's user":    {"postgres://${DB_USER:-app}:hunter2@db.example.com/x", "postgres://${DB_USER:-app}:§@db.example.com/x"},
+		"a place's user":      {"postgres://{env:DB_USER}:hunter2@db.example.com/x", "postgres://{env:DB_USER}:§@db.example.com/x"},
+		"a command's user":    {"https://$($env:GH_USER):hunter2@git.example.com", "https://$($env:GH_USER):§@git.example.com"},
+		"an open brace's":     {"https://${to:hunter2@git.example.com", "https://${to:§@git.example.com"},
+		"a brace's user":      {"https://a{b:hun}ter2@git.example.com", "https://a{b:§@git.example.com"},
+		"digits and a sign":   {"https://tom:12;hunter2@git.example.com", "https://tom:§@git.example.com"},
+		"before a digest":     {"docker://tom:hunter2@h:3@sha256:9f86", "docker://tom:§@h:3@sha256:9f86"},
 		"a token's user":      {"sqs://AKIAABCDEFGHIJKLMNOP:hunter2@queue.example.com", "sqs://" + redact.Marker + "aws-key]:§@queue.example.com"},
 		"a token":             {"https://x:ghp_" + strings.Repeat("b", 36) + "@git.example.com", "https://x:" + redact.Marker + "github-token]@git.example.com"},
 		"a token and more":    {"https://x:sk-" + strings.Repeat("Q", 24) + ".hunter2@git.example.com", "https://x:§@git.example.com"},
@@ -79,6 +87,13 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 		"behind a key's line": {
 			"-----BEGIN RSA PRIVATE KEY-----" + keyLine + "https://" + keyLine[:24] + ":hunter2@git.example.com b",
 			redact.Marker + "private-key]://" + keyLine[:24] + ":§@git.example.com b",
+		},
+		"one that must be set": {
+			"postgres://app:${DB_PASSWORD:?set it}@db.example.com/x", "postgres://app:${DB_PASSWORD:" + redact.Marker + "password] it}@db.example.com/x",
+		},
+		"one a pass took part of": {
+			`https://tom:${PWD:-"x"` + redact.Marker + "password]}@git.example.com",
+			"https://tom:${PWD:" + strings.Repeat(redact.Marker+"password]", 2) + "}@git.example.com",
 		},
 		"a key's line before an END": {
 			"https://tom:" + keyLine + "@h -----END RSA PRIVATE KEY-----\nb", "https://tom:§@h -----END RSA PRIVATE KEY-----\nb",
@@ -95,8 +110,9 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 // hold: a port, a path's scope, a name alone, a variable that says where the password is, a host
 // written as a number, an image's tag and digest, and what is no address with a `://`.
 //
-// Mutation: read past what ends an address, take a tag before a digest or a variable's name for a
-// password, or open a user with a `[`, and a row fails.
+// Mutation: read past what ends an address, take a tag before a digest, a variable's name or a
+// driver's settings for a password, end a user within a variable, or open one with a `[`, and a row
+// fails.
 func TestAnAddressWithNoPasswordStandsAsWritten(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{
@@ -129,6 +145,9 @@ func TestAnAddressWithNoPasswordStandsAsWritten(t *testing.T) {
 		"http://[::1]:8080,tom@example.com",
 		"postgres://app:${DB_PASSWORD}@db.example.com/x",
 		"postgres://${DB_USER}:${DB_PASSWORD}${SUFFIX_2}@db.example.com/x",
+		"postgres://${DB_USER:-app}:${DB_PASSWORD}@db.example.com/x",
+		"https://${GH_USER:-git}@git.example.com/o/r",
+		"jdbc:sqlserver://db.example.com:1433;database=shop;user=tom@example.com;encrypt=true",
 		"docker://alpine:3.19@sha256:" + strings.Repeat("9f86d081", 8),
 		"https://tom:" + urlPassword + "@git.example.com",
 		"https://tom:" + redact.Marker + "password]@git.example.com",

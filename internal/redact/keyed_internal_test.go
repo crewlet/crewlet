@@ -39,6 +39,8 @@ func TestAKeyedScanFindsWhatItsPatternFinds(t *testing.T) {
 				`"`, "'", "`", "*", "_", ">", "-", "/", "db",
 				// What an address's password ends at, and is not one by.
 				"@", "[", "]", "?", "#", "8080", "${A}",
+				// What a program fills in, whose `:` ends no address's user.
+				"${A:-b}", "${", "$(", "{env:", "{", "}", ")",
 			}
 			for _, word := range k.words {
 				pieces = append(pieces, spellings(word)...)

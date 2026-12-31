@@ -10,7 +10,7 @@ import (
 // taken from public code. `§` stands for a back quote.
 //
 // Mutations, each red: hand [rule.applyBut] no keep; drop any form of [references], [lookup],
-// [shellDefault] or [shellUsed]; judge no expression ([bareExpr]).
+// [addressed], [shellDefault] or [shellUsed]; judge no expression ([bareExpr]).
 func TestAFileThatOnlyNamesItsPasswordStandsAsWritten(t *testing.T) {
 	t.Parallel()
 	for name, lines := range namesItsPassword() {
@@ -60,9 +60,19 @@ git clone "https://x-access-token:$TOKEN@git.example.com/o/r"
 git clone https://$USER:${TOKEN}@git.example.com/o/r
 export DATABASE_URL=postgres://app:${DB_PASS:?set it}@db.example.com/x
 export DATABASE_URL="postgres://$DB_USER:${DB_PASS:-}@db.example.com/x"
+export DATABASE_URL="postgres://app:${DB_PASSWORD:-}@db.example.com/x"
+export DATABASE_URL="postgres://app:${POSTGRES_PASSWORD:?}@db.example.com/x"
+export DATABASE_URL="postgres://app:${POSTGRES_PASSWORD:?set it}@db.example.com/x"
+export DATABASE_URL="postgres://app:${POSTGRES_PASSWORD:-$PGPASSWORD}@db.example.com/x"
+export DATABASE_URL="postgres://${DB_USER:-app}:${DB_PASSWORD:-}@db.example.com/x"
+git clone "https://x:${TOKEN:-${GH_TOKEN:-}}@git.example.com/o/r"
+sh -c 'git clone https://$USER:$TOKEN@git.example.com/o/r'
+ssh host "git clone 'https://$USER:$TOKEN@git.example.com/o/r'"
+jq -r '"https://\(.user):\(.password)@\(.host)/x"' db.json
 curl -x "http://$PROXY_USER:$(pass)@proxy.example.com:3128" https://example.com
 sed -E 's|://[^:]+:[^@]+@|://***:***@|' urls.txt
 sed 's|://.*:.*@|://|' urls.txt
+sed -E 's|(https?://)([^:]+):[^@]+@|\1\2:***@|' urls.txt
 npm config set registry http://localhost:4873
 export PASSWORD=$REPORT_PASSWORD
 PGPASSWORD="$DB_PASS" psql -h db
@@ -268,9 +278,17 @@ Password string §json:"password"§
   "command": "PASSWORD=\"$PW\" run",
   "PASSWORD": "$PW",
   "password": "op://vault/item/password",
+{"env":{"DATABASE_URL":"postgres://app:${DB_PASSWORD:-}@db.example.com/x"},"command":"mcp-db"}
+  "url": "postgres://{env:DB_USER}:{env:DB_PASS}@db.example.com/x",
+  "url": "postgres://${env:DB_USER}:${env:DB_PASS}@db.example.com/x",
+  "url": "postgres://app:${input:db_pass}@db.example.com/x",
+  "url": "postgres://app:{file:db-pass}@db.example.com/x",
 `,
 		"x.yaml": `
 url: postgres://app:${DB_PASSWORD}@db.example.com/x
+url: postgres://app:${DB_PASSWORD:-}@db.example.com/x
+url: postgres://app:${POSTGRES_PASSWORD:?set it}@db.example.com/x
+url: 'postgres://app:$DB_PASS@db.example.com/x'
 url: "postgres://app:{{db_password}}@db.example.com/x"
 url: https://${{ secrets.USER }}:${{ secrets.TOKEN }}@git.example.com/o/r
 url: postgres://app:DB_PASSWORD@db.example.com/x
@@ -359,6 +377,14 @@ func holdsItsPassword() map[string][]string {
 git clone https://tom:hunter2@git.example.com/o/r
 export DATABASE_URL="postgres://app:hunter2@db.example.com/x"
 export DATABASE_URL=postgres://app:${DB_PASS:-hunter2}@db.example.com/x
+export DATABASE_URL=postgres://app:${DB_PASSWORD:-hunter2}@db.example.com/x
+git clone "https://x:${TOKEN:-${GH_TOKEN:-hunter2}}@git.example.com/o/r"
+git clone "https://${GH_USER:-git}:hunter2@git.example.com/o/r"
+git clone 'https://tom:$ecret1@git.example.com/o/r'¦$ecret1
+psql 'jdbc:postgresql://tom:$ecret1@db.example.com/x'¦$ecret1
+curl https://tom:пароль@example.com¦пароль
+curl https://tom:密码密码@example.com¦密码密码
+curl https://tom:٣٤٥٦@example.com¦٣٤٥٦
 curl https://$USER:hunter2@example.com
 curl https://tom:$A-hunter2@example.com
 curl https://tom:x${A}@example.com¦x${A}
@@ -434,6 +460,8 @@ password := []byte("hunter2")
 		"x.json": `
 {"password": "hunter2"}
 {"password":"$PW","old_password":"hunter2"}
+{"env":{"DATABASE_URL":"postgres://app:${DB_PASSWORD:-hunter2}@db.example.com/x"}}
+  "url": "postgres://app:{env:DB_PASS:-hunter2}@db.example.com/x",
   "password": 12345678,¦12345678
 `,
 		"x.yaml": `
@@ -545,6 +573,7 @@ func TestAKeyTakesNoOtherLineOfAFileForItsValue(t *testing.T) {
 		{"x.md", "if not password:\n    password = \"hunter2\"\n"},
 		{"x.md", "if not password:\n    db_password = \"hunter2\"\n"},
 		{"x.sh", "PASSWORD=$PW&DB_PASSWORD= hunter2\n"},
+		{"x.sh", "curl https://tom:$hunter2" + strings.Repeat(".", maxJudgedBytes) + "@example.com\n"},
 	} {
 		if got := Written(file[0], file[1]); strings.Contains(got, "hunter2") {
 			t.Errorf("%s:\n%s\nis kept as\n%s", file[0], file[1], got)

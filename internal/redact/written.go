@@ -21,18 +21,17 @@ func Written(name, text string) string {
 	if text == "" {
 		return text
 	}
+	lang := languageOf(name, text)
 	text = markKeys(text, keySpans(text))
 	table := rules()
 	last := len(table) - 1 // the password's, after every other
 	for _, r := range table[:last] {
 		var keep func(from, to int) (int, bool)
 		if r.keyed == addressRule() {
-			whole := text
-			keep = func(from, to int) (int, bool) { return to, addressed().MatchString(whole[from:to]) }
+			keep = (&judged{text: text, code: codeReader{text: text, opens: lang.quotes}}).addressRefers
 		}
 		text = r.applyBut(text, keep)
 	}
-	lang := languageOf(name, text)
 	j := &judged{text: text, lang: lang, code: codeReader{text: text, opens: lang.opens}}
 	return table[last].bounded(&boundFunc{s: j.names}).applyBut(text, j.refers)
 }
@@ -48,6 +47,10 @@ type language struct {
 
 	// lines says that a line's end ends an assignment: `DB_PASSWORD=` is an empty one.
 	lines bool
+
+	// quotes is what opens a string and what ends it, where a variable in single quotes is none:
+	// `'$ecret1'` is a word.
+	quotes [][2]string
 }
 
 var (
@@ -59,7 +62,7 @@ var (
 		opens:  [][2]string{{"//", "\n"}, {"/*", "*/"}, {"`", "`"}, {`"`, `"`}, {`'`, `'`}},
 		blocks: []string{"case"},
 	}
-	shell = language{lines: true}
+	shell = language{lines: true, quotes: [][2]string{{`"`, `"`}, {`'`, `'`}}}
 )
 
 // languageOf is the language of text, the file at name: told by the name's ending, or, where it
@@ -304,8 +307,12 @@ func bareExpr(value string) (int, bool) {
 // The pieces a reference is written in ([references], [lookup]). A quote among them may be
 // escaped, as in a string within another, and `\x60` is a back quote.
 const (
-	refName  = `[A-Za-z_][A-Za-z0-9_]*`
-	refWord  = `[A-Za-z_]+` // a name with no digit, which a password is seldom without
+	refName = `[A-Za-z_][A-Za-z0-9_]*`
+	refWord = `[A-Za-z_]+` // a name with no digit, which a password is seldom without
+
+	// refScheme is what says, before a `:`, where a place's value is: `{env:DB_PASS}`.
+	refScheme = `(?i:env|file|input|op|vault|keychain|keyring)`
+
 	refNamed = `[A-Za-z0-9_]*(?i:passw(?:or)?d|pwd)`
 	refDot   = `(?:[?!]?\.|\??->|::)`
 	refPath  = `(?:[$@]?` + refName + refDot + `)*`
@@ -401,7 +408,7 @@ var references = sync.OnceValue(func() *regexp.Regexp {
 			`(?:[:@*&]`+refNamed+`|_*(?:[A-Z][A-Z0-9]*_+)+(?:PASSW(?:OR)?D|PWD)(?:_+[A-Z]+)*_*|(?i:your[-_](?:[a-z]+[-_])*(?:passw(?:or)?d|pwd)))`+refEnd,
 			`</?[A-Za-z][A-Za-z_-]*(?:>|$)`,
 			// A place by its scheme or its path.
-			`\$?\{?(?i:env|file|input|op|vault|keychain|keyring):[^\s"'\x60@=]*`+refEnd,
+			`\$?\{?`+refScheme+`:[^\s"'\x60@=]*`+refEnd,
 			`[a-z][a-z0-9+.-]*://[^\s"'\x60@]*`+refEnd,
 			`(?:(?:/var)?/run/secrets/[^\s"'\x60]*|[A-Za-z0-9_./~-]*\.env(?:\.[a-z]+)*)`+refEnd,
 			// A type, a switch, or a word of the sentence it stands in.
@@ -412,22 +419,41 @@ var references = sync.OnceValue(func() *regexp.Regexp {
 	) + `)`)
 })
 
-// addressed is what stands in an address for a password and is none, whole: variables and places,
-// one after another; a command's output, a template's expression, or a place in angle brackets;
-// the name of a password's variable; and signs alone, as a mask and a search's pattern write them.
-// Any other word is the password there, of whatever sentence.
-var addressed = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(?:` + strings.Join([]string{
-		`(?:\{?` + refVar + `\}?[-:@._+]*)+`,
-		`\$\{(?:` + refName + `|[0-9@*]):?(?:\?[^}]*|[-=+](?:\$\{?` + refName + `\}?)?)\}`,
-		`\$\([^()]*\)`,
-		`\$?\{\{[^{}]*\}\}`,
-		`<[A-Za-z][A-Za-z0-9_-]*>`,
-		`(?i:password|passwd|pwd|your[-_](?:[a-z]+[-_])*(?:passw(?:or)?d|pwd))`,
-		`_*(?:[A-Z][A-Z0-9]*_+)+(?:PASSW(?:OR)?D|PWD)(?:_+[A-Z]+)*_*`,
-		`(?:[^A-Za-z0-9]|\\{1,2}[SwWds]|\{[0-9]+,?[0-9]*\})*`,
-	}, "|") + `)$`)
-})
+// addressRefers is [judged.refers] for what stands in an address for its password, from from to to:
+// [addressed], but for a variable where the address opens a shell's string in single quotes, which
+// is read as it is written. Further on in one it may be another shell's to read:
+// `sh -c 'curl https://$USER:$TOKEN@h'`.
+func (j *judged) addressRefers(from, to int) (int, bool) {
+	value := j.text[from:to]
+	if len(value) > maxJudgedBytes || !addressed().MatchString(value) {
+		return from, false
+	}
+	if !variable().MatchString(value) || j.code.at(from) || j.code.until != "'" {
+		return to, true
+	}
+	scheme := strings.TrimRightFunc(j.text[:strings.LastIndex(j.text[:from], addressOpens)], func(r rune) bool {
+		return isAlnum(r) || strings.ContainsRune("+-.:", r)
+	})
+	return to, !strings.HasSuffix(scheme, "'")
+}
+
+// addressed is what stands in an address for a password and is none, whole: variables, places, a
+// command's output, a template's expression, one after another or as another's default, and signs,
+// as a mask and a search's pattern write them, with no other letter or digit; a place in angle
+// brackets; or the name of a password's variable. Any other word is the password there, of whatever
+// sentence. variable is one in no braces.
+var (
+	addressed = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:` + strings.Join([]string{
+			`(?:` + refVar + `|\$\{(?:` + refName + `|[0-9@*]):?[-=+]|\$?\{` + refScheme + `:[A-Za-z0-9_.-]+\}|` +
+				`\$?\{\{[^{}]*\}\}|[$\\]\([^()]*\)|[^\pL\p{Nd}]|\\{1,2}[SwWds0-9]|\{[0-9]+,?[0-9]*\})*`,
+			`<[A-Za-z][A-Za-z0-9_-]*>`,
+			`(?i:password|passwd|pwd|your[-_](?:[a-z]+[-_])*(?:passw(?:or)?d|pwd))`,
+			`_*(?:[A-Z][A-Z0-9]*_+)+(?:PASSW(?:OR)?D|PWD)(?:_+[A-Z]+)*_*`,
+		}, "|") + `)$`)
+	})
+	variable = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$[A-Za-z0-9_]`) })
+)
 
 // lookup is a call that finds a value by the name it is handed, with no other string but one
 // that holds none or a password's name, the callee its first submatch: one whose own name says

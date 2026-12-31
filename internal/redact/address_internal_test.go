@@ -11,6 +11,7 @@ import (
 var addressPieces = []string{
 	"://", ":", "@", "/", "?", "#", " ", "\n", `"`, "'", `\n`, `\r`, `\`, "[", "]", "[::1]", ";", ",", "=", "$", "${A_1}", "${A:-b}",
 	"sha256:", "8080", Marker + "aws-key]", addressMarker, passwordMarker, "pwd=", "Password", "tom", "\u00e9", "\xff",
+	"${", "{env:", "$(", "{", "}", ")", "${PWD:-", ";a=",
 }
 
 // addressText is a text of what data names: a byte below their number one of [addressPieces], and
@@ -27,12 +28,28 @@ func addressText(data []byte) string {
 	return b.String()
 }
 
-// variableAlone is a password that only names variables, and portThenSettings what stands between a
-// host and a password's key in a driver's settings.
+// filledIn is what a program fills in, and leftOpen a user that ends within it; variableAlone is a
+// password that only names variables, variableCut one that ends within a variable's name, and
+// portThenSettings a host's port and a driver's setting.
 var (
+	filledIn         = regexp.MustCompile(`(?i)(\$[{(]|\{(env|file|input|op|vault|keychain|keyring):)[^@})]*[})]`)
+	leftOpen         = regexp.MustCompile(`(?i)(\$[{(]|\{(env|file|input|op|vault|keychain|keyring):)[^@})]*$`)
 	variableAlone    = regexp.MustCompile(`^(\$\{[A-Za-z_][A-Za-z0-9_]*\})+$`)
-	portThenSettings = regexp.MustCompile(`^[0-9]+[;,]`)
+	variableCut      = regexp.MustCompile(`^(\$\{[A-Za-z_][A-Za-z0-9_]*\})*\$\{([A-Za-z_][A-Za-z0-9_]*)?$`)
+	portThenSettings = regexp.MustCompile(`^[0-9]+[;,][A-Za-z0-9_]+=`)
 )
+
+// inVariable reports whether what a program fills in within password, with an `@` after it, holds a
+// password's key at key and no value a pass took.
+func inVariable(password string, key int) bool {
+	for _, at := range filledIn.FindAllStringIndex(password, -1) {
+		if at[0] < key && key < at[1] {
+			return strings.Contains(strings.ReplaceAll(password[at[1]:], "@sha256:", ""), "@") &&
+				!strings.Contains(password[key:at[1]], passwordMarker)
+		}
+	}
+	return false
+}
 
 // plainAddresses is text as the address's rule alone redacts it, read a plain and slow way: each
 // address cut out of the text, its markers blanked, then split at the signs that part it.
@@ -52,30 +69,33 @@ func plainAddresses(text string) string {
 		if end := strings.IndexAny(address, "/?#\"'` \t\n\f\r"); end >= 0 {
 			address = address[:end]
 		}
-		user, password, named := strings.Cut(address, ":")
+		user, _, named := strings.Cut(filledIn.ReplaceAllStringFunc(address, func(m string) string {
+			return strings.Repeat("x", len(m))
+		}), ":")
 		if !named || strings.HasPrefix(user, "[") {
 			continue
 		}
-		from := i + len(addressOpens) + len(user) + 1
+		from, password := i+len(addressOpens)+len(user)+1, address[len(user)+1:]
 		for _, b := range escapedBreaks {
 			password, _, _ = strings.Cut(password, b)
 		}
-		key := -1
-		for j := from + len(password) - 1; j >= i; j-- {
-			if passwordRule().anchored.MatchString(text[j:min(len(text), i+MaxReach)]) {
+		password = strings.ReplaceAll(password, "@sha256:", blank+"sha256:") // an image's digest
+		key, end, read := -1, from+len(password), text[:min(len(text), i+MaxReach)]
+		for j := i; key < 0 && j < end; j++ {
+			if k := passwordRule(); k.anchored.MatchString(read[j:]) && !k.refuses.s(read, j) && !inVariable(text[from:end], j-from) {
 				key = j
 			}
 		}
+		port := portThenSettings.MatchString(password)
 		if key >= 0 {
 			password = password[:max(0, key-from)]
-			if portThenSettings.MatchString(password) {
-				password = ""
-			}
+			port = port || portThenSettings.MatchString(password+"pwd=")
 		} else {
 			password = password[:max(0, strings.LastIndexByte(password, '@'))]
-			if strings.HasPrefix(text[from+len(password):], "@sha256:") || variableAlone.MatchString(password) {
-				password = ""
-			}
+		}
+		if port || key < 0 && variableAlone.MatchString(password) || key >= 0 && variableCut.MatchString(password) ||
+			key >= 0 && leftOpen.MatchString(address[:from-i-len(addressOpens)]) {
+			continue
 		}
 		if strings.Trim(password, blank) == "" {
 			continue

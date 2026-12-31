@@ -1,11 +1,15 @@
 package redact
 
-import "sync"
+import (
+	"regexp"
+	"sync"
+)
 
 // AN ADDRESS NAMES ITS PASSWORD BY WHERE IT STANDS (`scheme://user:password@host`): between the
-// first `:` after its `://` and the last `@` before the address ends ([addressEnds]). Digits
-// alone are one too: a port stands after the host, never before an `@`. Three things there are
-// none ([addressPassword]): an image's tag, a variable's name, and what a password's key names.
+// `:` that ends its user ([addressUser]) and the last `@` before the address ends ([addressEnds]).
+// Digits alone are one too: a port stands after the host, never before an `@`. Four things there
+// are none ([addressPassword]): an image's tag, a driver's settings after a port, a variable's
+// name, and what a password's key names.
 //
 // READ BEFORE THE PASSWORD'S RULE, which stays the last ([rules]): it reads on over what this one
 // took ([valueStop]), and what it finds in an address is left to it.
@@ -18,11 +22,15 @@ const addressOpens = "://"
 const addressMarker = Marker + "url-password]"
 
 // addressUser is what an address's user is written in: anything but a `:` and what ends the
-// address, a marker read as one, since a token can be the user, and its `:` ends none. A user
-// opens with no `[`, which a host written as a number of IPv6 does.
+// address. The `:` in a marker ends none, since a token can be the user, nor does the one in a place
+// that a program fills in ([inPlace]). A user opens with no `[`, which a host written as a number
+// of IPv6 does.
 const (
 	addressMarked = `(?-i:\[REDACTED:[a-z-]+\])`
-	addressUser   = `(?:(?:` + addressMarked + `|[^\s/?#"'\x60:\[])(?:` + addressMarked + `|[^\s/?#"'\x60:])*)?`
+	placeOpens    = `(?:\$[{(]|\{` + refScheme + `:)`
+	addressPlace  = placeOpens + `[^\s/?#"'\x60@})]*[})]`
+	addressUser   = `(?:(?:` + addressMarked + `|` + addressPlace + `|[^\s/?#"'\x60:\[])` +
+		`(?:` + addressMarked + `|` + addressPlace + `|[^\s/?#"'\x60:])*)?`
 )
 
 // addressRule finds what names an address's password: its `://`, the user, which may be empty,
@@ -56,7 +64,11 @@ func addressKeyEnd[T textual](text T, i int) int {
 	for j := user; j < limit; j++ {
 		switch c := text[j]; {
 		case c == ':':
-			return j + 1
+			closes := placeEnd(text[:limit], user, j)
+			if closes < 0 {
+				return j + 1
+			}
+			j = closes
 		case c == '[':
 			if n := writtenMarkerLen(text[j:limit]); n > 0 {
 				j += n - 1
@@ -96,27 +108,36 @@ func addressValue[T textual](text T, start, end int, _ [][2]int) (int, int) {
 // AN ESCAPED LINE BREAK ENDS THE ADDRESS AS A REAL ONE DOES: taken into a marker, it would join two
 // lines of a string, and a second pass would read a password's key across lines the first read
 // apart ([rule.next]). A PASSWORD'S KEY IN THE ADDRESS ENDS IT, with an `@` after it or none: its
-// rule hides what follows, so a second pass could not tell. A key in the user names all this would,
-// and one after a port ([addressPort]) stands in a driver's settings.
+// rule hides what follows, so a second pass could not tell. One in the user names all this would, as
+// does one past a place the user leaves open: its rule may have taken the end of it. One after a port
+// ([addressPort]) stands in a driver's settings. ONE IN A PLACE IS A VARIABLE'S NAME, and the place
+// the password (`${DB_PASSWORD:-x}`), where an `@` follows and no pass took a value in it.
 func addressPassword[T textual](text T, i, from int) int {
 	at, end, limit := from, from, min(len(text), i+MaxReach)
 	for ; end < limit && !addressEnds(text[end]) && escapedBreakAt(text, end) == 0; end++ {
-		if text[end] == '@' {
-			at = end
+		if text[end] == '@' && !tHasPrefix(text[end+1:limit], "sha256:") {
+			at = end // `docker://alpine:3.19@sha256:…` names an image by its tag and digest
 		}
 	}
 	k := passwordRule()
-	for j := keyedBeginsBefore(k, text, i, end); j >= 0; j = keyedBeginsBefore(k, text, beyond(text, j), end) {
+	for j, next := keyedBeginsBefore(k, text, i, end), 0; j >= 0; j = keyedBeginsBefore(k, text, next, end) {
+		next = beyond(text, j)
 		if !keyedMatchesAt(k, text[:limit], j) {
 			continue
 		}
-		if j <= from || addressPort(text[from:j]) {
+		if j <= from {
+			return from
+		}
+		if closes := placeEnd(text[:end], from, j); closes >= 0 && closes < at && !tContains(text[j:closes], passwordMarker) {
+			next = closes
+			continue
+		}
+		if addressPort(text[from:end], j-from) || addressVariables(text[from:j], true) || inPlace(text, i+len(addressOpens), from-1) {
 			return from
 		}
 		return j
 	}
-	if at == from || tHasPrefix(text[at+1:], "sha256:") || addressVariables(text[from:at]) {
-		// `docker://alpine:3.19@sha256:…` names an image by its tag and digest.
+	if addressPort(text[from:end], -1) || addressVariables(text[from:at], false) {
 		return from
 	}
 	return at
@@ -136,19 +157,54 @@ func addressOpenAt[T textual](text T) int {
 	return -1
 }
 
-// addressPort reports whether s opens with a port and the sign that parts it from a connection's
-// settings (`sqlserver://host:1433;user=sa;password=P@ss`).
-func addressPort[T textual](s T) bool {
+// inPlace reports whether the `:` or the key at j, in an address read from from on, stands in a
+// place that a program fills in: `${USER:-app}`, `$($env:USER)`, `{env:USER}`. The first sign that
+// closes one does, whatever opens in it. A brace alone opens none, since a user can hold one.
+func inPlace[T textual](text T, from, j int) bool {
+	opens := j
+	for opens > from && text[opens-1] != '}' && text[opens-1] != ')' && text[opens-1] != '@' {
+		opens--
+	}
+	return tContainsAny(text[opens:j], "{(") && reMatch(placeOpening(), text[opens:j+1])
+}
+
+var placeOpening = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(placeOpens) })
+
+// placeEnd is where the place that j stands in closes ([inPlace]), or -1.
+func placeEnd[T textual](text T, from, j int) int {
+	if !inPlace(text, from, j) {
+		return -1
+	}
+	for ; j < len(text) && text[j] != '@' && !addressEnds(text[j]); j++ {
+		if text[j] == '}' || text[j] == ')' {
+			return j
+		}
+	}
+	return -1
+}
+
+// addressPort reports whether s opens with a port, the sign that parts it from a connection's
+// settings, and the name of one (`1433;user=sa`), or as much of a name as stands before key, a
+// password's.
+func addressPort[T textual](s T, key int) bool {
 	n := 0
 	for n < len(s) && '0' <= s[n] && s[n] <= '9' {
 		n++
 	}
-	return n > 0 && n < len(s) && (s[n] == ';' || s[n] == ',')
+	if n == 0 || n == len(s) || s[n] != ';' && s[n] != ',' {
+		return false
+	}
+	name := n + 1
+	for n = name; n < len(s) && (s[n] == '_' || isAlnum(rune(s[n]))); {
+		n++
+	}
+	return name <= key && key <= n || n > name && n < len(s) && s[n] == '='
 }
 
 // addressVariables reports whether s is `${NAME}` alone, once or more: it says where the password
-// is, as a configuration does (internal/envref), and holds none. One with a default holds that.
-func addressVariables[T textual](s T) bool {
+// is, as a configuration does (internal/envref), and holds none. One with a default holds that. With
+// cut, whether s ends within the name of the last.
+func addressVariables[T textual](s T, cut bool) bool {
 	for i := 0; i < len(s); {
 		n := 2
 		if !tHasPrefix(s[i:], "${") {
@@ -157,10 +213,13 @@ func addressVariables[T textual](s T) bool {
 		for i+n < len(s) && (s[i+n] == '_' || isAlnum(rune(s[i+n])) && (n > 2 || s[i+n] > '9')) {
 			n++
 		}
-		if n == 2 || i+n == len(s) || s[i+n] != '}' {
+		if i+n == len(s) {
+			return cut
+		}
+		if n == 2 || s[i+n] != '}' {
 			return false
 		}
 		i += n + 1
 	}
-	return true
+	return !cut
 }
