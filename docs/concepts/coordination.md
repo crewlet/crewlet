@@ -498,13 +498,14 @@ needed. So:
   `broker_unreachable`, as on any node while the log has no leader, a write
   `floor_unknown`, and a reanchor of that log says to run it again. So does
   going back to the node's own snapshot while any of its logs waits so. All of
-  that clears by itself.
+  that clears by itself once each of them has a leader again.
 - **To come up a node still needs a leader** for what it reads and writes as it
   starts: the `statelog_positions`, `objects`, `sandbox_runs` and `secrets`
   buckets, its mailbox's consumer, its own reader of each state log, and a state
   log where a node's row in `statelog_positions` can't be read or stands at a
-  later generation than this node's rows. Where one of them has none, the node
-  ends, or for the secrets [waits](secret-store.md).
+  later generation than this node's rows, or where the trim's row is
+  [damaged](../guides/retention.md#an-unreadable-trim-floor). Where one of them
+  has none, the node ends, or for the secrets [waits](secret-store.md).
 - **A changed setting is written back with all the others**, since the broker
   takes no part of them alone. A start changes one where the `duties` bucket
   keeps its records for a shorter time than the node needs, or the file bucket
