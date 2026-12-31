@@ -413,7 +413,7 @@ type flags struct {
 	// settings-kept's and settings-left's: the records of what every launch wrote there, and,
 	// settings-back's too, those of the box's own.
 	wrote, mine, half string
-	// settings-put's and settings-mode's: the number of the file at file, the mode it has to have to be
+	// settings-put's, settings-swap's and settings-mode's: the number of the file at file, the mode it has to have to be
 	// given another, and the one it is given.
 	number, was, mode string
 	// muse-approved's: the plugin whose approval it takes from now into kept.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 )
@@ -15,14 +16,19 @@ import (
 // What settings-put and settings-mode answer beside [exitDone]. exitPutNot IS THE ONE THAT LEAVES THE CALLER ITS OWN WAY: the
 // file is as it was. Any other says that it may not be, or that it is somebody's by now, so a caller looks at it again.
 const (
-	exitPutNot   = 15 // nothing was done
-	exitPutOther = 16 // the path has another file by now, or this one another text: nothing was done either
-	exitPutOver  = 17 // the file was written, and the path has another by now, which may have been made of a half
+	exitPutNot = 15 // nothing was done
+	// exitPutOther: the path has another file by now, or this one another text. Nothing was written; settings-mode may have given its mode
+	// to the file it was handed, which the path has no more.
+	exitPutOther = 16
+	// exitPutOver: the file was written, and the path has another by now. That is NO CASE FOR A NEW LOOK as after exitPutOther: it may
+	// have been made of the half that stood there, and read for itself would pass for the whole of what somebody saved.
+	exitPutOver = 17
 )
 
 // runSettingsPut is the settings-put adapter: it writes stdin, a file, over the file at -file, whose number is -number, ON ONE
 // OPEN FILE: a program that opens the path by itself writes over whatever was saved there since somebody last looked.
-// -now is the text that look read, where it read one, and -was the mode the file has to have to be given stdin's.
+// -now is the text that look read, where it read one, and -was the mode the file has to have to be given stdin's. Without -was, a
+// launch's, it keeps its mode and has the time of the write: only what is given back has the time it had.
 //
 // THE FILE IS CUT FIRST AND WRITTEN THEN: a write cut short leaves a beginning of the text, which the executor's script
 // knows for what it is; the new beginning with the old end after it would read as somebody's save.
@@ -64,10 +70,12 @@ func runSettingsPut(_ context.Context, f flags, stdin io.Reader, _, stderr io.Wr
 		return exitError
 	}
 	// What can't be given here the script gives by the path, and says where it can't either.
-	if mode, modeErr := modeOf(file); modeErr == nil && mode == f.was {
-		_ = file.Chmod(own.Mode())
+	if f.was != "" {
+		if mode, modeErr := modeOf(file); modeErr == nil && mode == f.was {
+			_ = file.Chmod(own.Mode())
+		}
+		_ = os.Chtimes("/proc/self/fd/"+strconv.FormatUint(uint64(file.Fd()), 10), own.ModTime(), own.ModTime())
 	}
-	_ = os.Chtimes("/proc/self/fd/"+strconv.FormatUint(uint64(file.Fd()), 10), own.ModTime(), own.ModTime())
 	if !stillAt(f.file, file) {
 		return exitPutOver
 	}
@@ -91,6 +99,62 @@ func runSettingsMode(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 		return exitPutNot
 	}
 	if !stillAt(f.file, file) {
+		return exitPutOther
+	}
+	return exitDone
+}
+
+// swapSettings has two files change places ([exchangeNames]); a test stands in for it to save, or to be cut short.
+var swapSettings = exchangeNames
+
+// settingsStaged is what the name of a settings file's next text ends the file's own with ([exchange]).
+const settingsStaged = ".crewlet-set-"
+
+// runSettingsSwap is the settings-swap adapter: it puts stdin in the place of the file at -file, whose number is -number and whose
+// text the look read is -now, in its own mode, BY AN EXCHANGE ([exchange]) AND NOT BY [runSettingsPut]: that cuts the file first, and a
+// write cut short is finished from the held copy. This is for a file nothing is held of any more, all there is of what
+// somebody saved. What a run cut short left beside it is settled first, and that is all where there is no -number.
+func runSettingsSwap(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer, _ func(string) string) int {
+	if f.file == "" || f.number != "" && f.now == "" {
+		fmt.Fprintln(stderr, "notehelper: it takes -file, and -now with -number")
+		return exitUsage
+	}
+	x := exchange{prefix: filepath.Base(f.file) + settingsStaged, did: "took what a launch had written out of it", swap: swapSettings, stage: stageBeside}
+	stay, err := x.sweep(f.file)
+	for _, why := range stay {
+		fmt.Fprintf(stderr, "crewlet: %s\n", why)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "crewlet: %s was not looked at: %v\n", f.file, err)
+		return exitError
+	}
+	if f.number == "" {
+		return exitDone
+	}
+	next, err := io.ReadAll(io.LimitReader(stdin, maxSettingsBytes+1))
+	if err != nil || len(next) > maxSettingsBytes {
+		return exitPutNot
+	}
+	file, code := openNumbered(f.file, f.number, os.O_RDONLY)
+	if code != exitDone {
+		return code
+	}
+	defer func() { _ = file.Close() }()
+	read, readErr := settingsText(f.now)
+	stands, standsErr := io.ReadAll(io.LimitReader(file, maxSettingsBytes+1))
+	info, statErr := file.Stat()
+	if readErr != nil || standsErr != nil || statErr != nil || !read.Exists {
+		return exitPutNot
+	}
+	if !bytes.Equal(stands, read.Bytes) {
+		return exitPutOther
+	}
+	done, err := x.put(f.file, stands, next, info.Mode().Perm())
+	switch {
+	case err != nil && !errors.Is(err, errLink):
+		fmt.Fprintf(stderr, "crewlet: %v\n", err)
+		return exitError
+	case !done:
 		return exitPutOther
 	}
 	return exitDone

@@ -86,6 +86,7 @@ var oneShots = map[string]oneShot{
 	"settings-left":     {run: runSettingsLeft},
 	"settings-put":      {run: runSettingsPut},
 	"settings-mode":     {run: runSettingsMode},
+	"settings-swap":     {run: runSettingsSwap},
 	"muse-approved":     {run: runMuseApproved},
 	boxrun.Adapter:      {run: runBoxRun},
 	mcprelay.Command:    {run: runMCPRelay},

@@ -1394,6 +1394,65 @@ func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 	}
 }
 
+// A FILE SET ASIDE THAT HAS A SECOND NAME IS CLOSED THOUGH ITS COPY ISN'T MADE WHOLE: cut short by an error it is closed itself, and
+// killed anywhere it is by the next end. Neither leaves half a copy.
+//
+// Mutations, each red: leave the copy where it can't be made whole; leave the file open there.
+func TestAFileSetAsideIsClosedThoughItsCopyIsCutShort(t *testing.T) {
+	t.Parallel()
+	const later = "the person's, later\n"
+	open := func(t *testing.T, argv []string) *placedHome {
+		h := newPlacedHome(t, argv, "a link")
+		h.aged()
+		h.do(os.Remove(h.live))
+		putAt(t, h.live, later)
+		seen := time.Now().Truncate(time.Second)
+		h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // the mode the case is about
+		h.aliveAt(seen)
+		h.do(os.Chtimes(h.live, time.Time{}, seen.Add(5*time.Second)))
+		h.do(os.Link(h.live, h.root+"/second"))
+		return h
+	}
+	closed := func(t *testing.T, h *placedHome, when, said string) {
+		t.Helper()
+		kept := h.kept()
+		at := kept[later]
+		if at == "" || len(kept) != 1 {
+			t.Errorf("%s: set aside is %q, want %q alone; said %q", when, kept, later, said)
+			return
+		}
+		if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %s has the mode %v (%v), want it its owner's alone", when, at, info.Mode(), err)
+		}
+	}
+	t.Run("by an error", func(t *testing.T) {
+		t.Parallel()
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			h := open(t, argv)
+			said := h.runsWhole(`cp() { case $2 in *.new) printf the > "$2"; : > ` + h.root + `/cut; return 1;; esac; command cp "$@"; }; ` + h.putBack(true))
+			if _, err := os.Lstat(h.root + "/cut"); err != nil {
+				t.Fatal("no copy was begun")
+			}
+			closed(t, h, "cut short", said)
+		})
+	})
+	t.Run("by a kill", func(t *testing.T) {
+		t.Parallel()
+		h := open(t, []string{"dash"})
+		back := h.putBack(true)
+		for _, step := range h.steps(back) {
+			h.do(os.RemoveAll(h.root))
+			h.do(os.Rename(step.tree, h.root))
+			locks, err := filepath.Glob(h.root + "/*/*" + heldShared + ".lock")
+			h.do(err)
+			for _, lock := range locks {
+				h.do(os.RemoveAll(lock))
+			}
+			closed(t, h, fmt.Sprintf("killed at program %d, %s", step.n, step.program), h.runsWhole(back))
+		}
+	})
+}
+
 // ONLY A FILE SET ASIDE IS CLOSED TO OTHERS: one that goes back to its place has the mode it had there, where a
 // put-back could not set it aside after all, or stopped as it gave one back.
 //
