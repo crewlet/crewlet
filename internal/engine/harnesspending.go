@@ -552,7 +552,7 @@ func opensHere(cipher secrets.Cipher, h coord.HarnessPendingHead) error {
 		return fmt.Errorf("%w: %w", errPendingNotHere, secrets.ErrNoKeyring)
 	}
 	if i := slices.IndexFunc(h.Keys, func(id string) bool { return !cipher.Holds(id) }); i >= 0 {
-		return fmt.Errorf("%w: it is sealed under key %q, which is not among this node's secrets.keys",
+		return fmt.Errorf("%w: it is sealed under key %q, which this node does not hold",
 			errPendingNotHere, h.Keys[i])
 	}
 	return nil

@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
 // ClaudeSettings is the settings a home holds for Claude Code (`~/.claude/settings.json`), an entry
 // a setting, so that two runs of a seat each land their own and a person deletes one alone: a
-// variable, a permission rule, a hook, a plugin, a marketplace, and every other key whole.
+// variable, a permission rule, a hook, a plugin, its options, a marketplace, and every other key whole.
 //
 // AN ENTRY'S TEXT IS A SETTINGS FILE OF ITS OWN that holds the setting where it stands, so that it
 // reads without the rest. Join puts them together LAID OUT AS CLAUDE CODE LAYS THE FILE OUT
@@ -43,10 +45,16 @@ const (
 	settingsPermissions  = "permissions"
 	settingsHooks        = "hooks"
 	settingsPlugins      = "enabledPlugins"
-	settingsMarketplaces = "extraKnownMarketplaces"
+	settingsOptions      = "pluginConfigs"
+	settingsMarketplaces = claudesettings.MarketplacesKey
 )
 
-var settingsApart = []string{settingsEnv, settingsPermissions, settingsHooks, settingsPlugins, settingsMarketplaces}
+var settingsApart = []string{settingsEnv, settingsPermissions, settingsHooks, settingsPlugins, settingsOptions,
+	settingsMarketplaces}
+
+// HoldsClaudeSettings reports whether a settings file's member name holds settings, an entry each, and
+// so is an object in every file Claude Code reads.
+func HoldsClaudeSettings(name string) bool { return slices.Contains(settingsApart, name) }
 
 // settingsDigestLen is the length of the digest in the key of what has no name an entry's key takes.
 const settingsDigestLen = 16
@@ -92,6 +100,13 @@ func eachSetting(content string, yield func(settingAt)) error {
 	}
 	for i, name := range file.names {
 		held := file.values[i]
+		// BY THE NAME CLAUDE CODE WRITES ITSELF, which it also names a fault by (measured): two runs' are
+		// one file's then, of which it reads that name's alone.
+		if name == claudesettings.MarketplacesAlias {
+			if name = settingsMarketplaces; file.member(name) != nil {
+				continue
+			}
+		}
 		if held.kind != '{' || !slices.Contains(settingsApart, name) {
 			yield(settingAt{key: settingsKey(name, "-_", EntryKeyMaxBytes), file: objectOf(name, held), place: name})
 			continue

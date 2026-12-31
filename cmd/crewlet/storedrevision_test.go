@@ -61,7 +61,7 @@ func serveStoredAt(t *testing.T, cfg, payload string, activated time.Time) strin
 	// SEALED, as every revision a node holding a keyring keeps is: the node
 	// this stands in for fetched it from its peers, and a plaintext one would
 	// have been refused before it was ever applied.
-	sealed, err := secrets.Seal(cs.cipher, []byte(payload))
+	sealed, err := cs.seal(t.Context(), []byte(payload))
 	if err != nil {
 		t.Fatalf("seal the revision: %v", err)
 	}
@@ -571,7 +571,7 @@ func TestABootOnARevisionThisBuildCannotRunNamesNoOfflineActivation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secrets.Seal(cs.cipher, []byte(storedRevisionDoc))
+	sealed, err := cs.seal(t.Context(), []byte(storedRevisionDoc))
 	if err != nil {
 		t.Fatal(err)
 	}

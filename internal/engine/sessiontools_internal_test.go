@@ -40,8 +40,9 @@ func TestTheSessionToolsAreOmittedWhereNoSessionIsKept(t *testing.T) {
 	}
 	for what, e := range map[string]*Engine{
 		"no estate router":   {},
-		"no object store":    {router: keeping.router},
-		"the switch flipped": {router: keeping.router, objects: keeping.objects, boot: keeping.boot},
+		"no object store":    {router: keeping.router, keys: keeping.keys},
+		"none of the keys":   {router: keeping.router, objects: keeping.objects},
+		"the switch flipped": {router: keeping.router, objects: keeping.objects, keys: keeping.keys},
 	} {
 		company := keeping.Company()
 		if what == "the switch flipped" {
@@ -51,7 +52,7 @@ func TestTheSessionToolsAreOmittedWhereNoSessionIsKept(t *testing.T) {
 			t.Errorf("a node with %s is handed the session tools' deps", what)
 		}
 	}
-	whole := &Engine{router: keeping.router, objects: keeping.objects, boot: keeping.boot}
+	whole := &Engine{router: keeping.router, objects: keeping.objects, keys: keeping.keys}
 	whole.epoch.current.Store(keeping.Company())
 	deps := whole.sessionDeps(keeping.Company())
 	if deps.Rows == nil || deps.Objects == nil || deps.Keeps == nil || !deps.Keeps() {

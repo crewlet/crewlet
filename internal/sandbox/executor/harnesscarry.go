@@ -3257,7 +3257,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		take.LeftOut.AddSized(p, executorkeep.LeftOtherKey, sizes[i])
 	}
 	take.LeftOut.Count(len(read.otherKeys) - len(named))
-	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
+	if take.Web, err = r.readWeb(ctx, box, paths, row); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	var own harnessOwn
@@ -3335,17 +3335,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		})
 	}
 	shadowing := row.shadowing(paths, read, launched)
-	var overruling []string
-	if row.Overruling != nil {
-		overruling = row.Overruling(read.files, func(p string) bool { left, _ := theirs(p); return !left }, rec.Own)
-	}
-	for _, dir := range overruling {
-		name(dir, executorkeep.LeftOverrules)
-	}
-	// overrules reports whether p is of a skill left out whole for that.
-	overrules := func(p string) bool {
-		return slices.ContainsFunc(overruling, func(dir string) bool { return within(p, dir) })
-	}
 	// nameEntry names an entry of a layered file once for each reason: a list's go by one name.
 	entries := map[executorkeep.LeftOut]bool{}
 	nameEntry := func(left executorkeep.LeftOut) {
@@ -3367,7 +3356,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			}
 			continue
 		}
-		if own.files[p] || held.holds(p) || overrules(p) {
+		if own.files[p] || held.holds(p) {
 			continue
 		}
 		if shadowing[p] {
@@ -3446,7 +3435,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if changed {
 			name(p, executorkeep.LeftDelivered)
 		}
-		return left || own.files[p] || held.holds(p) || overrules(p)
+		return left || own.files[p] || held.holds(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
@@ -3492,7 +3481,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	seats := func(p string) bool {
 		_, delivered := rec.Delivered[p]
-		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p] && !overrules(p)
+		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p]
 	}
 	// The trees the launch found standing are the setup's, whatever is in them now.
 	never := slices.Concat(row.neverInEntries(paths, read, seats),
@@ -3507,7 +3496,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		name(p, executorkeep.LeftNeverCarried)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		if !gone(p) || overrules(p) {
+		if !gone(p) {
 			continue
 		}
 		if inHeld(own.fetched, p) { // what the harness fetched there has none: the run deleted nothing
@@ -3764,20 +3753,21 @@ func (row memoryStore) overlapping(rel, dir string, places map[string]string,
 	}
 }
 
-// streamShows reports whether the run's stream at stream holds any of marks.
-func streamShows(ctx context.Context, box sandbox.Sandbox, stream string, marks []string) (bool, error) {
-	if len(marks) == 0 {
+// readWeb reports whether the run called a web tool of its harness's own: whether its stream,
+// the file its harness's stdout goes to ([Output]), holds any of row's WebMarks.
+func (r *Runner) readWeb(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (bool, error) {
+	if len(row.WebMarks) == 0 {
 		return false, nil
 	}
 	// A RUN WITH NO STREAM SHOWS NOTHING (exit 1); one whose stream will not
 	// read may have hidden its web use, so it shows it (exit 0). grep's own
 	// failure is 2.
-	q := shellword.Quote
-	cmd := "[ -f " + q(stream) + " ] || exit 1; [ -r " + q(stream) + " ] || exit 0; grep -q -F"
-	for _, m := range marks {
+	q, stream := shellword.Quote, shellword.Quote(r.harness.Output(paths).Stdout)
+	cmd := "[ -f " + stream + " ] || exit 1; [ -r " + stream + " ] || exit 0; grep -q -F"
+	for _, m := range row.WebMarks {
 		cmd += " -e " + q(m)
 	}
-	res, err := box.Exec(ctx, cmd+" -- "+q(stream), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, cmd+" -- "+stream, sandbox.ExecOptions{})
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("executor: reading whether the run used its web tools: %w", err)

@@ -225,10 +225,7 @@ func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 			if _, hosts := e.GitletHost(); hosts != tc.hosts {
 				t.Fatalf("GitletHost() = %t, want %t", hosts, tc.hosts)
 			}
-			material, err := b.Secrets.TokenMaterial()
-			if err != nil {
-				t.Fatal(err)
-			}
+			material := engine.FleetKeysOn(t, e.Backends().Fleet, b).Tokens()
 			peer, err := host.NewBoxTokens(material, fleettime.New(nil, nil))
 			if err != nil {
 				t.Fatal(err)

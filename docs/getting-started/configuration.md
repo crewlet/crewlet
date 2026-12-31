@@ -1544,8 +1544,7 @@ api:
       client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
                                        #   redirect URI external_url +
                                        #   /auth/oidc/callback, jwks_uri
-                                       #   external_url + /auth/oidc/jwks;
-                                       #   the keyring holds at most 4
+                                       #   external_url + /auth/oidc/jwks
       offline_access: false      # true for an issuer that gives a refresh
                                  #   token only for this scope. The hourly
                                  #   check then misses a sign-out there
@@ -1719,7 +1718,7 @@ lowercase hex characters, two entries that admit the same token in either
 form, a token that is the founder's invitation secret, and a digest equal to
 `operate.credential_sha256`.
 
-**`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
+**`secrets.keys` is required on every node**, port or not. It opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own), which sign every record on every state log, every session cookie and every per-run token, and seal the company document and its secrets. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 
 Binding a credential to a seat is in neither tier. A token acts under the
 login `token:<id>`, and acts **as a seat** when the identity directory holds a row under that login bound to one: `crewlet iam create -kind machine -login
@@ -2536,8 +2535,8 @@ Fields:
 
 A silent MCP server (one that never completes the handshake, or answers discovery and never returns from a call) raises no error. The engine starts servers on the seat-acquisition path, so a silent one holds up every seat behind it for the life of the process. Both deadlines therefore always apply.
 
-- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout.
-- **`request_timeout_seconds`** (default `300`) bounds one tool call, one ceiling whatever the transport. Raise it for tools that genuinely run long; lower it for one that should answer quickly, so a wedged call reaches the agent as a failed result instead of a turn that never ends. It also sets how long an executor's box waits: the harness in the box waits as long as the bridge can take to answer, which counts the longest `request_timeout_seconds` among the seat's servers ([The tool
+- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout. A server in an executor's box (`sandbox.mcp.servers`) is started by the harness there, which times the start itself: this limit doesn't reach it.
+- **`request_timeout_seconds`** (default `300`) bounds one tool call, one ceiling whatever the transport. Raise it for tools that genuinely run long; lower it for one that should answer quickly, so a wedged call reaches the agent as a failed result instead of a turn that never ends. A server in an executor's box has the same limit, held by the harness there. With Muse Code, a server run as a command is gone for the rest of the run once a call to it passes the limit: Muse ends its process with the call. For a server the engine runs, the limit also sets how long an executor's box waits: the harness in the box waits as long as the bridge can take to answer, which counts the longest `request_timeout_seconds` among the seat's servers ([The tool
   bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 
 A server that exceeds either deadline is logged and skipped; the rest of the company still starts.

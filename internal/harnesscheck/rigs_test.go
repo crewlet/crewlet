@@ -104,6 +104,9 @@ type rig struct {
 	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
 	// to a file the harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
+	// installs is the command by which a run has its harness install the plugins {PLUGINS} of the
+	// marketplace whose repository is at {MARKET}, "" for a harness whose plugins no seat keeps.
+	installs string
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -240,6 +243,8 @@ var rigs = map[string]rig{
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
 			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
+		installs: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
+			`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",

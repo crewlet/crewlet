@@ -521,10 +521,6 @@ const (
 	// CodeInvalidName is a name a credential cannot be stored under.
 	CodeInvalidName Code = "invalid_name"
 
-	// CodeKeyIDMismatch is a rekey whose caller expects a different active
-	// key from the one this node seals under.
-	CodeKeyIDMismatch Code = "key_id_mismatch"
-
 	// CodeRekeyIncomplete is a rekey that moved some rows and stopped. The
 	// detail names the ones that moved.
 	CodeRekeyIncomplete Code = "rekey_incomplete"
@@ -1590,9 +1586,9 @@ var codes = map[Code]string{
 		"read. Take the backup from a node running that build, or from this " +
 		"one once it is upgraded.",
 	CodeRecordUnverified: "The backup was refused because a log it replays " +
-		"holds a record signed under a key this node does not hold. Add the " +
-		"key to this node's secrets.keys and restart it, or take the backup " +
-		"from a node that holds it.",
+		"holds a record signed under a key this node does not hold. Take the " +
+		"backup from another node. This one's warning `fleet_key_shut` names the " +
+		"key that its `secrets.keys` needs.",
 	CodeLogRecreated: "The backup was refused because this node's copy is " +
 		"keyed to an earlier instance of a log that has since been recreated. " +
 		"Take it once this node has re-keyed to the live log, or from a node " +
@@ -1792,9 +1788,8 @@ var codes = map[Code]string{
 		"make the change on top of it.",
 	CodeAlreadyConfigured: "This write was only to land where no configuration " +
 		"exists, and one does. Read it and edit that instead.",
-	CodeUnreadableRevision: "That revision is sealed under a key this " +
-		"deployment no longer holds, so it cannot be read. Put the key back in " +
-		"the node's keyring first.",
+	CodeUnreadableRevision: "That revision is sealed under a key this node " +
+		"doesn't hold, so it cannot be read. The hint says what fixes it.",
 	CodeUnsealedRevision: "That revision is stored without a seal, which a " +
 		"build older than the mandatory keyring wrote, and a node reads only " +
 		"sealed revisions because the seal is what authenticates one. The hint " +
@@ -1843,11 +1838,8 @@ var codes = map[Code]string{
 
 	CodeInvalidName: "That is not a name a credential can be stored under. The " +
 		"detail says what a name may be.",
-	CodeKeyIDMismatch: "This node seals under a different key from the one " +
-		"you expected. Make the two configurations agree before rekeying.",
 	CodeRekeyIncomplete: "The rekey stopped part of the way through. The detail " +
-		"names what moved, and running it again is safe once the missing key " +
-		"is back.",
+		"names what moved and says why it stopped. Running it again is safe.",
 	CodeReservedName: "That name is reserved for the engine. The detail " +
 		"names the command that can change it.",
 	CodeWriteOnly: "That value is write-only: the engine uses it, and it is " +

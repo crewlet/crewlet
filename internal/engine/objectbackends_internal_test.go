@@ -438,7 +438,8 @@ func TestAStoreThatEveryNodeIsToldOfIsOpenedAsItIsTold(t *testing.T) {
 	address, by := signedFor(t, srv)
 	boot, fleet := testBootstrap(t), &silentSecrets{sharedFleet: coordmemory.NewFleet()}
 	boot.Store.Objects = bucketNamed("its-own")
-	cipher, err := openCipher(&boot)
+	keys := fleetKeysOn(t, fleet, &boot)
+	cipher, err := secrets.NewCipher(keys.Sealing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func TestAStoreThatEveryNodeIsToldOfIsOpenedAsItIsTold(t *testing.T) {
 	open := func(id, key string) (objwhereabouts.Opened, error) {
 		return openObjectStore(t.Context(), &boot, toldEntry(t, config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 			Endpoint: address, Region: "us-east-1", Bucket: srv.Bucket(), PathStyle: true, AccessKeyID: id, SecretAccessKey: key}}),
-			&Backends{Fleet: fleet}, nil, nil)
+			&Backends{Fleet: fleet, Keys: keys}, nil, nil)
 	}
 	opens := func(what, id, key, want string) objwhereabouts.Opened {
 		t.Helper()
@@ -512,11 +513,11 @@ func TestABucketThatDoesNotOpenIsSaidWithTheSettingsThatGiveIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	told := boot.Store.Objects
+	told, fleet := boot.Store.Objects, coordmemory.NewFleet()
 	told.S3.AccessKeyID, told.S3.SecretAccessKey = "${FILES_ID}", "${FILES_KEY}"
 	for says, store := range map[string]coord.ObjectBackend{
 		"this node's store.objects.s3: ": own, "the fleet's store.objects.s3: ": toldEntry(t, told)} {
-		_, err := openObjectStore(t.Context(), &boot, store, &Backends{Fleet: coordmemory.NewFleet()}, nil, nil)
+		_, err := openObjectStore(t.Context(), &boot, store, &Backends{Fleet: fleet, Keys: fleetKeysOn(t, fleet, &boot)}, nil, nil)
 		if err == nil || !strings.HasPrefix(err.Error(), says) || !strings.Contains(err.Error(), "AccessDenied") {
 			t.Errorf("a bucket that takes nothing from the node opens with %v, want %q and why", err, says)
 		}

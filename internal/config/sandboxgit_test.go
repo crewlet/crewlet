@@ -234,7 +234,7 @@ func TestADirectSeatInACompanyThatHostsCodeIsWarned(t *testing.T) {
 			case tc.at != "" && (len(got) != 1 || got[0].Path != tc.at):
 				t.Fatalf("warnings %+v, want one at %s", got, tc.at)
 			case tc.at != "":
-				for _, says := range []string{"Tier A keyring", "ANY live executor run", "`visibility: unit`",
+				for _, says := range []string{"its `secrets.keys`", "ANY live executor run", "`visibility: unit`",
 					"run it in `container`"} {
 					if !strings.Contains(got[0].Message, says) {
 						t.Errorf("the warning does not say %q: %q", says, got[0].Message)

@@ -181,6 +181,9 @@
   - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
   - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
   - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
+  - `internal/executorkeep.TestAMarketplaceIsOneSettingByEitherName`
+  - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
+  - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -786,6 +789,12 @@ file's. Kept, one would start every later run by another model or sign-in than i
 entry's, or without its tools. Each launch judges the stored ones again, since what
 a launch gives is its own to change: one it decides itself is withheld and stays.
 
+**Of a plugin the settings are kept, and its files are fetched again.** On a person's
+machine both last, and a new box has neither. The settings say which plugins there are
+and where each comes from, so each launch has the harness fetch what is missing before
+its first request, as its vendor's cloud has a person's plugins in every session. Of one
+that then did not load the run's transcript says so, since the harness goes on without it.
+
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
@@ -803,6 +812,12 @@ Its vendor's runner seeds a session with that member of the file and no other.
   of a seat overlap, and the second would put back what the first removed.
 - **Carrying what a program fetched there.** One `node_modules` holds more files
   than a set does, and the program fetches it again.
+- **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
+  33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
+  release it was taken at.
+- **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
+  packages and caches it can make again, and one that finds its own mark there and
+  not its packages does not fetch them.
 - **Keeping an installer's directory and its links as they are.** A link is a path
   of one box, and the installer's directory is shared by every harness in it.
 - **The settings file whole.** The image's settings would become the seat's and

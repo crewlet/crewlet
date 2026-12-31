@@ -2658,8 +2658,8 @@ receiver (`/otlp/{token}`), else on `api.port`. The box holds no person's
 credential. It presents its **run's own**: Basic user name `run` and, as
 password, a per-run token signed under the fleet's keyring in its own key domain
 (`crewlet.git.v1`), naming the run's turn and current launch. Any node verifies
-a token another minted, and a keyring rotation in flight keeps them working
-([Secret store](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost)).
+a token another minted, since each of them has
+[the fleet's own keys](secret-store.md#the-files-keys-and-the-fleets-own).
 
 **A run checks its repositories out, and the engine gives the box the rest.**
 Every launch on a node serving Gitlet hands the run, in its environment alone,
