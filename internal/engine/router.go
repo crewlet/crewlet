@@ -498,7 +498,7 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	b := estate.Backend{
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
-		Reached: e.WaitReached, Beyond: e.beyondEnd,
+		Reached: e.WaitReached, Beyond: e.beyondEnd, File: e.domainEstate(),
 		Admits: func(ctx context.Context) bool {
 			// IN HALF THE ASKER'S TIME, so that a no reaches it, and leaves time to ask the next
 			// node: one that says nothing is taken for gone, and asked last by every read.

@@ -1579,7 +1579,7 @@ Every field is there because a node has to answer with it and has no other way t
 
 | Field | What it is for |
 |---|---|
-| key tag | Which of the fleet's keys signed this, so a verifier looks one up rather than trying each, and a session outlives a change of the key in use |
+| key tag | Which of the fleet's keys signed this, so a verifier looks one up rather than trying each, and a session outlives a change of the key in use, until everybody is signed out |
 | generation | The fleet-wide counter `crewlet iam invalidate-all` moves, so one write ends every session and every machine token in the company |
 | lineage | The session's identity, and the subject its records arbitrate on |
 | person | So a node can read their row without first reading the session's |
@@ -1642,7 +1642,7 @@ A session's start record keeps the browser that opened it, its `User-Agent` clip
 
 A **device** is a browser its person turned push notifications on in: the address its push service gave it, and which of `needs_you`, `messages` and `finished` it is told ([what each tells, and when](humans-in-the-org.md#on-a-laptop-or-a-phone)). It is one record of the [coordination store](coordination.md), its address and keys sealed under the keyring, and a browser holds one whoever uses it, so the next person to turn notifications on there takes it over. A person has at most ten.
 
-A sign-in runs out in days, sooner than a phone is always opened again, so a device stays on once the session it was added from has **run out**. Whatever ends a session sooner ends its devices: signing out there, signing out everywhere, a changed password, a reset second factor, a suspension or a removal, `crewlet iam invalidate-all`. Nothing looks them up for that. The record keeps what its session's cookie states, and the [table a cookie goes through](#validation-is-three-valued-twice) judges it without the deadlines, so a node that cannot say ends nothing; the maintenance sweep then removes the record within a quarter of an hour. A device is over too once its browser has not opened the dashboard for 90 days.
+A sign-in runs out in days, sooner than a phone is always opened again, so a device stays on once the session it was added from has **run out**. Whatever ends a session sooner ends its devices: signing out there, signing out everywhere, a changed password, a reset second factor, a suspension or a removal, `crewlet iam invalidate-all`. Nothing looks them up for that. The record keeps what its session's cookie states and which of the [fleet's own keys](secret-store.md#the-files-keys-and-the-fleets-own) signed that, with which it ends too. It keeps it under the [company's own number](#two-counters-and-why-there-are-two), since no end would reach a higher one that somebody forged. The [table a cookie goes through](#validation-is-three-valued-twice) judges it without the deadlines, so a node that cannot say ends nothing; the maintenance sweep then removes the record within a quarter of an hour. A device is over too once its browser has not opened the dashboard for 90 days.
 
 - **Turning one on asks a proof** inside [`step_up`](#some-gestures-ask-how-recently-you-proved-who-you-are) and a person present, as minting a token does and for its reason: it outlasts the session, so a stolen cookie must not leave behind a browser that goes on hearing about its owner. It sends one message at once, the only proof that messages arrive, and a browser whose push service refuses that one is not kept. Google's may not know a browser yet that has just subscribed, so "no such browser" is believed only of one added at least 15 seconds ago.
 - **A page restates its browser's** as it loads, and once a step-up or a password change has replaced its session, which moves the device to the session signed in there now. Nobody pressed anything, so a proof that has aged is not refused: it confirms a device that is on and adds none.
@@ -1650,6 +1650,12 @@ A sign-in runs out in days, sooner than a phone is always opened again, so a dev
 - **Removing one asks nothing**, from any browser, as ending your own session does. It stays removed whatever its own browser restates, until it is turned on there again.
 
 `GET`, `POST` and `DELETE /auth/push` are the [routes](../reference/api-endpoints.md). A node whose `api.external_url` is not https turns none on: a browser takes push messages for an https page alone.
+
+### What is begun in a session ends with it
+
+A [sign-in at a vendor](../guides/tools-and-mcp.md#signing-in-with-oauth), a [model's device sign-in](llm-backends.md#codex-signs-in-by-device-code) and a [trip to an app](../reference/api-endpoints.md#get-tripsconnection) are begun in the dashboard and finished minutes later outside of it. Each keeps the name of the session or machine token that it was begun through, for Ask Crewlet the session that it was approved in, and once that has ended nothing is kept that comes of it: whoever had got into an account can't finish there what they began before they were signed out. A step-up or a password change replaces the session, so what was begun before it is begun again. A node that can't tell whether the session still stands keeps nothing: it says to try again in a moment, and for a model's sign-in, which is approved once, it asks itself again for a minute.
+
+A change to people, or to one's own account, is judged once more as it is written, by a node that has applied everything the log held by then; one that hasn't waits, and then refuses as [`behind`](../guides/consistency.md#a-writes-refusals). Somebody who was signed out or suspended while their request was under way changes nothing, and gets the `401` that their next request would get. Any other request is judged once more where its body [comes in late](../reference/api-endpoints.md#request-timeouts), and a `git push` [as it lands](gitlet.md#a-push-end-to-end).
 
 ### People join on their seat, and are managed from Settings › People
 
@@ -1834,7 +1840,8 @@ to. The first verdict that finds the copy sound again ends it.
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
   any node, this node's own rows are read.
-- **An open dashboard tab, and a view of an agent's browser, is checked again
+- **An open dashboard tab, a view of an agent's browser and an answer of Ask
+  Crewlet's that is still coming in are checked again
   every ten seconds**, since this node's own applier may never hear what ends
   it, and once more as the copy comes back. All the tabs of one session cost one
   question. One the check cannot answer for is closed `1013` and reconnects, and
@@ -2512,7 +2519,7 @@ Anybody who can reach the API can fail to sign in for free, with no credential t
 - adds one to the `crewlet.auth.attempts.failed` counter, by `method` and whether the throttle turned it away: the per-attempt number for a dashboard or alert (see [Metrics](../reference/metrics.md));
 - adds one to its source's count for the minute.
 
-A credential the guard never relied on is not an attempt. Routes served without one (the webhooks, the sign-in routes, the per-run sandbox paths) authenticate by their own means: an app may send a bearer of its own with a delivery, and a browser loading the sign-in page may hold a cookie signed under a retired key. Neither is a failed sign-in, nor is an open dashboard tab deciding again the credential it connected with. A refusal counts where a route that needs a credential answered `401` because of it.
+A credential the guard never relied on is not an attempt. Routes served without one (the webhooks, the sign-in routes, the per-run sandbox paths) authenticate by their own means: an app may send a bearer of its own with a delivery, and a browser loading the sign-in page may hold a cookie from before everybody was signed out. Neither is a failed sign-in, nor is an open dashboard tab deciding again the credential it connected with. A refusal counts where a route that needs a credential answered `401` because of it.
 
 When the minute closes, the engine publishes **one `iam_login_failures` row for the node**: each source that failed in it (the client address as the trusted proxies resolve it, an IPv6 client by its `/64`, the unit the [throttle](#a-failure-costs-a-wait-never-a-lockout) keys on) with how many of its attempts failed, busiest first. A minute with no failure writes nothing, and a node that stops publishes the minute it still holds.
 
@@ -2615,7 +2622,9 @@ The second is not the first at a larger scale; the difference is what a **restor
 
 It ends **bearers**, and nothing else. A restore also rolls back every other directory change made after the artefact (a removal, a suspension, a withdrawn credential, a reduced permission), and none of those is a bearer: the person comes back with the password, second factor and permissions they had, and signs in again. No forward number can undo those, since each is about somebody in particular, so the runbook re-applies them by hand, from a record kept outside the estate, before it bumps the generation ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)).
 
-Neither counts ends. The next number is the fleet's time in milliseconds, or one more than the last where that is not above it, so on a node that has measured its clock, an end is above every number given out before it, also where a restored backup or a loss in the log took that number out of the rows. The exception is a number from a time when the fleet's clocks ran ahead: until that time has come, a restore can leave a session that carries it above the end. A node that has not measured its clock against the fleet's, as in the first seconds after it starts, takes the earlier of its own time and the broker's time of the newest record it applied. `crewlet iam invalidate-all` waits for that measure, up to 30 seconds. Without one it makes the end all the same, and says that it has to be run once more after a restore. One sent again under its own operation id was made by an earlier try, whose clock nobody can tell any more, and says that.
+Neither counts ends. The next number is the fleet's time in milliseconds, or one more than the last where that is not above it, so on a node that has measured its clock, an end is above every number given out before it, also where a restored backup or a loss in the log took that number out of the rows. The exception is a number from a time when the fleet's clocks ran ahead: until that time has come, a restore can leave a session that carries it above the end of the person it is for. A node that has not measured its clock against the fleet's, as in the first seconds after it starts, takes the earlier of its own time and the broker's time of the newest record it applied.
+
+**Everybody's end doesn't hang on the number alone.** Before it moves that, `crewlet iam invalidate-all` brings another [key of the fleet's own](secret-store.md#the-files-keys-and-the-fleets-own) into use, and from then on nothing counts that an older one signed for a person, whatever number it carries: no session, no ticket to an artifact, no sign-in under way, no browser that notifications go to. So it also ends what somebody signed who [may have a key](secret-store.md#where-somebody-else-may-have-a-key), and a session from after a backup that was restored. The number ends what outlasts a session, which is kept under the company's own: machine tokens and reset links, too. Where a node doesn't go by the new key yet, the answer names it and what it needs, and says to do it once more after that.
 
 Both counters are stated on the record, not incremented by the applier: an applier doing `+ 1` would fold over an arrival order, and two nodes at one checkpoint have seen the same records in a different order.
 

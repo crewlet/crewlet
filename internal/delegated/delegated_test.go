@@ -53,6 +53,27 @@ func TestAPanelAllowsOnlyWhenEveryDelegateAllows(t *testing.T) {
 	}
 }
 
+// A CONVERSATION SAYS WHETHER A COMMAND FOR A SERVER IS DECIDED IN IT, by the kind its
+// request's own names, and a conversation of any other name decides none.
+//
+// Mutation: find the kind anywhere in the key, or answer for every request's conversation.
+func TestAConversationSaysWhetherACommandIsDecidedInIt(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for _, kind := range delegated.Kinds() {
+		of := kind.Conversation("req-1")
+		if got := delegated.DecidesCommand(of); got != (kind == delegated.KindSSHOperate) || seen[of] {
+			t.Errorf("%s decides a command: %v, or is another kind's too", of, got)
+		}
+		seen[of] = true
+	}
+	for _, other := range []string{"", "ssh_operate", "chat:delegated/ssh_operate/req-1", "delegated/pr_merge/ssh_operate/"} {
+		if delegated.DecidesCommand(other) {
+			t.Errorf("%q reads as a conversation a command is decided in", other)
+		}
+	}
+}
+
 // Low confidence goes to people whatever the verdict beside it, a deny
 // included, and an unknown confidence is low.
 //

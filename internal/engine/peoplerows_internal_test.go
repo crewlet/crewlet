@@ -204,7 +204,7 @@ func TestACopyOutOfServiceNeverShowsItsOwnPeople(t *testing.T) {
 						AsOf: iam.RowsAt{Position: uint64(tc.admitted.At.Packed()), Log: tc.admitted.KeyedTo}})
 				}
 				for read, ask := range peopleReads {
-					rows := PeopleRows{own: listed{node: "own", through: tc.own}, peers: router,
+					rows := PeopleRows{file: &reopened{}, own: listed{node: "own", through: tc.own}, peers: router,
 						written: func() iamdomain.Through { return tc.own },
 						out:     func(context.Context) bool { return tc.out }, shown: &peopleShown{at: tc.shown}}
 					if tc.noPeers {
@@ -235,7 +235,7 @@ func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 		served := &directoryCopy{}
 		out := true
 		own, wrote := listed{node: "own", through: peopleThrough(40)}, peopleThrough(40)
-		rows := PeopleRows{own: own, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return out },
+		rows := PeopleRows{file: &reopened{}, own: own, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return out },
 			peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
 		for _, step := range []struct {
 			peer uint64
@@ -289,7 +289,7 @@ func (s swapped) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 func TestAPageReadAsTheCopyIsReplacedCountsForTheRowsItWasReadFrom(t *testing.T) {
 	t.Parallel()
 	wrote := peopleThrough(60)
-	rows := PeopleRows{written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return false },
+	rows := PeopleRows{file: &reopened{}, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return false },
 		own:   swapped{listed{node: "own", through: peopleThrough(60)}, func() { wrote = peopleThrough(40) }},
 		shown: &peopleShown{}}
 	if _, err := rows.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
@@ -306,7 +306,7 @@ func TestAPageReadBesideANewerOneLowersNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		served := &directoryCopy{}
-		rows := PeopleRows{own: listed{node: "own", through: peopleThrough(40)},
+		rows := PeopleRows{file: &reopened{}, own: listed{node: "own", through: peopleThrough(40)},
 			out:   func(context.Context) bool { return true },
 			peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
 		asked, err := rows.through(t.Context())
@@ -325,4 +325,23 @@ func TestAPageReadBesideANewerOneLowersNothing(t *testing.T) {
 			t.Errorf("the next page is asked for at %s, want the newer one's %s", got.At, peopleThrough(60).At)
 		}
 	})
+}
+
+// A PAGE OF THIS NODE'S OWN IS HELD TO WHAT WAS SHOWN IN THE FILE IT IS READ FROM: over a file
+// replaced since, both begin again, and nothing is shown over two.
+//
+// Mutation: read the page from whatever file is there.
+func TestAPeoplePageIsOfTheFileItWasHeldTo(t *testing.T) {
+	t.Parallel()
+	for swaps, want := range []int{1, 2, 2} {
+		read := 0
+		rows := PeopleRows{file: &reopened{swaps: uint64(swaps)}, written: func() iamdomain.Through { return peopleThrough(60) },
+			out:   func(context.Context) bool { return false },
+			own:   swapped{listed{node: "own", through: peopleThrough(60)}, func() { read++ }},
+			shown: &peopleShown{}}
+		_, err := rows.People(t.Context(), iamdomain.PeopleQuery{})
+		if read != want || (swaps == 2) != errors.Is(err, statelog.ErrFileReplaced) || (swaps == 2) == rows.shown.through().Known() {
+			t.Errorf("over %d swaps the page was read %d times (%v), and the next is held to %s", swaps, read, err, rows.shown.through().At)
+		}
+	}
 }

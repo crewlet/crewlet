@@ -186,6 +186,8 @@ var writeConditions = map[Reason]conditionWords{
 		checkStorage},
 	ReasonWrongStream: {handling + " has records that don't match the " +
 		"fleet's", checkNode},
+	ReasonStoreUnreadable: {handling + " couldn't check how current its records are",
+		TryAgainSoon},
 	ReasonSuperseded: {"a later change already undid this one, so it wasn't " +
 		"made again", remake},
 }

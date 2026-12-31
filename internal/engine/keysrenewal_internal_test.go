@@ -582,7 +582,7 @@ func TestARenewalThatWaitsIsLoggedOnce(t *testing.T) { // not parallel: it reads
 				t.Errorf("after %s of waiting for %s the log has %v, want %v", past, node, got, want)
 			}
 		}
-		const b, c = "node-b hasn't said yet that it has the next key", "node-c hasn't said yet that it has the next key"
+		const b, c = "node-b hasn't said yet that it has the new key", "node-c hasn't said yet that it has the new key"
 		waits("node-b", 0)
 		time.Sleep(fleetKeysQuiet - time.Second)
 		waits("node-b", fleetKeysQuiet-time.Second)
@@ -662,7 +662,7 @@ func TestAnEngineRenewsTheKeysAndMovesAllThatIsSealed(t *testing.T) {
 	})
 
 	e.stopKeysRenewal() // It would take back what is put in here.
-	e.keysWaits.Store(&keysWait{time.Hour, "node-z hasn't said yet that it has the next key"})
+	e.keysWaits.Store(&keysWait{time.Hour, "node-z hasn't said yet that it has the new key"})
 	if rep := e.retention.Load().Report(ctx); !alarmed(rep, statelog.KindFleetKeyWaits) {
 		t.Errorf("a renewal that has waited for an hour isn't among the alarms of the report: %+v", rep.Alarms)
 	}

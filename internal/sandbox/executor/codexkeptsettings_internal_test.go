@@ -242,7 +242,7 @@ func TestCodexIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 		if splitErr != nil {
 			t.Fatal(splitErr)
 		}
-		return codexConfigFaults(t.Context(), box, paths, "export ASKED_UNDER=switches;", setups, seats)
+		return codexKeptConfig.Faults(t.Context(), box, paths, "export ASKED_UNDER=switches;", setups, seats)
 	}
 	before := treeOf(t, filepath.Join(home, codexFolder))
 	if faults, err := ask("model = \"seats\"\nnotify = [\"${BOX_HOME}/notify\"]\n"); err != nil || len(faults) != 0 {

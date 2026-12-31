@@ -74,7 +74,7 @@ func TestANodeWhoseLogLostARecordAdoptsAPeersSnapshot(t *testing.T) {
 		s.rejoinAfter = time.Time{}
 		s.rejoinMu.Unlock()
 		s.publishPositions(t.Context())
-		return running.runner.Committed().Seq >= last
+		return running.runner.Committed().Seq >= last && joinIsOver(s)
 	})
 	if !offered.retaken.Load() {
 		t.Error("the node adopted a snapshot that stops inside the gap")

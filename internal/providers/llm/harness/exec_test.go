@@ -565,16 +565,16 @@ func TestAPlainReplyBecomesACompletion(t *testing.T) {
 	}
 }
 
-// A spent subscription arrives as prose on a SUCCESSFUL exit. Classifying it
-// RATE_LIMIT is what carries the role onto its fallback for the rest of the
-// window and back again afterwards, with no operator intervention — and the
-// window it sits out is the vendor's own reset instant ([Provider.bench]),
-// where the profile reads one.
+// A spent subscription arrives as the vendor's sentence in a run that failed.
+// Classifying it RATE_LIMIT is what carries the role onto its fallback for the
+// rest of the window and back again afterwards, with no operator intervention —
+// and the window it sits out is the vendor's own reset instant
+// ([Provider.bench]), where the profile reads one.
 func TestASpentSubscriptionIsRateLimitedWithItsOwnResetTime(t *testing.T) {
 	t.Parallel()
 	reset := time.Now().Add(37 * time.Minute).Unix()
 	p := fakeProvider(t, map[string]string{
-		"FAKE_STDOUT": fmt.Sprintf("Claude AI usage limit reached|%d", reset),
+		"FAKE_STDOUT": fmt.Sprintf("Claude AI usage limit reached|%d", reset), "FAKE_EXIT": "1",
 	}, map[string]any{
 		"limit_markers": []any{map[string]any{
 			"sentinel": "Claude AI usage limit reached", "reset_separator": "|", "reset_unit": "epoch",
@@ -596,14 +596,13 @@ func TestASpentSubscriptionIsRateLimitedWithItsOwnResetTime(t *testing.T) {
 	}
 }
 
-// Structure, not keywords. A model ANSWERING a question about usage limits
-// writes the phrase itself, and throwing that answer away as a spent plan is
-// the bug this classification is shaped to avoid.
+// A model ANSWERING a question about usage limits writes the vendor's sentence
+// itself, and on a harness that prints plain text nothing but the run's ending
+// tells the two apart: a run that did not fail is an answer.
 func TestAModelWritingAboutUsageLimitsIsNotASpentSubscription(t *testing.T) {
 	t.Parallel()
-	p := fakeProvider(t, map[string]string{
-		"FAKE_STDOUT": "A rate limit is when the usage limit for your plan is reached.",
-	}, map[string]any{
+	const answer = "Claude AI usage limit reached|1798669800 is the line that a spent plan ends on."
+	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": answer}, map[string]any{
 		"limit_markers": []any{map[string]any{
 			"sentinel": "Claude AI usage limit reached", "reset_separator": "|", "reset_unit": "epoch",
 		}},
@@ -612,8 +611,11 @@ func TestAModelWritingAboutUsageLimitsIsNotASpentSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an answer about rate limits was classified as one: %v", err)
 	}
-	if !strings.Contains(comp.Content, "rate limit") {
-		t.Errorf("Content = %q", comp.Content)
+	if comp.Content != answer {
+		t.Errorf("Content = %q, want the answer whole", comp.Content)
+	}
+	if err := p.SittingOut(); err != nil {
+		t.Errorf("an answer sat the entry out: %v", err)
 	}
 }
 

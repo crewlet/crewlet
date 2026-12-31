@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -107,12 +108,16 @@ func TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends(t *testing.T) {
 			sampled: []accessdomain.VerdictRow{allowed}, denied: []accessdomain.VerdictRow{denied},
 			unopened: overruled.ID},
 	})
-	// THE PERSON A RULE ESCALATES TO, which is who the screen is for.
-	raw, err := r.Answer(asSeat(t, "ops-lead"), "delegated_decisions", nil)
-	if err != nil {
-		t.Fatal(err)
+	// THE PERSON A RULE ESCALATES TO, which is who the screen is for, and an
+	// administrator, who also reads what a command for a server was.
+	read := func(ctx context.Context) map[string]any {
+		raw, err := r.Answer(ctx, "delegated_decisions", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asMap(t, raw)
 	}
-	body := asMap(t, raw)
+	body, whole := read(asSeat(t, "ops-lead")), read(asSeat(t, "founder", iam.GrantAdmin))
 	holdShape(t, "DelegatedDecisionsAnswer", []map[string]any{body}, false)
 	// THE SPOT-CHECK RATE'S RANGE AND DEFAULT ARE THE ENGINE'S, so a form
 	// never offers a rate the document refuses.
@@ -149,7 +154,7 @@ func TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	}
 	var verdicts []map[string]any
 	for _, list := range []string{"decided", "spot_checks", "flagged"} {
-		rows := rowsOf(t, body[list])
+		rows := append(rowsOf(t, body[list]), rowsOf(t, whole[list])...)
 		if len(rows) == 0 {
 			t.Fatalf("the answer's %s carries no verdict, so the fixture proves nothing about it", list)
 		}
@@ -171,6 +176,75 @@ func TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends(t *testing.T) {
 		slices.Sort(got)
 		if want := slices.Sorted(slices.Values(engine)); !slices.Equal(got, want) {
 			t.Errorf("the dashboard's %s is %v; the engine sends %v", name, got, want)
+		}
+	}
+}
+
+// A VERDICT ON A COMMAND FOR A SERVER IS READ IN WORDS BY WHOEVER MAY READ THE
+// SERVERS' AUDIT, which keeps the command: a person a rule escalates to, who is
+// no administrator, reads who decided it, what, how sure, on which server and
+// when, in each of the answer's three lists, and a sentence where the words
+// would stand. A verdict on a merge is in words for both.
+//
+// Mutation: open every verdict for every reader, and the person a rule
+// escalates to reads the command.
+func TestAVerdictOnACommandForAServerIsReadInWordsByWhoMayReadTheServersAudit(t *testing.T) {
+	t.Parallel()
+	doc := "name: Acme\nroles:\n  - {name: Ops Lead, handle: ops-lead, kind: human}\n" +
+		"  - {name: Security A, handle: security-a}\n" +
+		"delegated_decisions:\n  enabled: true\n  rules:\n" +
+		"    - {kinds: [ssh_operate, pr_merge], delegates: [security-a], escalate_to: [ops-lead]}\n"
+	company, err := config.ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(id string, kind delegated.Kind) accessdomain.VerdictRow {
+		return accessdomain.VerdictRow{Handle: "sre", ID: id, Request: "r-" + id, Kind: kind, Rule: 1,
+			By: "security-a", ByKind: accessdomain.VerdictByAgent, Through: accessdomain.VerdictThroughDelegation,
+			Asked: delegated.Allow, Confidence: delegated.High, Verdict: delegated.Allow, Final: true,
+			Sampled: true, Host: "h-1", At: delegatedAt.Add(-12 * time.Hour)}
+	}
+	rows := []accessdomain.VerdictRow{row("v-command", delegated.KindSSHOperate), row("v-merge", delegated.KindPRMerge)}
+	r := queries.NewRegistry()
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company:   func() (*config.Company, *org.Organization) { return company, nil },
+		Now:       func() time.Time { return delegatedAt },
+		Delegated: delegatedLog{day: rows, sampled: rows, denied: rows},
+	})
+	words := []string{"subject", "reason", "findings"}
+	for _, c := range []struct {
+		name     string
+		ctx      context.Context
+		commands bool
+	}{
+		{"an administrator", asSeat(t, "founder", iam.GrantAdmin), true},
+		{"a person the rule escalates to", asSeat(t, "ops-lead"), false},
+	} {
+		raw, err := r.Answer(c.ctx, "delegated_decisions", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		body := asMap(t, raw)
+		for _, list := range []string{"decided", "spot_checks", "flagged"} {
+			got := rowsOf(t, body[list])
+			if len(got) != len(rows) {
+				t.Fatalf("%s reads %d verdicts in %s, want %d", c.name, len(got), list, len(rows))
+			}
+			for _, v := range got {
+				shown := c.commands || v["kind"] != string(delegated.KindSSHOperate)
+				for _, key := range words {
+					if _, sent := v[key]; sent != shown {
+						t.Errorf("%s reads %s of a %v in %s: %v, want %v", c.name, key, v["kind"], list, sent, shown)
+					}
+				}
+				if why, _ := v["subject_unopened"].(string); (why == "") != shown {
+					t.Errorf("%s is told %q of a %v in %s", c.name, why, v["kind"], list)
+				}
+				if v["host"] != "h-1" || v["by"] != "security-a" || v["verdict"] != string(delegated.Allow) ||
+					v["confidence"] != string(delegated.High) || v["at"] == "" {
+					t.Errorf("%s reads the verdict %v, want its server, its giver, its answer and its time", c.name, v)
+				}
+			}
 		}
 	}
 }

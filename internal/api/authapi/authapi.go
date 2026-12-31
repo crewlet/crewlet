@@ -483,8 +483,8 @@ type Writer interface {
 
 // AccountWriter makes what a person changes of how they prove who they are: this
 // node's own writer, or another data node's while this one's identity copy is out
-// of service, which judges the person again on its own rows
-// (internal/engine's OwnAccountElsewhere).
+// of service. Either judges the person again on the rows the change is made on
+// (internal/engine's OwnAccount and OwnAccountElsewhere).
 type AccountWriter interface {
 	// EnrolAuthenticator gives a person an authenticator app, and
 	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
@@ -798,9 +798,10 @@ type Options struct {
 	// answered its look-up ([Opener]). REQUIRED.
 	Elsewhere func(person iam.Principal) Opener
 
-	// OutOfService reports that this node's own identity copy is, and
-	// AccountElsewhere is what a person's own account is changed through then.
-	// REQUIRED.
+	// Account is what a person's own account is changed through. OutOfService
+	// reports that this node's own identity copy is, and AccountElsewhere takes
+	// Account's place then. REQUIRED.
+	Account          func(person iam.Principal) AccountWriter
 	OutOfService     func(ctx context.Context) bool
 	AccountElsewhere func(person iam.Principal) AccountWriter
 
@@ -904,6 +905,7 @@ type Service struct {
 	elsewhere func(person iam.Principal) Opener
 
 	outOfService     func(ctx context.Context) bool
+	ownAccount       func(person iam.Principal) AccountWriter
 	accountElsewhere func(person iam.Principal) AccountWriter
 
 	seats    session.Chart
@@ -971,6 +973,7 @@ func New(opts Options) (*Service, error) {
 		{"Ends", opts.Ends == nil},
 		{"EndsFor", opts.EndsFor == nil},
 		{"Elsewhere", opts.Elsewhere == nil},
+		{"Account", opts.Account == nil},
 		{"OutOfService", opts.OutOfService == nil},
 		{"AccountElsewhere", opts.AccountElsewhere == nil},
 		{"Signer", opts.Signer == nil},
@@ -999,7 +1002,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
 		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
-		outOfService: opts.OutOfService, accountElsewhere: opts.AccountElsewhere,
+		ownAccount: opts.Account, outOfService: opts.OutOfService, accountElsewhere: opts.AccountElsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same

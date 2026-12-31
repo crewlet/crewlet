@@ -683,7 +683,9 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 //     it is the count, never a count per node;
 //   - on the identity log, the checks of ONE data node behind it all day
 //     ([statelog.EndChecksPerDay], [estate.Backend.Beyond]). Several behind at once
-//     all day are what the alarm is for.
+//     all day are what the alarm is for. Changing people and finishing what a session
+//     began append one each ([statelog.Request.WholeLog], [Engine.CredentialStands]),
+//     which people do by hand, and that count leaves room for.
 func (e *Engine) backgroundBarriers(domain string) int {
 	n := 0
 	if e.objects != nil && pinnedDomains()[domain] {

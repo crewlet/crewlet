@@ -185,6 +185,7 @@ func TestTheDirectoryNeedsTheNodesTokenLabels(t *testing.T) {
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer { return &fakeWriter{} },
 		Opener:    fakeOpener{},
+		Keys:      &fakeKeys{},
 		Audit:     &recordingAudit{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "token labels") {

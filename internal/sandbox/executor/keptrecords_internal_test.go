@@ -496,7 +496,6 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // [memoryFactsCommand], [readSetupFiles]). A held copy is read by the hold that has just made it:
 // [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
-	"Runner.checkoutScopes":  "setupRecordRefused",
 	"Runner.priorPlaces":     "setupRecordRefused",
 	"Runner.SaveMemory":      "setupRecordRefused",
 	"Runner.takeRow":         "setupRecordRefused",
@@ -511,6 +510,7 @@ var keptReaders = map[string]string{
 	"readIfAny":              "clearLaunchFiles",
 	"readMemoryFacts":        "memoryFactsCommand",
 	"readSetupFiles":         "clearLaunchFiles",
+	"repositoriesFound":      "setupRecordRefused",
 	"setupRecord":            "setupRecordRefused",
 }
 

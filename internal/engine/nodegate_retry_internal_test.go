@@ -676,6 +676,7 @@ func TestEveryGateRefusalIsAdvisedInItsOwnClassAndWords(t *testing.T) {
 		statelog.ReasonBehind: true, statelog.ReasonDeferred: true,
 		statelog.ReasonFloorUnknown: true, statelog.ReasonBelowFloor: true,
 		statelog.ReasonEvictionUnknown: true, statelog.ReasonAbandoned: true,
+		statelog.ReasonStoreUnreadable: true,
 	}
 	for _, reason := range statelog.Reasons() {
 		remedy := DomainGate{Stream: "CREWLET_PAGES_LOG",
@@ -786,7 +787,7 @@ func recordingGate(t *testing.T, e *Engine, back *Backends) (*NodeGate, []gateLo
 		name := running.domain.Name()
 		rec := &recorder{log: running.log}
 		pub, _, err := s.publisherOver(running.domain, running.spec, rec, running.log, running.runner,
-			running.reserve)
+			running.reserve, nil)
 		if err != nil {
 			t.Fatalf("a recorded publisher for %s: %v", name, err)
 		}

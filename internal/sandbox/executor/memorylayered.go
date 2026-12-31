@@ -41,11 +41,15 @@ type layeredFile struct {
 	// AtLaunch says that an entry its harness can't read ends the run, so a launch asks too: a release
 	// may stop reading what an earlier one read.
 	AtLaunch bool
+
+	// MovesPoint reports whether the entry of key may move where the harness compacts
+	// ([Runner.pointSettings]); nil where none does.
+	MovesPoint func(key string) bool
 }
 
 // layeredIn is what an entry is judged by: the file it is of, what the launch gives its run, whether the
 // setup's part of any such file holds an entry of a key, and the text of every file of the run's, each
-// file by its stored path.
+// file by its stored path: nil where the box's own were not read, so that nothing is refused by them.
 type layeredIn struct {
 	at    string
 	own   launchOwn
@@ -54,16 +58,18 @@ type layeredIn struct {
 }
 
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
-// variable it sets or takes away, and whether its value turns a switch on, and each MCP server of
-// Crewlet's own.
+// variable it sets or takes away, and whether its value turns a switch on; each MCP server of
+// Crewlet's own; and each it was given, the company's among them.
 type launchOwn struct {
 	Env     map[string]bool `json:"env,omitempty"`
 	Servers []string        `json:"servers,omitempty"`
+	Given   []string        `json:"given,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
-	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers)}
+	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
+		Given: slices.Sorted(maps.Keys(req.MCPServers))}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}

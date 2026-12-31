@@ -378,6 +378,7 @@ function escalatedRun(): ExecutorRow {
             confidence: "high",
             reason: "Opens the firewall, which the item does not ask for.",
             findings: ["Changes firewall rules", "Not one of the item's servers"],
+            words_withheld: false,
             at: "2026-11-01T11:52:00Z",
           },
         ],

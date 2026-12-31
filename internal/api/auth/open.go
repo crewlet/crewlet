@@ -38,14 +38,18 @@ import (
 // revoked, person suspended or removed, generation moved) and its ABSOLUTE
 // deadline, which no re-issue moves.
 func (g *Guard) ResolveOpen(r *http.Request) (*http.Request, *Refusal) {
-	// NOTHING IS WRITTEN: the connection was hijacked at its handshake, so
-	// there is no cookie to set, and REST traffic carries the re-issues. A
-	// refusal is not COUNTED (audit.go): a re-decision is the connection's,
-	// not a presented credential.
-	//
 	// MARKED AS AN OPEN CONNECTION'S for whatever reads the rows
 	// ([iam.WithOpenConnection]).
-	r = r.WithContext(iam.WithOpenConnection(r.Context(), time.Now()))
+	return g.resolveAgain(r.WithContext(iam.WithOpenConnection(r.Context(), time.Now())))
+}
+
+// resolveAgain decides once more who the credential is NOW that r was let in with, its
+// session's idle deadline set aside: what is under way is activity.
+//
+// NOTHING IS WRITTEN: an open connection was hijacked at its handshake, so there is no
+// cookie to set, and any other answer has its own from when it was let in. A refusal is
+// not COUNTED (audit.go): this is a re-decision, not a presented credential.
+func (g *Guard) resolveAgain(r *http.Request) (*http.Request, *Refusal) {
 	return g.resolve(discardWriter{header: http.Header{}}, r, true)
 }
 
@@ -135,7 +139,7 @@ func Lifetime(ctx context.Context) (at fleettime.Deadline, clock fleettime.Clock
 }
 
 // discardWriter is an [http.ResponseWriter] whose output goes nowhere — the
-// writer [Guard.ResolveOpen] resolves into.
+// writer [Guard.resolveAgain] resolves into.
 type discardWriter struct{ header http.Header }
 
 func (d discardWriter) Header() http.Header         { return d.header }

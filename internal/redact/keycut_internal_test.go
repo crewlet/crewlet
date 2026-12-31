@@ -177,6 +177,10 @@ func TestNoTokenClassHoldsASeparator(t *testing.T) {
 	const separators = ":= \t\n\r\f\v\\\"'`"
 	reach := keyHeads().reach
 	for _, rl := range rules() {
+		if rl.keyed == addressRule() {
+			// What opens an address is a separator itself.
+			continue
+		}
 		if rl.value != nil {
 			if rl.keyHead == nil || rl.keyed == nil && rl.keyAt == nil {
 				t.Errorf("%s: a rule with a value and no key head to cut a token at", rl.with)

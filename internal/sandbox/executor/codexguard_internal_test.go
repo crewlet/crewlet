@@ -306,8 +306,8 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 			if strings.HasSuffix(name, "no layers read") {
 				out = "\n" + codexRequirementsMark + "\n" + tc.requirements
 			}
-			answer, requirements, _ := codexGuardAnswers(out)
-			off := codexHooksSwitchedOff(codexConfigAnswer(answer), requirements, "/home/box/.codex/config.toml")
+			answered := codexGuardAnswers(out)
+			off := codexHooksSwitchedOff(codexConfigAnswer(answered.own), answered.requirements, "/home/box/.codex/config.toml")
 			if (len(off) > 0) != tc.off {
 				t.Fatalf("switched off by %q, want %t", off, tc.off)
 			}
@@ -419,5 +419,49 @@ func TestCodexsRefusalNamesThePersonsFileAndNoValue(t *testing.T) {
 		if got := codexSaid(message, config); got != want {
 			t.Errorf("%q reads\n%s\nwant\n%s", message, got, want)
 		}
+	}
+}
+
+// A RUN WHOSE INSTRUCTIONS ANOTHER FILE'S STAND IN THE PLACE OF IS REFUSED, naming the file: Codex ranks a project
+// its home trusts, and a machine's managed file, over the home's configuration, where a launch writes them, and
+// takes one text of the two (measured, 0.180.0), so its agent would not know who it is, and nothing would say so.
+// What ranks below the home, the home's own (which a launch puts its run's behind) and what is not loaded refuse none.
+//
+// Mutations, each red: refuse none; look below the home, or at what is not loaded; name no file.
+func TestACodexRunWhoseInstructionsAnotherFileReplacesIsRefused(t *testing.T) {
+	t.Parallel()
+	const mine = `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":"Mine."}},`
+	const user = `{"name":{"type":"user","file":"/h/config.toml"},"config":{"developer_instructions":"Theirs."}}`
+	for name, tc := range map[string]struct{ over, under, file string }{
+		"the home's own":            {},
+		"a project its home trusts": {file: "/w/.codex/config.toml", over: mine},
+		"one it does not": {
+			over: `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":"Mine."},"disabledReason":"no"},`},
+		"a project that sets none": {
+			over: `{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"developer_instructions":null,"model":"x"}},`},
+		"a managed file": {file: "/etc/codex/managed_config.toml",
+			over: `{"name":{"type":"legacyManagedConfigTomlFromFile","file":"/etc/codex/managed_config.toml"},"config":{"developer_instructions":""}},`},
+		"the machine's, under the home's": {
+			under: `,{"name":{"type":"system","file":"/etc/codex/config.toml"},"config":{"developer_instructions":"Theirs."}}`},
+	} {
+		read := codexConfigAnswer(`{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},` +
+			tc.over + user + tc.under + `]}}`)
+		switch err := codexInstructed(read); {
+		case read.Result == nil:
+			t.Fatalf("%s: the answer does not read", name)
+		case (err != nil) != (tc.file != ""), err != nil && !strings.Contains(err.Error(), tc.file+" sets developer_instructions"):
+			t.Errorf("%s: the run is refused by %v, want it named %q", name, err, tc.file)
+		}
+	}
+	if err := codexInstructed(codexConfigRead{}); err != nil {
+		t.Errorf("with no answer to go by the run is refused: %v", err)
+	}
+
+	box, paths, _ := codexLoginBox(t, false, false, `{"id":2,"result":{"config":{},"layers":[`+mine+user+`]}}`, "")
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := codexGuard(t.Context(), box, sandbox.RunRequest{}, paths, ""); err == nil || !strings.Contains(err.Error(), "developer_instructions") {
+		t.Errorf("the launch starts a run whose instructions are replaced: %v", err)
 	}
 }

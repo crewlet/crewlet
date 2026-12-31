@@ -68,7 +68,7 @@ func openExecutorLog(t *testing.T) *js.DomainLog {
 }
 
 // openNodeStore opens one node's replicated estate, closed with the test.
-func openNodeStore(t *testing.T, name string) store.ReplicatedHandle {
+func openNodeStore(t *testing.T, name string) (*store.DB, store.ReplicatedHandle) {
 	t.Helper()
 	dbNode, db := storetest.OpenEstate(t, filepath.Join(t.TempDir(), name), store.Options{}, 1)
 	t.Cleanup(func() {
@@ -76,7 +76,7 @@ func openNodeStore(t *testing.T, name string) store.ReplicatedHandle {
 			t.Errorf("close the store: %v", err)
 		}
 	})
-	return db
+	return dbNode, db
 }
 
 // writeNode is one data node: its own store, publisher and writer over a log
@@ -84,6 +84,7 @@ func openNodeStore(t *testing.T, name string) store.ReplicatedHandle {
 // applied what another node wrote since its own last write.
 type writeNode struct {
 	t        *testing.T
+	node     *store.DB
 	db       store.ReplicatedHandle
 	log      *js.DomainLog
 	writer   *executordomain.Writer
@@ -99,7 +100,7 @@ type writeNode struct {
 // newWriteNode is a node named nodeID over log and a store of its own.
 func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	t.Helper()
-	db := openNodeStore(t, nodeID+".db")
+	node, db := openNodeStore(t, nodeID+".db")
 	d := executordomain.Domain{}
 	spec := d.Stream()
 	rows, err := executordomain.NewRows(db.Reader(), spec)
@@ -146,7 +147,7 @@ func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)
 	}
-	n := &writeNode{t: t, db: db, log: log, writer: writer, pub: publisher, waiter: waiter,
+	n := &writeNode{t: t, node: node, db: db, log: log, writer: writer, pub: publisher, waiter: waiter,
 		verifier: verifier, applier: executordomain.NewApplier()}
 	waiter.advance = n.drain
 	return n
@@ -290,6 +291,10 @@ type nodeWaiter struct {
 	mu      sync.Mutex
 	at      statelog.Position
 	advance func()
+
+	// last answers the next question for the place reached in its stead, once: of a file that is
+	// replaced right after.
+	last func() statelog.Position
 }
 
 func (w *nodeWaiter) reach(p statelog.Position) {
@@ -303,6 +308,10 @@ func (w *nodeWaiter) reach(p statelog.Position) {
 func (w *nodeWaiter) Reached() statelog.Position {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if last := w.last; last != nil {
+		w.last = nil
+		return last()
+	}
 	return w.at
 }
 

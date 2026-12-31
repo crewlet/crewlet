@@ -1435,6 +1435,10 @@ func (p *Provider) inCredentialHome(
 	}
 
 	runErr := command(ctx, home, buildEnv(p.profile, checkout, env, p.auth))
+	if unwanted := (*notKeptError)(nil); errors.As(runErr, &unwanted) {
+		// NOR BY A LATER COMMAND, which would carry out what it finds here.
+		return false, errors.Join(unwanted.why, p.ws.emptyLoginHome())
+	}
 
 	// Carried out even on failure: a login that authenticated and then failed a later
 	// step still wrote a credential worth keeping, and on Ctrl+C too, which is why the

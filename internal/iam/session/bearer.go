@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // THE BEARER'S WIRE FORMAT.
@@ -127,6 +128,9 @@ const proofIssuer = "issuer"
 // tell an attack from a leftover cookie.
 var ErrMalformed = errors.New("session: not a bearer of this format")
 
+// errKeyEnded is a bearer that one of the fleet's keys signed which counts no more.
+var errKeyEnded = errors.New("session: signed under a key that ended as everybody was signed out")
+
 // Mint is what issuing a bearer needs.
 //
 // THE CALLER STATES THE SIGN-IN AND ITS DEADLINE, which a replacement carries
@@ -193,18 +197,14 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		EnrolmentOnly:     m.EnrolmentOnly,
 		Undated:           m.Undated,
 		Issuer:            m.Issuer,
-	}, s.limits().Idle), nil
+	}, s.limits().Idle, s.keys.Get()), nil
 }
 
 // issue signs one bearer issued now, its idle deadline idle later.
 //
-// IT ALWAYS SIGNS UNDER THE ACTIVE KEY, including when it is re-issuing a
-// cookie that arrived under an older one. That is what makes a keyring
-// rotation drain: every live session moves to the new key the first time it is
-// used, so by the time the old key is dropped the sessions still on it are the
-// ones that have been idle longer than the re-issue window.
-func (s *Signer) issue(b Bearer, idle time.Duration) string {
-	keys := s.keys.Get()
+// UNDER THE ACTIVE ONE OF keys, including when it is re-issuing a cookie that
+// arrived under an older one, so a session that is used moves to the key in use.
+func (s *Signer) issue(b Bearer, idle time.Duration, keys runtoken.DomainKeys) string {
 	b.KeyTag = keys.Active
 	b.IssuedAt = s.clock.Started()
 	b.IdleExpiresAt, b.idle = b.IssuedAt.Deadline(idle), idle
@@ -248,7 +248,35 @@ const fields = 11
 // issuer's proof.
 const attributes = 3
 
-// parse reads a cookie's structure and verifies its signature.
+// ring is the fleet's keys as one validation goes by them.
+type ring struct{ counts, known runtoken.DomainKeys }
+
+// ring reads them, EVERY KEY BEFORE THOSE THAT COUNT: the other way round, one that
+// came in between would be taken for one that ended.
+func (s *Signer) ring() ring {
+	known := s.known.Get()
+	return ring{counts: s.keys.Get(), known: known}
+}
+
+// key is the one with that tag, and whether it counts no more. Nil is one that this
+// node doesn't have.
+func (r ring) key(tag string) (key []byte, ended bool) {
+	if counting, counts := r.counts.ByTag[tag]; counts {
+		return counting, false
+	}
+	key, ended = r.known.ByTag[tag]
+	return key, ended
+}
+
+// KeyCounts reports whether the key with that tag, which a bearer was signed under
+// ([Bearer.KeyTag]), still lets people in, and whether this node has it at all. One
+// that it doesn't have may be newer than every one that it does.
+func (s *Signer) KeyCounts(tag string) (counts, known bool) {
+	key, ended := s.ring().key(tag)
+	return key != nil && !ended, key != nil
+}
+
+// parse reads a cookie's structure and verifies its signature under one of keys.
 //
 // THE SIGNATURE IS CHECKED BEFORE ANY FIELD IS BELIEVED, which is the ordinary
 // rule and worth stating because the fields here are tempting to act on early:
@@ -256,18 +284,17 @@ const attributes = 3
 // looked up until the mac has verified, so an unauthenticated caller cannot
 // make this node read a row of their choosing.
 //
-// AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. A
-// bearer signed under a key an operator has dropped is exactly as invalid as a
-// forged one — that is what dropping a key MEANS — and a fallback would make
-// the drop do nothing at all.
-func (s *Signer) parse(cookie string) (Bearer, error) {
+// AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. ONE UNDER A
+// KEY THAT ENDED IS TOLD FROM A FORGERY ([Options.Known]), AND NOTHING OF IT IS
+// HANDED ON: a key ends for whoever got hold of it, who may have written this.
+func (s *Signer) parse(cookie string, keys ring) (Bearer, error) {
 	parts := strings.Split(cookie, ".")
 	if len(parts) < fields || len(parts) > fields+attributes || parts[0] != Version {
 		return Bearer{}, fmt.Errorf("%w: %d fields at version %q",
 			ErrMalformed, len(parts), firstField(parts))
 	}
-	key, held := s.keys.Get().ByTag[parts[1]]
-	if !held {
+	key, ended := keys.key(parts[1])
+	if key == nil {
 		return Bearer{}, fmt.Errorf("%w: signed under a key this node does "+
 			"not hold", ErrMalformed)
 	}
@@ -279,6 +306,9 @@ func (s *Signer) parse(cookie string) (Bearer, error) {
 	if !hmac.Equal([]byte(mac), []byte(sign(key, payload))) {
 		return Bearer{}, fmt.Errorf("%w: the signature does not verify",
 			ErrMalformed)
+	}
+	if ended {
+		return Bearer{}, errKeyEnded
 	}
 
 	var b Bearer

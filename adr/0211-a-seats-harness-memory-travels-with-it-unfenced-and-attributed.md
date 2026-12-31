@@ -199,6 +199,8 @@
   - `internal/sandbox/executor.TestASettingCodexCannotReadIsWithheldFromARunAndStands`
   - `internal/sandbox/executor.TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain`
   - `internal/sandbox/executor.TestWhatAHookKeepsFromACodexRunsModelIsNamed`
+  - `internal/sandbox/executor.TestCodexTrustsWhereARunStartsUnlessItCostsTheRun`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -849,6 +851,16 @@ hook it finds, the image's too, for its run alone, and a person finds the seat's
 client of the thread alone, so the run has one there, and its failure or its report names the
 hook.
 
+**So is the directory a run starts in trusted by its launch.** Codex loads the settings,
+subagents, hooks and command rules of a directory once a person said they trust it. Claude
+Code loads the same with nobody asked in a run, and what lies in a box's workspace is the
+seat's or its image's. So the launch says it, for its run alone, and only where that costs the
+run nothing: not where Codex can't read what lies there, nor where a setting there stands in
+the place of the run's own instructions or changes a server it is given, since Codex ranks
+that file over the one its launch writes into. A repository's checkout is not the launch's to
+vouch for ([ADR-0215](0215-a-repositorys-harness-config-loads-only-at-the-digest-its-seat-trusted.md)),
+and what the box's home says of a directory stands.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -876,7 +888,8 @@ hook.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
 - **Writing the trust into the home's settings.** It would be the seat's from then on,
-  for a hook that a later run may have changed, whose hash is another.
+  for a hook that a later run may have changed, whose hash is another, and for a directory
+  that may be a repository's checkout by then.
 
 ## Amendment: a kept text names no box's home by its path
 

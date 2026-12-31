@@ -1009,14 +1009,14 @@ func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
 func TestAKeyThatWaitsIsRaisedAfterAWhile(t *testing.T) {
 	t.Parallel()
 	waits := func(past time.Duration) []statelog.Alarm {
-		return statelog.Evaluate(statelog.Reading{KeyWaitsFor: past, KeyWaits: "node-b hasn't said yet that it has the next key"})
+		return statelog.Evaluate(statelog.Reading{KeyWaitsFor: past, KeyWaits: "node-b hasn't said yet that it has the new key"})
 	}
 	if raised := waits(statelog.FleetKeyAlarmAfter - time.Second); len(raised) > 0 {
 		t.Errorf("a second before that it raises %v", raised)
 	}
 	raised := waits(statelog.FleetKeyAlarmAfter)
 	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetKeyWaits ||
-		raised[0].Detail != "the renewal of the fleet's own keys has waited for 30m: node-b hasn't said yet that it has the next key" {
+		raised[0].Detail != "the renewal of the fleet's own keys has waited for 30m: node-b hasn't said yet that it has the new key" {
 		t.Errorf("at its time it raises %+v", raised)
 	}
 }

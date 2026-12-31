@@ -122,12 +122,18 @@ type directory struct {
 	err      error
 	calls    int
 	mu       sync.Mutex
+
+	// meanwhile is what happens while the rows are read, nil for nothing.
+	meanwhile func()
 }
 
 func (d *directory) Resolve(context.Context, string, string) (session.Identity, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
+	if d.meanwhile != nil {
+		d.meanwhile()
+	}
 	if d.err != nil {
 		return session.Identity{}, d.err
 	}
@@ -256,36 +262,56 @@ func resignForDomain(t *testing.T, cookie, domain, id, material string) string {
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// DROPPING A KEY ENDS THE SESSIONS SIGNED UNDER IT, AND NOTHING IS READ BEFORE
-// THE MAC VERIFIES.
+// WHAT AN ENDED KEY SIGNED IS OVER, AND NOTHING THAT IT SAYS IS HANDED ON: everybody was signed out, since
+// somebody may have the key, and they may have written this. A connection that it opened before ends as well.
+// It is told from one under a key that this node never had, and from one that only names the ended key, which
+// are no bearers of this fleet.
 //
-// The first half is the runbook's last step working: an operator who drops a
-// key early is told that is what ends live sessions, and it has to actually do
-// so. The second is the shape of the whole validate path — the person id and
-// the key tag both look like things to look up, and looking either up before
-// the mac has verified lets an unauthenticated caller make this node read a
-// row of their choosing, for every cookie they care to send.
-func TestABearerSignedUnderADroppedKeyIsRefused(t *testing.T) {
+// NOTHING IS READ FOR ANY OF THEM. The person id and the key tag both look like things to look up, and
+// looking either up before the mac has verified lets an unauthenticated caller make this node read a row of
+// their choosing, for every cookie they care to send.
+//
+// Mutations: refuse it as one of an unknown key; hand on who it names; take it for ended by its tag alone.
+func TestABearerWhoseKeyCountsNoMoreIsRefused(t *testing.T) {
 	t.Parallel()
-	rig := newSignedIn(t)
-
-	// The same fleet, after the operator dropped k2 and kept k1 active.
-	dropped, err := session.New(session.Options{
-		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Clock:    fleettime.New(rig.clock.now, nil),
-	})
-	if err != nil {
-		t.Fatalf("build the rotated signer: %v", err)
-	}
-	got := dropped.Validate(t.Context(), rig.dir, rig.cookie)
-	if got.Row != session.RowMalformed {
-		t.Errorf("a bearer under a dropped key landed on %q, want %q",
-			got.Row, session.RowMalformed)
-	}
-	if rig.dir.calls != 0 {
-		t.Errorf("the directory was read %d times for a bearer that never "+
-			"verified — an unauthenticated caller can then price a request by "+
-			"sending rubbish", rig.dir.calls)
+	for name, tc := range map[string]struct {
+		known  runtoken.Source
+		signed string // under k2, by whichever key has this material
+		want   session.Row
+	}{
+		"of a key that ended":         {keyring(), "the-active-key-material", session.RowEnded},
+		"that names one alone":        {keyring(), "another key's material", session.RowMalformed},
+		"of a key that nobody has":    {nil, "the-active-key-material", session.RowMalformed},
+		"of one that this node lacks": {runtoken.OneKey("k1", "the-previous-key-material"), "the-active-key-material", session.RowMalformed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newSignedIn(t)
+			signer, err := session.New(session.Options{
+				Material: runtoken.OneKey("k3", "the-key-that-came-after"), Known: tc.known,
+				Clock: fleettime.New(rig.clock.now, nil),
+			})
+			if err != nil {
+				t.Fatalf("build the signer: %v", err)
+			}
+			cookie := resignForDomain(t, rig.cookie, session.SigningDomain, "k2", tc.signed)
+			for of, got := range map[string]session.Validation{
+				"a request":          signer.Validate(t.Context(), rig.dir, cookie),
+				"an open connection": signer.ValidateOpen(t.Context(), rig.dir, cookie),
+			} {
+				if got.Row != tc.want || got.Answer(session.NeedRead) != session.AnswerRefuse {
+					t.Errorf("that of %s landed on %q (%s) and answers a read %q, want %q, refused", of, got.Row, got.Detail,
+						got.Answer(session.NeedRead), tc.want)
+				}
+				if got.Bearer != (session.Bearer{}) {
+					t.Errorf("that of %s hands on %+v, which anybody may have written", of, got.Bearer)
+				}
+			}
+			if rig.dir.calls != 0 {
+				t.Errorf("the directory was read %d times for it: an unauthenticated caller can then price a request by "+
+					"sending rubbish", rig.dir.calls)
+			}
+		})
 	}
 }
 
@@ -324,8 +350,8 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 			got.Row, got.Detail)
 	}
 	if got.Reissue == "" {
-		t.Fatal("no re-issue, so the session would stay on the old key until " +
-			"the operator dropped it and signed them out")
+		t.Fatal("no re-issue, so the session would stay on the old key for as " +
+			"long as it lasts")
 	}
 	next := rig.signer.Validate(t.Context(), rig.dir, got.Reissue)
 	if next.Row != session.RowValid {
@@ -368,6 +394,103 @@ func TestARenewalReachesTheSignerThatIsBuiltAlready(t *testing.T) {
 	if tag := strings.Split(after, ".")[1]; tag != runtoken.KeyTag(session.SigningDomain, "k2") {
 		t.Errorf("after the renewal a cookie names the key tagged %q, want k2's", tag)
 	}
+}
+
+// A COOKIE IS RENEWED UNDER THE KEYS THAT LET IT IN. Somebody has the old ones, everybody is signed out with another,
+// and that happens while a request of theirs waits for the rows. Read again for the answer, the keys would hand them a
+// cookie under the new one, which says whatever they wrote into the old.
+//
+// Mutation: read the keys again where the cookie is renewed.
+func TestACookieIsRenewedUnderTheKeysThatLetItIn(t *testing.T) {
+	t.Parallel()
+	for name, world := range map[string]func(*session.Identity){
+		"on rows that hold the session": func(*session.Identity) {},
+		"on rows that don't yet":        func(is *session.Identity) { is.Applied, is.Session.Found = startPos-1, false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newSignedIn(t)
+			world(&rig.dir.identity)
+			after := runtoken.OneKey("k3", "the-key-that-came-after")
+			live, known := rings.NewLive(keyring()), keyring()
+			known.Keys = append(known.Keys, after.Keys...)
+			signer, err := session.New(session.Options{Material: live, Known: known, Clock: fleettime.New(rig.clock.now, nil)})
+			if err != nil {
+				t.Fatalf("build a signer: %v", err)
+			}
+			rig.clock.advance(session.ReissueAfter + time.Minute)
+			rig.dir.meanwhile = func() { live.Replace(after) }
+			got := signer.Validate(t.Context(), rig.dir, rig.cookie)
+			if got.Answer(session.NeedRead) != session.AnswerServe || got.Reissue == "" {
+				t.Fatalf("a request that was let in before landed on %q (%s) and got the cookie %q, want one", got.Row, got.Detail, got.Reissue)
+			}
+			if next := signer.Validate(t.Context(), rig.dir, got.Reissue); next.Row != session.RowEnded {
+				t.Errorf("the cookie that it got lands on %q (%s), want %q as the one it came with", next.Row, next.Detail, session.RowEnded)
+			}
+		})
+	}
+}
+
+// changing is a ring with something that happens right after it was next read.
+type changing struct {
+	*rings.Live[runtoken.Material]
+	then *func()
+}
+
+func (c changing) Ring() (runtoken.Material, uint64) {
+	ring, version := c.Live.Ring()
+	then := *c.then
+	*c.then = func() {}
+	then()
+	return ring, version
+}
+
+// A KEY THAT REACHES THIS NODE AS IT READS THEM HAS NOT ENDED. It reads every key and then those that count, so
+// somebody who has just signed in at another node, under that key, isn't signed out here. One that this node doesn't
+// have at all it can tell nothing of, and one that counts no more has ended.
+//
+// Mutations: read those that count first; say of a key that this node doesn't have that it ended.
+func TestAKeyThatComesInAsTheKeysAreReadHasNotEnded(t *testing.T) {
+	t.Parallel()
+	rig := newSignedIn(t)
+	after := runtoken.OneKey("k3", "the-key-that-came-after")
+	elsewhere, err := session.New(session.Options{Material: after, Clock: fleettime.New(rig.clock.now, nil)})
+	if err != nil {
+		t.Fatalf("build another node's signer: %v", err)
+	}
+	cookie, err := elsewhere.Mint(session.Mint{
+		Lineage: rig.lineage, Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
+		SignedInAt:        fleettime.StoredStarted(rig.clock.now()),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
+	})
+	if err != nil {
+		t.Fatalf("mint there: %v", err)
+	}
+	then := func() {}
+	counts, known := changing{rings.NewLive(keyring()), &then}, changing{rings.NewLive(keyring()), &then}
+	signer, err := session.New(session.Options{Material: counts, Known: known, Clock: fleettime.New(rig.clock.now, nil)})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	says := func(id string, wantCounts, wantKnown bool) {
+		t.Helper()
+		if counts, known := signer.KeyCounts(runtoken.KeyTag(session.SigningDomain, id)); counts != wantCounts || known != wantKnown {
+			t.Errorf("%s counts: %v, known: %v; want %v, %v", id, counts, known, wantCounts, wantKnown)
+		}
+	}
+	says("k2", true, true)
+	says("k3", false, false)
+	then = func() {
+		every := keyring()
+		every.Keys = append(every.Keys, after.Keys...)
+		known.Replace(every)
+		counts.Replace(after)
+	}
+	if got := signer.Validate(t.Context(), rig.dir, cookie); got.Row != session.RowValid {
+		t.Errorf("somebody signed in under a key that has just come in lands on %q: %s", got.Row, got.Detail)
+	}
+	says("k3", true, true)
+	says("k2", false, true)
 }
 
 // --- minting ----------------------------------------------------------------- //

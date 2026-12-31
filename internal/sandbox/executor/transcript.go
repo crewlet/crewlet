@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/textindex"
@@ -385,6 +386,12 @@ type TranscriptFilter struct {
 	// handed out as the window around the earliest ([windowAround]). None
 	// keeps every entry, each as its opening.
 	Terms []string
+
+	// decides says the session's runs were handed a command for a server to
+	// decide, which their briefs are read and searched without
+	// ([transcriptBuilder.handsCommand]): its conversation's to say
+	// ([ReadTranscriptAs]), never the reader's.
+	decides bool
 }
 
 // keepsKind reports whether f keeps an entry of kind: one of its kinds, or
@@ -640,12 +647,14 @@ func ReadTranscript(ctx context.Context, harness string, format int,
 // ReadTranscriptAs is [ReadTranscript] for by: held to by's bounds
 // ([Reader.Bounds]), through by's slots, and narrowed to the entries filter
 // keeps — every entry counted toward the ordinals all the same, and Next the
-// first the read neither handed out nor passed over.
-func ReadTranscriptAs(ctx context.Context, by Reader, filter TranscriptFilter, harness string, format int,
-	open func(context.Context) (io.ReadCloser, error), from int) (Transcript, error) {
+// first the read neither handed out nor passed over. conversation is the one
+// the session is of, which says whether its briefs hold a command for a server.
+func ReadTranscriptAs(ctx context.Context, by Reader, filter TranscriptFilter, conversation, harness string,
+	format int, open func(context.Context) (io.ReadCloser, error), from int) (Transcript, error) {
 	if !by.Valid() {
 		return Transcript{}, fmt.Errorf("executor: a transcript is read for %s, not %q", words.Or(Readers), by)
 	}
+	filter.decides = delegated.DecidesCommand(conversation)
 	return readTranscript(ctx, harness, format, open, from, by, by.Bounds(), filter)
 }
 

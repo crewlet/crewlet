@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -186,6 +188,38 @@ func TestTheLoopWaitsForWhatTheTrimRemoved(t *testing.T) {
 		if got[0][key] != want {
 			t.Errorf("%s is %v, want %v", key, got[0][key], want)
 		}
+	}
+}
+
+// WHAT IS SAID TO BE LOST IS WHAT A TRIM SAYS IT REMOVED. Where none says, the records may only have
+// been replaced, and nobody lacks those. A trim that found no row writes one from the log's first
+// record while the loop waits, so a number no purge dated is no trim's word either.
+//
+// Mutations: call them missing whatever the row says; take a number without an instant for a purge's.
+func TestTheLoopSaysWhetherWhatItGaveUpIsLost(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		gone statelog.Removed
+		want string
+	}{
+		"a purge's row":                  {removedToEight, "is missing here for good"},
+		"a row that doesn't say":         {statelog.Removed{Unstated: true}, "may be missing here"},
+		"one from the log's first since": {statelog.Removed{Below: 8}, "may be missing here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newShortLog(t, tc.gone)
+			s.offerDays(8, 9)
+			s.looping(t)
+			s.stillHeld(t, "at first")
+			s.runner.SnapshotAsked(statelog.StopNoDonor)
+			s.set(func(s *shortLog) { s.clock = s.clock.Add(2 * statelog.StallGrace) })
+			s.runner.SnapshotAsked(statelog.StopNoDonor)
+			until(t, "the loop to go on without them", func() bool { return s.runner.Committed().Seq == 9 })
+			if got := s.said(t, "statelog_records_given_up"); len(got) != 1 || !strings.Contains(fmt.Sprint(got[0]["detail"]), tc.want) {
+				t.Errorf("said %v, want once that what they said %s", got, tc.want)
+			}
+		})
 	}
 }
 

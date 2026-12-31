@@ -3,6 +3,7 @@ package builtin
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,7 +105,8 @@ func (h *CallHold) OnIncarnation(incarnation string) *CallHold {
 
 // delegation is how a held call of act is put to delegates before any
 // person, nil where no rule delegates it: the rule's number and seats as they
-// stand now, and the digest of the arguments as its delegates will read them.
+// stand now, the digest of the arguments as its delegates will read them, and the
+// code each is told to answer with.
 func (h *CallHold) delegation(act delegated.Kind, args map[string]any) *sandbox.HeldDelegation {
 	if h.rules == nil {
 		return nil
@@ -123,7 +125,7 @@ func (h *CallHold) delegation(act delegated.Kind, args map[string]any) *sandbox.
 	if err != nil || derr != nil {
 		return nil
 	}
-	return &sandbox.HeldDelegation{Rule: rule, Delegates: slices.Clone(delegates), Digest: digest}
+	return &sandbox.HeldDelegation{Rule: rule, Delegates: slices.Clone(delegates), Digest: digest, Code: rand.Text()}
 }
 
 // actedOn is the decision turn's call carries out: a person's answer to the

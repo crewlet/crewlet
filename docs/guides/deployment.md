@@ -2119,7 +2119,7 @@ and its settle return. The executor run in its box holds no slot. The setting is
 node, so an org's ceiling becomes N × the configured value: size it per node, not per
 company. And a spent plan: an entry
 whose harness reported its vendor's rate limit sits out on the node that heard
-it, until the reset the vendor named (never more than an hour away) or, where it
+it, until the reset the vendor named, however far away, or, where it
 named none, for a window of 1, 2, 5, then 15 minutes that steps up with each
 probe the limit refuses. Every other node learns the same from its own calls
 once per window.
@@ -2765,7 +2765,7 @@ from that map — a guard test fails if the two drift.
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_passes_over`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
 | `turn` | `knowledge_read`, `prefetch_summary`, `skill_used`, `turn_completed` |
-| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<connection>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
+| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<connection>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload, or without them where they are too large for an event |
 
 **The map is also the admission list.** A type that is not in it is not written
 and does not reach the activity feed — so the exclusions below are

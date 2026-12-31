@@ -4703,14 +4703,14 @@ type LaunchRecord struct {
 	// each read as a copy that may compact.
 	ResumedCount *ResumedCount `json:"resumed_count,omitempty"`
 
-	// CountAnchor is what the reply ResumedCount rests on was made under, which a
-	// continuation must share to be held to the count ([BoxPoint.Anchor]), as the same read
-	// found it: an OpenCode reply's provider, or the compaction hash of a Codex turn's model.
+	// CountAnchor is what the reply ResumedCount rests on was made under, as the same read
+	// found it: an OpenCode reply's provider or the compaction hash of a Codex turn's model,
+	// which a continuation must share to be held to the count ([BoxPoint.Anchor]), or a Claude
+	// Code reply's model, which a launch that names none may go on with ([PointAsk.Anchor]).
 	// BESIDE THE COUNT, NEVER IN IT: ResumedCount is closed, so a later build's knowledge of
 	// a count rides a key of the record holding it, which an older build's write carries in
 	// Extra. Written and cleared where the count is ([LaunchRecord.counted]), NEVER CARRIED.
-	// "" for a harness whose count holds whatever continues it (Claude Code), and where none
-	// was read. Held to [ValidCountAnchor].
+	// "" where none was read. Held to [ValidCountAnchor].
 	CountAnchor string `json:"count_anchor,omitempty"`
 
 	// CountRelease is the release of the harness whose thread ResumedCount read

@@ -114,10 +114,15 @@ func (r *Runner) holdsShort(ctx context.Context, run []Record) (bool, error) {
 		"through", short.through, "written_after", short.from, "written_before", short.to}
 	switch {
 	case over:
+		lost := "what they said is missing here for good"
+		if !gone.Told() {
+			lost = "what they said may be missing here, since nothing says any more whether a trim " +
+				"removed them or newer records only replaced them"
+		}
 		r.logger.WarnContext(ctx, "statelog_records_given_up", append(args,
 			"waited", now.Sub(short.since).Round(time.Second),
 			"detail", "the log no longer holds these records and no peer gave this node a snapshot that "+
-				"does, so its rows go on without them: what they said is missing here for good")...)
+				"does, so its rows go on without them: "+lost)...)
 	case news:
 		r.logger.WarnContext(ctx, "statelog_records_awaited", append(args,
 			"detail", "the log no longer holds these records and this node never applied them, so it "+

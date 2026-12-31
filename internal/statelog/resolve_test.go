@@ -244,6 +244,7 @@ var reasonDecisions = map[statelog.Reason]reasonDecision{
 	statelog.ReasonOpReused:        {write: true},
 	statelog.ReasonLogTruncated:    {},
 	statelog.ReasonWrongStream:     {},
+	statelog.ReasonStoreUnreadable: {},
 	statelog.ReasonSuperseded:      {write: true},
 }
 

@@ -56,7 +56,7 @@ func TestAUsedUpPlanThatEndsAnOpenCodeRunSitsItsEntryOut(t *testing.T) {
 			if res.Success || !strings.HasPrefix(res.Error, "the harness exited with status 1") {
 				t.Fatalf("the run ended %q (success %v), want the failure its exit status opens", res.Error, res.Success)
 			}
-			kind, known := p.EndedKind(harness.RunEnd{Answer: res.Text, Error: res.Error, Failed: !res.Success,
+			kind, known := p.EndedKind(harness.RunEnd{Error: res.Error, Failed: !res.Success,
 				Event: res.Event, Limits: res.Limits, NoLimit: res.NoLimitExit})
 			if known != tc.known || kind != tc.want {
 				t.Errorf("the ending is %v (classified %v), want %v (%v); its event %q", kind, known, tc.want, tc.known, res.Event)

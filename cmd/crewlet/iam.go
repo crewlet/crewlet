@@ -455,8 +455,6 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 		return out.written(client.post(ctx,
 			"/iam/people/"+subject+"/mfa/reset", nil))
 	case "invalidate-all":
-		fmt.Fprintf(stderr, "Signing everyone out. A server that just started measures its clock first, "+
-			"which can take up to %s.\n", statelog.Spoken(iamapi.MeasureWait))
 		return out.written(client.post(ctx, "/iam/invalidate-all", nil))
 	case "check":
 		return out.check(client.get(ctx, "/iam/check", nil))
@@ -799,8 +797,8 @@ func newIAMClient(environ config.Source, boot *config.Bootstrap, override, sub s
 	}
 	limit := apiTimeout
 	if sub == "invalidate-all" {
-		// THE NODE MAY WAIT for its clock first.
-		limit += iamapi.MeasureWait
+		// EVERY SERVER HAS TO GO BY ANOTHER KEY FIRST.
+		limit += iamapi.KeysWait
 	}
 	return &iamClient{base: base, token: token, http: httpx.Client(limit)}, nil
 }

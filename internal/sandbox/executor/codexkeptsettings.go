@@ -28,10 +28,11 @@ const codexConfigStored = codexFolder + "/config.toml"
 
 // codexKeptConfig is that file. ONE SETTING CODEX CAN'T READ ENDS EVERY START, where one that Claude Code
 // can't costs its file alone, so a launch asks about them too.
-var codexKeptConfig = layeredFile{Refuses: codexSettingRefused, Faults: codexConfigFaults, AtLaunch: true}
+var codexKeptConfig = layeredFile{Refuses: codexSettingRefused, Faults: codexConfigFaultsOf(codexReadsCommand), AtLaunch: true,
+	MovesPoint: codexMovesPoint}
 
-// codexSettingRefused is why no run has e, a setting of the seat's ([layeredFile.Refuses]). A value of a
-// shape Codex doesn't read is Codex's to say ([codexConfigFaults]).
+// codexSettingRefused is why no run has e, a setting of the seat's, in the home or where the run starts
+// ([layeredFile.Refuses]). A value of a shape Codex doesn't read is Codex's to say ([codexConfigFaultsOf]).
 func codexSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string) {
 	var file map[string]any
 	if err := tomltext.Decode(e.Text, &file); err != nil {
@@ -41,7 +42,11 @@ func codexSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.L
 		if name == "marketplaces" || name == "plugins" {
 			return executorkeep.LeftNeverCarried, "is a plugin's, whose files no other box has"
 		}
-		if does = codexOverrules(name, value, in); does != "" {
+		does = codexOverrules(name, value, in)
+		if table, _ := value.(map[string]any); does == "" && in.at == codexWorkConfigStored {
+			does = codexWorkOverrules(name, table, in.own.Given)
+		}
+		if does != "" {
 			return executorkeep.LeftOverrules, does
 		}
 	}
@@ -196,51 +201,62 @@ func tomlTables(value any) []map[string]any {
 	return tables
 }
 
-// codexAskedConfig is a file of settings Codex is asked about ([codexConfigFaults]).
+// codexAskedConfig is a file of settings Codex is asked about ([codexConfigFaultsOf]).
 func (p Paths) codexAskedConfig() string { return p.WorkDir() + "/codex-asked-config.toml" }
 
 // codexConfigWait bounds all of that asking, which a launch or the seat's next turn waits for. One question
 // takes a tenth to four tenths of a second (measured, 0.180.0), and one setting at fault some ten of them.
 const codexConfigWait = 30 * time.Second
 
-// codexConfigFaults is every setting of seats that box's Codex can't read over setups ([layeredFile.Faults]).
-// ONE ENDS EVERY START, and `codex features list` ends for it with status 1, as it does for each of 49 that
-// ended a run, writing nothing and reaching nothing (measured, 0.180.0). It names none, or not by its place,
-// so they are looked for ([unreadable]).
-func codexConfigFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-	setups, seats []executorkeep.Entry) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, codexConfigWait)
-	defer cancel()
-	ask := codexReadsCommand(paths, switches)
-	return unreadable(seats, func(some []executorkeep.Entry) (bool, error) {
-		file := paths.laid(executorkeep.CodexConfig.Join(laidOver(setups, some)))
-		if err := box.WriteFile(ctx, paths.codexAskedConfig(), []byte(file)); err != nil {
-			return false, fmt.Errorf("executor: writing the seat's settings to ask Codex about: %w", err)
-		}
-		res, err := box.Exec(ctx, ask, sandbox.ExecOptions{})
-		if err != nil {
-			return false, fmt.Errorf("executor: asking Codex about the seat's settings: %w", err)
-		}
-		switch said, _ := shellword.LoginSaid(res.Stdout); firstLine(said, transcriptDetailLimit) {
-		case "0":
-			return true, nil
-		case "1":
-			return false, nil
-		}
-		return false, fmt.Errorf("executor: Codex did not say whether it can read the seat's settings: exit %d: %s",
-			res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	})
+// codexConfigFaultsOf is every setting of a seat's file that box's Codex can't read over the setup's
+// ([layeredFile.Faults]), asked by command of [Paths.codexAskedConfig]. ONE ENDS EVERY START, and `codex
+// features list` ends for it with status 1, as it does for each of 49 that ended a run, writing nothing and
+// reaching nothing (measured, 0.180.0). It names none, or not by its place, so they are looked for
+// ([unreadable]).
+func codexConfigFaultsOf(command func(paths Paths, switches string) string) func(ctx context.Context, box sandbox.Sandbox,
+	paths Paths, switches string, setups, seats []executorkeep.Entry) ([]string, error) {
+
+	return func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
+		setups, seats []executorkeep.Entry) ([]string, error) {
+
+		ctx, cancel := context.WithTimeout(ctx, codexConfigWait)
+		defer cancel()
+		ask := command(paths, switches)
+		return unreadable(seats, func(some []executorkeep.Entry) (bool, error) {
+			file := paths.laid(executorkeep.CodexConfig.Join(laidOver(setups, some)))
+			if err := box.WriteFile(ctx, paths.codexAskedConfig(), []byte(file)); err != nil {
+				return false, fmt.Errorf("executor: writing the seat's settings to ask Codex about: %w", err)
+			}
+			res, err := box.Exec(ctx, ask, sandbox.ExecOptions{})
+			if err != nil {
+				return false, fmt.Errorf("executor: asking Codex about the seat's settings: %w", err)
+			}
+			switch said, _ := shellword.LoginSaid(res.Stdout); firstLine(said, transcriptDetailLimit) {
+			case "0":
+				return true, nil
+			case "1":
+				return false, nil
+			}
+			return false, fmt.Errorf("executor: Codex did not say whether it can read the seat's settings: exit %d: %s",
+				res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		})
+	}
 }
 
-// codexReadsCommand is the shell that prints the status Codex ends with once it has read
-// [Paths.codexAskedConfig] as its home's, nothing where there is no Codex or no room to ask it. With what
-// the settings name beside them ([codexAside]), and no way out.
+// codexReadsCommand is the shell that asks whether Codex reads [Paths.codexAskedConfig] as its home's
+// ([codexReadsLaid]).
 func codexReadsCommand(paths Paths, switches string) string {
+	return codexReadsLaid(paths, switches, codexAside(paths, "")+`cd "$gt" || exit 1`+"\n", "")
+}
+
+// codexReadsLaid is the shell that prints the status Codex ends with once it has read [Paths.codexAskedConfig],
+// "$gf", from where laid has put it with what it names beside it, in the directory "$gt" made for that;
+// nothing where there is no Codex or no room to ask it. It has no way out, and flags for more arguments.
+func codexReadsLaid(paths Paths, switches, laid, flags string) string {
 	const nowhere = "http://127.0.0.1:9"
 	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + `
 gf=` + shellword.Quote(paths.codexAskedConfig()) + `; gt=; trap 'rm -rf "$gt" "$gf"' EXIT
 command -v codex > /dev/null && gt=$(mktemp -d) || exit 1
-` + codexAside(paths) + `cd "$gt" || exit 1
-CODEX_HOME="$gh" HTTPS_PROXY=` + nowhere + " https_proxy=" + nowhere + " HTTP_PROXY=" + nowhere + " http_proxy=" + nowhere +
-		` NO_PROXY= no_proxy= codex features list < /dev/null > /dev/null; echo "$?"`)
+` + laid + `CODEX_HOME="$gh" HTTPS_PROXY=` + nowhere + " https_proxy=" + nowhere + " HTTP_PROXY=" + nowhere + " http_proxy=" + nowhere +
+		` NO_PROXY= no_proxy= codex features list` + flags + ` < /dev/null > /dev/null; echo "$?"`)
 }

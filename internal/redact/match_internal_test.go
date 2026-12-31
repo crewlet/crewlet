@@ -64,17 +64,24 @@ func ruleTexts(t *testing.T) []ruleText {
 	var all []ruleText
 	for _, r := range rules() {
 		short := shortestOfRule(t, r.pattern)
-		switch {
-		case r.value == nil:
-			all = append(all, ruleText{r.with, short, false})
-		case r.valueIn != nil:
-			all = append(all, ruleText{r.with, short + strings.Repeat("aB3/", awsSecretMin/4), true})
-		default:
-			all = append(all, ruleText{r.with, short + "x", true})
-		}
+		all = append(all, ruleText{r.with, short + shortestValue(r), r.value != nil})
 	}
 	block := shortestOfRule(t, keyBegin()) + "\n" + shortestOfRule(t, keyEnd())
 	return append(all, ruleText{keyMarker, block, false})
+}
+
+// shortestValue is the shortest value the rule r takes after its key, and what
+// ends one that needs an end; nothing for a token's rule.
+func shortestValue(r rule) string {
+	switch {
+	case r.value == nil:
+		return ""
+	case r.valueIn != nil:
+		return strings.Repeat("aB3/", awsSecretMin/4)
+	case r.keyed == addressRule():
+		return "x@"
+	}
+	return "x"
 }
 
 type ruleText struct {
