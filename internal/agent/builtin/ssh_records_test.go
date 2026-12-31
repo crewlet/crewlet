@@ -53,7 +53,8 @@ func recordSurface(t *testing.T, act *sandbox.HeldAct) (*tools.Surface, *fakeSer
 // model misnamed, and one a decision had already approved.
 //
 // Mutation: let [tools.Surface]'s record keep a call's arguments as they came,
-// and every case fails.
+// and every case fails; name an argument the tool does not take in its refusal,
+// and the one written as a name does.
 func TestNoRecordOfATurnHoldsACommandForAServer(t *testing.T) {
 	t.Parallel()
 	cfg, _, _ := sshFixture(t)
@@ -72,6 +73,8 @@ func TestNoRecordOfATurnHoldsACommandForAServer(t *testing.T) {
 			args: map[string]any{"host": "api-1", "command": recordCommand}},
 		"a read whose command the model misnamed": {tool: builtin.SSHReadTool,
 			args: map[string]any{"host": "api-1", "cmd": recordCommand}},
+		"a read whose command the model wrote as a name": {tool: builtin.SSHReadTool,
+			args: map[string]any{"host": "api-1", recordCommand: ""}},
 		"an operate call on no server of the seat's": {tool: builtin.SSHOperateTool,
 			args: map[string]any{"host": "api-9", "command": recordCommand, "stdin": recordStdin, "reason": "disk"}},
 		"an operate call a decision approved": {tool: builtin.SSHOperateTool, act: approved, ran: true,
@@ -157,6 +160,9 @@ func TestEveryToolThatTakesACommandLeavesItOutOfItsRecord(t *testing.T) {
 			given[argument] = "words"
 		}
 		left := kept.Arguments(name, given)
+		if left[kept.OtherArgument] != nil {
+			t.Errorf("%s takes an argument its record does not know: %v", name, left)
+		}
 		for argument, want := range map[string]bool{"command": true, "stdin": true, "host": false, "reason": false,
 			"item": false, "ask": false} {
 			if properties[argument] != nil && (left[argument] == kept.Unrecorded) != want {

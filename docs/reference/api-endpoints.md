@@ -10591,7 +10591,9 @@ the size in bytes of the whole arguments and the whole output, and absent where
 the log keeps the call whole: decide "partly kept" by them, never by
 reading a marker. A [command for a server](../integrations/ssh.md#the-agents-tools)
 is kept on no log at any size: its value is `(not kept on this record)`, with no
-`args_bytes`. `args` and `output` are served redacted, the log itself kept
+`args_bytes`, and so is the value of an argument that isn't what the tool takes
+there; one the tool doesn't take is named `other argument`. `args` and `output`
+are served redacted, the log itself kept
 as the run's harness was handed it: `args` value by value, still one JSON
 object, `args_bytes` still the logged arguments' whole size, and an output the
 log cut as the redaction of its opening's complete lines, its `output_bytes`
