@@ -386,3 +386,47 @@ func TestOpenLooksKeepNoDifferenceAlive(t *testing.T) {
 		t.Errorf("the look a minute later goes on with the difference of %v before it", lookEvery-d.since.Sub(noon))
 	}
 }
+
+// THE COUNTS ASKED FOR ONCE MORE ARE AN ANSWER TO THE SAME QUESTION, so its number stays with them, and with what comes before them.
+//
+// Mutation: ask for them under another number, or under none.
+func TestCountsAskedForOnceMoreKeepTheirQuestion(t *testing.T) {
+	t.Parallel()
+	mine, theirs := held("a", 266, 1, 266), held("b", 266, 1, 266)
+	asks, _ := systemOf(t)
+	sub, err := asks.SubscribeSync("$SYS.REQ.SERVER.B1.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
+	says := func(end string, v any) {
+		t.Helper()
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.said(&nats.Msg{Subject: w.answers + end, Data: body})
+	}
+	counted, err := ownCopy{&theirs}.Jsz(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := &server.ServerInfo{Name: "b", ID: "B1", Time: time.Now()}
+	stopped := &server.HealthStatus{StatusCode: 503, Errors: []server.HealthzError{{Type: server.HealthzErrorJetStream, Error: "JetStream meta layer write error: no space left on device"}}}
+	says(".7"+writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: stopped})
+	says(".7"+countsSaid, server.ServerAPIJszResponse{Server: from, Data: counted})
+	if err := asks.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var replies []string
+	for n, _, _ := sub.Pending(); n > 0; n-- {
+		m, err := sub.NextMsg(time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies = append(replies, m.Reply)
+	}
+	if want := []string{"in.7" + logSaid + "S-1", "in.7" + judgedSaid}; !slices.Equal(replies, want) {
+		t.Errorf("it is to answer to %q, want %q", replies, want)
+	}
+}

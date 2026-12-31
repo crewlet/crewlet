@@ -72,6 +72,22 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 	}
 }
 
+// A COPY HOLDS AT LEAST WHAT WAS APPLIED BEFORE THE COUNT, and nothing that was confirmed only after it: the other way round what came
+// in between would show as lacking.
+//
+// Mutation: take the least from the log after the count, or the most from the one before it; or either from the wrong number.
+func TestACountLiesBetweenTheTwoWordsOfItsLog(t *testing.T) {
+	t.Parallel()
+	from := raftLog{State: server.Follower.String(), PTerm: 3, PIndex: 72, Committed: 71, Applied: 70}
+	to := raftLog{State: server.Follower.String(), PTerm: 3, PIndex: 83, Committed: 81, Applied: 80}
+	all := copies(mail("a", 990), false)
+	group := all["S"].group
+	places(all, map[string]raftLog{group: from}, map[string]raftLog{group: to})
+	if got := all["S"]; got.least != 70 || got.most != 81 {
+		t.Errorf("it holds all up to %d and nothing past %d, want 70 and 81", got.least, got.most)
+	}
+}
+
 // A COPY RESTS ONLY WHERE ITS LOG SAYS THE SAME BEFORE THE COUNT AND AFTER IT, with every entry it has confirmed and applied:
 // what is taken on or applied in between may be in the count or not.
 //
