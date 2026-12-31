@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -369,11 +370,23 @@ func TestALetterWhoseReadFailedIsReadAgainWithinSeconds(t *testing.T) {
 type failingReads struct {
 	queue.EventQueue
 	down atomic.Bool
+	mu   sync.Mutex
 	at   []time.Time
 }
 
+// since is when each read was made since the last call.
+func (f *failingReads) since() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at := f.at
+	f.at = nil
+	return at
+}
+
 func (f *failingReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+	f.mu.Lock()
 	f.at = append(f.at, time.Now())
+	f.mu.Unlock()
 	if f.down.Load() {
 		return nil, errSilent
 	}
@@ -394,39 +407,40 @@ func TestARoutersFailedReadsAreMadeEverMoreRarely(t *testing.T) {
 		r.e.backends.Queue = reads
 		reads.down.Store(true)
 		defer r.route(t)()
-		// apart checks how long the router waited between its reads since the last one
-		// that was checked, after a time in which it has made as many as want.
-		apart := func(when string, after time.Duration, want ...time.Duration) {
+		// apart checks how long the router waited between its reads, which are before and
+		// those made in the time after.
+		apart := func(when string, before []time.Time, after time.Duration, want ...time.Duration) {
 			t.Helper()
 			time.Sleep(after)
 			synctest.Wait()
+			at := slices.Concat(before, reads.since())
 			var got []time.Duration
-			for i, at := range reads.at[1:] {
-				got = append(got, at.Sub(reads.at[i]))
+			for i := range at[1:] {
+				got = append(got, at[i+1].Sub(at[i]))
 			}
 			if !slices.EqualFunc(got, want, func(got, want time.Duration) bool {
 				return got >= want-want/5 && got <= min(want+want/5, routeBackstop)
 			}) {
 				t.Errorf("%s the router's reads are %v apart, want about %v", when, got, want)
 			}
-			reads.at = nil
 		}
-		apart("from the first failed one on", 310*time.Second, 5*time.Second, 10*time.Second, 20*time.Second,
+		apart("from the first failed one on", nil, 310*time.Second, 5*time.Second, 10*time.Second, 20*time.Second,
 			40*time.Second, 80*time.Second, routeBackstop)
 		r.post(t, "lead", "chat:C1", "and fix the logo", 7)
-		apart("after a nudge", 20*time.Second, 5*time.Second, 10*time.Second)
+		apart("after a nudge", nil, 20*time.Second, 5*time.Second, 10*time.Second)
 		reads.down.Store(false)
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
-		if len(reads.at) != 1 {
-			t.Fatalf("%d reads in the half minute after they work again, want 1", len(reads.at))
+		if got := len(reads.since()); got != 1 {
+			t.Fatalf("%d reads in the half minute after they work again, want 1", got)
 		}
-		reads.at = nil
 		reads.down.Store(true)
-		for len(reads.at) == 0 {
+		var first []time.Time
+		for len(first) == 0 {
 			time.Sleep(time.Second)
 			synctest.Wait()
+			first = reads.since()
 		}
-		apart("after one that worked", 20*time.Second, 5*time.Second, 10*time.Second)
+		apart("after one that worked", first, 20*time.Second, 5*time.Second, 10*time.Second)
 	})
 }
