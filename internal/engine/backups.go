@@ -277,7 +277,7 @@ func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at state
 		if domain.Stream().Name != stream || domain.ClaimsIdentity() {
 			continue
 		}
-		floors := readFloorsOf(ctx, fleet, []string{domain.Name()})
+		floors, _ := readFloorsOf(ctx, fleet, []string{domain.Name()}).unsaid()
 		row, _, err := floors.row(domain.Name())
 		if err != nil {
 			return 0, fmt.Errorf("read what the trim removed of %s: %w", stream, err)

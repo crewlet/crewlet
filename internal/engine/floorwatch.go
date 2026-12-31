@@ -124,8 +124,9 @@ func (w *floorWatch) unread(domain string, passed bool) (time.Duration, string) 
 		return 0, ""
 	}
 	if errors.Is(cause, coord.ErrFloorUnreadable) {
-		return w.at.Sub(first), fmt.Sprintf("Trim row %s can't be read as %s's. The trim replaces it on its next run; "+
-			"if this lasts, no node can run the trim", coord.FloorKey(domain), domain)
+		return w.at.Sub(first), fmt.Sprintf("Trim row %s can't be read as %s's. The trim replaces it on its next run. "+
+			"If this lasts, no node can run the trim, or a node in a later generation of the log keeps it from that: see "+
+			"\"An unreadable trim floor\" in docs/guides/retention.md", coord.FloorKey(domain), domain)
 	}
 	return w.at.Sub(first), cause.Error()
 }

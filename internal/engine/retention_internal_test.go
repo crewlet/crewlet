@@ -732,7 +732,9 @@ func TestATickPurgesNothingWhereTheLeaderLostRecordsItMustKeep(t *testing.T) {
 			d := agedTick(t, log, stats, cutoff)
 			r := floorFleet(t)
 			first, err := r.apply(t.Context(), log, worklet.Domain{}, 1, d, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq},
-				stats.CreatedAt, trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+				stats.CreatedAt, trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{
+					// AN EARLIER TICK SAID THAT NONE WAS REMOVED: without a row all below the log's start counts as gone.
+					worklet.Domain{}.Name(): {Domain: worklet.Domain{}.Name(), Generation: 1, RemovedFrom: stats.CreatedAt}}})
 			if err != nil || first != stats.FirstSeq {
 				t.Errorf("a tick over a log of %d to %d purged below %d (%v), want nothing: the records from %d on are inside min_age",
 					stats.FirstSeq, stats.LastSeq, first, err, c.young)
@@ -1814,7 +1816,7 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 				t.Fatalf("the log holds %d to %d (%v), want at least five records", stats.FirstSeq, stats.LastSeq, err)
 			}
 			stream, generation := running.spec.Name, running.runner.Committed().Generation
-			var shared fleetInputs
+			shared := fleetInputs{at: time.Now().UTC()}
 			stands := func(at uint64) {
 				if at == 0 {
 					return

@@ -1715,7 +1715,7 @@ func (p publishedFloors) unread() error {
 
 // unsaid is this read with each damaged row ([coord.ErrFloorUnreadable]) as one that is there and says nothing: no floor,
 // and what was removed [statelog.Removed.Unstated], never nothing. damaged is what is wrong with each. For whoever goes on
-// beside such a row: a start, and the trim that writes it anew. A row nobody could ask for stays an error.
+// beside such a row: a start, a snapshot to take or to go back to, a backup, and the trim that writes it anew. A row nobody could ask for stays an error.
 func (p publishedFloors) unsaid() (said publishedFloors, damaged map[string]error) {
 	said, damaged = publishedFloors{domains: maps.Clone(p.domains), at: p.at}, map[string]error{}
 	for domain, got := range p.domains {
@@ -3544,7 +3544,13 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 			return nil, fmt.Errorf("the artefact names no position for %s", domain.Name()), nil
 		}
 	}
-	floors := sync.OnceValue(func() publishedFloors { return s.readFloors(ctx) })
+	// A DAMAGED ROW DOESN'T SAY, and refuses no copy: only a node on the live rows writes it anew, so where the fleet's one
+	// trim is this node's to run, it would wait for the row and the row for it. A generation that such a row named is seen
+	// at the next beat, which asks for another copy.
+	floors := sync.OnceValue(func() publishedFloors {
+		said, _ := s.readFloors(ctx).unsaid()
+		return said
+	})
 	found := make([]logWeighed, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {

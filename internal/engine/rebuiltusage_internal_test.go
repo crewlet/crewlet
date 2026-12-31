@@ -497,7 +497,7 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 // A BACKUP JUDGES THE USAGE LOG AS THE NODE RESTORING IT DOES, and every other log by
 // where it starts; a row about another stream than the copy's says nothing of either.
 //
-// Mutation: take that row for "nothing was removed".
+// Mutations: take that row, or none, for "nothing was removed"; refuse beside a damaged one.
 func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
@@ -507,22 +507,27 @@ func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 		return &coord.TrimFloor{Domain: usage.Domain{}.Name(), Removed: removed, RemovedFrom: from}
 	}
 	for name, tc := range map[string]struct {
-		domain statelog.Domain
-		row    *coord.TrimFloor
-		want   uint64
+		domain  statelog.Domain
+		row     *coord.TrimFloor
+		damaged bool
+		want    uint64
 	}{
 		"another log":             {domain: worklet.Domain{}, row: row(3, made), want: 9},
-		"no tick has run":         {domain: usage.Domain{}},
+		"no row":                  {domain: usage.Domain{}, want: 9},
+		"a damaged row":           {domain: usage.Domain{}, damaged: true, want: 9},
 		"a row that doesn't say":  {domain: usage.Domain{}, row: row(0, time.Time{}), want: 9},
 		"removed below it":        {domain: usage.Domain{}, row: row(3, made), want: 3},
 		"of a stream made since":  {domain: usage.Domain{}, row: row(3, made.Add(time.Hour)), want: 9},
 		"of a stream gone before": {domain: usage.Domain{}, row: row(3, made.Add(-time.Hour)), want: 9},
 	} {
-		fleet := coordmem.NewFleet()
+		var fleet coord.Fleet = coordmem.NewFleet()
 		if tc.row != nil {
 			if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
 				t.Fatalf("%s: publish the row: %v", name, err)
 			}
+		}
+		if tc.damaged {
+			fleet = &oneFloorUnread{fleetRegister: fleet, domain: tc.domain.Name()}
 		}
 		got, err := goneFromLog(t.Context(), fleet, tc.domain.Stream().Name, at, 9, 20, now)
 		if err != nil || got != tc.want {

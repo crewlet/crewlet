@@ -98,6 +98,18 @@ func trimSays(t *testing.T, fleet coord.Fleet, domain string, created time.Time,
 // heartbeat asks a snapshot with.
 func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Context) error {
 	t.Helper()
+	rejoin := f.staysBehind(t, meanwhile)
+	stands := f.onB.runner.Committed().Seq
+	first, _, err := f.onA.log.Bounds(t.Context())
+	if err != nil || statelog.Replayable(stands, first) {
+		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
+	}
+	return rejoin
+}
+
+// staysBehind is [usageFleet.stagesShort] wherever meanwhile leaves the log.
+func (f *usageFleet) staysBehind(t *testing.T, meanwhile func()) func(context.Context) error {
+	t.Helper()
 	f.publish(t, 9, 8, 7)
 	waitApplied(t, f.onB)
 	s := f.b.core.Load().log
@@ -107,11 +119,6 @@ func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Co
 	s.rejoinMu.Unlock()
 	s.haltApplier(f.onB.domain.Name())
 	meanwhile()
-	stands := f.onB.runner.Committed().Seq
-	first, _, err := f.onA.log.Bounds(t.Context())
-	if err != nil || statelog.Replayable(stands, first) {
-		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
-	}
 	return rejoin
 }
 

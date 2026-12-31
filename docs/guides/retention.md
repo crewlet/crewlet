@@ -518,9 +518,10 @@ There are two ways a floor cannot be read:
   with the key and what was wrong. The alarm's heartbeat wakes the trim for it, at
   most once a minute, so there is nothing to do.
 
-A node starts beside a damaged row, and logs `statelog_trim_row_damaged`. It takes
-everything below the log's first record for gone, so on the usage log it may ask a
-peer for a snapshot it could have done without.
+A node starts beside a damaged row, and logs `statelog_trim_row_damaged`. It also takes
+a peer's snapshot, goes back to its own and backs up. It takes everything below the log's
+first record for gone, so on the usage log it may ask a peer for a snapshot it could have
+done without.
 
 Don't remove the key. That helps nothing: a missing row is written anew the same way, only
 later, since nothing wakes the trim for it.
@@ -538,7 +539,9 @@ Two things keep the trim from writing the row, and then the alarm stays:
 - **No node can run the trim.** It takes a data node with the `workers` role whose
   own copies are in service. That node's `retention_trim_failed` line says what else is wrong.
 - **A node that re-anchored the log stands in a later generation.** The row may have
-  been its trim's, so only that node writes it. If it is gone for good, evict it
+  been its trim's, so only a node in that generation writes it: that one, or another
+  once it has adopted a snapshot of it, which it does by itself. If the node is gone
+  for good before any other has its rows, evict it
   (`crewlet retention evict <node> -confirm <node>`), which works beside a damaged row.
 
 ### A node whose row can't be read

@@ -11,6 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -272,6 +274,79 @@ func TestANodeBehindTheCutKnowsItWhateverTheTrimsRow(t *testing.T) {
 	}
 }
 
+// A NODE THAT A PEER RE-ANCHORED PAST TAKES THE PEER'S SNAPSHOT BESIDE A DAMAGED ROW. Where only this node can run the trim,
+// nobody else writes that row, and its own trim can't before it stands on the peer's rows. Refused until the row reads, it
+// waits for the row and the row for it.
+//
+// Mutation: refuse a copy while a row is damaged.
+func TestANodePassedByAPeerAdoptsBesideADamagedRow(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	quietTheCollector(e)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	name, stream := running.domain.Name(), running.spec.Name
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
+	rows := copyEstate(t, back)
+	js, err := natsjs.New(q.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuildLog(t, js, worklet.Domain{}.Stream())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, next := stats.CreatedAt.UTC(), running.runner.Committed().Generation+1
+	record := appendEviction(t, running, "op-peer", "node-z")
+	damagesRow(t, back, name, `{"domain":`)
+	at := coord.DomainPosition{Generation: next, Seq: record - 1, AppliedThrough: record - 1, StreamCreatedAt: live}
+	standUpDonor(t, e, q, rows, statelog.Position{Stream: stream, Generation: next, Seq: at.Seq}, live)
+	if err := back.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "donor", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{name: at}}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 90*time.Second, "the node to adopt the peer's generation", func() bool {
+		s.publishPositions(t.Context())
+		on := running.runner.Committed()
+		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil && on.Generation == next && on.Seq >= record
+	})
+	if err := ticksOne(t, trimsAs(e, "node-t"), running); err != nil {
+		t.Fatalf("on the peer's rows its trim answers %v", err)
+	}
+	if row, found, err := back.Fleet.Floor(t.Context(), name); err != nil || !found || row.Generation != next {
+		t.Errorf("the row is %+v (%v, %v), want one of generation %d", row, found, err, next)
+	}
+}
+
+// A NODE ALONE GOES BACK TO ITS OWN SNAPSHOT BESIDE A DAMAGED ROW, as it starts beside one: nobody else can help it, and its
+// own trim purges nothing before its rows follow the log.
+//
+// Mutations: refuse it while what was trimmed of a log can't be read; count a log whose row is damaged as one it doesn't help.
+func TestANodeAloneGoesBackToItsSnapshotBesideADamagedRow(t *testing.T) {
+	t.Parallel()
+	for _, domain := range []statelog.Domain{worklet.Domain{}, usage.Domain{}} {
+		t.Run(domain.Name(), func(t *testing.T) {
+			t.Parallel()
+			n := readsPastACopy(t, "beside")
+			e, back, beside := withoutItsRows(t, n, false, true)
+			s := e.core.Load().log
+			waitUntil(t, 20*time.Second, "a log to be read from its first record", func() bool {
+				return slices.ContainsFunc(s.running(), func(r *runningLog) bool { return r.runner.Drained() && r.runner.Committed().Seq > 0 })
+			})
+			damagesRow(t, back, domain.Name(), `{"domain":`)
+			beside.stops(t)
+			if err := e.rejoin(t.Context(), s); err != nil || adoptions(t, back) != 1 {
+				t.Fatalf("it answers %v and adopted %d, want its own snapshot", err, adoptions(t, back))
+			}
+			if title := taskState(t, e, "t-1").title; title != "before the snapshot" {
+				t.Errorf("the task reads %q, want what the snapshot holds", title)
+			}
+		})
+	}
+}
+
 // A TRIM PURGES ONLY UNDER THE ROW IT PUBLISHED. Between the two the row can break or go, and another holder's tick then writes
 // one from a log that still has everything: "none removed". Purged after that, a node that lacks those records starts as
 // complete, and no later row says otherwise.
@@ -289,7 +364,7 @@ func TestATrimPurgesOnlyUnderTheRowItPublished(t *testing.T) {
 			t.Parallel()
 			f := bootUsageFleet(t)
 			s, days := f.b.core.Load().log, f.onB.domain.Name()
-			f.stagesShort(t, func() {
+			f.staysBehind(t, func() {
 				f.publish(t, 6, 5, 4, 3)
 				err := trimWithoutOver(t, f.a, f.onA, "node-b", &betweenPublishAndPurge{wrappedFleet: f.a.backends.Fleet, do: func() {
 					if tc.damaged {
@@ -482,7 +557,8 @@ func TestADamagedRowWakesTheTrimOnceAMinuteAndSaysWhatMendsIt(t *testing.T) {
 			t.Errorf("three minutes of a damaged row woke the trim %d times, want 3", got)
 		}
 		reading := floorReading(r.floors, name)
-		const want = "Trim row floor.tracker can't be read as tracker's. The trim replaces it on its next run; if this lasts, no node can run the trim"
+		const want = "Trim row floor.tracker can't be read as tracker's. The trim replaces it on its next run. If this lasts, no node can run the " +
+			"trim, or a node in a later generation of the log keeps it from that: see \"An unreadable trim floor\" in docs/guides/retention.md"
 		if reading.FloorUnknownCause != want {
 			t.Errorf("the alarm's cause reads %q, want %q", reading.FloorUnknownCause, want)
 		}
