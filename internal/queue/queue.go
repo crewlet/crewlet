@@ -1180,9 +1180,9 @@ type EventQueue interface {
 	// whoever published it, until the returned Unsubscribe runs: one call at a
 	// time, which may stand for several letters. A read begun at the call
 	// ([EventQueue.Backlog]) has them in it. A HINT AND NO MORE: it names no
-	// letter, and may come for none. What was stored while this client's link was
-	// down, or the broker changed leaders, it comes for within seconds after. A
-	// log's topic is refused.
+	// letter, and may come for none. For what was stored while this client's link
+	// was down, or the broker changed leaders, one call comes within ten seconds
+	// after the link is back or the new leader leads. A log's topic is refused.
 	Hear(ctx context.Context, topic string, h func()) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every

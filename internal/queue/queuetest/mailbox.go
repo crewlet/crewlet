@@ -221,6 +221,53 @@ func (s *suite) runMailbox(t *testing.T) {
 		reads.staysAt(ctx, t, 2, "a letter was heard of after the withdrawal")
 	})
 
+	t.Run("a_letter_stored_during_a_call_has_a_call_after_it", func(t *testing.T) {
+		t.Parallel()
+		// Calls come one at a time, and a read that is already under way may miss the
+		// letter that was stored meanwhile.
+		//
+		// Mutation: let go of what comes while a call runs, and nothing reads it.
+		q := s.start(ctx, t)
+		topic := inbox()
+		if _, err := q.EnsureSubscription(ctx, topic, "g"); err != nil {
+			t.Fatalf("EnsureSubscription: %v", err)
+		}
+		hear := func(seen *journal, during func()) {
+			stop, err := q.Hear(ctx, topic, func() {
+				evs, err := q.Backlog(ctx, topic, "g", backlogRead)
+				if err != nil {
+					seen.record("error: " + err.Error())
+					return
+				}
+				for _, label := range labelsOf(evs) {
+					if !slices.Contains(seen.all(), label) {
+						seen.record(label)
+					}
+				}
+				during()
+			})
+			if err != nil {
+				t.Fatalf("Hear: %v", err)
+			}
+			t.Cleanup(func() { _ = stop(context.WithoutCancel(ctx)) })
+		}
+		slow, beside, release := newJournal(), newJournal(), make(chan struct{})
+		hear(slow, func() {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		// ANOTHER LISTENER says when this client has heard of the second letter.
+		hear(beside, func() {})
+		publish(ctx, t, q, topic, newEvent("a"))
+		slow.awaitLabels(t, "the first call's read", "a")
+		publish(ctx, t, q, topic, newEvent("b"))
+		beside.awaitLabels(t, "the second letter to be heard of", "a", "b")
+		close(release)
+		slow.awaitLabels(t, "a call after the letter that came during one", "a", "b")
+	})
+
 	t.Run("a_log_is_not_heard_and_a_mailbox_not_streamed", func(t *testing.T) {
 		t.Parallel()
 		// Mutation: let the broadcast through, and it is refused by one broker's

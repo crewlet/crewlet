@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,10 +58,7 @@ func TestALetterThatWasMissedCallsEveryoneWhoListens(t *testing.T) {
 		return none
 	}
 	word := func(subject string, seq uint64) func() {
-		return func() {
-			s.heard(&nats.Msg{Subject: subject,
-				Header: nats.Header{jetstream.SequenceHeader: {strconv.FormatUint(seq, 10)}}})
-		}
+		return func() { s.heard(wordOf(subject, seq)) }
 	}
 	look := func(end uint64, err error) func() {
 		return func() { last, refusal = end, err; s.look(t.Context()) }
@@ -86,6 +85,110 @@ func TestALetterThatWasMissedCallsEveryoneWhoListens(t *testing.T) {
 		if got := called(); got != step.want {
 			t.Errorf("%s calls %s, want %s", step.what, got, step.want)
 		}
+	}
+}
+
+// heardFor is a hearing of a stream whose leader last speaks for, looked at as a node
+// looks, and the calls that one who listens to subject had of it so far.
+func heardFor(t *testing.T, subject string, last func(context.Context) (uint64, error)) (*hearing, func() int) {
+	t.Helper()
+	one := &hearer{subjects: []string{subject}, due: make(chan struct{}, 1)}
+	s := &hearing{stream: "MAIL", log: slog.New(slog.DiscardHandler), last: last,
+		every: pullHeartbeat, settle: pullHeartbeat / 10,
+		done: make(chan struct{}), hearers: map[*hearer]struct{}{one: {}}}
+	ctx, stop := context.WithCancel(t.Context())
+	var calls atomic.Int64
+	go func() {
+		for {
+			select {
+			case <-one.due:
+				calls.Add(1)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go s.watch(ctx)
+	t.Cleanup(func() { stop(); <-s.done })
+	return s, func() int { synctest.Wait(); return int(calls.Load()) }
+}
+
+// wordOf is what a stream says of the letter it stored on subject as its seq-th.
+func wordOf(subject string, seq uint64) *nats.Msg {
+	return &nats.Msg{Subject: subject,
+		Header: nats.Header{jetstream.SequenceHeader: {strconv.FormatUint(seq, 10)}}}
+}
+
+// A LETTER ON ITS WAY IS NOT ONE THAT WAS MISSED: the leader has it before its word is
+// here, and in a company with steady mail one always is. Every busy seat's mail would be
+// read at every look.
+//
+// Mutation: judge the leader's answer as it comes.
+func TestALetterOnItsWayCallsNobodyElse(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var stored atomic.Uint64
+		s, calls := heardFor(t, "heard.one", func(context.Context) (uint64, error) { return stored.Load(), nil })
+		// A MINUTE OF THIRTY LETTERS A SECOND, each word 100 ms on its way: a dozen looks,
+		// each of which finds three letters that aren't here yet.
+		for range 1800 {
+			seq := stored.Add(1)
+			time.AfterFunc(100*time.Millisecond, func() { s.heard(wordOf("heard.other", seq)) })
+			time.Sleep(time.Second / 30)
+		}
+		time.Sleep(time.Minute)
+		if got := calls(); got != 0 {
+			t.Errorf("1800 letters for another mailbox called this one's listener %d times, want none", got)
+		}
+	})
+}
+
+// A CUT THAT LASTS ENDS IN ONE CALL once it is over, whether a look or the next letter
+// tells of it first, and in none before: a leader that can't be asked is no letter.
+//
+// Mutations: call where the leader can't be asked, or leave what was heard of where it
+// was, and each look after the cut calls again.
+func TestACutThatLastsEndsInOneCall(t *testing.T) {
+	t.Parallel()
+	for name, after := range map[string]func(s *hearing, stored *atomic.Uint64){
+		"nothing comes after it":     func(*hearing, *atomic.Uint64) {},
+		"a letter comes first after": func(s *hearing, stored *atomic.Uint64) { s.heard(wordOf("heard.other", stored.Add(1))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var (
+					stored atomic.Uint64
+					away   atomic.Bool
+				)
+				s, calls := heardFor(t, "heard.one", func(context.Context) (uint64, error) {
+					if away.Load() {
+						return 0, errors.New("no leader")
+					}
+					return stored.Load(), nil
+				})
+				s.heard(wordOf("heard.one", stored.Add(1)))
+				if got := calls(); got != 1 {
+					t.Fatalf("a letter of its own called the listener %d times, want once", got)
+				}
+				away.Store(true)
+				stored.Add(3)
+				time.Sleep(time.Minute)
+				if got := calls(); got != 1 {
+					t.Fatalf("the listener was called %d times while the link was down, want never", got-1)
+				}
+				away.Store(false)
+				after(s, &stored)
+				time.Sleep(pullHeartbeat + time.Second)
+				if got := calls(); got != 2 {
+					t.Fatalf("the listener was called %d times once the link was back, want once", got-1)
+				}
+				time.Sleep(time.Minute)
+				if got := calls(); got != 2 {
+					t.Errorf("the listener was called %d times for one cut, want once", got-1)
+				}
+			})
+		})
 	}
 }
 

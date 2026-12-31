@@ -34,6 +34,9 @@ type hearing struct {
 	// last asks the stream's leader for its last sequence, every so often.
 	last  func(context.Context) (uint64, error)
 	every time.Duration
+	// settle is how long the word of a letter that the leader has may still be on its
+	// way here.
+	settle time.Duration
 
 	subs []*nats.Subscription
 	stop context.CancelFunc
@@ -82,16 +85,29 @@ func (s *hearing) heard(msg *nats.Msg) {
 	}
 }
 
+// heardTo is the last letter this client knows of.
+func (s *hearing) heardTo() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.at
+}
+
 // look asks the leader how far the stream is and calls everyone where this client
 // hasn't heard that far, or where the stream was made anew and counts from its start.
-// A LETTER ON ITS WAY HERE counts as missed too: a call for nothing costs one read.
 func (s *hearing) look(ctx context.Context) {
-	s.mu.Lock()
-	before := s.at
-	s.mu.Unlock()
+	before := s.heardTo()
 	last, err := s.last(ctx)
 	if err != nil {
 		return // The link or the leader is away. What was stored meanwhile, the next look finds.
+	}
+	if last > s.heardTo() {
+		// MISSED, OR STILL ON ITS WAY: judged a moment later, or a company with steady
+		// mail would have every busy seat's mail read at every look.
+		select {
+		case <-time.After(s.settle):
+		case <-ctx.Done():
+			return
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -204,14 +220,18 @@ func (q *Queue) join(ctx context.Context, spec streamSpec, one *hearer) error {
 
 // beginHearing hears of every letter of spec's stream, and looks at it every
 // [watchTiming]'s recheck: a feed's heartbeat, so what a cut link hid is heard of as
-// soon after it as a feed goes on.
+// soon after it as a feed goes on. A tenth of that is the moment a letter's word may
+// take longer than the leader's answer, which sets out after it: 500 ms.
+//
+// SUBSCRIBED BEFORE IT ASKS, so a letter stored in between is one that was missed.
 func (q *Queue) beginHearing(ctx context.Context, spec streamSpec) (*hearing, error) {
 	leader, err := jsapi.NewLeader(q.js, spec.name)
 	if err != nil {
 		return nil, err
 	}
 	watching, stop := context.WithCancel(context.WithoutCancel(ctx))
-	s := &hearing{stream: spec.name, log: q.log, every: q.feeding().recheck, stop: stop,
+	every := q.feeding().recheck
+	s := &hearing{stream: spec.name, log: q.log, every: every, settle: every / 10, stop: stop,
 		done: make(chan struct{}), hearers: map[*hearer]struct{}{},
 		last: func(ctx context.Context) (uint64, error) {
 			info, err := leader.Info(ctx)
