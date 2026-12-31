@@ -56,8 +56,9 @@ type world struct {
 	back    int // how often the fleet came back from one
 	drawn   map[string]int
 	nodes   []*member
-	sealed  map[string]bool      // the keys that anything is sealed under
-	there   map[string]time.Time // since when each key is in this store
+	sealed  map[string]bool            // the keys that anything is sealed under
+	there   map[string]time.Time       // since when each key is in this store
+	renewed map[string]map[string]bool // under which others a session signed under each key was renewed
 	over    []ended
 	wrong   []string
 	sum     sum
@@ -359,7 +360,7 @@ func (w *world) runs(n *member) {
 			w.mu.Unlock()
 			w.doing.Go(func() { w.tells(ctx, n, to.who, keys) })
 			w.doing.Go(func() { w.tends(ctx, n, to.who, keys) })
-			keys.Follow(ctx, to.WatchFleetKeys, nil)
+			keys.Follow(ctx, to.WatchFleetKeys, func() { w.renewsSessions(keys) })
 		}
 		stop()
 		_ = w.waits(w.ctx, n.name+" is down")
@@ -379,6 +380,7 @@ func (w *world) tells(ctx context.Context, n *member, who string, keys *fleetkey
 			if n.said = keys.Says(); n.listed.IsZero() {
 				n.listed = now
 			}
+			w.signsAnew(keys)
 			if !n.own.keeps(n.said.Newest) {
 				w.wrong = append(w.wrong, fmt.Sprintf("%s says that it has %s, which it doesn't keep", n.name, n.said.Newest))
 			}
@@ -462,9 +464,33 @@ func (w *world) endsAll(ctx context.Context, n *member, who string, keys *fleetk
 	w.staysOver()
 }
 
-// staysOver holds each node to a sign-out that was over on it: NOBODY GETS IN BY A KEY THAT WAS ANYWHERE BEFORE IT, for as long as the node runs and
-// the store is the same one. w.mu is held.
+// renewsSessions is signsAnew, with w.mu not held yet.
+func (w *world) renewsSessions(keys *fleetkeys.Keys) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.signsAnew(keys)
+}
+
+// signsAnew has whoever has a session under any key that lets people in, as keys are gone by now, get one under the key in use, which is how a
+// session is renewed. w.mu is held.
+func (w *world) signsAnew(keys *fleetkeys.Keys) {
+	ring, _ := keys.SignIns().Ring()
+	for _, key := range ring.Keys {
+		if w.renewed[key.ID] == nil {
+			w.renewed[key.ID] = map[string]bool{}
+		}
+		w.renewed[key.ID][ring.ActiveID] = true
+	}
+}
+
+// staysOver holds each node to a sign-out that was over on it: NOBODY GETS IN BY A KEY THAT WAS ANYWHERE BEFORE IT, OR BY ONE THAT A SESSION UNDER
+// SUCH A KEY WAS RENEWED UNDER, for as long as the node runs and the store is the same one. w.mu is held.
 func (w *world) staysOver() {
+	for _, n := range w.nodes {
+		if n.keys != nil {
+			w.signsAnew(n.keys)
+		}
+	}
 	for _, is := range w.over {
 		for n, keys := range is.on {
 			if is.life == w.lives && keys != nil && n.keys == keys {
@@ -477,11 +503,29 @@ func (w *world) staysOver() {
 // letsIn says where n lets anybody in by a key that is ended. w.mu is held.
 func (w *world) letsIn(by ended, n *member) {
 	ring, _ := n.keys.SignIns().Ring()
+	reached := w.reachedFrom(by.there)
 	for _, key := range ring.Keys {
-		if by.there[key.ID] {
+		switch {
+		case by.there[key.ID]:
 			w.wrong = append(w.wrong, fmt.Sprintf("%s lets people in by %s once %s is over, which was there before", n.name, key.ID, by.op))
+		case reached[key.ID]:
+			w.wrong = append(w.wrong, fmt.Sprintf("%s lets people in by %s once %s is over, under which a session from before was renewed", n.name,
+				key.ID, by.op))
 		}
 	}
+}
+
+// reachedFrom is each key that somebody who had a session under one of those there can have one under, renewed as often as could be. w.mu is held.
+func (w *world) reachedFrom(there map[string]bool) map[string]bool {
+	reached := maps.Clone(there)
+	for next := slices.Collect(maps.Keys(there)); len(next) > 0; next = next[1:] {
+		for to := range w.renewed[next[0]] {
+			if !reached[to] {
+				reached[to], next = true, append(next, to)
+			}
+		}
+	}
+	return reached
 }
 
 // every waits for what a node does each d or so, and once nothing goes wrong any more far less often.
@@ -740,7 +784,8 @@ func (w *world) person(ctx context.Context) {
 
 // WHATEVER A NODE SEALS OPENS AT EVERY OTHER, a command on one that is stopped too, whatever fails, stops, is renewed, is lost or comes
 // back from a backup meanwhile, and nobody is told to change a file that is as it should be. Once everybody is signed out nobody is let in by a
-// key that was anywhere before, for as long as the store is there. In the end every node goes by the same keys, and each renewal is over.
+// key that was anywhere before, nor with a session that was renewed from one under such a key, for as long as the store is there. In the end every
+// node goes by the same keys, and each renewal is over.
 //
 // Mutations: go by one's own key though the store took another's; go by the keys before they are kept; seal one under the active key
 // in the file alone; put none back; bring the next key into use before every node has it, or by what they said before it was read;
@@ -753,7 +798,7 @@ func TestWhateverANodeSealsOpensAtEveryOther(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, over := context.WithCancel(t.Context())
 			w := &world{ctx: ctx, seed: seed, store: coordmemory.NewFleet(), drawn: map[string]int{}, sealed: map[string]bool{},
-				there: map[string]time.Time{},
+				there: map[string]time.Time{}, renewed: map[string]map[string]bool{},
 				passes: func(ctx context.Context, d time.Duration) error {
 					select {
 					case <-ctx.Done():
