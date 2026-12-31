@@ -258,6 +258,8 @@ func TestAnOutageIsRecordedUnderItsOwnKind(t *testing.T) {
 		{fmt.Errorf("ask: %w: %w", queue.ErrUnavailable, transport),
 			builtin.KindQueueUnavailable},
 		{fmt.Errorf("chatlet: %w", statelog.ErrUnavailable), builtin.KindStateLogUnavailable},
+		{fmt.Errorf("iamdomain: %w", statelog.ErrStoreUnreadable), builtin.KindStateLogUnavailable},
+		{fmt.Errorf("%w: %w", statelog.ErrStoreUnreadable, store.ErrNoEstate), builtin.KindEstateClosed},
 		{fmt.Errorf("objstore: %w", objstore.ErrFull), builtin.KindFileStoreFull},
 		{disk(syscall.ENOSPC), builtin.KindDiskFull},
 		{disk(syscall.EDQUOT), builtin.KindDiskFull},

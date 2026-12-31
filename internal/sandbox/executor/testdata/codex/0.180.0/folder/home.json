@@ -1,6 +1,6 @@
 {
  "release": "0.180.0",
- "how": "codexs: a path for each name Codex's program joins to its home, ~/.codex, for itself (read, codex-rs at rust-v0.180.0), among them all that a home held after runs with a sub-agent and with a plugin (measured). persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the agents, the skills, AGENTS.md and the rules (measured).",
+ "how": "codexs: a path for each name Codex's program joins to its home, ~/.codex, for itself (read, codex-rs at rust-v0.180.0), among them all that a home held after runs with a sub-agent and with a plugin (measured); but not config.toml, which its commands and a person both write in. persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the agents, the skills, AGENTS.md and the rules (measured).",
  "codexs": [
   ".codex-viewers/f",
   ".credentials.json",
@@ -20,7 +20,6 @@
   "cache/codex_apps_tools/f",
   "cloud-config-bundle-cache.json",
   "cloud-pins-0a.json",
-  "config.toml",
   "db-backups/f",
   "environments.toml",
   "external_agent_session_imports.json",

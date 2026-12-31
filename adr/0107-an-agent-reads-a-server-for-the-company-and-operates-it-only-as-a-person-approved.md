@@ -20,6 +20,20 @@
   - `internal/engine.TestTurningSSHOffStopsIssuanceAtOnce`
   - `internal/ssh.TestAHeldOperateCallApprovedOnceRunsOnce`
   - `internal/ssh.TestNoOperateMaterialReachesABox`
+  - `internal/agent/builtin.TestNoRecordOfATurnHoldsACommandForAServer`
+  - `internal/agent/builtin.TestEveryToolThatTakesACommandLeavesItOutOfItsRecord`
+  - `internal/api/mcpbridge.TestARunsLogHoldsNoCommandForAServer`
+  - `internal/sandbox/executor.TestARunsTranscriptHoldsNoCommandForAServer`
+  - `internal/sandbox/executor.TestAKeptSessionReadBackShowsNoCommandForAServer`
+  - `internal/agent/builtin.TestAnOperateQuestionHoldsNoWordOfItsCommand`
+  - `internal/sandbox.TestAHeldCommandForAServerOpensInWordsOnlyForWhoMayAnswerIt`
+  - `internal/api/queries.TestWhatADelegateWroteOfACommandForAServerIsReadByWhoMayAnswerIt`
+  - `internal/api/queries.TestAVerdictOnACommandForAServerIsReadInWordsByWhoMayReadTheServersAudit`
+  - `internal/agent/runner.TestAPhasesPromptIsShownWithoutACommandForAServer`
+  - `internal/agent/runner.TestAPromptIsShownWithAllButTheCommandItsTaskHandsOver`
+  - `internal/sandbox/executor.TestADelegatesSessionReadBackShowsNoCommandForAServer`
+  - `internal/sandbox/executor.TestAKeptSessionReadsWholeButForTheCommandItsBriefHandsOver`
+  - `internal/engine.TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -29,9 +43,9 @@
 the read allowlist, with no person asked. `ssh_operate` asks a person before
 every call, Allow once or Deny and never Always allow, and only an
 administrator or a person `integrations.ssh.approvers` names answers it, at a
-fresh step-up, after reading the whole call: the question shows the start of
-the stdin, `GET /mcp-approvals/{id}` shows every byte of it to whoever may
-answer, and Allow once names the digest of what that read showed. Once
+fresh step-up, after reading the whole call: `GET /mcp-approvals/{id}` shows
+every byte of it to whoever may answer, and Allow once names the digest of what
+that read showed. Once
 approved, the engine signs a five-minute certificate whose force-command is
 exactly the approved command and runs it itself, with exactly the approved
 stdin, on the server the person was shown: the held call is bound to a digest
@@ -64,6 +78,30 @@ call's recorded result keep its size and digest alone. The seat's own kept
 session transcript holds what the agent read, since it is the agent's working
 memory; it is readable only by administrators and the seat's lead, and that is
 accepted.
+
+**A command's text is kept by the servers' audit alone.** A credential typed
+into one stands in it, and a turn, a run and a session are read by more people
+than the audit is. So every record of a call to a tool for a server leaves the
+command and its standard input out, whatever their size and before anything is
+written: it keeps the server, an operate command's reason and how the call
+ended, and no digest, which would confirm a guess (`internal/kept`). A session
+read back is shown so too, while the harness's own file keeps the call for the
+run that goes on from it. Two texts are no record of a call and hold it: the
+decision `ask_to_operate` puts on a work item, which quotes the command to the
+person who decides it there, and what an agent writes of one in its own words.
+
+**Two others read it.** Whoever may answer a held call reads it whole while it
+waits, with what its delegates wrote of it; the question itself, which is
+announced and read by more people, names the server and the reason alone. And
+the verdicts on commands are shown in words to whoever may read the audit
+(`ssh.audit.read`); a person a delegation rule escalates to reads who decided,
+what, how sure, on which server and when. A delegate reads the command it
+decides whole, in its prompt, under a fence of its own source
+(`server_command`). The record of its turn and its session read back leave out
+what that one request's fences hold, the size of its standard input among it,
+and nothing else: words that only look fenced so are somebody's text, and stay
+as they stand. What the delegate answers with is a random code and no digest
+(ADR-0125).
 
 ## Why the obvious alternative is wrong
 

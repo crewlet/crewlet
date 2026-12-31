@@ -22,13 +22,13 @@ import (
 // The run is its harness's own, so no text call saw the limit: the collecting
 // segment reads the run's ending, sits the entry out on this node, and the
 // turn's next launch (a reviewer's send-back) takes the chain's next member,
-// announced as a hand-off. A run that ended any other way leaves the entry.
-//
-// The ending carries its terminal event: Claude Code says a spent plan in words
-// no sentinel matches, and only its result line's status reads as one.
+// announced as a hand-off. A run that ended any other way leaves the entry,
+// whatever its model said last. The ending carries its terminal event: a key's
+// 429 is said in words no sentinel matches, and by its result line's status.
 //
 // Mutation: leave the event out of what noteRunEnded hands the entry, and the
-// next launch walks into the spent plan.
+// next launch walks into the spent plan; hand it the run's text as its error,
+// and an outage after such words sits the entry out.
 func TestARunThatSpentItsPlanMovesTheNextLaunchOn(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t,
@@ -41,12 +41,17 @@ func TestARunThatSpentItsPlanMovesTheNextLaunchOn(t *testing.T) {
 	run := sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe",
 		Launch: sandbox.LaunchRecord{ProviderKey: "plan"}}
 
-	e.noteRunEnded(t.Context(), c, run, sandbox.RunEnding{Success: true, Text: "fixed the flake"})
-	if err := planOf(t, c).SittingOut(); err != nil {
-		t.Fatalf("a run that ended on its answer sat its entry out: %v", err)
+	for ending, ended := range map[string]sandbox.RunEnding{
+		"answered in a vendor's words":         {Success: true, Text: limitReport(time.Now())},
+		"failed on an outage after such words": {Text: limitReport(time.Now()), Error: "API Error: 529 Overloaded"},
+	} {
+		e.noteRunEnded(t.Context(), c, run, ended)
+		if err := planOf(t, c).SittingOut(); err != nil {
+			t.Fatalf("a run that %s sat its entry out: %v", ending, err)
+		}
 	}
 
-	const said = "You've hit your 5-hour limit"
+	const said = "API Error: Request rejected (429)"
 	e.noteRunEnded(t.Context(), c, run, sandbox.RunEnding{Error: said, Text: said,
 		Event: `{"type":"result","is_error":true,"api_error_status":429,"result":"` + said + `"}`,
 		At:    time.Now()})
@@ -118,7 +123,7 @@ func TestAnApplyKeepsASpentPlanSpent(t *testing.T) {
 		return p.(*harness.Provider)
 	}
 	before := build(600, "sk-ant-api03-spent")
-	if !before.RunEnded(t.Context(), harness.RunEnd{Answer: limitReport(time.Now())}) {
+	if !before.RunEnded(t.Context(), harness.RunEnd{Error: limitReport(time.Now()), Failed: true}) {
 		t.Fatal("the premise: the old entry sits out")
 	}
 	if build(900, "sk-ant-api03-spent").SittingOut() == nil {
@@ -240,7 +245,7 @@ roles:
 	}
 	t.Setenv("PLAN_KEY_UNDER_TEST", "sk-ant-api03-spent")
 	e := bundleNode(t, revision(600))
-	if !entry(e).RunEnded(t.Context(), harness.RunEnd{Answer: limitReport(time.Now())}) {
+	if !entry(e).RunEnded(t.Context(), harness.RunEnd{Error: limitReport(time.Now()), Failed: true}) {
 		t.Fatal("the premise: the running entry sits out")
 	}
 	apply(e, revision(900))

@@ -196,6 +196,14 @@ type rawResult struct {
 	record string
 }
 
+// answered reports whether the run ended on an answer, said being its model's
+// last words: the harness did not report it failed, and what it printed was
+// read whole. An answer of nothing is none here, since nothing in it shows that
+// the model was reached.
+func (r *rawResult) answered(said string, failed bool) bool {
+	return !failed && strings.TrimSpace(said) != "" && r.Unfinished() == ""
+}
+
 // run executes one invocation ([childrun.Run]) under its clock, its stop and the
 // lines that end it, and says which of them did.
 //
@@ -391,10 +399,8 @@ func extractObject(p harnessprofile.Profile, stdout string) extracted {
 		//
 		// LOCATED, unlike the resolved-nothing case below: there was no
 		// document to look inside, so the whole reply is the answer on
-		// the same reading a text profile takes. It is also the path a
-		// spent subscription arrives on — the vendor's sentence about
-		// the plan, printed plain on a zero exit — and losing it would
-		// cost the marker classification its haystack.
+		// the same reading a text profile takes, and in a run the harness
+		// reported failed its account of why ([ownWords]).
 		return extracted{text: strings.TrimSpace(stdout), located: true}
 	}
 	text, located := firstString(doc, p.TextPaths)

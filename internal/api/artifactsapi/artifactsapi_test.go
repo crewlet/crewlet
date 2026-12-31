@@ -878,6 +878,30 @@ func TestATransferWhoseBodyStoppedIsToldInAPersonsWords(t *testing.T) {
 	}
 }
 
+// signedOut is what a body ends in where whoever sent it was signed out meanwhile
+// (internal/api/auth).
+type signedOut struct{}
+
+func (signedOut) Error() string { return "signed out" }
+
+func (signedOut) Answer(w http.ResponseWriter) {
+	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
+}
+
+// A TRANSFER WHOSE SENDER WAS SIGNED OUT MEANWHILE IS TOLD SO.
+//
+// Mutation: answer it as a body that stopped.
+func TestATransferWhoseSenderWasSignedOutMeanwhileIsToldSo(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.pipeline.upload = artifactupload.Upload{ID: "u-1", Artifact: page}
+	g.pipeline.err = fmt.Errorf("%w: %w", paced.ErrBody, signedOut{})
+	w := g.do(person("sam"), "PUT", artifactupload.TransferPath("u-1", "a.css"), "b{}")
+	if w.Code != http.StatusUnauthorized || fields(t, w)["error"] != string(httpjson.CodeInvalidToken) {
+		t.Errorf("answered %d %s, want 401 %s", w.Code, w.Body, httpjson.CodeInvalidToken)
+	}
+}
+
 // A BODY THAT DOES NOT DECODE IS TOLD IN WORDS ([plainjson.Unreadable]): the
 // detail was encoding/json's own sentence (`json: unknown field "bogus"`,
 // "invalid character … looking for beginning of value"). Mutation: answer

@@ -61,6 +61,7 @@ func (d *directoryOfTwo) peopleWrites() (order []string, write map[string]func(i
 		return result(w.ResetSecondFactor(ctx, iamdomain.SecondFactorReset{PersonID: d.colleague, OpID: caseOp(),
 			Reason: "a case"}))
 	})
+	add("Revoke", func(w iamapi.Writer) error { return result(w.Revoke(ctx, d.colleague, caseOp(), "a case")) })
 	add("SetStage", func(w iamapi.Writer) error {
 		return result(w.SetStage(ctx, d.colleague, iam.StageSuspended, caseOp(), "a case"))
 	})
@@ -79,7 +80,6 @@ func (d *directoryOfTwo) peopleWrites() (order []string, write map[string]func(i
 		_, err := w.Create(ctx, d.newcomer("sam.reed", colleagueSeat))
 		return err
 	})
-	add("Revoke", func(w iamapi.Writer) error { return result(w.Revoke(ctx, d.admin, caseOp(), "a case")) })
 	add("InvalidateAll", func(w iamapi.Writer) error {
 		ended, err := w.InvalidateAll(ctx, caseOp(), "a case")
 		return result(ended.Result, err)
@@ -119,11 +119,11 @@ func TestNoWriteOfThePeoplePagesIsMadeOnACopyOutOfService(t *testing.T) {
 	}
 	w.out = func(context.Context) bool { return false }
 	for _, name := range order {
-		before := d.node.IAM().Through()
+		written := d.written()
 		if err := write[name](w); err != nil {
 			t.Errorf("%s with the copy in service: %v", name, err)
 		}
-		if now := d.node.IAM().Through(); now == before {
+		if written() == 0 {
 			t.Errorf("%s with the copy in service wrote nothing", name)
 		}
 	}

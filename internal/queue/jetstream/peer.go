@@ -260,27 +260,24 @@ func decoded(body []byte) (*events.Event, error) {
 // DeadLetters reports the events a subscription gave up on: what both of its
 // pair's dead-letter subjects hold, its poison and its unhandled deliveries
 // ([queue.RetiredTo]), in the order the stream kept them.
-//
-// The stream's count only skips a read where nothing is stored; the peek reads
-// to its consumer's end ([Queue.peek]).
 func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events.Event, error) {
 	subjects := []string{topics.DeadLetter(topic, group), topics.Unhandled(topic, group)}
-	stream, err := q.streamFor(ctx, subjects[0])
-	if err != nil {
+	if _, err := q.streamFor(ctx, subjects[0]); err != nil {
 		return nil, err
 	}
-	stored := 0
-	for _, subject := range subjects {
-		held, _, err := q.storedOn(ctx, stream, subject)
+	held, err := q.fromLeader(ctx, subjects, false)
+	if err != nil {
+		return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
+	}
+	var out []*events.Event
+	for _, d := range held {
+		ev, err := decoded(d.Data)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
 		}
-		stored += held
+		out = append(out, ev)
 	}
-	if stored == 0 {
-		return nil, nil
-	}
-	return q.peek(ctx, stream, subjects, 1, stored)
+	return out, nil
 }
 
 // storedOn reports how many messages the stream still holds on one subject,

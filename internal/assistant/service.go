@@ -1203,7 +1203,9 @@ func (s *Service) stopRow(ctx context.Context, p iam.Principal, row assistantdom
 	// THE ROW DECIDES FIRST: a runner that has just parked or ended its turn
 	// is still tearing down on this node for a moment after its record
 	// landed, and cancelling it then stops nothing while the turn stays
-	// parked. Only a turn the record still says runs is a runner's to stop.
+	// parked. Only a turn the record still says runs is a runner's to stop, and
+	// only one of the process it names: a runner that parked the turn here tears
+	// down while another node, which resumed it, runs it already.
 	switch {
 	case row.State.Final():
 		return wire.StopAnswer{State: row.State}, nil
@@ -1228,7 +1230,7 @@ func (s *Service) stopRow(ctx context.Context, p iam.Principal, row assistantdom
 		}
 		return wire.StopAnswer{State: wire.TurnStopped}, nil
 	}
-	if t, ok := s.local(owner, turnID); ok {
+	if t, ok := s.local(owner, turnID); ok && row.Incarnation == s.incarnation {
 		return wire.StopAnswer{State: s.stopRunner(ctx, t)}, nil
 	}
 	if s.remote != nil {

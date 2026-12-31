@@ -140,7 +140,7 @@ func releaseDesk(t *testing.T, tool string, kind delegated.Kind, args map[string
 	held := &sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000f1", LaunchID: "launch-7",
 		Server: "crewlet", Tool: tool, Raw: tool, Fixed: true, Approvers: sandbox.HeldApproversRelease,
 		Act: string(kind), HeldAt: delegatedAt,
-		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest}}
+		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest, Code: reviewCode}}
 	return &fakeDesk{
 		run: sandbox.PendingRun{TurnID: "run-sre", LaunchID: "launch-7", AgentHandle: "sre",
 			Status: sandbox.StatusAwaiting, HeldCall: held,

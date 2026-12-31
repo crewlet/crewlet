@@ -32,8 +32,8 @@ const (
 // anew is how old a key is before the next request renews it, in a world where all of it takes seconds.
 const anew = 300 * time.Millisecond
 
-// world is a fleet whose nodes start and stop and renew the keys, whose store and disks are lost, and whose person changes the key in
-// its files.
+// world is a fleet whose nodes start and stop and renew the keys, whose store and disks are lost or come back from a backup, and whose person
+// changes the key in its files.
 // Each call of the store takes a while before and after it does what it is asked, and how long is drawn. So each world is
 // another order in which all of it may come about, and is the same in every run, the names of its keys too, but where two things
 // fall on one instant.
@@ -43,30 +43,56 @@ type world struct {
 	// passes waits until d has passed on the bubble's clock, or ctx is over.
 	passes func(ctx context.Context, d time.Duration) error
 
-	mu     sync.Mutex
-	calm   bool // no call fails any more
-	store  *coordmemory.Fleet
-	life   context.Context // ends once the store is lost
-	lost   context.CancelFunc
-	lives  int  // how many stores there were before it
-	logs   bool // somebody who had a key made the logs, by which the fleet is no new one
-	drawn  map[string]int
-	nodes  []*member
-	sealed map[string]bool      // the keys that anything is sealed under
-	there  map[string]time.Time // since when each key is in this store
-	wrong  []string
-	sum    sum
+	mu   sync.Mutex
+	calm bool // no call fails any more
+	// changes is whether the person changes the key in the files.
+	changes bool
+	store   *coordmemory.Fleet
+	life    context.Context // ends once the store is lost
+	lost    context.CancelFunc
+	lives   int  // how many stores there were before it
+	logs    bool // somebody who had a key made the logs, by which the fleet is no new one
+	backup  *backup
+	back    int // how often the fleet came back from one
+	drawn   map[string]int
+	nodes   []*member
+	sealed  map[string]bool            // the keys that anything is sealed under
+	there   map[string]time.Time       // since when each key is in this store
+	renewed map[string]map[string]bool // under which others a session signed under each key was renewed
+	over    []ended
+	wrong   []string
+	sum     sum
 
 	doing sync.WaitGroup
 }
 
+// backup is the fleet as somebody keeps it: the store, each node's disk, and what anything was sealed under by then.
+type backup struct {
+	store  []coord.FleetKey
+	disks  []map[string]coord.FleetKey
+	sealed map[string]bool
+	logs   bool
+}
+
+// ended is a sign-out that is over.
+type ended struct {
+	op    string
+	life  int                         // the store's in which it was asked for last
+	there map[string]bool             // the keys that were anywhere as it was asked for first
+	on    map[*member]*fleetkeys.Keys // the nodes that it was over on, as they ran then
+}
+
 // sum counts what came about in all worlds.
-type sum struct{ starts, crashes, stores, disks, files, commands, late, sealed, renewed, unlisted, looked int }
+type sum struct {
+	starts, crashes, stores, disks, files, commands, late, sealed, renewed, unlisted, looked int
+	asked, signedOut, restored                                                               int // how often everybody was to be signed out, and was
+}
 
 // with is s and what came about in another world.
 func (s sum) with(o sum) sum {
 	return sum{s.starts + o.starts, s.crashes + o.crashes, s.stores + o.stores, s.disks + o.disks, s.files + o.files,
-		s.commands + o.commands, s.late + o.late, s.sealed + o.sealed, s.renewed + o.renewed, s.unlisted + o.unlisted, s.looked + o.looked}
+		s.commands + o.commands, s.late + o.late, s.sealed + o.sealed, s.renewed + o.renewed, s.unlisted + o.unlisted, s.looked + o.looked,
+		s.asked + o.asked, s.signedOut + o.signedOut, s.restored + o.restored}
 }
 
 // member is one of its nodes.
@@ -139,8 +165,9 @@ func (w *world) at() (*coordmemory.Fleet, context.Context) {
 
 // link is how one start of a node reaches the store.
 type link struct {
-	w   *world
-	who string
+	w    *world
+	who  string
+	back int // how often the fleet had come back from a backup as the node started
 }
 
 // FleetKeys answers no more than [coord.FleetKeyRecords] promises: each that was there as it began, as it was then or as it was
@@ -197,6 +224,9 @@ func (l *link) writes(ctx context.Context, k coord.FleetKey,
 	comes := func() (coord.FleetKey, bool, error) {
 		l.w.mu.Lock()
 		defer l.w.mu.Unlock()
+		if l.back != l.w.back {
+			return coord.FleetKey{}, false, errNoAnswer // Each node was stopped, and so was the broker, with all that was under way to it.
+		}
 		stored, ok, err := write(l.w.store, l.w.ctx, k)
 		if _, was := l.w.there[k.ID]; ok && !was {
 			l.w.there[k.ID] = time.Now()
@@ -306,7 +336,7 @@ func (w *world) runs(n *member) {
 		w.mu.Lock()
 		w.sum.starts++
 		n.starts++
-		to := &link{w: w, who: fmt.Sprintf("%s.%d", n.name, n.starts)}
+		to := &link{w: w, who: fmt.Sprintf("%s.%d", n.name, n.starts), back: w.back}
 		cfg, in := node(n.name, to, drive{n.own, to}, n.file...), w.lives
 		n.run, n.stop = ctx, stop
 		w.mu.Unlock()
@@ -330,10 +360,13 @@ func (w *world) runs(n *member) {
 			w.mu.Unlock()
 			w.doing.Go(func() { w.tells(ctx, n, to.who, keys) })
 			w.doing.Go(func() { w.tends(ctx, n, to.who, keys) })
-			keys.Follow(ctx, to.WatchFleetKeys, nil)
+			keys.Follow(ctx, to.WatchFleetKeys, func() { w.renewsSessions(keys) })
 		}
 		stop()
 		_ = w.waits(w.ctx, n.name+" is down")
+		if w.draw(n.name+" is away", 6) == 0 { // Or no node would have a key that the others don't.
+			_ = w.passes(w.ctx, time.Duration(1+w.draw(n.name+" is away for", int(3*time.Second))))
+		}
 	}
 }
 
@@ -347,6 +380,7 @@ func (w *world) tells(ctx context.Context, n *member, who string, keys *fleetkey
 			if n.said = keys.Says(); n.listed.IsZero() {
 				n.listed = now
 			}
+			w.signsAnew(keys)
 			if !n.own.keeps(n.said.Newest) {
 				w.wrong = append(w.wrong, fmt.Sprintf("%s says that it has %s, which it doesn't keep", n.name, n.said.Newest))
 			}
@@ -360,31 +394,138 @@ func (w *world) tells(ctx context.Context, n *member, who string, keys *fleetkey
 //fixedwait:bubble
 func (w *world) tends(ctx context.Context, n *member, who string, keys *fleetkeys.Keys) {
 	for w.every(ctx, who+" tends", 250*time.Millisecond) == nil {
-		w.renews(ctx, n, who+" tends", keys, fleetkeys.Every)
+		w.renewsKeys(ctx, n, who+" tends", keys, fleetkeys.Every)
 	}
 }
 
-// renews has a node renew the keys where the one in use is older than age.
+// renewsKeys has a node renew the keys where the one in use is older than age.
 //
 //fixedwait:bubble
-func (w *world) renews(ctx context.Context, n *member, who string, keys *fleetkeys.Keys, age time.Duration) {
-	_, _ = keys.Renew(ctx, fleettime.New(nil, nil), age, func(ctx context.Context) ([]fleetkeys.Said, error) {
+func (w *world) renewsKeys(ctx context.Context, n *member, who string, keys *fleetkeys.Keys, age time.Duration) {
+	_, _ = keys.Renew(ctx, fleettime.New(nil, nil), age, w.asksOthers(n, who, func([]*member) {}))
+}
+
+// asksOthers is how n asks the others, which asked is given each time.
+//
+//fixedwait:bubble
+func (w *world) asksOthers(n *member, who string, asked func([]*member)) func(context.Context) ([]fleetkeys.Said, error) {
+	return func(ctx context.Context) ([]fleetkeys.Said, error) {
 		if err := w.waits(ctx, who+" asks"); err != nil {
 			return nil, err
 		}
 		var said []fleetkeys.Said
+		var run []*member
 		w.mu.Lock()
 		for _, other := range w.nodes {
 			if other != n && !other.listed.IsZero() && (other.keys != nil || time.Now().Before(other.gone)) {
-				said = append(said, other.said)
+				said, run = append(said, other.said), append(run, other)
 			}
 		}
+		asked(run)
 		w.mu.Unlock()
 		if w.fails(who + " asks") {
 			return nil, errNoAnswer
 		}
 		return said, w.waits(ctx, who+" asks")
-	})
+	}
+}
+
+// endsAll has a node sign everybody out, over and over until that is done.
+//
+//fixedwait:bubble
+func (w *world) endsAll(ctx context.Context, n *member, who string, keys *fleetkeys.Keys) {
+	w.mu.Lock()
+	w.sum.asked++
+	is := ended{op: fmt.Sprintf("operation-%d", w.sum.asked), there: w.has(true, nil), on: map[*member]*fleetkeys.Keys{}}
+	w.mu.Unlock()
+	over := false
+	for range 40 {
+		w.mu.Lock()
+		is.life = w.lives
+		w.mu.Unlock()
+		did, err := keys.SignOut(ctx, fleettime.New(nil, nil), anew, is.op, w.asksOthers(n, who, func(run []*member) {
+			clear(is.on)
+			for _, other := range run {
+				is.on[other] = other.keys
+			}
+		}))
+		if over = err == nil && did.Waits == nil; over || w.every(ctx, who+" asks once more", 100*time.Millisecond) != nil {
+			break
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !over || w.lives != is.life {
+		return
+	}
+	w.sum.signedOut++
+	is.on[n] = keys
+	w.over = append(w.over, is)
+	w.staysOver()
+}
+
+// renewsSessions is signsAnew, with w.mu not held yet.
+func (w *world) renewsSessions(keys *fleetkeys.Keys) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.signsAnew(keys)
+}
+
+// signsAnew has whoever has a session under any key that lets people in, as keys are gone by now, get one under the key in use, which is how a
+// session is renewed. w.mu is held.
+func (w *world) signsAnew(keys *fleetkeys.Keys) {
+	ring, _ := keys.SignIns().Ring()
+	for _, key := range ring.Keys {
+		if w.renewed[key.ID] == nil {
+			w.renewed[key.ID] = map[string]bool{}
+		}
+		w.renewed[key.ID][ring.ActiveID] = true
+	}
+}
+
+// staysOver holds each node to a sign-out that was over on it: NOBODY GETS IN BY A KEY THAT WAS ANYWHERE BEFORE IT, OR BY ONE THAT A SESSION UNDER
+// SUCH A KEY WAS RENEWED UNDER, for as long as the node runs and the store is the same one. w.mu is held.
+func (w *world) staysOver() {
+	for _, n := range w.nodes {
+		if n.keys != nil {
+			w.signsAnew(n.keys)
+		}
+	}
+	for _, is := range w.over {
+		for n, keys := range is.on {
+			if is.life == w.lives && keys != nil && n.keys == keys {
+				w.letsIn(is, n)
+			}
+		}
+	}
+}
+
+// letsIn says where n lets anybody in by a key that is ended. w.mu is held.
+func (w *world) letsIn(by ended, n *member) {
+	ring, _ := n.keys.SignIns().Ring()
+	reached := w.reachedFrom(by.there)
+	for _, key := range ring.Keys {
+		switch {
+		case by.there[key.ID]:
+			w.wrong = append(w.wrong, fmt.Sprintf("%s lets people in by %s once %s is over, which was there before", n.name, key.ID, by.op))
+		case reached[key.ID]:
+			w.wrong = append(w.wrong, fmt.Sprintf("%s lets people in by %s once %s is over, under which a session from before was renewed", n.name,
+				key.ID, by.op))
+		}
+	}
+}
+
+// reachedFrom is each key that somebody who had a session under one of those there can have one under, renewed as often as could be. w.mu is held.
+func (w *world) reachedFrom(there map[string]bool) map[string]bool {
+	reached := maps.Clone(there)
+	for next := slices.Collect(maps.Keys(there)); len(next) > 0; next = next[1:] {
+		for to := range w.renewed[next[0]] {
+			if !reached[to] {
+				reached[to], next = true, append(next, to)
+			}
+		}
+	}
+	return reached
 }
 
 // every waits for what a node does each d or so, and once nothing goes wrong any more far less often.
@@ -450,24 +591,29 @@ func (w *world) sealsSomething(n *member) {
 	}
 }
 
-// safe reports whether each key that anything is sealed under is still somewhere besides what is lost.
-func (w *world) safe(store bool, disk *member) bool {
-	has := map[string]bool{}
-	if !store {
+// has is each key that is anywhere: in the store, unless that doesn't count, and on the disk of each node but that one. w.mu is held.
+func (w *world) has(store bool, but *member) map[string]bool {
+	out := map[string]bool{}
+	if store {
 		held, _ := w.store.FleetKeys(w.ctx)
 		for _, is := range held {
-			has[is.ID] = true
+			out[is.ID] = true
 		}
 	}
 	for _, n := range w.nodes {
-		if n != disk {
+		if n != but {
 			n.own.mu.Lock()
 			for _, is := range n.own.has {
-				has[is.ID] = true
+				out[is.ID] = true
 			}
 			n.own.mu.Unlock()
 		}
 	}
+	return out
+}
+
+// safe reports whether each key that anything is sealed under is among has.
+func (w *world) safe(has map[string]bool) bool {
 	for id := range w.sealed {
 		if !has[id] {
 			return false
@@ -485,7 +631,7 @@ func (w *world) loses(logsToo bool) {
 
 // empties has an empty store take the place of the one there is, unless a key would be lost with it. w.mu is held.
 func (w *world) empties(logsToo bool) {
-	if w.calm || !w.safe(true, nil) {
+	if w.calm || !w.safe(w.has(false, nil)) {
 		return
 	}
 	w.lost()
@@ -495,32 +641,109 @@ func (w *world) empties(logsToo bool) {
 	w.sum.stores++
 }
 
+// backsUp keeps the fleet as it is now. w.mu is held.
+func (w *world) backsUp() {
+	stored, _ := w.store.FleetKeys(w.ctx)
+	w.backup = &backup{store: stored, sealed: maps.Clone(w.sealed), logs: w.logs}
+	for _, n := range w.nodes {
+		n.own.mu.Lock()
+		w.backup.disks = append(w.backup.disks, maps.Clone(n.own.has))
+		n.own.mu.Unlock()
+	}
+}
+
+// restores stops every node and puts the store back as the backup has it, with its name and its numbers, and the disk of each node whose bit whose
+// has. Any other comes back with what it has, and with what is sealed under that. What else was sealed since is gone. NOTHING THAT WAS UNDER WAY
+// COMES TO THE STORE. Where a key would be lost with the fleet as it is, nobody restores it. w.mu is held.
+func (w *world) restores(whose int) {
+	if w.calm || w.backup == nil {
+		return
+	}
+	disks, has, sealed := make([]*disk, len(w.nodes)), map[string]bool{}, maps.Clone(w.backup.sealed)
+	for _, is := range w.backup.store {
+		has[is.ID] = true
+	}
+	for i, n := range w.nodes {
+		stays := whose>>i&1 == 0
+		if disks[i] = n.own; !stays {
+			disks[i] = &disk{has: maps.Clone(w.backup.disks[i])}
+		}
+		own, _ := disks[i].FleetKeys(w.ctx)
+		for _, is := range own {
+			has[is.ID], sealed[is.ID] = true, sealed[is.ID] || stays && w.sealed[is.ID]
+		}
+	}
+	maps.DeleteFunc(sealed, func(_ string, any bool) bool { return !any })
+	for id := range sealed {
+		if !has[id] {
+			return
+		}
+	}
+	w.lost()
+	w.store, w.logs, w.sealed = restored(w.ctx, w.backup.store), w.backup.logs, sealed
+	w.lives, w.back, w.there = w.lives+1, w.back+1, map[string]time.Time{}
+	w.life, w.lost = context.WithCancel(w.ctx)
+	for _, is := range w.backup.store {
+		w.there[is.ID] = time.Now()
+	}
+	for i, n := range w.nodes {
+		n.stops()
+		n.own, n.listed, n.gone = disks[i], time.Time{}, time.Time{}
+	}
+	w.sum.restored++
+}
+
+// restored is a store as it was when it had those entries.
+func restored(ctx context.Context, held []coord.FleetKey) *coordmemory.Fleet {
+	store := coordmemory.NewFleet()
+	for _, is := range held {
+		is.Version = 0
+		if _, ok, err := store.CreateFleetKey(ctx, is); err != nil || !ok {
+			panic(fmt.Sprintf("a store that came back takes no %s: %v", is.Name(), err))
+		}
+	}
+	return store
+}
+
 // happens is one thing that comes about.
 //
 //fixedwait:bubble
 func (w *world) happens() {
-	n, what := w.nodes[w.draw("which node", len(w.nodes))], w.draw("what happens", 26)
-	logsToo := w.draw("are the logs lost with the store", 2) == 0
+	n, what := w.nodes[w.draw("which node", len(w.nodes))], w.draw("what happens", 28)
+	whose := w.draw("whose disks come back", 1<<len(w.nodes))
+	logsToo, everybodyOut := w.draw("are the logs lost with the store", 2) == 0, w.draw("is everybody to be signed out", 2) == 0
 	if what < 10 {
 		w.sealsSomething(n)
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.staysOver()
 	switch {
+	case what >= 26 && w.changes: // Another key than what the backup is under may be in the files. A person sees to that, not this.
+	case what == 27:
+		w.restores(whose)
+	case what == 26:
+		w.backsUp()
 	case what >= 24:
 		n.listed, n.mute = time.Time{}, time.Now().Add(time.Second)
 		w.sum.unlisted++
 	case what >= 20 && n.keys != nil:
 		keys, ctx, who := n.keys, n.run, fmt.Sprintf("%s.%d is asked", n.name, n.starts)
-		w.doing.Go(func() { w.renews(ctx, n, who, keys, anew) })
+		w.doing.Go(func() {
+			if everybodyOut {
+				w.endsAll(ctx, n, who, keys)
+			} else {
+				w.renewsKeys(ctx, n, who, keys, anew)
+			}
+		})
 	case what >= 20:
 	case what < 16:
 		n.stops()
 		w.sum.crashes++
 	case what < 18:
 		w.empties(logsToo)
-	case what >= 18 && w.safe(false, n):
+	case what >= 18 && w.safe(w.has(true, n)):
 		n.stops()
 		n.own = &disk{}
 		w.sum.disks++
@@ -559,13 +782,15 @@ func (w *world) person(ctx context.Context) {
 	}
 }
 
-// WHATEVER A NODE SEALS OPENS AT EVERY OTHER, a command on one that is stopped too, whatever fails, stops, is renewed or is lost
-// meanwhile, and nobody is told to change a file that is as it should be. In the end every node goes by the same keys, and each
-// renewal is over.
+// WHATEVER A NODE SEALS OPENS AT EVERY OTHER, a command on one that is stopped too, whatever fails, stops, is renewed, is lost or comes
+// back from a backup meanwhile, and nobody is told to change a file that is as it should be. Once everybody is signed out nobody is let in by a
+// key that was anywhere before, nor with a session that was renewed from one under such a key, for as long as the store is there. In the end every
+// node goes by the same keys, and each renewal is over.
 //
 // Mutations: go by one's own key though the store took another's; go by the keys before they are kept; seal one under the active key
 // in the file alone; put none back; bring the next key into use before every node has it, or by what they said before it was read;
-// have a use count that is for a store which was lost.
+// have a use count that is for a store which was lost; be done with a sign-out before every node goes by its use, by what one said of a
+// store that was lost, or by a key that was there; go by the ranks for what came after it.
 func TestWhateverANodeSealsOpensAtEveryOther(t *testing.T) {
 	var all sum
 	for seed := range uint64(worlds) {
@@ -573,7 +798,7 @@ func TestWhateverANodeSealsOpensAtEveryOther(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, over := context.WithCancel(t.Context())
 			w := &world{ctx: ctx, seed: seed, store: coordmemory.NewFleet(), drawn: map[string]int{}, sealed: map[string]bool{},
-				there: map[string]time.Time{},
+				there: map[string]time.Time{}, renewed: map[string]map[string]bool{},
 				passes: func(ctx context.Context, d time.Duration) error {
 					select {
 					case <-ctx.Done():
@@ -590,7 +815,7 @@ func TestWhateverANodeSealsOpensAtEveryOther(t *testing.T) {
 				w.doing.Go(func() { w.runs(n) })
 			}
 			changing, done := context.WithCancel(ctx)
-			if w.draw("does the key in the files change", 2) == 0 {
+			if w.changes = w.draw("does the key in the files change", 2) == 0; w.changes {
 				w.doing.Go(func() { w.person(changing) })
 			}
 			for range happenings {
@@ -614,7 +839,7 @@ func TestWhateverANodeSealsOpensAtEveryOther(t *testing.T) {
 	}
 	t.Logf("%d worlds: %+v", worlds, all)
 	if all.stores < worlds || all.disks < worlds || all.files < worlds || all.commands < worlds || all.late == 0 ||
-		all.sealed < 10*worlds || all.renewed < worlds || all.unlisted < worlds || all.looked == 0 {
+		all.sealed < 10*worlds || all.renewed < worlds || all.unlisted < worlds || all.looked == 0 || all.signedOut < worlds || all.restored < worlds/4 {
 		t.Errorf("too little came about in them: %+v", all)
 	}
 }
@@ -631,7 +856,11 @@ func (w *world) agree() {
 			continue
 		}
 		ring, _ := keys.Sealing().Ring()
-		says := fmt.Sprint(ring.ActiveID, " of ", slices.Sorted(maps.Keys(ring.Keys)))
+		letsIn, _ := keys.SignIns().Ring()
+		says := fmt.Sprint(ring.ActiveID, " of ", slices.Sorted(maps.Keys(ring.Keys)), " and lets people in by ", letsIn.ActiveID)
+		for _, key := range letsIn.Keys {
+			says += " " + key.ID
+		}
 		if first == "" {
 			first = says
 		}
@@ -641,6 +870,13 @@ func (w *world) agree() {
 		if next := keys.Stands().Next; next != nil {
 			w.never("in the end %s has %s still to come into use", n.name, next.ID)
 		}
+		w.mu.Lock()
+		for _, is := range w.over {
+			if is.life == w.lives {
+				w.letsIn(is, n)
+			}
+		}
+		w.mu.Unlock()
 		for _, under := range sealed {
 			if ring.Keys[under] == nil {
 				w.never("in the end %s doesn't open what is sealed under %s", n.name, under)

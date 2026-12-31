@@ -31,7 +31,7 @@ func signInOf(name string, at time.Time) coord.OAuthSignIn {
 		ID: uuid.New(), Name: name, Status: coord.OAuthSignInPending,
 		StartedAt: fleetAt(at).Started(), ExpiresAt: fleetAt(at).DeadlineIn(10 * time.Minute),
 		Sealed: "v1:k1:sealed-envelope",
-		By:     "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
+		By:     "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"), Credential: sessionOf("jane-doe"),
 	}
 }
 
@@ -156,10 +156,13 @@ func oauthGrantCases(fam coord.GrantFamily) []fleetCase {
 			if gone, err := h.f.DeleteOAuthSignIn(h.ctx, fam, "linear", read.Version); err != nil || !gone {
 				h.t.Fatalf("DeleteOAuthSignIn = (%v, %v)", gone, err)
 			}
-			unsealed := signInOf("linear", h.now())
-			unsealed.Sealed = ""
-			if _, _, err := h.f.CreateOAuthSignIn(h.ctx, fam, unsealed); err == nil {
-				h.t.Fatal("a pending sign-in with nothing to finish it with was written")
+			unsealed, endless := signInOf("linear", h.now()), signInOf("linear", h.now())
+			unsealed.Sealed, endless.Credential = "", ""
+			for what, s := range map[string]coord.OAuthSignIn{"with nothing to finish it with": unsealed,
+				"that no credential's end ends": endless} {
+				if _, _, err := h.f.CreateOAuthSignIn(h.ctx, fam, s); err == nil {
+					h.t.Fatalf("a pending sign-in %s was written", what)
+				}
 			}
 		},
 	}, {

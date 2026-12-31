@@ -312,17 +312,26 @@ func TestAPackageTheRegistryKeepsToItselfIsNotFound(t *testing.T) {
 			w.WriteHeader(status)
 		}
 	}
-	for name, answer := range map[string]http.HandlerFunc{
-		"not there":              refuse(http.StatusNotFound, ""),
-		"forbidden":              refuse(http.StatusForbidden, ""),
-		"a password":             refuse(http.StatusUnauthorized, `Basic realm="x"`),
-		"a token that won't do":  refuse(http.StatusUnauthorized, `Bearer realm="https://auth.example.com/token"`),
-		"a refusal with no word": refuse(http.StatusUnauthorized, ""),
+	token, bearer := body(`{"token":"t"}`), `Bearer realm="https://auth.example.com/token"`
+	for name, c := range map[string]struct {
+		answer, token http.HandlerFunc
+		read          string
+	}{
+		"not there":              {refuse(http.StatusNotFound, ""), token, "404"},
+		"forbidden":              {refuse(http.StatusForbidden, ""), token, "403"},
+		"a password":             {refuse(http.StatusUnauthorized, `Basic realm="x"`), token, "401 with no sign-in for anybody"},
+		"a token that won't do":  {refuse(http.StatusUnauthorized, bearer), token, "401 again after a sign-in"},
+		"a refusal with no word": {refuse(http.StatusUnauthorized, ""), token, "401 with no sign-in for anybody"},
+		"no token for anybody":   {refuse(http.StatusUnauthorized, bearer), refuse(http.StatusUnauthorized, bearer), "401"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := &shelf{answers: map[string]http.HandlerFunc{blobs + digest: answer, "/token": body(`{"token":"t"}`)}}
-			if _, err := client(t, s).Fetch(t.Context(), stripe, digest); !errors.Is(err, registry.ErrNotFound) {
-				t.Errorf("says %v, want %v", err, registry.ErrNotFound)
+			s := &shelf{answers: map[string]http.HandlerFunc{blobs + digest: c.answer, "/token": c.token}}
+			_, err := client(t, s).Fetch(t.Context(), stripe, digest)
+			// WHICH ANSWER IT WAS is for who asks for it: a person reads the same words of each.
+			var no *registry.NotFound
+			if !errors.Is(err, registry.ErrNotFound) || !errors.As(err, &no) || no.Answer != c.read ||
+				!strings.HasSuffix(err.Error(), ": "+registry.ErrNotFound.Error()) {
+				t.Errorf("says %v, read from %+v, want %v from %q", err, no, registry.ErrNotFound, c.read)
 			}
 			if n := len(s.requests()); n > 3 {
 				t.Errorf("asked %d times", n)

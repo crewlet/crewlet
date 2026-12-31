@@ -486,6 +486,35 @@ func TestAnUploadWhoseBodyStopsIsRefusedAsTheClients(t *testing.T) {
 	}
 }
 
+// signedOut is what a body ends in where whoever sent it was signed out meanwhile
+// (internal/api/auth).
+type signedOut struct{}
+
+func (signedOut) Error() string { return "signed out" }
+
+func (signedOut) Answer(w http.ResponseWriter) {
+	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
+}
+
+// AN UPLOAD WHOSE SENDER WAS SIGNED OUT MEANWHILE IS TOLD SO, and nothing of it is recorded.
+//
+// Mutation: answer it as a body that stopped.
+func TestAnUploadWhoseSenderWasSignedOutMeanwhileIsToldSo(t *testing.T) {
+	t.Parallel()
+	fake := newFakeFiles(t)
+	s := filesSurface(t, fake, chart{})
+	rec := httptest.NewRecorder()
+	s.upload(io.MultiReader(bytes.NewReader(content(objstore.MiB+10)), &failingReader{err: signedOut{}}), rec)
+	if said := answerOf(t, rec)["error"]; rec.Code != http.StatusUnauthorized || said != string(httpjson.CodeInvalidToken) {
+		t.Errorf("answered %d %v, want 401 %s", rec.Code, said, httpjson.CodeInvalidToken)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.puts) != 0 {
+		t.Error("a file was recorded that somebody sent who was signed out")
+	}
+}
+
 // AN UPLOAD REFUSED BY WHAT IS ALREADY KNOWN IS REFUSED BEFORE A BYTE IS
 // READ: a declared length over the cap is the one spelling of a 413 every
 // JSON surface answers, and a project that takes no files is named — rather

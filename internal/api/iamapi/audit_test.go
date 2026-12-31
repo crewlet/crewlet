@@ -218,7 +218,7 @@ func TestTheDirectoryNeedsATrail(t *testing.T) {
 		Authority: func(iam.Principal) iamapi.Writer {
 			return &fakeWriter{}
 		},
-		Opener: fakeOpener{},
+		Opener: fakeOpener{}, Keys: &fakeKeys{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "audit") {
 		t.Fatalf("building without a trail answered %v, want a refusal naming it", err)
@@ -231,7 +231,7 @@ func TestTheDirectoryNeedsTheFleetsTime(t *testing.T) {
 	t.Parallel()
 	_, err := iamapi.New(iamapi.Options{Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer { return &fakeWriter{} },
-		Opener:    fakeOpener{}, Audit: &recordingAudit{}, TokenIDs: func() []string { return nil },
+		Opener:    fakeOpener{}, Keys: &fakeKeys{}, Audit: &recordingAudit{}, TokenIDs: func() []string { return nil },
 		Seats: fakeSeats{}})
 	if err == nil || !strings.Contains(err.Error(), "Options.Fleet") {
 		t.Fatalf("building without the fleet's time answered %v, want a refusal naming Options.Fleet", err)
@@ -253,5 +253,17 @@ func TestTheDirectoryNeedsTheKeyringsOpener(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "opener") {
 		t.Fatalf("building without an opener answered %v, want a refusal naming it",
 			err)
+	}
+}
+
+// THE SURFACE IS REFUSED WITHOUT THE COMPANY'S OWN KEYS, by name, rather than built to sign everybody out but whoever has an older one.
+func TestTheDirectoryNeedsTheCompanysKeys(t *testing.T) {
+	t.Parallel()
+	_, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil), Directory: &fakeDirectory{},
+		Authority: func(iam.Principal) iamapi.Writer { return &fakeWriter{} },
+		Opener:    fakeOpener{}, Audit: &recordingAudit{}, TokenIDs: func() []string { return nil },
+		Seats: fakeSeats{}})
+	if err == nil || !strings.Contains(err.Error(), "own keys") {
+		t.Fatalf("building without the company's keys answered %v, want a refusal naming them", err)
 	}
 }

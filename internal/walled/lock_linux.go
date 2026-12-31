@@ -18,11 +18,12 @@ import (
 )
 
 // StartAgain gives up what this process has but for keep, and starts this binary again
-// with the arguments that argv makes of the wall's name. That one is held as a whole from
-// its first instruction: Landlock holds one thread and what that thread starts, and Go
-// cannot run a call on every thread of a binary that loads C libraries, as this one does
-// for its database ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
-func StartAgain(keep Keep, argv func(wall string) []string) error {
+// with the arguments that argv makes of the wall's name and of what [Keep].Dir is called from
+// then on. That one is held as a whole from its first instruction: Landlock holds one thread
+// and what that thread starts, as giving up root's rights does, and Go cannot run a call on
+// every thread of a binary that loads C libraries, as this one does for its database
+// ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
+func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	// The thread that is held is the one that starts the binary again.
 	runtime.LockOSThread()
 	yield()
@@ -48,15 +49,55 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
 	}
-	wall, err := landlock(keep.Dir, keep.Writes)
+	dir, err := giveUpRights(keep.Dir)
+	if err != nil {
+		return err
+	}
+	wall, err := landlock(dir, keep.Writes)
 	if err != nil {
 		return err
 	}
 	if wall == "" && keep.Must {
 		return ErrNoLock
 	}
-	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
-	return fmt.Errorf("starting itself again: %w", err)
+	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, dir)...), os.Environ())
+	if errors.Is(err, unix.EACCES) {
+		self, _ := os.Readlink(sandbox.SelfExe())
+		err = fmt.Errorf("%w: %s has to be root's own, or executable for everybody (chmod a+x)", err, self)
+	}
+	return fmt.Errorf("starting itself again, with no right of root's: %w", err)
+}
+
+// giveUpRights leaves this thread, and what it starts, none of root's rights
+// (capabilities(7)), whether its engine has them all or the one to listen at port 25. New
+// privileges have to be given up before: a program that root starts would else have them all
+// again. What it could be given (its bounding set) stays, since the kernel starts no binary
+// that has a right of its own, by setcap, where that is not in there.
+//
+// Root gets through somebody else's closed folders by such a right, so the process first goes
+// to dir, and what is returned names that without a way there.
+func giveUpRights(dir string) (string, error) {
+	// Read here, since capget leaves out what an AppArmor profile keeps from use.
+	own, err := os.ReadFile("/proc/thread-self/status")
+	if err != nil {
+		return "", fmt.Errorf("reading which of root's rights it has: %w", err)
+	}
+	// An ordinary user has none, and a service's filter can end him for the call.
+	if !entitled(own) {
+		return dir, nil
+	}
+	if dir != "" {
+		if err := unix.Chdir(dir); err != nil {
+			return "", fmt.Errorf("going to its folder %s: %w", dir, err)
+		}
+		dir = Here
+	}
+	version := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var none [2]unix.CapUserData // of the 64 there can be, in two halves
+	if err := unix.Capset(&version, &none[0]); err != nil {
+		return "", fmt.Errorf("giving up root's rights, for which a filter around the engine has to let it call capset: %w", err)
+	}
+	return dir, nil
 }
 
 // keepDescriptors has every descriptor past the standard three closed when this
@@ -211,15 +252,23 @@ func executable() ([]string, error) {
 	return files, nil
 }
 
-// RefuseStarts has this process open no socket and start no program, from before it
-// reads what somebody else wrote. It is what Landlock leaves out: that knows TCP alone,
-// which a socket for multipath TCP, or for UDP, is not, and a kernel can be without it.
-func RefuseStarts() error {
-	return seccomp(slices.Concat(ownNumbers, each(refuse, unix.SYS_SOCKET, unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_PTRACE,
+// RefuseStarts has this process open no socket, start no program, get into no other namespace
+// and take no memory out of the machine's use, from before it reads what somebody else wrote. It
+// is what Landlock leaves out: that knows TCP alone, which a socket for multipath TCP, or for
+// UDP, is not, and a kernel can be without it.
+func RefuseStarts() error { return seccomp(loading()) }
+
+// loading is the filter [RefuseStarts] sets.
+func loading() []unix.SockFilter {
+	return slices.Concat(ownNumbers, each(refuse, unix.SYS_SOCKET, unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_PTRACE,
 		// What makes calls of its own, past any filter, and what opens a
 		// process or a program to this one.
-		unix.SYS_IO_URING_SETUP, unix.SYS_BPF, unix.SYS_PIDFD_OPEN, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV),
-		[]unix.SockFilter{bpfEnd(allow)}))
+		unix.SYS_IO_URING_SETUP, unix.SYS_BPF, unix.SYS_PIDFD_OPEN, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
+		// What gives a thread that runs another namespace, as [starts] refuses a new one.
+		unix.SYS_UNSHARE, unix.SYS_SETNS,
+		// What gives an advice as madvise does, to this process too.
+		unix.SYS_PROCESS_MADVISE),
+		advises, starts(), []unix.SockFilter{bpfEnd(allow)})
 }
 
 // GiveUp leaves this process the system calls a Go program makes to run on what it
@@ -258,16 +307,34 @@ func seccomp(prog []unix.SockFilter) error {
 	return nil
 }
 
-// allowed are the calls such a process makes whatever their arguments. The most frequent
-// come first, since the kernel goes down the list for each call.
-var allowed = []uintptr{
+// often and seldom are the calls such a process makes whatever their arguments. The most
+// frequent come first, since the kernel goes down the list for each call, and madvise
+// ([advises]) between the two.
+var often = []uintptr{
 	unix.SYS_FUTEX, unix.SYS_READ, unix.SYS_WRITE, unix.SYS_EPOLL_PWAIT, unix.SYS_NANOSLEEP, unix.SYS_SCHED_YIELD,
-	unix.SYS_MADVISE, unix.SYS_MUNMAP, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
+}
+
+var seldom = []uintptr{
+	unix.SYS_MUNMAP, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
 	unix.SYS_CLOCK_NANOSLEEP, unix.SYS_RESTART_SYSCALL, unix.SYS_MINCORE,
 	unix.SYS_CLOSE, unix.SYS_EPOLL_CREATE1, unix.SYS_EPOLL_CTL, unix.SYS_EVENTFD2,
 	unix.SYS_RT_SIGRETURN, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGACTION, unix.SYS_SIGALTSTACK,
 	unix.SYS_SET_ROBUST_LIST, unix.SYS_RSEQ, unix.SYS_SCHED_GETAFFINITY, unix.SYS_EXIT, unix.SYS_EXIT_GROUP,
 }
+
+// advises allows madvise but for the two advices by which root takes a page of the machine's
+// memory out of use. They are refused by name: which others Go and a C library give changes
+// with their versions, and none of those is root's alone.
+var advises = but(unix.SYS_MADVISE, 2, unix.MADV_HWPOISON, softOffline)
+
+// softOffline is MADV_SOFT_OFFLINE of the kernel's asm-generic/mman-common.h, which
+// x/sys/unix does not have.
+const softOffline = 101
+
+// namespaces are all the flags that start a thread or a process in a namespace of its own:
+// root's alone, but for that of users, where whoever starts one is its root.
+const namespaces = unix.CLONE_NEWNS | unix.CLONE_NEWCGROUP | unix.CLONE_NEWUTS | unix.CLONE_NEWIPC |
+	unix.CLONE_NEWUSER | unix.CLONE_NEWPID | unix.CLONE_NEWNET | unix.CLONE_NEWTIME
 
 // The answers a filter gives. A C library that hears unknown of clone3 starts its
 // threads with clone, whose flags a filter can read.
@@ -322,9 +389,26 @@ func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 }
 
 // only allows a call where its argument n is one of the values, and else refuses it.
-func only(nr uint32, n uint32, values ...uintptr) []unix.SockFilter {
+func only(nr, n uint32, values ...uintptr) []unix.SockFilter { return by(nr, n, allow, refuse, values) }
+
+// but refuses a call where its argument n is one of the values, and else allows it.
+func but(nr, n uint32, values ...uintptr) []unix.SockFilter { return by(nr, n, refuse, allow, values) }
+
+// by answers a call one way where its argument n is one of the values, and else the other.
+func by(nr, n, one, other uint32, values []uintptr) []unix.SockFilter {
 	return slices.Concat([]unix.SockFilter{bpfWhen(nr, uint8(2*len(values)+2)), bpfLoad(argument(n))}, //nolint:gosec // a few
-		each(allow, values...), []unix.SockFilter{bpfEnd(refuse)})
+		each(one, values...), []unix.SockFilter{bpfEnd(other)})
+}
+
+// starts allows a thread or a process that is started with each of the flags in shared, and in
+// no namespace of its own.
+func starts(shared ...uint32) []unix.SockFilter {
+	n := uint8(len(shared)) //nolint:gosec // two at the most
+	prog := []unix.SockFilter{bpfWhen(unix.SYS_CLONE, n+4), bpfLoad(argument(0))}
+	for i, flag := range shared {
+		prog = append(prog, bpfAny(flag, n-uint8(i))) //nolint:gosec // less than n
+	}
+	return append(prog, bpfAny(namespaces, 1), bpfEnd(refuse), bpfEnd(allow), bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
 }
 
 // computing is the filter [GiveUp] sets for process pid.
@@ -335,18 +419,11 @@ func computing(pid uint32) []unix.SockFilter {
 // computes allows what a Go program does to run on what it already has. What it starts has to
 // be started with each of the flags in shared.
 func computes(pid uint32, shared ...uint32) []unix.SockFilter {
-	prog := each(allow, allowed...)
+	prog := slices.Concat(each(allow, often...), advises, each(allow, seldom...))
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {
 		prog = append(prog, bpfWhen(nr, 4), bpfLoad(argument(2)), bpfAny(unix.PROT_EXEC, 1), bpfEnd(refuse), bpfEnd(allow))
 	}
-	n := uint8(len(shared)) //nolint:gosec // one or two
-	prog = append(prog, bpfWhen(unix.SYS_CLONE, n+3), bpfLoad(argument(0)))
-	for i, flag := range shared {
-		prog = append(prog, bpfAny(flag, n-uint8(i))) //nolint:gosec // less than n
-	}
-	return append(prog, bpfEnd(allow), bpfEnd(refuse),
-		bpfWhen(unix.SYS_TGKILL, 4), bpfLoad(argument(0)), bpfWhen(pid, 1), bpfEnd(allow), bpfEnd(refuse),
-		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
+	return slices.Concat(prog, only(unix.SYS_TGKILL, 0, uintptr(pid)), starts(shared...))
 }
 
 // talking is the filter of a process that computes and talks on the sockets it is handed

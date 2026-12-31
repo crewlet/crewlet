@@ -47,13 +47,35 @@
 // ([Said]). ONCE EVERY NODE THAT RUNS HAS SAID SO THE KEY COMES INTO USE, so that none is handed anything under one that it lacks.
 // Whoever doesn't run then reads the keys as it starts. What was sealed before stays under the key that it is under.
 //
-// The next one is the newest of those whose rank is above that of the one in use. So of two that were made at once, one comes into
-// use, and the other never does. Nothing hangs on who takes a step, or on how many do at a time: each is an entry that the store
-// takes once.
+// The next one is the newest of those whose rank is above that of the one in use, but for any that a sign-out ended (below). So of two
+// that were made at once, one comes into use, and the other never does. Nothing hangs on who takes a step, or on how many do at a
+// time: each is an entry that the store takes once.
 //
 // A NODE THAT CAN'T OPEN THE NEXT ONE HOLDS THE RENEWAL UP. A person who changed the key in the files and left one out would find that
 // out from a node that can't open what the others seal, months after everything seemed well. A next one that nobody can open any more,
 // as where the only file with its key is gone, gives way to another.
+//
+// # Where somebody else may have one
+//
+// No key is ever taken out, so what is signed under one that got out would count for good. A KEY MAY SIGN EVERYBODY OUT
+// ([Keys.SignOut]): once it is in use, or one that came after it, nothing counts that any other signed for a person
+// ([Keys.SignIns]), and none of the others comes into use again.
+//
+// EACH KEY SAYS WHICH ONE THAT DID SO IT CAME AFTER: the last that its maker had read ([coord.FleetKey.After]). One that was anywhere
+// before says so of none, whatever its rank and however late it comes: as where it was made at the same moment, or where a node that was
+// away brings it back out of a store that was lost.
+//
+// IT IS OVER ONCE EACH NODE THAT RUNS HAS SAID THAT IT GOES BY THAT USE, by its number and the store's name. Whoever brings the next use
+// has read the last one, so that each later one only leaves less that counts. What a node said of another store says nothing of this one.
+//
+// A NODE THAT CAN'T OPEN THE ONE IN USE LETS NOBODY IN BY ONE THAT WAS ENDED EITHER: it signs people in under a key that no other has.
+//
+// Where the store took the place of a lost one, a node that was away since before may be the first to bring a key into use there. What
+// was ended counts again then, until a key that came after the sign-out is back in use. What somebody made with it that outlasts a session, as a
+// machine token, ends once everybody is signed out again.
+//
+// What a run in a box, a check or another node shows still counts under every key. A box's token counts for its own run alone, and a
+// node is heard over the broker, which the key in the files lets in and none of the fleet's does.
 //
 // # What a node keeps by itself
 //
@@ -139,7 +161,10 @@ type Keys struct {
 	sealing *keyring.Live[secrets.Keyring]
 	signing *keyring.Live[recordseal.Keyring]
 	tokens  *keyring.Live[runtoken.Material]
+	signIns *keyring.Live[runtoken.Material]
 	last    atomic.Pointer[asRead] // what came of the last time that they were read. Behind the rings, never ahead of them
+
+	lone runtoken.KeyMaterial // what it signs people in under where nothing that it opens counts for that. No other node has it
 }
 
 // asRead is what a node knows of them once it has read them.
@@ -184,7 +209,7 @@ func Kept(ctx context.Context, cfg Config) (keyring.Source[secrets.Keyring], err
 		if err := cfg.New(ctx); err != nil {
 			return nil, err
 		}
-		made, err := k.makes(1, beside())
+		made, err := k.makes(coord.FleetKey{Rank: 1, MadeAt: beside()})
 		if err != nil {
 			return nil, err
 		}
@@ -209,8 +234,13 @@ func newKeys(cfg Config) (*Keys, error) {
 	}
 	k := &Keys{cfg: cfg, under: map[string]secrets.Cipher{}, reading: make(chan struct{}, 1), opened: map[string][]byte{},
 		sealing: keyring.NewLive(secrets.Keyring{}), signing: keyring.NewLive(recordseal.Keyring{}),
-		tokens: keyring.NewLive(runtoken.Material{})}
+		tokens: keyring.NewLive(runtoken.Material{}), signIns: keyring.NewLive(runtoken.Material{})}
 	k.last.Store(&asRead{})
+	id, key, err := draws()
+	if err != nil {
+		return nil, err
+	}
+	k.lone = runtoken.KeyMaterial{ID: id, Material: secrets.EncodeKey(key)}
 	for name := range cfg.File.Keys {
 		cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: name, Keys: cfg.File.Keys})
 		if err != nil {
@@ -227,8 +257,11 @@ func (k *Keys) Sealing() keyring.Source[secrets.Keyring] { return k.sealing }
 // Signing is the ring that the logs' records are signed under. It has the same keys.
 func (k *Keys) Signing() recordseal.Source { return k.signing }
 
-// Tokens is the ring that every other token and request is signed under. It has the same keys.
+// Tokens is the ring that what a run in a box or a check shows is signed under. It has the same keys.
 func (k *Keys) Tokens() runtoken.Source { return k.tokens }
+
+// SignIns is the ring that whatever lets a person in is signed under: of the same keys, those that came after everybody was signed out last.
+func (k *Keys) SignIns() runtoken.Source { return k.signIns }
 
 // Look has the node read them now, instead of once it hears of a change. AFTERWARDS IT HAS EACH KEY THAT WAS IN USE AS IT WAS
 // CALLED and that its file opens. So whoever meets something under a key that the node lacks calls this before that key counts as
@@ -392,7 +425,7 @@ func (k *Keys) settled(ctx context.Context, own []coord.FleetKey, starts bool) (
 				// ONE MORE LOOK. A node that made the first key since goes on to make what this one was refused for.
 				continue
 			}
-			made, err := k.makes(1, beside())
+			made, err := k.makes(coord.FleetKey{Rank: 1, MadeAt: beside()})
 			if err != nil {
 				return nil, err
 			}
@@ -494,20 +527,26 @@ func (k *Keys) lacking(held, own []coord.FleetKey) ([]coord.FleetKey, error) {
 // beside is now, by this node's own clock: that of one which starts, or of a command, neither of which knows the fleet's time.
 func beside() fleettime.Started { return fleettime.New(nil, nil).Started() }
 
-// makes is a key of that rank that the node makes at that time, sealed under each in its file.
-func (k *Keys) makes(rank int, at fleettime.Started) (coord.FleetKey, error) {
-	key, err := secrets.GenerateKey()
+// makes is a key that the node makes as is says, with a name of its own, sealed under each in its file.
+func (k *Keys) makes(is coord.FleetKey) (coord.FleetKey, error) {
+	id, key, err := draws()
 	if err != nil {
-		return coord.FleetKey{}, fmt.Errorf("fleetkeys: make a key for the fleet: %w", err)
+		return coord.FleetKey{}, err
 	}
-	id, err := name()
-	if err != nil {
-		return coord.FleetKey{}, fmt.Errorf("fleetkeys: name a key for the fleet: %w", err)
-	}
-	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: at, By: k.cfg.Node}
-	k.opened[is.ID] = key
+	is.ID, is.By, k.opened[id] = id, k.cfg.Node, key
 	made, _, err := k.sealed(is)
 	return made, err
+}
+
+// draws is a new key and its name.
+func draws() (id string, key []byte, err error) {
+	if key, err = secrets.GenerateKey(); err != nil {
+		return "", nil, fmt.Errorf("fleetkeys: make a key: %w", err)
+	}
+	if id, err = name(); err != nil {
+		return "", nil, fmt.Errorf("fleetkeys: name a key: %w", err)
+	}
+	return id, key, nil
 }
 
 // name draws one, of a key or of a store.
@@ -571,9 +610,10 @@ func (k *Keys) sealed(is coord.FleetKey) (_ coord.FleetKey, more bool, err error
 func (k *Keys) goesBy(ctx context.Context, held []coord.FleetKey) {
 	sealing := secrets.Keyring{Keys: map[string][]byte{}}
 	var signing recordseal.Keyring
-	var tokens runtoken.Material
-	before, stands := k.last.Load(), standing(held)
-	says := Said{Node: k.cfg.Node}
+	var tokens, signIns runtoken.Material
+	inUse, _ := last(held)
+	before, stands, out := k.last.Load(), standing(held), outBy(inUse)
+	says := Said{Node: k.cfg.Node, Store: inUse.Store, Use: inUse.Use}
 	var needs, lacks []string
 	defer func() { k.last.Store(&asRead{stands, says, needs, lacks}) }()
 	for _, is := range each(held) {
@@ -594,29 +634,45 @@ func (k *Keys) goesBy(ctx context.Context, held []coord.FleetKey) {
 			}
 			continue
 		}
-		says.Newest = is.ID
 		material := secrets.EncodeKey(key)
 		sealing.Keys[is.ID] = key
 		signing.Keys = append(signing.Keys, recordseal.Key{ID: is.ID, Material: material})
 		tokens.Keys = append(tokens.Keys, runtoken.KeyMaterial{ID: is.ID, Material: material})
+		if cameAfter(held, is, out) {
+			says.Newest, signIns.Keys = is.ID, append(signIns.Keys, runtoken.KeyMaterial{ID: is.ID, Material: material})
+		}
 	}
 	for _, is := range slices.SortedFunc(slices.Values(held), byUse) {
 		if used(is) && !k.closed(is) {
-			sealing.ActiveID, signing.ActiveID, tokens.ActiveID = is.ID, is.ID, is.ID
+			sealing.ActiveID, signing.ActiveID, tokens.ActiveID, signIns.ActiveID = is.ID, is.ID, is.ID, is.ID
 			sealing.DerivesFrom = cmp.Or(sealing.DerivesFrom, is.ID)
 		}
 	}
 	if sealing.ActiveID == "" {
-		says.Newest = before.says.Newest
+		says.Newest, says.Store, says.Use = before.says.Newest, before.says.Store, before.says.Use
 		return
+	}
+	if !slices.ContainsFunc(signIns.Keys, func(key runtoken.KeyMaterial) bool { return key.ID == signIns.ActiveID }) {
+		signIns.Keys, signIns.ActiveID = append(signIns.Keys, k.lone), k.lone.ID
 	}
 	k.sealing.Replace(sealing)
 	k.signing.Replace(signing)
 	k.tokens.Replace(tokens)
+	k.signIns.Replace(signIns)
 }
 
-// about is what a key is sealed for: its name and its rank among the others, so that nobody passes it off as another.
-func about(is coord.FleetKey) string { return fmt.Sprintf("fleet key %s %d", is.ID, is.Rank) }
+// about is what a key is sealed for: its name, its rank among the others, which one it came after and what it signs everybody out for, so
+// that nobody passes it off as another.
+func about(is coord.FleetKey) string {
+	what := fmt.Sprintf("fleet key %s %d", is.ID, is.Rank)
+	if is.After != "" {
+		what += " after " + is.After
+	}
+	if is.SignsOut != "" {
+		what += " signs out for " + is.SignsOut
+	}
+	return what
+}
 
 // here is what counts of entries in the store that they were read from. A USE THAT IS FOR ANOTHER ONE DOESN'T, but its key stays, in
 // no use.

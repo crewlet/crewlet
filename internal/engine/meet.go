@@ -249,7 +249,7 @@ func meetHeardOf(waited meetWaited) builtin.MeetHeard {
 		Awaits: waited.Stands.Awaits, Others: waited.Stands.Others, Asked: waited.Stands.Asked}
 	for _, h := range waited.Heard {
 		msg := meetMessageOf(h.msg)
-		msg.Relation = h.wake.Relation
+		msg.Relation = h.wake.WriterIs()
 		out.Messages = append(out.Messages, msg)
 	}
 	return out

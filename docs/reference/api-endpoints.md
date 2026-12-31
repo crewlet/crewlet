@@ -35,8 +35,10 @@ Three deadlines bound a request on **every** route, each covering a phase the ot
 | Phase | Bound | What it stops |
 |---|---|---|
 | Request line and headers | 10 s | A connection opened and left silent. |
-| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a 25 MiB webhook delivery, at about 7 Mbit/s. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
+| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a module's archive of 32 MiB, at about 9 Mbit/s, and a 6 MiB webhook delivery at about 2. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
 | Between keep-alive requests | 60 s | A client that finished a request and went quiet while holding its connection slot. |
+
+**A body that takes more than a second to arrive has its request judged twice**: as it comes in, and once more by the same session or token when the last of the body is there. Where that has ended meanwhile, the request changes nothing and is answered as one sent then would be.
 
 A body that misses its deadline fails like any truncated delivery: `400` `unreadable_body` (logged as `webhook_body_unreadable` on a webhook path). There is **no** whole-request timeout: it would have to fit the largest body on the slowest link, bounding nothing on a small one. Long-lived responses, [`WS /ws/stream`](#ws-wsstream) above all, bound themselves.
 
@@ -322,7 +324,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{url, app}` per connection to a module whose pages can be linked, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (the first part of each organization, group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
-| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened` where they do not open on this node). **Takes `admin`, or a person a rule names in `escalate_to`** |
+| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened`, a sentence, in their place where they do not open on this node, and on a command for a server for a reader who may not read [the servers' audit](../integrations/ssh.md#the-audit)). **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `GET` | `/delegated-decisions/repositories` | What a [rule's required checks](../guides/delegated-decisions.md#checks-a-rule-requires) can name at the company's code hosts: `connected` (false for a company with none) and `repos`, every repository an agent's own account there covers under an owner the company names, each once, `{repo, default_branch, archived}` with `repo` as `owner/name`, any groups between the two. Read as the agents there when asked; `unread` says why a host's could not be listed. **Takes `admin`** |
 | `GET` | `/delegated-decisions/branches` | One of those repositories' branches, `repo=owner/name`: `{repo, branches, more, unread?}`, the first 300 in the host's order, `more` saying it holds more. A `repo` without an owner is `400 bad_params`; one under an owner no code host of the company's names, or that no agent there covers, answers no branches and `unread` saying so. **Takes `admin`** |
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from what was reported on the branch's newest commit, leaving out any an agent's own account or nobody known reported, since neither passes a declared check. An account that may not read checks answers none and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
@@ -765,7 +767,7 @@ person it is put to. The body is a call's `trigger`, `prompt`,
 `partial_round` and the `arguments` of each `running_calls` entry, an `llm_history` entry's
 `payload`, and an executor's `task_description`, `question`,
 `question_context`, `decision`, `held_call`, `held_arguments`, `reply`, `bridge_calls` and `bridge_elided_calls` (`held_call` also
-to the person the question is put to, `held_arguments` never). A status reader receives the rest with **`body_withheld:
+to the person the question is put to, `held_arguments` to whoever may answer the call). A status reader receives the rest with **`body_withheld:
 true`** and the body's version counters at zero, so a client never marks the
 call stale and asks for a body it will not be sent. A work item a call or a
 turn names (`work_item`, an `llm_history` entry's `work_item` and `task_id`
@@ -981,7 +983,7 @@ exemption list and nothing ever will be.
 | `GET /iam/credentials[?person=]` | the person themselves, or `admin` |
 | `POST /iam/credentials[?person=]` | the person themselves, from their own session; `admin` for a **service account** only; never a request presenting a machine token |
 | `DELETE /iam/credentials/{id}[?person=]` | the person themselves, or `admin`; revoking a password, a second factor or the recovery codes needs a person present, so a machine token revokes machine tokens only (`403 token_refused`, nothing written, whether or not the node had listed the credential before). Revoking a person's **last** authenticator app revokes their recovery codes in the same record, each announced, because codes alone are a second factor every sign-in would ask for with only those single-use answers |
-| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. A node that hasn't measured its clock yet waits for that first, up to 30 seconds, and makes the end also if the caller is gone by then. If it still can't, the answer carries `clock_unmeasured: true` and a `detail`: after a restore, send it once more later, under a new key. Where an earlier try under the same key may have made it, the answer carries `clock_unknown: true` instead: whether that one was measured isn't known ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
+| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. It first brings another key of the fleet's own into use, within 10 seconds, so that nothing counts any more which an older one signed for a person, and makes the end also if the caller is gone by then. Where an older one may still count, the answer carries `older_keys_accepted: true`, a `detail`, and in `waits_for` each `node` that doesn't go by the new key yet, with the keys that its file `needs`: send it once more after that, under a new `Idempotency-Key` ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
 | `GET /iam/seats[?unheld=true]` | **everybody**: each holder's name and kind to every reader, their person id, login and stage to an administrator and the holder themselves, and the open invitations and `?unheld=true` to an administrator alone (`403` naming `["admin"]` otherwise) |
 | `GET /iam/check` | `admin` |
 | `GET /iam/node-tokens` | `admin` |
@@ -2515,7 +2517,9 @@ its code: `{"id", "entry", "node", "url", "code", "status": "pending",
 "started_at", "expires_at"}`. The person approves at the vendor's page; nothing
 is pasted back. On approval the node seals the login as the model's credential
 bundle and re-activates, so every node restores it, and the record's `reload`
-names the revision. `GET /llm/device-sign-ins/{id}` reads it (`status`
+names the revision. One approved after the [session that started
+it](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) has
+ended is not kept, and has `failed`. `GET /llm/device-sign-ins/{id}` reads it (`status`
 `starting`, `pending`, `approved`, `failed`, `expired` or `cancelled`, a
 `detail` on failure) until ten minutes after its code expires, then `404`.
 `DELETE /llm/device-sign-ins/{id}` cancels it: `200 {"id", "status":
@@ -3406,7 +3410,7 @@ Every action but `keep` is carried by a sync, and one asked while a sync of the 
 
 Where an app sends a person's browser back to from a trip that `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/trip` began ([above](#each-agents-access-to-an-integration)): one address for every agent and every trip at the connection. `GET /trips/{connection}/go` is the page they left from. Both are the dashboard's, on `api.port` alone, and act for whoever its session cookie says is there.
 
-Both take `state`, which the engine sealed under the fleet's keyring for one person, agent, connection and trip. It is good once, for ten minutes. That it was handed out and that it was used are in the [coordination store](../concepts/coordination.md#what-the-fleet-shares), so any node takes back whom another sent out. What came back in the address is as good as a password for a while, so it is neither logged nor shown.
+Both take `state`, which the engine sealed under the fleet's keyring for one person, agent, connection and trip. It is good once, for ten minutes, and while the [session stands that they set out in](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it). That it was handed out and that it was used are in the [coordination store](../concepts/coordination.md#what-the-fleet-shares), so any node takes back whom another sent out. What came back in the address is as good as a password for a while, so it is neither logged nor shown.
 
 - **`/trips/{connection}/go`** has the module's program say where to go, and sends the browser on: `303` to an address, or a page with a form that their own browser sends, by itself as it is first opened. The address is at one of the module's hosts or of its vendor's pages, or it is no answer. It uses nothing up.
 - **`/trips/{connection}`** uses the state up, then has the program see to what the app added to the address. The secrets it brings are sealed before it reads on, and whatever a trip that it refuses replaced is put back. The agent's account is then looked at again. Closing the tab stops none of it. It answers `303`, to the trip that follows where the program names one, else to the agent's row.
@@ -3414,12 +3418,12 @@ Both take `state`, which the engine sealed under the fleet's keyring for one per
 Either answers a page where it goes no further:
 
 - `200`, on the way back alone: the address has no `state` at all. Some apps hand it on from one of their pages and not from another, and send people here after a later change as well. The page says that there is nothing to take over, and to press **Done, check again** on the agent's row. It asks for no session, uses nothing up and doesn't say whether there is such a connection.
-- `400`: a state that is forged, over, used, somebody else's or another connection's. All get the same words, to begin again in Crewlet, and the program is asked nothing.
+- `400`: a state that is forged, over, used, somebody else's, another connection's or of a session that has ended. All get the same words, to begin again in Crewlet, and the program is asked nothing.
 - `401`, and what the guard refuses a person's session with: sign in as whoever pressed the button, then reload.
 - `403`: they may no longer connect agents. How recently they proved who they are isn't asked again.
 - `409`: the program refuses, in its words, or the agent, its connection or the trip is gone.
 - `500`: the program failed, in the words it is said in everywhere.
-- `503` with a `Retry-After`: this node can't tell who they are, what they may do or whether the state was used. Nothing is used up: reload.
+- `503` with a `Retry-After`: this node can't tell who they are, what they may do, whether the session that they set out in stands or whether the state was used. Nothing is used up: reload.
 
 Every answer is `Cache-Control: no-store`, with a policy of its own (see [Security headers on every response](#security-headers-on-every-response)).
 
@@ -6490,10 +6494,10 @@ A log the gesture did not finish also carries **`actions`** (what to do, in orde
 
 | Action | What the operator does | Where the gate answers it |
 |---|---|---|
-| `retry_same_op` | Send the same request again with the answer's `op_id` | An `unknown` outcome (unless `unvouched`), a lost race, a failure before the write answered, and a refusal that clears on its own (`behind`, `deferred`, `floor_unknown`, `below_floor`, `eviction_unknown`); a gate refusal (`evicted`, `abandoned`) of **another node's copy** of the operation, which this node's append was collapsed onto (`hint` names that node): the reason is that node's standing, so this node finishes it once the log's duplicate window (two minutes from when the copy landed) has passed; `503 eviction_unjudged`; and `503 readmission_unjudged` (beside `other_node`) |
+| `retry_same_op` | Send the same request again with the answer's `op_id` | An `unknown` outcome (unless `unvouched`), a lost race, a failure before the write answered, and a refusal that clears on its own (`behind`, `deferred`, `floor_unknown`, `below_floor`, `eviction_unknown`, `store_unreadable`); a gate refusal (`evicted`, `abandoned`) of **another node's copy** of the operation, which this node's append was collapsed onto (`hint` names that node): the reason is that node's standing, so this node finishes it once the log's duplicate window (two minutes from when the copy landed) has passed; `503 eviction_unjudged`; and `503 readmission_unjudged` (beside `other_node`) |
 | `new_gesture` | Start a new gesture, without `op_id` | `superseded` (the operation's record landed and a later gate record on the same node undid it, e.g. an eviction retried after a readmission) and `op_reused` (an operation id that already names a record on another object) |
 | `force` | Send the same gesture again with `force=true` | `409 eviction_refused`, `503 eviction_unjudged`, and `409 readmission_refused` of a node whose rows are of an earlier generation, of one that a restore took from the log, or of a deleted log. The `hint` says what it costs |
-| `other_node` | Send it, with the same `op_id`, through another node the fleet still counts | This node's own standing or record: `evicted` (this node is evicted), `abandoned` (this node wrote the record in a generation a reanchor abandoned; use a node on the log's current generation), a `wrong_stream` where a log built again lost its first records, an `unvouched` unknown, and beside `retry_same_op` on `deferred`, `below_floor` and `503 readmission_unjudged`. An `abandoned` refusal, and an `evicted` one whose `hint` says the gesture's own record on that log applies nowhere, is a record that landed and applies nowhere: it holds the `op_id` on that log for the duplicate window (two minutes) from when it landed, and the same `op_id` sent sooner, through any node, is answered the same way, so `hint` says to wait that out first. An `evicted` refusal held at another operation's record (the newest on the log's subject when the gesture's answer was lost, possibly a healthy peer's) is this node's own eviction: send it through another node at once; if this node's own record did land, that node's answer says so and when |
+| `other_node` | Send it, with the same `op_id`, through another node the fleet still counts | This node's own standing or record: `evicted` (this node is evicted), `abandoned` (this node wrote the record in a generation a reanchor abandoned; use a node on the log's current generation), a `wrong_stream` where a log built again lost its first records, an `unvouched` unknown, and beside `retry_same_op` on `deferred`, `below_floor`, `store_unreadable` and `503 readmission_unjudged`. An `abandoned` refusal, and an `evicted` one whose `hint` says the gesture's own record on that log applies nowhere, is a record that landed and applies nowhere: it holds the `op_id` on that log for the duplicate window (two minutes) from when it landed, and the same `op_id` sent sooner, through any node, is answered the same way, so `hint` says to wait that out first. An `evicted` refusal held at another operation's record (the newest on the log's subject when the gesture's answer was lost, possibly a healthy peer's) is this node's own eviction: send it through another node at once; if this node's own record did land, that node's answer says so and when |
 | `reanchor` | [Re-anchor the log](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) first, then send the same request with the same `op_id` | `wrong_stream`, but on a log [built again under this node's rows](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again), which answers `other_node` |
 | `more_room` | [Raise the log's ceiling](../guides/retention.md#changing-a-logs-ceiling), then send the same request with the same `op_id` | `log_full`: a gate record is admitted into the log's [gate reserve](../guides/retention.md#the-gate-reserve), so this is a log full to its broker ceiling past even that |
 | `wait` | Wait for what `hint` names to clear, then run it again; a client reads the answer's `error` beside the action | `409 eviction_refused` (the node to be gone), `409 readmission_refused` (the node to catch up, or to take a snapshot) |
@@ -6833,7 +6837,7 @@ A turn asked with `"mode": "brief"` answers with one `brief` card rather than pr
 
 A server-sent event stream read over `fetch`. Every frame is one event: `id` is `<turn_id>.<seq>`, `event` is the frame's kind (`conversation`, `page_context`, `status`, `delta`, `step`, `card`, `action`, `done`, `error`, `snapshot`), and `data` is the frame as one JSON line with its payload nested under a member named for its kind. `seq` counts from 1 and only grows within a turn, across the segments an approval resumes. A `: keepalive` comment is written every fifteen seconds.
 
-Send `Last-Event-ID` to resume: every frame after it is replayed. A client 512 frames behind is disconnected rather than dropped from, and resumes the same way. A resume after the last frame of an ended segment (a turn waiting on an approval, reopened at the transcript's `open_turn.after_seq`) answers `204 No Content`: the client holds the whole segment, its `done` included, and does not dial again until a decision hands it the next segment's `stream_url`. Frames the running node no longer keeps (it keeps them two minutes after a segment ends) are answered with a `snapshot` of the turn as its transcript holds it, then how it ended. A snapshot is one frame of at most 4 MiB, like every frame: a turn whose records pass that leaves out its oldest steps first, then its oldest cards that propose no change, then its oldest answers, then its proposals, never the question, and says so with `"cut": true`; the conversation's transcript still holds everything.
+Send `Last-Event-ID` to resume: every frame after it is replayed. A client 512 frames behind is disconnected rather than dropped from, and resumes the same way. A stream ends as the session it was opened in does, and the client's next dial is answered `401`. A resume after the last frame of an ended segment (a turn waiting on an approval, reopened at the transcript's `open_turn.after_seq`) answers `204 No Content`: the client holds the whole segment, its `done` included, and does not dial again until a decision hands it the next segment's `stream_url`. Frames the running node no longer keeps (it keeps them two minutes after a segment ends) are answered with a `snapshot` of the turn as its transcript holds it, then how it ended. A snapshot is one frame of at most 4 MiB, like every frame: a turn whose records pass that leaves out its oldest steps first, then its oldest cards that propose no change, then its oldest answers, then its proposals, never the question, and says so with `"cut": true`; the conversation's transcript still holds everything.
 
 A person holds at most four streams open on a node, and opens at most sixty a minute (ten at once) on a node and across the fleet; past either a stream is refused `429 assistant_busy` with a `Retry-After`, before anything is read.
 
@@ -9056,8 +9060,9 @@ for an asset. Its `acts` are what the agent said, or each change its program
 planned, and its `findings` what the program has to say beside them. `moved` is
 that the call is no longer the one that was asked about, so allowing it sends
 nothing.
-Once the call is answered or its run has moved on, `arguments` are redacted
-and `arguments_sha256` is empty: nothing is answered from them.
+Once the call is answered or its run has moved on, `arguments` are redacted, the
+command and standard input of an SSH operate command left out of them, and
+`arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH
 operate command, or `growth.spend.approve`, `growth.public.approve` and
 `growth.admin.approve` for a module's act), so a person
@@ -9157,7 +9162,9 @@ The address names the client, the callback (`/webhooks/mcp-oauth`), the
 challenge, the scopes, the server as the resource (RFC 8707), and a `state`
 that is the sign-in's id signed under the fleet keyring. It is answered here
 and nowhere else; the verifier never leaves the engine. A second start for one
-server replaces the first. The sign-in is good for 15 minutes.
+server replaces the first. The sign-in is good for 15 minutes, and [ends with the
+session](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it)
+it was started in.
 
 **Takes `secrets.write`**: an administrator with a [recent
 proof](#some-gestures-ask-how-recently-you-proved-who-you-are), never Ask
@@ -10264,7 +10271,7 @@ Every domain whose records wake somebody (Worklet's, Doclet's, chat's and Gitlet
 - the `reason` no node read it (`newer_record`, `newer_envelope`, `unknown_key` or `untranslatable`) and the `detail` that node met;
 - the record's `stored_at`, how many times it was `delivered`, when it was `dead_lettered_at`, and when the broker `kept_at` the entry and `expires_at` lets it go.
 
-All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from one copy of the dead-letter stream, which can be a moment behind the leader, so an entry kept a moment ago can be missing from one answer and present in the next. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
+All of it is the header the feed kept the entry under, read without the entry's frame, so no listing moves one. A feed's entries are read from the dead-letter stream's leader, so none that was kept before the request is missing, except [for about two seconds after a leader was replaced](../concepts/coordination.md#what-a-leader-read-does-not-promise). One dropped a moment ago can still be shown while a member of the broker is away. An entry a newer build kept is still listed, by its id and the broker's instants, with `decode_error` saying why this build cannot read it, and it can still be discarded. A feed whose subject could not be listed carries `list_error` and `entries: null`, never an empty list.
 
 ```json
 {
@@ -10516,9 +10523,13 @@ approvers, act, delegation, lapses_at}` (`lapses_at` set for a growth act
 alone, a day after `held_at`), sent with
 the question to the people it is put to, and `held_arguments`, what the call
 would send, opened from its seal under this node's fleet keyring (`null` where
-it does not open here), sent only to whom the run's body goes (an
-administrator and the seat's lead): as sent to a reader who may answer the
-call while it waits, redacted to every other. Both are
+it does not open here), sent to whoever may answer the call and to whom the
+run's body goes (an administrator and the seat's lead): as it stands to a reader
+who may answer the call while it waits; redacted to every other, with
+`(not kept on this record)` for the command and the standard input of an SSH
+operate command. The words a delegate wrote of such a command (`reason` and
+`findings` of each answer in `delegation.given`) go to whoever may answer it;
+for any other reader they are empty and `words_withheld` is true. Both are
 absent on any other run. Its `decision` offers `once`, `always` and `deny`,
 and it is answered only with [`POST /mcp-approvals/{id}`](#post-mcp-approvalsid):
 `answer_executor` refuses it.
@@ -10594,7 +10605,11 @@ by a string marker such as `(1.0 MiB not kept on the run's record, digest
 was not kept. `args_bytes` and `output_bytes` are set only on such a call, to
 the size in bytes of the whole arguments and the whole output, and absent where
 the log keeps the call whole: decide "partly kept" by them, never by
-reading a marker. `args` and `output` are served redacted, the log itself kept
+reading a marker. A [command for a server](../integrations/ssh.md#the-agents-tools)
+is kept on no log at any size: its value is `(not kept on this record)`, with no
+`args_bytes`, and so is the value of an argument that isn't what the tool takes
+there; one the tool doesn't take is named `other argument`. `args` and `output`
+are served redacted, the log itself kept
 as the run's harness was handed it: `args` value by value, still one JSON
 object, `args_bytes` still the logged arguments' whole size, and an output the
 log cut as the redaction of its opening's complete lines, its `output_bytes`
@@ -11281,7 +11296,7 @@ The route exists because the state is reachable only from inside the engine: the
 
 It is **synchronous and can take a while**; the duration is a property of the data. A job outliving its request would need somewhere durable to record itself, and the only place is the store being copied. Cutting it off is safe: the store copy is renamed into place only after it verifies and the manifest is written last, so a client that gives up leaves an unfinished directory, not a false one.
 
-Ten refusals:
+Eleven refusals:
 
 - **401 without a credential, and 403 without `admin`.** It writes every credential the company holds to a path the caller chooses, so only the deployment's own control reaches it.
 - **409 `backup_running`**: a backup is already running on this node, somebody's or [its own schedule's](../guides/backup.md#every-data-node-backs-itself-up). One runs at a time: the trim hold is keyed on the node, so two would share one pin and the first to finish would release the other's. Nothing is written, not even the directory; ask again once it finishes.
@@ -11293,9 +11308,10 @@ Ten refusals:
 - **409 `record_unverified`**: a record past the store copy is signed under one of the fleet's keys that this node can't open, so the node cannot vouch for what it names. Back up from another node, or give this one the key that its warning `fleet_key_shut` names. The `hint` says so. A record no key of the fleet opens is bytes no node signed and refuses the backup as `500 backup_failed`, the reason in the node's log.
 - **409 `log_recreated`**: this node's store copy is keyed to an earlier instance of a log since recreated, so its position names records on a log that no longer exists. Back up once this node has re-keyed to the live log, or from a node that has.
 - **503 `log_gap`**: a log a restore replays no longer holds every record between the copy's position and its snapshot (the trim ran past the copy, or the log has a hole). Take the backup again; `Retry-After: 1` because the next take makes a fresh copy past the gap and nothing has to happen in between (a second is the smallest wait the header carries, and zero would say not to come back). If refused the same way, the trim read past the backup's hold: look for `statelog_hold_not_renewed` (a missed renewal) in the node's log.
+- **503 `log_gap_unknown`**: the usage log starts past the copy's position, and the trim's row that would say whether it lost records there, or only holds newer ones, is missing or damaged. Take the backup again (`Retry-After: 1`); if it is refused the same way, once the trim has written the row anew, which it does as its node starts and every 15 minutes.
 - **A copy without the stream estate.** A node that dialled an external NATS cluster cannot snapshot the streams, so its manifest carries the store copies alone and `crewlet backup` says where the rest lives. Back that half up at the cluster, from the same moment.
 
-A backup leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal is recorded as a failed backup: `backup_no_room`, which leaves nothing in the directory, and `record_unreadable`, `record_unverified`, `log_recreated`, `log_gap`, `objects_moved` and `objects_unreachable` among those that arrive with part of the copy in it: see [the runtime audit](#the-runtime-audit-sourceoperator).
+A backup leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal is recorded as a failed backup: `backup_no_room`, which leaves nothing in the directory, and `record_unreadable`, `record_unverified`, `log_recreated`, `log_gap`, `log_gap_unknown`, `objects_moved` and `objects_unreachable` among those that arrive with part of the copy in it: see [the runtime audit](#the-runtime-audit-sourceoperator).
 
 The engine sets no deadline; a client should give a long one. `crewlet backup` and the dashboard both wait up to **12 hours**, because the copy is bounded by the store, the stream estate and, on `s3`, the company's files, whose first copy is hours over a modest link; giving up early would report a failure while the engine finishes a good backup. In the dashboard: **Settings › Backups & retention › Take a backup**.
 
@@ -11689,12 +11705,12 @@ A refusal on every `/webhooks/*` route is the engine's one [refusal envelope](#e
 | `503` | `no_webhook_secret` | The route has no secret configured to verify against | `300` — a person editing the configuration |
 | `503` | `unusable_webhook_secret` | The configured secret cannot do its check: a shared token shorter than 26 characters on a route whose provider signs nothing, or a module's signing key in a form its vendor never signs with | `300` |
 | `503` | `unavailable` | The delivery verified and the broker would not take it; its claim is released so the retry is not refused as a duplicate | `4` — the broker's minimum election timeout, the hint every surface gives for an unreachable broker (a refused publish waits on a reconnection or election) |
-| `413` | `body_too_large` | Over 25 MiB, or a verified delivery too large to publish; refused for good, so the provider stops retrying | none |
+| `413` | `body_too_large` | Over 6 MiB, which is what the event stream can take, or a verified delivery whose headers leave it no room there; refused for good, so the provider stops retrying | none |
 | `400` | `unreadable_body`, `invalid_body` | The body did not arrive whole, or is not one JSON object | none |
 
 ### `GET /webhooks/mcp-oauth`
 
-Where a vendor sends the person's browser back after consent to an MCP server sign-in begun with [`POST /mcp-servers/{name}/oauth`](#post-mcp-serversnameoauth), or a connection's sign-in begun with `POST /setup/integrations/{kind}/consent`; the signed state says which. Unauthenticated by design (a redirect carries no engine credential): what it does is decided by the `state` alone, which the engine signed under the fleet keyring and spends once on any node (a second arrival, an edited state or one past 15 minutes is refused with where to start again, and no code is exchanged). Where the authorization server names itself in its answers (RFC 9207), the `iss` must be the one the sign-in started at. The code is exchanged with the verifier the engine kept, a grant with no refresh token is refused except for an installed module's connection, which is signed in to again when it ends, and the grant is sealed for the company and the revision re-activated so every node starts the server under it. Every query value is bounded before anything reads it, and the page shows none but the app's own refusal of a sign-in this engine started: it names the server signed in to, or the app's name, what it said (its error code and description, bounded) and what to do. For a connection it links to the page where that is done: the sign-in again, or, where the app does not take the client secret, the form that holds it, which for a product is its base's. Served with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a policy allowing its one inline style by hash and no script (see [Security headers on every response](#security-headers-on-every-response)).
+Where a vendor sends the person's browser back after consent to an MCP server sign-in begun with [`POST /mcp-servers/{name}/oauth`](#post-mcp-serversnameoauth), or a connection's sign-in begun with `POST /setup/integrations/{kind}/consent`; the signed state says which. Unauthenticated by design (a redirect carries no engine credential): what it does is decided by the `state` alone, which the engine signed under the fleet keyring and spends once on any node (a second arrival, an edited state, one past 15 minutes or one of a [session that has ended](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) is refused with where to start again, and no code is exchanged; where this node can't tell whether the session stands, the state stays good and the page says to approve again in a moment). Where the authorization server names itself in its answers (RFC 9207), the `iss` must be the one the sign-in started at. The code is exchanged with the verifier the engine kept, a grant with no refresh token is refused except for an installed module's connection, which is signed in to again when it ends, and the grant is sealed for the company and the revision re-activated so every node starts the server under it. Every query value is bounded before anything reads it, and the page shows none but the app's own refusal of a sign-in this engine started: it names the server signed in to, or the app's name, what it said (its error code and description, bounded) and what to do. For a connection it links to the page where that is done: the sign-in again, or, where the app does not take the client secret, the form that holds it, which for a product is its base's. Served with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a policy allowing its one inline style by hash and no script (see [Security headers on every response](#security-headers-on-every-response)).
 
 ### `GET /webhooks/mcp-oauth/client-metadata.json`
 
@@ -11710,16 +11726,18 @@ Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/372
 | `400 invalid_body` | The body is no JSON object or list, or has one key twice in the same object |
 | `401 invalid_signature` | The delivery is not proven, is older than the module allows, or names an agent with no secret here. All three read the same, so the answer does not say who is connected |
 | `404 not_found` | No connection of this company takes deliveries at this address, or a `GET` that does not try the address |
-| `413 body_too_large` | The body is over 25 MiB |
+| `413 body_too_large` | The body is over 6 MiB |
 | `503` | No secret is set, the one that is set can't check a delivery, or it could not be read. The sender retries |
 
 A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
+
+A delivery that is taken may still be too large for its row in the event log, which holds it as JSON, with six bytes for each `<`, `>` and `&`. Its agents wake all the same, and the row is kept without the payload and says so, with its size (`webhook_payload_unrecorded` in the log).
 
 ### Aborted deliveries (client disconnects)
 
 Senders enforce delivery deadlines and abort slow requests. When a sender hangs up before the body is fully read, there is nothing to verify and nobody to tell: the receiver logs `webhook_body_unreadable` (`component=api.webhooks`, keyed by `path` and `error`) and still writes a `400` (a handler that writes nothing answers `200`, telling the sender its abandoned delivery was accepted). The delivery is dropped; redelivery is up to the sender's retry policy, so recurring `webhook_body_unreadable` warnings on a webhook path mean events are lost because the API answers too slowly.
 
-The body is read **whole even when the request will be refused**, bounded at 25 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
+The body is read **whole even when the request will be refused**, bounded at 6 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
 
 ---
 

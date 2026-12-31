@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -222,6 +223,31 @@ func TestAWriteWhoseRequesterCannotBeComposedWritesNothing(t *testing.T) {
 			t.Errorf("%s with no requester to compose answered %q (%s, cause %v, err %v) and wrote %d "+
 				"times, want it unavailable and nothing written", family.tool, got.Output, tools.RefusalOf(got),
 				got.Cause, err, len(written()))
+		}
+	}
+}
+
+// A STRANGER'S TURN WRITES NOTHING, WHICHEVER FAMILY IT TRIES (ADR-0109): an item
+// filed, a page comment and a message are each refused at the ceiling, whatever its
+// seat holds, in a turn that somebody the company doesn't know woke as in one that a
+// colleague's hand-on woke for them. So a stranger's work wakes nobody by a write.
+//
+// Mutation: compose either as a turn nobody woke, and each family writes for the seat.
+func TestAStrangersTurnWritesNothing(t *testing.T) {
+	t.Parallel()
+	woken, handedOn := turnFor(t, "agent-cto"), turnFor(t, "agent-cto")
+	woken.Senders = []types.CanonicalIdentity{{ExternalID: "U0NOBODY", Platform: "slack"}}
+	handedOn.Requester, handedOn.WorkingFor = "agent-ceo", &types.WorkingFor{Kind: types.WorkingForStranger}
+	for _, family := range writeFamilies() {
+		for name, turn := range map[string]*turnctx.Turn{"a turn a stranger woke": woken, "one handed on for a stranger": handedOn} {
+			reg, written := family.wire(t, requesters{})
+			got := callAsSeat(t, mustLookup(t, reg, family.tool), turn, family.args)
+			var refused *builtin.DecisionRefused
+			if !got.Failed || !errors.As(got.Cause, &refused) || refused.Decision.Reason != authz.ReasonCeiling ||
+				len(written()) != 0 {
+				t.Errorf("%s in %s answered %q and wrote %d times, want it refused at the ceiling and nothing written",
+					family.tool, name, got.Output, len(written()))
+			}
 		}
 	}
 }

@@ -3059,11 +3059,11 @@ holds. A phase card's footer prints it the same way, saying which on its title.
 
 **A chip must not repeat the sentence beside it.** The trigger's summary is
 built by the vendor's own summariser and already opens with who wrote it
-("Message from Ana: …", the sender by the name the company knows them by where
-the notification service resolved one, else the id it arrived with), so a sender
-chip was the same fact twice, and two chips plus a link after one line of prose
-is a hedge, not a header. Only the integration stays: the one thing the sentence
-does not reliably carry.
+("Message from Ana: …", by the name the company knows them by, and somebody it
+doesn't know [by their account](../concepts/event-system.md#a-modules-event-wakes-agents)
+or their email address), so a sender chip was the same fact twice, and two chips
+plus a link after one line of prose is a hedge, not a header. Only the
+integration stays: the one thing the sentence does not reliably carry.
 
 ### A link is a colour, and its hover is a step within the text rungs
 
@@ -4976,11 +4976,14 @@ the row, in that path's own word, never one a request chose. Drawn as: `api`
 the node's engine stopped. The credential's peek says what the word means. These
 five are all the listing can carry; any other is said as one this build does
 not know, never guessed.
-Three tiles count the credentials, the names **read by nothing** (no field in
+Two tiles count the credentials and the names **read by nothing** (no field in
 the active configuration points at them: a forgotten `${VAR}` or an unneeded
 credential; every name, on a node with no company configured yet; not known,
 never 0, when the reference check did not answer; and Settings' Secrets widget
-on Home counts them alike) and the distinct key ids. The peek says each
+on Home counts them alike). The third says how old the **encryption key** is and
+when it renews itself, with **Renew**, whose dialog says what a new key doesn't
+do (it shuts nobody out) and links what does. A new key that waits for a node
+leads the page, naming each such node and what it needs. The peek says each
 property once: its header carries the name,
 **Where it came from** carries Source, Key id, Set by and Updated.
 **It never asks for a value**: no reveal, and a rotation asks for the new
@@ -5206,7 +5209,8 @@ directory (occupied, or one its host cannot create or write) is said on the fiel
   on a log the backup replays (`409 record_unreadable`), a record signed under a
   key the node does not hold (`409 record_unverified`), a copy keyed to a
   recreated log (`409
-  log_recreated`) or a log missing records the copy needs (`503 log_gap`).
+  log_recreated`), a log missing records the copy needs (`503 log_gap`) or a usage
+  log of which nobody can tell (`503 log_gap_unknown`).
 
 The request waits up to 12 hours, the CLI's own wait; closing the dialog does
 not stop the copy, and the outcome arrives as a notice either way. Figures:

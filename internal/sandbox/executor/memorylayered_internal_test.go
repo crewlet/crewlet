@@ -37,21 +37,22 @@ cd "$HOME" && cat settings.json > `+asked+`/about && env > `+asked+`/env && : > 
 	return r, box, dir, asked
 }
 
+// settingsOf is where a seat's set keeps r's settings, and their format.
+func settingsOf(r *Runner) (string, executorkeep.Format) {
+	if r.harness.Name() == CodexName {
+		return codexConfigStored, executorkeep.CodexConfig
+	}
+	return claudeSettingsStored, executorkeep.ClaudeSettings
+}
+
 // launchSettings launches r in box over the seat's stored settings, "" for none, by req.
 func launchSettings(t *testing.T, r *Runner, box sandbox.Sandbox, stored string, req sandbox.RunRequest) string {
 	t.Helper()
 	if req.Memory = (&sandbox.HarnessMemory{}); stored != "" {
-		req.Memory = folderOf(map[string]string{"settings.json": stored})
+		at, _ := settingsOf(r)
+		req.Memory = memoryOfFiles(sandbox.HarnessMemoryFile{Path: at, Content: stored})
 	}
-	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return digest
+	return launchBy(t, r, box, req)
 }
 
 // newBox is a box this launch is the first in.
@@ -67,21 +68,23 @@ func laidOut(t *testing.T, settings string) string {
 	return b.String() + "\n"
 }
 
-// keptAfter is the seat's stored settings once a take's change is merged into them, "" for none.
-func keptAfter(t *testing.T, stored string, got map[string]executorkeep.FileChange) string {
+// keptAfter is the settings a seat's set holds for r once a take's change is merged into those stored,
+// "" for none.
+func keptAfter(t *testing.T, r *Runner, stored string, got map[string]executorkeep.FileChange) string {
 	t.Helper()
-	c, changed := got[claudeSettingsStored]
+	at, format := settingsOf(r)
+	c, changed := got[at]
 	if !changed {
 		return stored
 	}
-	if c.Format != executorkeep.ClaudeSettings.Name() || c.Kind != executorkeep.FileConfig || c.Executable {
+	if c.Format != format.Name() || c.Kind != executorkeep.FileConfig || c.Executable {
 		t.Errorf("the settings came back as %+v, want configuration of their format, not executable", c)
 	}
 	var was *string
 	if stored != "" {
 		was = &stored
 	}
-	m, err := executorkeep.MergeOn(executorkeep.ClaudeSettings, was, c.Base, c.Captured)
+	m, err := executorkeep.MergeOn(format, was, c.Base, c.Captured)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +94,13 @@ func keptAfter(t *testing.T, stored string, got map[string]executorkeep.FileChan
 	return *m.Content
 }
 
-// leftSettings are what a take names of the settings, by setting and why.
-func leftSettings(t *testing.T, left executorkeep.LeftOuts) []string {
+// leftSettings are what a take of r names of the settings, by setting and why.
+func leftSettings(t *testing.T, r *Runner, left executorkeep.LeftOuts) []string {
 	t.Helper()
+	at, _ := settingsOf(r)
 	var out []string
 	for _, f := range left.Files {
-		if f.Path != claudeSettingsStored || !f.Config || f.Holds() {
+		if f.Path != at || !f.Config || f.Holds() {
 			t.Errorf("left out is %+v, want settings alone, holding nothing back", f)
 		}
 		out = append(out, f.Entry+" "+string(f.Why))
@@ -131,7 +135,7 @@ func TestWhatARunSetsInItsHomeIsSetInTheSeatsLaterRuns(t *testing.T) {
 	put(t, dir, "settings.json", `{"env":{"TEAM":"1","SHARED":"seat","MINE":"1"},"permissions":{"deny":["Bash(rm *)"]},"model":"opus",
 		"hooks":{"Stop":[{"hooks":[{"type":"command","command":"setups"},{"type":"command","command":"seats"}]}]}}`)
 	got, left := taken(t, r, box)
-	stored := keptAfter(t, "", got)
+	stored := keptAfter(t, r, "", got)
 	const seats = `"env":{"SHARED":"seat","MINE":"1"},"permissions":{"deny":["Bash(rm *)"]},` +
 		`"hooks":{"Stop":[{"hooks":[{"type":"command","command":"seats"}]}]}`
 	if stored != laidOut(t, "{"+seats+"}") || len(got) != 1 || !left.Empty() {
@@ -156,16 +160,16 @@ func TestWhatARunSetsInItsHomeIsSetInTheSeatsLaterRuns(t *testing.T) {
 	}
 	put(t, dir, "settings.json", `{"outputStyle":"short","env":{"SHARED":"seat","MINE":"1"},"permissions":{"deny":["Bash(rm *)"]}}`)
 	got, left = taken(t, r, box)
-	if now := keptAfter(t, stored, got); now != laidOut(t, `{"env":{"SHARED":"seat","MINE":"1"},"permissions":{"deny":["Bash(rm *)"]}}`) {
+	if now := keptAfter(t, r, stored, got); now != laidOut(t, `{"env":{"SHARED":"seat","MINE":"1"},"permissions":{"deny":["Bash(rm *)"]}}`) {
 		t.Errorf("without the hook the run took out, the set keeps\n%s", now)
 	}
-	if said := leftSettings(t, left); !slices.Equal(said, []string{"env.THEIRS delivered"}) {
+	if said := leftSettings(t, r, left); !slices.Equal(said, []string{"env.THEIRS delivered"}) {
 		t.Errorf("left out are %q, want the setup's variable the run took out", said)
 	}
 	if err := os.Remove(filepath.Join(dir, "settings.json")); err != nil {
 		t.Fatal(err)
 	}
-	if got, left = taken(t, r, box); keptAfter(t, stored, got) != "" || !left.Empty() {
+	if got, left = taken(t, r, box); keptAfter(t, r, stored, got) != "" || !left.Empty() {
 		t.Errorf("with the file gone the take hands back %+v and leaves out %+v, want the seat's settings gone", got, left)
 	}
 }
@@ -189,10 +193,10 @@ func TestASettingTheSetupHoldsAsWellStandsOnce(t *testing.T) {
 	}
 	put(t, dir, "settings.json", `{`+rule+`}`)
 	got, left := taken(t, r, box)
-	if now := keptAfter(t, both, got); now != laidOut(t, `{`+rule+`}`) {
+	if now := keptAfter(t, r, both, got); now != laidOut(t, `{`+rule+`}`) {
 		t.Errorf("without the hook the run took out, the set keeps\n%s", now)
 	}
-	if said := leftSettings(t, left); !slices.Equal(said, []string{"hooks.Stop delivered"}) {
+	if said := leftSettings(t, r, left); !slices.Equal(said, []string{"hooks.Stop delivered"}) {
 		t.Errorf("left out are %q, want the setup's hook alone", said)
 	}
 }
@@ -218,14 +222,14 @@ func TestASettingThatIsNotKeptCostsTheSeatNothingElse(t *testing.T) {
 	got, left := taken(t, r, box, secret)
 	const added = `"enabledPlugins":{"p@m":true},"extraKnownMarketplaces":{"n":{"source":{"source":"github","repo":"example/n"}}}}`
 	const kept = `{"env":{"TOKEN_FILE":"/run/t","NEW":"1"},"permissions":{"deny":["Bash(rm *)"]},` + added
-	if now := keptAfter(t, stored, got); now != laidOut(t, kept) {
+	if now := keptAfter(t, r, stored, got); now != laidOut(t, kept) {
 		t.Errorf("the set keeps\n%s\nwant the new variable, plugin and marketplace, the changed variable and the rule it replaced as "+
 			"they stood, and no question", now)
 	}
 	if c := got[claudeSettingsStored]; c.Captured == nil || strings.Contains(*c.Captured, secret) {
 		t.Errorf("the take sends %+v", c)
 	}
-	if said, want := leftSettings(t, left), []string{"env holds_secret", "env.ANTHROPIC_AUTH_TOKEN holds_secret",
+	if said, want := leftSettings(t, r, left), []string{"env holds_secret", "env.ANTHROPIC_AUTH_TOKEN holds_secret",
 		"env.PATH overrules_launch", "env.TOKEN_FILE holds_secret", "extraKnownMarketplaces.m holds_secret",
 		"permissions.allow holds_secret", "permissions.deny overrules_launch",
 		"pluginConfigs.p:m holds_secret"}; !slices.Equal(said, want) {
@@ -236,7 +240,7 @@ func TestASettingThatIsNotKeptCostsTheSeatNothingElse(t *testing.T) {
 	}
 
 	put(t, dir, "settings.json", `{"env":{"TOKEN_FILE":"/run/t","PATH":"/opt/x"},"permissions":{"deny":["Bash(rm *)"],"ask":["Bash(git push *)"]}}`)
-	if got, left = taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, left), []string{"env.PATH overrules_launch"}) {
+	if got, left = taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, r, left), []string{"env.PATH overrules_launch"}) {
 		t.Errorf("a run whose one change is not kept hands back %v and leaves out %+v", keysOf(got), left)
 	}
 }
@@ -258,12 +262,12 @@ func TestASettingItsLaunchMakesIsWithheldAndStands(t *testing.T) {
 		t.Errorf("the run has\n%s\nwant it without the variable its launch sets", got)
 	}
 	withheld := []string{"env.REGION overrules_launch"}
-	if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, left), withheld) {
+	if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, r, left), withheld) {
 		t.Errorf("a run that changed nothing hands back %v and leaves out %+v, want %q", keysOf(got), left, withheld)
 	}
 	put(t, dir, "settings.json", `{"env":{"SETUPS":"1","REGION":"run"}}`)
 	got, left := taken(t, r, box)
-	if now := keptAfter(t, stored, got); now != laidOut(t, `{"env":{"REGION":"seat"}}`) || !slices.Equal(leftSettings(t, left), withheld) {
+	if now := keptAfter(t, r, stored, got); now != laidOut(t, `{"env":{"REGION":"seat"}}`) || !slices.Equal(leftSettings(t, r, left), withheld) {
 		t.Errorf("the set keeps\n%s\nand %+v is left out, want the withheld one as it stood, named once", now, left)
 	}
 	if c := got[claudeSettingsStored]; c.Base == nil || c.Base.Digest != executorkeep.FileDigest(stored) {
@@ -303,7 +307,7 @@ func TestASettingTheRunLeftAsItWasIsNotJudgedAgain(t *testing.T) {
 	if now := readBoxFile(dir, "settings.json"); now != "" {
 		t.Errorf("with no such agent the next run has\n%s\nwant no setting", now)
 	}
-	if got, left = taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, left), []string{"agent overrules_launch"}) {
+	if got, left = taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, r, left), []string{"agent overrules_launch"}) {
 		t.Errorf("the next run's take hands back %v and leaves out %+v, want the agent named", keysOf(got), left)
 	}
 }
@@ -330,10 +334,10 @@ Invalid settings
 	}
 	put(t, dir, "settings.json", `{"env":{"SETUPS":"1","MINE":"1","NEW":"1"},"model":5,"statusLine":{"type":"command"}}`)
 	got, left := taken(t, r, box)
-	if now := keptAfter(t, stored, got); now != laidOut(t, `{"model":"opus","env":{"MINE":"1","NEW":"1"}}`) {
+	if now := keptAfter(t, r, stored, got); now != laidOut(t, `{"model":"opus","env":{"MINE":"1","NEW":"1"}}`) {
 		t.Errorf("the set keeps\n%s\nwant the model as it stood, the new variable, and no status line", now)
 	}
-	if said := leftSettings(t, left); !slices.Equal(said, []string{"model invalid", "statusLine invalid"}) {
+	if said := leftSettings(t, r, left); !slices.Equal(said, []string{"model invalid", "statusLine invalid"}) {
 		t.Errorf("left out are %q, want the two Claude Code names", said)
 	}
 
@@ -342,7 +346,7 @@ Invalid settings
 			t.Fatal(err)
 		}
 		got, left = taken(t, r, box)
-		if now := keptAfter(t, stored, got); now != laidOut(t, `{"model":5,"statusLine":{"type":"command"},"env":{"MINE":"1","NEW":"1"}}`) ||
+		if now := keptAfter(t, r, stored, got); now != laidOut(t, `{"model":5,"statusLine":{"type":"command"},"env":{"MINE":"1","NEW":"1"}}`) ||
 			!left.Empty() {
 			t.Errorf("where Claude Code %s the set keeps\n%s\nand %+v is left out, want everything kept", name, now, left)
 		}
@@ -388,7 +392,7 @@ func TestASettingsFileNothingPartsIsWhoseItWas(t *testing.T) {
 				t.Fatal(err)
 			}
 			put(t, dir, "settings.json", `{"env":{"RUNS":"1"}}`)
-			if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, left), []string{" delivered"}) {
+			if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, r, left), []string{" delivered"}) {
 				t.Errorf("the setup's file, written by the run, hands back %v and leaves out %+v", keysOf(got), left)
 			}
 
@@ -398,7 +402,7 @@ func TestASettingsFileNothingPartsIsWhoseItWas(t *testing.T) {
 				t.Fatal(err)
 			}
 			leaves.make(dir)
-			if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, left), []string{" " + string(leaves.why)}) {
+			if got, left := taken(t, r, box); len(got) != 0 || !slices.Equal(leftSettings(t, r, left), []string{" " + string(leaves.why)}) {
 				t.Errorf("the run's own such file hands back %v and leaves out %+v, want %s alone", keysOf(got), left, leaves.why)
 			}
 		})

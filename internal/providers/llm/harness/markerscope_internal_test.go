@@ -12,61 +12,54 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
-// A SENTENCE THE MODEL WROTE MUST NOT BENCH THE SEAT'S CREDENTIAL.
+// A SENTINEL COUNTS ONLY IN A RUN THAT GAVE NO ANSWER, wherever its harness said
+// it: on stdout, on stderr or in an event of its own. A run that answered is on a
+// sign-in that works, so nothing it printed classifies: a seat asked about its
+// plan may answer with a vendor's very sentence, and a refusal on stderr or in an
+// event is one its harness went on past. A harness that says why it failed on
+// stderr alone is read there alone.
 //
-// Stdout is searched in the default scope, and must be: Claude Code reports a spent
-// plan on a ZERO exit with the vendor's sentence where the answer should be, so a
-// stderr-only marker would never fire. But on a healthy run stdout is the MODEL's
-// words, so a sentinel counts there only where it begins the first line, and
-// anywhere only in a run the harness reported failed: a seat ASKED about rate limits
-// answers in prose that mentions one. A harness whose failures only reach stderr says
-// so, and then no sentence the model writes classifies anything.
-//
-// Mutation: match the answer anywhere on a clean run, and the innocent answer classifies.
-func TestOnlyAVendorsOwnReportInTheAnswerClassifies(t *testing.T) {
+// Mutation: classify a run that answered, and each such case fires; read stdout in
+// the stderr scope, and the last does.
+func TestASentinelCountsOnlyInARunThatGaveNoAnswer(t *testing.T) {
 	t.Parallel()
-	// What a seat asked about its own limits might legitimately say.
-	const innocent = "Our plan's quota resets hourly. If you hit the rate limit " +
-		"or see a usage limit message, the turn falls back to the metered key."
-	// What a vendor's own report looks like on a clean exit: the sentinel
-	// opens what was said, after any blank lines.
-	const report = "\n  rate limit exceeded for this account · try again later\nDetails follow."
-
+	const sentence = "rate limit exceeded for this account · try again later"
 	for name, tc := range map[string]struct {
 		scope      harnessprofile.MarkerScope
-		said       string
-		failed     bool
+		out        harnessOutput
 		wantSource markerSource // "" when nothing may fire
-		why        string
 	}{
-		"the default does not take the model's prose for a report": {
-			scope: harnessprofile.MarkerScopeAnswerAndStderr, said: innocent,
-			why: "a healthy answer that mentions a limit is an answer",
-		},
-		"the default takes an answer that opens with the sentinel as the report": {
-			scope: harnessprofile.MarkerScopeAnswerAndStderr, said: report, wantSource: sourceReport,
-			why: "a harness that reports a spent plan AS its answer needs this",
-		},
-		"the default reads a failed run's words anywhere": {
-			scope: harnessprofile.MarkerScopeAnswerAndStderr, said: innocent, failed: true,
-			wantSource: sourceFailedRun,
-			why:        "the harness said the run failed, so what it printed is its account of why",
-		},
-		"stderr-scoped ignores the answer": {
-			scope: harnessprofile.MarkerScopeStderr, said: report, failed: true,
-			why: "a harness that reports failures only on stderr must not classify " +
-				"on anything the model said",
-		},
+		"an answer, said by its harness on stdout": {
+			out: harnessOutput{answered: true, said: sentence, stdout: sentence}},
+		"an answer, with a refusal on stderr": {
+			out: harnessOutput{answered: true, stderr: sentence}},
+		"an answer, with a refusal in an event": {
+			out: harnessOutput{answered: true, events: sentence}},
+		"a failed run, on stdout": {
+			out: harnessOutput{failed: true, said: "The run stopped: " + sentence}, wantSource: sourceFailedRun},
+		"a failed run, on stderr": {
+			out: harnessOutput{failed: true, stderr: "error: " + sentence}, wantSource: sourceStderr},
+		"a failed run, in an event": {
+			out: harnessOutput{failed: true, events: "error.message=" + sentence}, wantSource: sourceEvent},
+		"no answer on a zero exit, on stderr": {
+			out: harnessOutput{stderr: sentence}, wantSource: sourceStderr},
+		"a failed run read on stderr alone, on stdout and in an event": {
+			scope: harnessprofile.MarkerScopeStderr,
+			out:   harnessOutput{failed: true, said: sentence, stdout: sentence, events: sentence}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := harnessprofile.Profile{
 				MarkerScope:  tc.scope,
-				LimitMarkers: []harnessprofile.LimitMarker{{Sentinel: "rate limit"}, {Sentinel: "quota"}},
+				LimitMarkers: []harnessprofile.LimitMarker{{Sentinel: "rate limit"}},
 			}
-			hit, fired := classifyMarkers(p, harnessOutput{said: tc.said, stdout: tc.said, failed: tc.failed})
-			if fired != (tc.wantSource != "") || hit.Source != tc.wantSource {
-				t.Errorf("fired = %v from %q, want from %q — %s", fired, hit.Source, tc.wantSource, tc.why)
+			if hit, fired := classifyMarkers(p, tc.out); fired != (tc.wantSource != "") || hit.Source != tc.wantSource {
+				t.Errorf("fired = %v from %q, want from %q", fired, hit.Source, tc.wantSource)
+			}
+			p.LimitMarkers = nil
+			p.AuthMarkers = []harnessprofile.AuthMarker{{Sentinel: "rate limit"}}
+			if hit, fired := classifyMarkers(p, tc.out); fired != (tc.wantSource != "") || hit.Source != tc.wantSource {
+				t.Errorf("as a refused sign-in's sentinel: fired = %v from %q, want from %q", fired, hit.Source, tc.wantSource)
 			}
 		})
 	}
@@ -93,14 +86,17 @@ func TestOnlyAVendorsOwnReportInTheAnswerClassifies(t *testing.T) {
 }
 
 // THE PROFILES THAT NARROW IT ARE THE ONES THAT MEASURED IT, and the ones that
-// do NOT narrow it must keep the default: claude-code's spent plan arrives on a
-// zero exit with the vendor's sentence as the answer, and hermes prints a
-// refused key or a spent plan on STDOUT with exit 2, so confining either's
-// markers to stderr would silently stop the fallback chain from ever firing.
+// do NOT narrow it must keep the default: Codex says why it failed in events on
+// STDOUT, and hermes prints a refused key or a spent plan there with exit 2, so
+// confining either's markers to stderr would silently stop the fallback chain
+// from ever firing.
 func TestTheDefaultMarkerScopeSurvivesForTheVendorsThatNeedIt(t *testing.T) {
 	t.Parallel()
 	narrowed := map[string]harnessprofile.MarkerScope{
-		"pi": harnessprofile.MarkerScopeStderr,
+		// Each prints its answer alone on stdout, and why it failed on stderr.
+		"copilot": harnessprofile.MarkerScopeStderr,
+		"grok":    harnessprofile.MarkerScopeStderr,
+		"pi":      harnessprofile.MarkerScopeStderr,
 		// The other direction: OpenCode 2.0 reports a failure as an event of
 		// its own on stdout, which may follow an answer it located.
 		"opencode": harnessprofile.MarkerScopeEvents,
@@ -108,7 +104,7 @@ func TestTheDefaultMarkerScopeSurvivesForTheVendorsThatNeedIt(t *testing.T) {
 	for _, name := range harnessprofile.BuiltinNames() {
 		p, _ := harnessprofile.Builtin(name)
 		got := p.EffectiveMarkerScope()
-		want := harnessprofile.MarkerScopeAnswerAndStderr
+		want := harnessprofile.MarkerScopeStdoutAndStderr
 		if scope, ok := narrowed[name]; ok {
 			want = scope
 		}
@@ -123,8 +119,9 @@ func TestTheDefaultMarkerScopeSurvivesForTheVendorsThatNeedIt(t *testing.T) {
 // against a stub answering 401, 429 with a quota body and 429 with a
 // rate-limit body — each on STDOUT with exit 2 and nothing on stderr — and for
 // a start with no credential, which never reaches a model and prints its setup
-// notice on stdout too, with exit 1. Each must classify, and an answer that
-// merely quotes one must not.
+// notice on stdout too, with exit 1. A rate limit met in the one attempt a home
+// allows is as 1.1.1 said it of an executor's run. Each must classify, and an
+// answer that merely quotes one must not.
 //
 // Mutation: scope the profile's markers to stderr, or go back to the generic
 // sentinels, and a case here is red.
@@ -162,6 +159,12 @@ func TestTheHermesSentinelsNameWhatHermesPrints(t *testing.T) {
 				"limit reached for requests\n",
 			exit: 2, want: llm.KindRateLimit, fires: true,
 		},
+		"a rate limit its one attempt met": {
+			stdout: "Anthropic is rate-limiting requests right now — it looks temporarily unavailable. Wait a " +
+				"minute and send /retry, or switch models with /model.\n\nProvider said: HTTP 429: This request " +
+				"would exceed your rate limit.\n",
+			exit: 2, want: llm.KindRateLimit, fires: true,
+		},
 		"no credential at all": {
 			stdout: "\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n" +
 				"  Run:  hermes setup\n\n\n☤ Hermes Setup — Non-interactive mode\n\n" +
@@ -173,8 +176,10 @@ func TestTheHermesSentinelsNameWhatHermesPrints(t *testing.T) {
 				"back to its next model.\n",
 		},
 	} {
+		out, failed := extract(p, tc.stdout), tc.exit != 0
+		said, printed := ownWords(p, out, failed, tc.stdout)
 		hit, fired := classifyMarkers(p, harnessOutput{
-			said: tc.stdout, stdout: tc.stdout, stderr: tc.stderr, failed: tc.exit != 0,
+			said: said, printed: printed, stdout: tc.stdout, stderr: tc.stderr, failed: failed, answered: !failed,
 		})
 		if fired != tc.fires || (fired && hit.Kind != tc.want) {
 			t.Errorf("%s: fired = %v as %v, want fired = %v as %v", name, fired, hit.Kind, tc.fires, tc.want)
@@ -246,7 +251,7 @@ func TestAStreamFailureIsFoundAfterALocatedAnswer(t *testing.T) {
 				t.Fatalf("the answer before the failure was not located — the case " +
 					"this scope exists for is the one where it is")
 			}
-			hit, fired := classifyMarkers(p, harnessOutput{said: nonEmpty(out.text, stdout), stdout: stdout})
+			hit, fired := classifyMarkers(p, harnessOutput{stdout: stdout, answered: true})
 			if !fired || hit.Kind != tc.want {
 				t.Fatalf("fired=%v kind=%v, want %v — the failure followed a located "+
 					"answer, so only the stream's own events hold it", fired, hit.Kind, tc.want)
@@ -314,7 +319,7 @@ func TestTheModelCannotForgeAFailureEvent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stdout += "\n" + openCodeText("done: hi") + "\n"
-			if hit, fired := classifyMarkers(p, harnessOutput{said: extract(p, stdout).text, stdout: stdout}); fired {
+			if hit, fired := classifyMarkers(p, harnessOutput{stdout: stdout}); fired {
 				t.Errorf("the model's own words classified as %v: %q", hit.Kind, hit.Said)
 			}
 		})
@@ -328,7 +333,7 @@ func TestTheEventsScopeDoesNotSearchStderr(t *testing.T) {
 	t.Parallel()
 	p, _ := harnessprofile.Builtin("opencode")
 	stdout := openCodeText("done: hi") + "\n"
-	if hit, fired := classifyMarkers(p, harnessOutput{said: "done: hi", stdout: stdout,
+	if hit, fired := classifyMarkers(p, harnessOutput{stdout: stdout,
 		stderr: "provider.quota provider.auth " + openCodeQuotaEvent}); fired {
 		t.Errorf("stderr classified the call as %v: %q", hit.Kind, hit.Said)
 	}
@@ -359,7 +364,7 @@ func TestAFailedRunWithToolsIsClassifiedByItsOwnFailureEvents(t *testing.T) {
 	if !fired || hit.Kind != llm.KindRateLimit || hit.Source != sourceEvent || hit.Said != events {
 		t.Errorf("classified %+v (fired %v), want the spent plan the failure event names", hit, fired)
 	}
-	if hit, fired := classifyMarkers(p, harnessOutput{said: "done", events: events}); fired {
+	if hit, fired := classifyMarkers(p, harnessOutput{answered: true, events: events}); fired {
 		t.Errorf("a run that did not fail was classified %v by a failure event it went on past", hit.Kind)
 	}
 }

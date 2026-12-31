@@ -63,8 +63,9 @@ type DelegatedRequest struct {
 	// Parts are the request's pieces in order, each titled; a Fenced part is
 	// the requester's words.
 	Parts []RequestPart
-	// Digest is the SHA-256 a verdict names.
-	Digest string
+	// Code is what a verdict of this request repeats. It says nothing of the
+	// request, since the record of the delegate's turn keeps it.
+	Code string
 	// Escalates is each always-escalate rule the request matches, as the
 	// sentence the delegate reads: an allow of it goes to people anyway.
 	Escalates []string
@@ -75,11 +76,15 @@ type DelegatedRequest struct {
 	WordsOf string
 }
 
-// RequestPart is one titled piece of a request.
+// RequestPart is one titled piece of a request. A fenced one that is ServerCommand,
+// a command for a server or what it is given, is told to the delegate's model
+// alone: its fence says that no record keeps the words
+// ([provenance.SourceServerCommand]), and the ask in words leaves them out.
 type RequestPart struct {
-	Title  string
-	Text   string
-	Fenced bool
+	Title         string
+	Text          string
+	Fenced        bool
+	ServerCommand bool
 }
 
 // DelegatedReviewType is the "delegated_review" wire type, an inbox WAKE.
@@ -118,10 +123,11 @@ func (r DelegatedReview) decide() string {
 // with no fence of its own (a run's title) is handed.
 func (r DelegatedReview) Brief() string { return r.plain(nil) }
 
-// Brief is the review's ask with its request whole, in words alone.
+// Brief is the review's ask with its request, in words alone.
 func (r DelegatedReviewRead) Brief() string { return r.DelegatedReview.plain(r.Request) }
 
-// plain is the ask as one paragraph of words, the request's parts in line.
+// plain is the ask as one paragraph of words, the request's parts in line but for
+// a command for a server.
 func (r DelegatedReview) plain(q *DelegatedRequest) string {
 	parts := []string{r.decide()}
 	if q == nil || q.Unread != "" {
@@ -131,7 +137,9 @@ func (r DelegatedReview) plain(q *DelegatedRequest) string {
 		parts = append(parts, q.About)
 	}
 	for _, part := range q.Parts {
-		parts = append(parts, part.Title+": "+part.Text)
+		if !part.ServerCommand {
+			parts = append(parts, part.Title+": "+part.Text)
+		}
 	}
 	return strings.Join(parts, "\n")
 }
@@ -142,9 +150,9 @@ func (r DelegatedReview) Quoted() (lead, words string, label provenance.Label) {
 	return r.plain(nil), "", provenance.DelegatedRequest(r.Requester)
 }
 
-// Quoted is the ask as its parts: the engine's line, the requester's words
-// and the label they are fenced under, which [DelegatedReviewRead.FencedBrief]
-// renders.
+// Quoted is the ask as its parts: the engine's line, the requester's words but for
+// a command for a server, and the label they are fenced under, which
+// [DelegatedReviewRead.FencedBrief] renders.
 func (r DelegatedReviewRead) Quoted() (lead, words string, label provenance.Label) {
 	q := r.Request
 	if q == nil || q.Unread != "" {
@@ -156,9 +164,11 @@ func (r DelegatedReviewRead) Quoted() (lead, words string, label provenance.Labe
 	}
 	var said []string
 	for _, part := range q.Parts {
-		if part.Fenced {
+		switch {
+		case part.ServerCommand:
+		case part.Fenced:
 			said = append(said, part.Title+": "+part.Text)
-		} else {
+		default:
 			lines = append(lines, part.Title+": "+part.Text)
 		}
 	}
@@ -191,11 +201,14 @@ func (r DelegatedReview) brief(b provenance.Boundary, q *DelegatedRequest) strin
 		w.WriteString("\n\n" + q.About)
 	}
 	parts := []string{provenance.Neutralise(b, w.String())}
-	label := provenance.DelegatedRequest(r.Requester)
 	for _, part := range q.Parts {
 		if !part.Fenced {
 			parts = append(parts, provenance.Neutralise(b, part.Title+": "+part.Text))
 			continue
+		}
+		label := provenance.DelegatedRequest(r.Requester)
+		if part.ServerCommand {
+			label = provenance.ServerCommand(r.Requester)
 		}
 		parts = append(parts, provenance.Neutralise(b, part.Title+":"), label.Fence(b, part.Text))
 	}
@@ -204,7 +217,7 @@ func (r DelegatedReview) brief(b provenance.Boundary, q *DelegatedRequest) strin
 		tail.WriteString("The engine's always-escalate rules match this request, so an allow of it goes " +
 			"to people anyway: " + strings.Join(q.Escalates, " ") + "\n\n")
 	}
-	fmt.Fprintf(&tail, "digest for your verdict: %s\n\n%s", q.Digest, delegatedRules)
+	fmt.Fprintf(&tail, "code for your verdict: %s\n\n%s", q.Code, delegatedRules)
 	parts = append(parts, provenance.Neutralise(b, tail.String()))
 	return strings.Join(parts, "\n\n")
 }

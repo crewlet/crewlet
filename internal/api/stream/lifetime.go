@@ -42,7 +42,9 @@ import (
 // WHILE THIS NODE'S IDENTITY COPY IS OUT OF SERVICE its applier may never hear
 // what ends a credential, which a peer's rows vouched for, so a RECHECK decides
 // every connection again on a clock (internal/engine's openchecks.go), each
-// credential read once for all of its connections.
+// credential read once for all of its connections. One comes too once this node
+// goes by other keys of the fleet's, since a cookie ends with the key it was
+// signed under.
 
 // A PUBLISHED COMPANY ([Service.CompanyPublished]) is decided IN MEMORY by
 // the guard's seat rule ([auth.Guard.SeatRefusal]): a seat it no longer holds

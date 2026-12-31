@@ -120,7 +120,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		files.Unopened = append(files.Unopened, coord.UnopenedStore{At: math.MinInt, Why: long})
 	}
 	const key = "0123456789ab"
-	keys := &coord.KeysStatus{Newest: key, Shut: []string{long, key, key, key}}
+	keys := &coord.KeysStatus{Newest: key, Store: key, Use: math.MaxInt, Shut: []string{long, key, key, key}}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},

@@ -522,7 +522,7 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 			left += " But "
 		}
 		left += fmt.Sprintf("nothing says now whether %s can read on, since what the trim took couldn't be read. %s. If it can, it "+
-			"counts again once it was started and has read on.", words.Or(unread), askAgain(damagedFloor(in.Stream, cause)))
+			"counts again once it was started and has read on.", words.Or(unread), askAgain(in.Stream, cause))
 	}
 	return left + " What no node that reads on holds, " + replaced + " keeps" + putBackKept
 }

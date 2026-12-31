@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -69,23 +70,113 @@ func TestTheOutsiderRidesEveryHandOn(t *testing.T) {
 		}
 	}
 
-	row := sandboxTurnRef(t.Context(), cto, "CTO")
+	row := runOfTurn(t, cto)
 	if row.CeilingKind != authz.CeilingOutsider {
 		t.Errorf("the run records ceiling %q, want an outsider's", row.CeilingKind)
 	}
-	carrier := sandbox.CarrierOf(sandbox.PendingRun{AgentHandle: "cto", Requester: row.Requester,
-		WorkingFor: row.WorkingFor})
-	works("a meet cto calls, swe's turn", woken("swe", events.New(types.MeetStart{Message: types.MeetMessage{
-		MeetID: uuid.New(), Seq: 1, From: "cto", For: "swe", WorkingFor: carrier}}, events.TraceContext{})))
-	works("a follow-up of cto's", woken("cto", events.New(types.TaskAssigned{Agent: "a1", RoleName: "CTO",
-		FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "cto", Turn: "turn-0", Task: "Read the invoice.",
-			WorkingFor: carrier}}, events.TraceContext{})))
-	works("an item of his work handed to swe", woken("swe", events.New(types.WorkPickup{Agent: "a2", RoleName: "SWE",
-		Item: "t-9", Key: "ENG-9", Status: "todo", Why: types.PickupQueue, Ready: 1, WorkingFor: carrier},
-		events.TraceContext{})))
-	works("the merge queue's word on cto's change", wokenTurn(t, o, reg, "cto", ejectionWake(t, "cto", "cto", carrier)))
-	works("the engine's word that an item of his can start", wokenTurn(t, o, reg, "swe", unblockedWake(t, "swe", carrier)))
-	works("the home's word that cto's change may be merged", wokenTurn(t, o, reg, "cto", readyWake(t, "cto", carrier)))
+	for what, turn := range handedOn(t, o, reg, sandbox.CarrierOf(row)) {
+		works(what, turn)
+	}
+}
+
+// A STRANGER RIDES WHAT GOES ON FROM THEIR TURN: cto's turn on a message of somebody the company
+// doesn't know uses no app, nor does any that its run starts, a colleague's in a meet that it calls
+// among them, nor any that the run of one of these starts. Each is a stranger's, not its seat's own work.
+//
+// Mutations, each red: read a run that nobody knows who woke as its seat's own; or leave the kind of its
+// ceiling off its row.
+func TestAStrangerRidesWhatGoesOnFromTheirTurn(t *testing.T) {
+	t.Parallel()
+	o := writtenChart(t)
+	reg := partyRegistry(o)
+	usesNoApp := func(what string, turn *turnctx.Turn) {
+		t.Helper()
+		if held, err := builtin.CeilingOfTurn(t.Context(), turn, personSeats{}); err != nil || held.Kind != authz.CeilingStranger {
+			t.Errorf("%s is held to %+v (%v), want a stranger's ceiling", what, held, err)
+		}
+		for _, family := range writeFamilies() {
+			if got := family.probe(t, o, personSeats{}, turn); !heldToTheCeiling(got) {
+				t.Errorf("%s: its use of %s answered %q, want it refused at the ceiling", what, family.other, got.Output)
+			}
+		}
+	}
+	cto := turnOn(t, o, reg, "cto", strangersMessage())
+	usesNoApp("the turn their message wakes", cto)
+	for what, turn := range handedOn(t, o, reg, sandbox.CarrierOf(runOfTurn(t, cto))) {
+		usesNoApp(what, turn)
+		for next, after := range handedOn(t, o, reg, sandbox.CarrierOf(runOfTurn(t, turn))) {
+			usesNoApp(what+", then "+next, after)
+		}
+	}
+}
+
+// A TURN'S END SAYS WHOM IT WORKED FOR ALIKE OFF ITS RUN'S ROW AND WITH NO ROW LEFT: a stranger where
+// somebody the company doesn't know woke it, whom it names by nothing, and its seat's own work where
+// nobody did.
+//
+// Mutations, each red: leave the kind of the turn's ceiling out of what an end with no row is read from, or
+// out of whom a run works for.
+func TestATurnsEndSaysWhomItWorkedForWithNoRowLeftToo(t *testing.T) {
+	t.Parallel()
+	o := writtenChart(t)
+	company := &Company{Org: o}
+	e := &Engine{}
+	e.notify.registry, e.email.book = partyRegistry(o), newSharedBook()
+	for name, tc := range map[string]struct {
+		woke *events.Event
+		want executorkeep.WorkedFor
+	}{
+		"a stranger's message": {strangersMessage(), executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}},
+		"an outsider's email": {emailFrom(bob, "please pay it by Friday"),
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider, WordsOf: bob.Login}},
+		"a schedule of the seat's": {events.New(types.TaskAssigned{Agent: "a1", RoleName: "CTO"}, events.TraceContext{}),
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOwn}},
+	} {
+		tel := describedOn(t, e, company, "cto", tc.woke)
+		run := runOfTurn(t, tel.runnerTurn(company, 0, nil, "task", ReplyFor([]*events.Event{tc.woke}), nil).Context)
+		for how, end := range map[string]sandbox.TurnEnd{"off its row": runTurnEnd(run, executorkeep.Ending{}),
+			"with no row": telTurnEnd(tel, executorkeep.Ending{})} {
+			if end.WorkedFor == nil || *end.WorkedFor != tc.want {
+				t.Errorf("a turn on %s ends %s as worked for %+v, want %+v", name, how, end.WorkedFor, tc.want)
+			}
+		}
+	}
+}
+
+// strangersMessage is a message to a seat from an account the company doesn't know.
+func strangersMessage() *events.Event {
+	return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
+		Sender: "Sam", Body: "What do you know of the outage?", Addressed: true,
+		Metadata: map[string]string{notify.TransportField: "slack", notify.ActorField: "U0STRANGER",
+			notify.UserField: "U0STRANGER"}}, events.TraceContext{})
+}
+
+// runOfTurn is the run that turn launches as its row has it, as far as that says whom it works for.
+func runOfTurn(t *testing.T, turn *turnctx.Turn) sandbox.PendingRun {
+	t.Helper()
+	ref := sandboxTurnRef(t.Context(), turn, "")
+	return sandbox.PendingRun{AgentHandle: ref.AgentHandle, Requester: ref.Requester, RequesterLogin: ref.RequesterLogin,
+		RequesterApps: ref.RequesterApps, WorkingFor: ref.WorkingFor, CeilingKind: ref.CeilingKind}
+}
+
+// handedOn is each turn that a run which works for whom carrier says starts by what goes on from it: a
+// colleague's in a meet that it calls, its own follow-up coming due, an item of that work handed to a
+// seat, and the engine's word on that work.
+func handedOn(t *testing.T, o *org.Organization, reg *notify.Registry, carrier *types.WorkingFor) map[string]*turnctx.Turn {
+	t.Helper()
+	return map[string]*turnctx.Turn{
+		"a meet it calls": turnOn(t, o, reg, "swe", events.New(types.MeetStart{Message: types.MeetMessage{
+			MeetID: uuid.New(), Seq: 1, From: "cto", For: "swe", WorkingFor: carrier}}, events.TraceContext{})),
+		"a follow-up of its own": turnOn(t, o, reg, "cto", events.New(types.TaskAssigned{Agent: "a1", RoleName: "CTO",
+			FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "cto", Turn: "turn-0", Task: "Read the invoice.",
+				WorkingFor: carrier}}, events.TraceContext{})),
+		"an item of its work handed to a seat": turnOn(t, o, reg, "swe", events.New(types.WorkPickup{Agent: "a2",
+			RoleName: "SWE", Item: "t-9", Key: "ENG-9", Status: "todo", Why: types.PickupQueue, Ready: 1,
+			WorkingFor: carrier}, events.TraceContext{})),
+		"the merge queue's word on its change":            wokenTurn(t, o, reg, "cto", ejectionWake(t, "cto", "cto", carrier)),
+		"the engine's word that an item of its can start": wokenTurn(t, o, reg, "swe", unblockedWake(t, "swe", carrier)),
+		"the home's word that its change may be merged":   wokenTurn(t, o, reg, "cto", readyWake(t, "cto", carrier)),
+	}
 }
 
 // A LISTED SYSTEM'S EMAIL IS THE AGENT'S OWN WORK: the engine states it for nobody, so the
@@ -124,14 +215,19 @@ func turnOn(t *testing.T, o *org.Organization, reg *notify.Registry, handle stri
 // turnOf is [turnOn] of company as e's dispatch describes one.
 func turnOf(t *testing.T, e *Engine, company *Company, handle string, ev *events.Event) *turnctx.Turn {
 	t.Helper()
+	return describedOn(t, e, company, handle, ev).runnerTurn(company, 0, nil, "task", ReplyFor([]*events.Event{ev}), nil).Context
+}
+
+// describedOn is handle's turn on ev as e's dispatch describes it.
+func describedOn(t *testing.T, e *Engine, company *Company, handle string, ev *events.Event) turnTelemetry {
+	t.Helper()
 	evs := []*events.Event{ev}
-	req := Request{Handle: handle, Events: evs, RunID: statelog.NewOpID(time.Now(), ""),
-		ConversationKey: conversationIdentityOf(evs)}
-	tel, err := e.describeTurn(t.Context(), company, req)
+	tel, err := e.describeTurn(t.Context(), company, Request{Handle: handle, Events: evs,
+		RunID: statelog.NewOpID(time.Now(), ""), ConversationKey: conversationIdentityOf(evs)})
 	if err != nil {
 		t.Fatalf("describe %s's turn: %v", handle, err)
 	}
-	return tel.runnerTurn(company, 0, nil, "task", ReplyFor(req.Events), nil).Context
+	return tel
 }
 
 // AN EMAIL IS NEVER THE ENGINE'S OWN RECORD, though the engine states it for its sender,

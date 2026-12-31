@@ -286,8 +286,10 @@ func TestAHeldCallOutOfAnEmailIsListedWithoutWhatItWouldSend(t *testing.T) {
 	call := func(id string) sandbox.HeldCall {
 		return sandbox.HeldCall{ID: id, Server: "github", Tool: "gh_create_issue", Raw: "create_issue", Digest: "sha256:d1"}
 	}
-	emailed, _, _ := heldOn(t, seal, "backend-dev", "t-email", call("0190f3a8-0000-7000-8000-0000000000c4"), zebra)
-	plain, _, _ := heldOn(t, seal, "backend-dev", "t-chat", call("0190f3a8-0000-7000-8000-0000000000c5"), "a chat's word")
+	emailed, _, _ := heldOn(t, seal, "backend-dev", "t-email", call("0190f3a8-0000-7000-8000-0000000000c4"),
+		map[string]any{"body": zebra})
+	plain, _, _ := heldOn(t, seal, "backend-dev", "t-chat", call("0190f3a8-0000-7000-8000-0000000000c5"),
+		map[string]any{"body": "a chat's word"})
 	emailed.Emails = executorkeep.EmailHeld("email:" + uuid.NewString())
 	s := mcpSources(t, mcpFleet(t))
 	s.Sandbox, s.HeldCalls, s.Chart = fixedRuns{emailed, plain}, seal, leadsChart{lead: "lead", report: "backend-dev"}

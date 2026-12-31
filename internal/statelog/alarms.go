@@ -1736,9 +1736,9 @@ var table = []rule{
 		},
 		remedy: "Read the cause. An unreachable coordination store clears when " +
 			"coordination does, and every log on this node says so at once. A " +
-			"log's row in the register that does not read as its floor is named " +
-			"by the trim's `retention_trim_failed` line and by every write it " +
-			"refuses, with the key to remove. A floor published at a later " +
+			"damaged row is written anew by the next run of the trim, which a " +
+			"data node with the `workers` role takes: if it stays, look at that " +
+			"node's `retention_trim_failed` line. A floor published at a later " +
 			"generation than this node's means that log was re-anchored and this " +
 			"node was not (see re-anchoring in docs/guides/retention.md). Every " +
 			"read of a named log on this node, and its every write at an " +
@@ -2750,7 +2750,7 @@ var table = []rule{
 		},
 		remedy: "Nothing is lost meanwhile: everything goes on under the key in use. A node that needs a key has none of that " +
 			"name in its `secrets.keys`, or another one than the other nodes have under that name: give it theirs, and restart it. " +
-			"One that hasn't said that it has the next key doesn't get through to the fleet's store: its own log says why, and " +
+			"One that hasn't said that it has the new key doesn't get through to the fleet's store: its own log says why, and " +
 			"it is no longer waited for once it is stopped. The renewal goes on by itself then. See " +
 			"docs/concepts/secret-store.md, Renewing the fleet's own keys.",
 	},

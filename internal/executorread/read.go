@@ -332,8 +332,8 @@ func readPage(ctx context.Context, ask Ask, read executordomain.SessionRead, fro
 	// the slot back: an object opened here would hold its store's connection
 	// for as long as the read waited for one.
 	open := func(ctx context.Context) (io.ReadCloser, error) { return objects.Open(ctx, row) }
-	transcript, err := executor.ReadTranscriptAs(ctx, ask.By, ask.Filter, row.Harness, row.ArchiveFormat,
-		open, from)
+	transcript, err := executor.ReadTranscriptAs(ctx, ask.By, ask.Filter, row.ConversationKey, row.Harness,
+		row.ArchiveFormat, open, from)
 	if err != nil {
 		return page, err
 	}

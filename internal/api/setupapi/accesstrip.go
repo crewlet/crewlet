@@ -88,7 +88,7 @@ func (s *Service) accessTrip(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	address, err := s.trips.Start(r.Context(), trips.Trip{Connection: string(kind), Agent: seat.Handle, Name: req.Trip}, person.ID)
+	address, err := s.trips.Start(r.Context(), trips.Trip{Connection: string(kind), Agent: seat.Handle, Name: req.Trip}, person)
 	if err != nil {
 		log.WarnContext(r.Context(), "setup_access_trip_unrecorded", "kind", kind, "seat", seat.Handle, "trip", req.Trip,
 			"error", err.Error())

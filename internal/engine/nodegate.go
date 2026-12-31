@@ -505,6 +505,10 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			return retry("this node could not read its own eviction state, which " +
 				"clears the moment it reads again: then the same gesture under the " +
 				"same operation id finishes it")
+		case statelog.ReasonStoreUnreadable:
+			return retry("this node's database can't say how far its rows have the log: "+
+				"the same gesture under the same operation id finishes it once that reads "+
+				"again, or through another node", statelog.GateOtherNode)
 		case statelog.ReasonBelowFloor:
 			return retry("this node is adopting a peer's snapshot: the same "+
 				"gesture under the same operation id finishes it once it has, here "+

@@ -144,15 +144,21 @@ func (e *Engine) stopKeysRenewal() {
 	}
 }
 
-// renewKeys is [fleetkeys.Keys.Renew] by this node, for the duty and for whoever asks for another key, and answers whom that waits for. ONE
-// THAT IT BRINGS INTO USE IS ON RECORD, as the engine's: somebody may have asked for it long before, or nobody.
+// renewKeys is [fleetkeys.Keys.Renew] by this node, for the duty and for whoever asks for another key, and answers whom that waits for.
 func (e *Engine) renewKeys(ctx context.Context, clock fleettime.Clock, age time.Duration, others othersKeys) ([]fleetkeys.Waiting, error) {
 	did, err := e.backends.Keys.Renew(ctx, clock, age, others)
-	if did.InUse != "" {
-		operator.Audit(ctx, e.backends.Queue, types.NewFleetKeyActed(types.FleetKeyActed{ActorName: fleetSettingsAuthor.Name,
-			ActorKind: string(fleetSettingsAuthor.Kind), Action: types.FleetKeyUse, KeyID: did.InUse, Outcome: types.AuditApplied}))
-	}
+	e.keyCameIntoUse(ctx, did.InUse)
 	return did.Waits, err
+}
+
+// keyCameIntoUse puts on record that this node brought the key called id into use, "" where it brought none, AS THE ENGINE'S: somebody may have
+// asked for it long before, or nobody.
+func (e *Engine) keyCameIntoUse(ctx context.Context, id string) {
+	if id == "" {
+		return
+	}
+	operator.Audit(ctx, e.backends.Queue, types.NewFleetKeyActed(types.FleetKeyActed{ActorName: fleetSettingsAuthor.Name,
+		ActorKind: string(fleetSettingsAuthor.Kind), Action: types.FleetKeyUse, KeyID: id, Outcome: types.AuditApplied}))
 }
 
 // keysSaid is each other node that runs, with what it last said of the fleet's keys ([Engine.keysStatus]).
@@ -165,7 +171,7 @@ func (e *Engine) keysSaid(ctx context.Context) ([]fleetkeys.Said, error) {
 	for i, n := range others {
 		out[i].Node = n.id
 		if is := n.says.Keys; is != nil {
-			out[i].Newest, out[i].Shut = is.Newest, is.Shut
+			out[i].Newest, out[i].Store, out[i].Use, out[i].Shut = is.Newest, is.Store, is.Use, is.Shut
 		}
 	}
 	return out, nil

@@ -126,8 +126,8 @@ func wakeTypes(o *org.Organization, reg *notify.Registry, said string) map[strin
 				RequestID: "req-1", Requester: "sre"}
 			return events.New(types.DelegatedReviewRead{DelegatedReview: review,
 				Request: &types.DelegatedRequest{About: "sre asks to run a command.",
-					Parts:  []types.RequestPart{{Title: "Command, exactly", Text: said, Fenced: true}},
-					Digest: strings.Repeat("ab", 32)}}, events.NewTrace())
+					Parts: []types.RequestPart{{Title: "Reason given", Text: said, Fenced: true}},
+					Code:  "C1"}}, events.NewTrace())
 		}, provenance.SourceDelegatedRequest, "trust=external authors=agent:sre]"},
 		// THE CALLER'S TITLE AND FIRST MESSAGE, a colleague's words, under the
 		// engine's line naming the meet.

@@ -64,6 +64,13 @@ var spelledElsewhere = map[string]map[string]string{
 	"internal/delegated/delegated.go": {
 		"ssh_operate": "an act's kind, stored on held calls, asks and verdicts",
 	},
+	// A GATE is who an agent must be to hold a tool, which the catalogue states
+	// for a reader: these two are named after the level of SSH access they ask,
+	// and a rename of the tool changes no level.
+	"internal/agent/builtin/catalogue.go": {
+		"ssh_read":    "a gate's name, for the level of SSH access it asks",
+		"ssh_operate": "a gate's name, for the level of SSH access it asks",
+	},
 	// EVENT PAYLOAD VALUES: the event envelope evolves additive-only, and a
 	// row written before a tool's rename keeps the word it was written with.
 	"internal/events/types/knowledge.go": {

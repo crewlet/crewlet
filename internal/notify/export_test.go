@@ -59,3 +59,7 @@ func (r *Registry) ExternalID(namespace, handle string) string {
 	defer r.mu.RUnlock()
 	return r.reverse[namespace][handle]
 }
+
+// BoundText is what a wake carries of its text and the prompt around it, for the cases
+// that put one of an exact weight to it.
+var BoundText = boundText

@@ -45,13 +45,23 @@
 // as one that may have been anything: compared as the text it is, the marker
 // would read two calls apart whose left-out values may have been one.
 //
+// # Words no record of a call keeps
+//
+// A few tools are given words that are left out whatever their size, because a
+// record is read by more people than may read them: the command a tool runs on a
+// server, which the servers' audit keeps. [Arguments] says which, in one table
+// by the tool's name, and everything that records a call asks it: the tool
+// surface, the bridge's log of a run, a phase's event, the engine's transcript
+// of a harness's run and the read of a kept session.
+//
 // # A leaf
 //
 // The writer (internal/sandbox, a run's row and its log) and the condensation
 // of a parked turn (internal/agent/execstate) sit at heights neither can import
 // the other from, and both state the same rule; so it lives here, importing the
-// standard library and internal/plainjson, which writes a call's arguments as
-// the engine records them. A test holds that.
+// standard library, internal/plainjson, which writes a call's arguments as the
+// engine records them, and internal/toolname, which names the tools and imports
+// nothing. A test holds that.
 package kept
 
 import (
@@ -178,9 +188,9 @@ const markerDigestAt = ", digest "
 // IsLeftOut reports whether v is the marker a record leaves in place of a
 // value it did not keep ([Record.LeftOut]), whatever the record: a string that
 // is exactly "(", a size as [Size] states it, " not kept on ", a record's
-// name, ", digest ", eight lowercase hex digits and ")". A reader comparing
-// two calls' arguments reads it as a value that may have been anything; a
-// model-written value in that shape reads so too, the safe side.
+// name, ", digest ", eight lowercase hex digits and ")"; or [Unrecorded]. A
+// reader comparing two calls' arguments reads it as a value that may have been
+// anything; a model-written value in that shape reads so too, the safe side.
 //
 // ANY RECORD'S NAME, never a list: a name is its caller's, and a marker under
 // a missed name would be compared as text, reading apart two calls whose
@@ -190,6 +200,9 @@ func IsLeftOut(v any) bool {
 	s, ok := v.(string)
 	if !ok {
 		return false
+	}
+	if s == Unrecorded {
+		return true
 	}
 	inner, ok := strings.CutPrefix(s, "(")
 	if !ok {

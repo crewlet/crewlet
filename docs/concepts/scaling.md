@@ -673,7 +673,7 @@ company that cannot claim a seat. See
   that entry's harness processes for each kind of caller, also per node.)
 - **A spent plan's sit-out.** An entry whose harness reported a spent plan or a
   rate limit sits out on the node that heard it, until the reset the vendor
-  named (never more than an hour away) or, where none, for 1, 2, 5, then 15
+  named, however far away, or, where none, for 1, 2, 5, then 15
   minutes, stepping up with each probe the limit refuses. Other nodes are not
   told: each learns from its own calls once per window, at most `max_concurrent`
   of them for each kind of caller (a call queued behind those is refused once one reports), cheaper than

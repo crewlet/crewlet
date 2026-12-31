@@ -410,7 +410,7 @@ func TestARekeyAndAListingSayHowTheFleetsKeysStand(t *testing.T) {
 			"the next one comes into use by itself at 2026-12-31T06:38:00Z\n"},
 		{"one that waits", oneWaits, http.StatusAccepted, "the fleet's key in use is 00000000000a, since 2026-10-02T06:38:00Z\n" +
 			"the next one is 00000000000b, which comes into use by itself once every node has it\n" +
-			"  node-b hasn't said yet that it has the next key\n" +
+			"  node-b hasn't said yet that it has the new key\n" +
 			"  node-c needs the key called \"k2\" in its secrets.keys, as the other nodes have it\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

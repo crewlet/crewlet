@@ -17,16 +17,16 @@ import (
 type runKey struct{ text, marker string }
 
 // runKeys is every spelling of every key a rule with a value reads ([rules]):
-// each password key in three cases, and each AWS secret's after its prefix. A
-// rule with a value that is neither fails the test that asks, so a new one is
-// spelled here.
+// each password key in three cases, and each AWS secret's after its prefix. An
+// address's password is read under no key. A rule with a value that is none of
+// them fails the test that asks, so a new one is spelled here.
 func runKeys(t testing.TB) []runKey {
 	t.Helper()
 	var keys []runKey
 	aws := 0
 	for _, r := range rules() {
 		switch {
-		case r.value == nil:
+		case r.value == nil, r.keyed == addressRule():
 		case r.read:
 			for _, w := range r.keyed.words {
 				for _, s := range []string{w, strings.ToUpper(w[:1]) + w[1:], strings.ToUpper(w)} {

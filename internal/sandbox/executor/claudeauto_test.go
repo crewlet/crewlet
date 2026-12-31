@@ -66,7 +66,8 @@ func settingsOf(t *testing.T, b sandbox.Sandbox) map[string]json.RawMessage {
 // asks for no review.
 //
 // Mutations, each red: start in auto mode on no answer, on a cut one, or below the floor; hand
-// such a run the settings of a reviewed one; ask on another model; say nothing of why.
+// such a run the settings of a reviewed one; ask on another model, or with telemetry off, where the
+// run's may be on; say nothing of why.
 func TestARunStartsInAutoModeWhereItsHarnessHasIt(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -128,6 +129,9 @@ func TestARunStartsInAutoModeWhereItsHarnessHasIt(t *testing.T) {
 			argv := strings.Split(strings.TrimSuffix(boxFile(t, b, b.Home()+"/asked-argv"), "\n"), "\n")
 			if got := valuesOf(argv, "--model"); !slices.Equal(got, []string{"opus"}) {
 				t.Errorf("it was asked of the model %q, want the run's", got)
+			}
+			if got := valuesOf(argv, "--settings"); len(got) != 1 || strings.Contains(got[0], "TELEMETRY") {
+				t.Errorf("it was asked with the settings %q, want its telemetry left as the run's is", got)
 			}
 		})
 	}

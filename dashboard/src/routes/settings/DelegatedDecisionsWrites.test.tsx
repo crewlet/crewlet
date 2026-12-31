@@ -172,6 +172,22 @@ test("the switch turns delegation off as a patch that removes the key", async ()
   expect(screen.queryByText(/Saved, applying/)).toBeNull();
 });
 
+// WHO SEES A COMMAND is said where the people are picked: a delegate's command is
+// shown to admins alone, so a spot-check of one needs an admin among them.
+test.each([
+  ["Edit rule 1", true],
+  ["Edit rule 2", false],
+])("the sheet of %s says only admins see a command: %s", async (name, said) => {
+  stubEngine(engine);
+  await show();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+  await act(afterMicrotasks);
+  const sheet = screen.getByRole("dialog", { name });
+  expect(within(sheet).queryByText(/Only admins see the command itself/) !== null).toBe(said);
+});
+
 // FILLED FROM THE DOCUMENT, and the WHOLE list written back: a merge patch
 // replaces a list, so the rule beside the one changed is sent as it was.
 test("a rule's sheet is filled from the document and its save writes the whole list", async () => {

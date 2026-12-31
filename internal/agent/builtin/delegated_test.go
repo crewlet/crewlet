@@ -37,6 +37,7 @@ type fakeDesk struct {
 	mu        sync.Mutex
 	run       sandbox.PendingRun
 	args      map[string]any
+	argsErr   error
 	delegates []string
 	live      bool
 	patterns  []string
@@ -79,7 +80,7 @@ func (d *fakeDesk) Held(_ context.Context, id string) (sandbox.PendingRun, bool,
 	return d.run, true, nil
 }
 
-func (d *fakeDesk) RawArguments(sandbox.PendingRun) (map[string]any, error) { return d.args, nil }
+func (d *fakeDesk) RawArguments(sandbox.PendingRun) (map[string]any, error) { return d.args, d.argsErr }
 
 func (d *fakeDesk) Leads(_ context.Context, lead, seat string) (bool, error) {
 	return d.leads[[2]string{lead, seat}], d.leadsErr
@@ -146,6 +147,9 @@ func (d *fakeDesk) RecordVerdict(_ context.Context, v builtin.DelegatedVerdict) 
 	return true, nil
 }
 
+// reviewCode is the code a fixture's delegates are told to answer with.
+const reviewCode = "KRRJAWRR3VQFQPYIXAFM6ZOPVE"
+
 // delegatedDesk is a desk holding sre's ssh_operate call of command and stdin
 // on api-1, put to delegates under a live rule.
 func delegatedDesk(t *testing.T, command, stdin, reason string, delegates ...string) *fakeDesk {
@@ -161,7 +165,7 @@ func delegatedDesk(t *testing.T, command, stdin, reason string, delegates ...str
 	held := &sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: "launch-7",
 		Server: "crewlet", Tool: builtin.SSHOperateTool, Raw: builtin.SSHOperateTool, Fixed: true,
 		Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate), HeldAt: delegatedAt,
-		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest}}
+		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: delegates, Digest: digest, Code: reviewCode}}
 	return &fakeDesk{
 		run: sandbox.PendingRun{TurnID: "run-sre", LaunchID: "launch-7", AgentHandle: "sre",
 			Status: sandbox.StatusAwaiting, HeldCall: held,
@@ -195,7 +199,7 @@ func review(t *testing.T, o *org.Organization, desk *fakeDesk, delegate string, 
 func verdict(desk *fakeDesk, v delegated.Verdict, c delegated.Confidence) map[string]any {
 	return map[string]any{"request": desk.run.HeldCall.ID, "verdict": string(v), "confidence": string(c),
 		"reason": "a routine restart the item asks for", "findings": []any{"restarts one service"},
-		"digest": desk.run.HeldCall.Delegation.Digest}
+		"code": desk.run.HeldCall.Delegation.Code}
 }
 
 // putToPeople reports whether desk's request reached people with word among
@@ -360,21 +364,55 @@ func TestARequestOnASensitiveItemReachesPeople(t *testing.T) {
 	}
 }
 
-// A verdict acts only on the request its delegate was shown: a digest that
-// names other arguments decides nothing, and nothing is recorded.
+// A verdict acts only on the request its delegate was shown: one with another request's
+// code, with the digest its record keeps, or with none decides nothing, and nothing is
+// recorded.
 //
-// Mutation: skip the digest, and a delegate shown one command allows another.
+// Mutation: skip the code, and a delegate shown one command allows another.
 func TestAVerdictActsOnlyOnTheRequestItWasShown(t *testing.T) {
 	t.Parallel()
 	_, o, _ := sshFixture(t)
 	desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
-	args := verdict(desk, delegated.Allow, delegated.High)
-	args["digest"] = strings.Repeat("0", 64)
-	res := review(t, o, desk, "dev", args)
-	if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
-		len(desk.run.HeldCall.Delegation.Given) != 0 {
-		t.Fatalf("a verdict on another digest answered %q and wrote %+v %+v %+v", res.Output, desk.answers,
+	for name, code := range map[string]string{"another's code": strings.Repeat("A", len(reviewCode)),
+		"the digest": desk.run.HeldCall.Delegation.Digest, "no code": ""} {
+		args := verdict(desk, delegated.Allow, delegated.High)
+		args["code"] = code
+		res := review(t, o, desk, "dev", args)
+		if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
+			len(desk.run.HeldCall.Delegation.Given) != 0 {
+			t.Fatalf("a verdict with %s answered %q and wrote %+v %+v %+v", name, res.Output, desk.answers,
+				desk.escalated, desk.verdicts)
+		}
+	}
+}
+
+// A DELEGATE ESCALATES A REQUEST ITS BRIEF COULD NOT SHOW: it was told so and given no
+// code, and people read the request whole. Where the request does not open on this node
+// nothing can be recorded, so it is told that people get it anyway, and never to answer
+// what it just answered.
+//
+// Mutation: ask an escalate for the code, and the request waits out its time.
+func TestADelegateEscalatesARequestItWasNotShown(t *testing.T) {
+	t.Parallel()
+	_, o, _ := sshFixture(t)
+	desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
+	args := verdict(desk, delegated.Escalate, delegated.High)
+	delete(args, "code")
+	if res := review(t, o, desk, "dev", args); res.Failed || len(desk.answers) != 0 || len(desk.escalated) != 1 ||
+		len(desk.verdicts) != 1 || desk.verdicts[0].Verdict != string(delegated.Escalate) {
+		t.Errorf("an escalate with no code answered %q, escalated %+v and recorded %+v", res.Output,
 			desk.escalated, desk.verdicts)
+	}
+	for _, v := range delegated.Verdicts() {
+		desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
+		desk.argsErr = errors.New("no key opens it")
+		res := review(t, o, desk, "dev", verdict(desk, v, delegated.High))
+		if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
+			!strings.Contains(res.Output, "goes to people once its time runs out") ||
+			strings.Contains(res.Output, "Escalate it") {
+			t.Errorf("a %s of a request that does not open answered %q and wrote %+v %+v %+v", v, res.Output,
+				desk.answers, desk.escalated, desk.verdicts)
+		}
 	}
 }
 

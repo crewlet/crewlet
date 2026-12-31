@@ -157,11 +157,9 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	if key == "" {
 		key = bodyKey(raw)
 	}
-	body, _ := doc.Body.(map[string]any) // nil for a list, which travels as its bytes
 	public := d.Public(hook.Proof)
 	r.accept(w, req, v, delivery{
 		summary: moduleSummary(hook, doc),
-		body:    body,
 		raw:     raw,
 		key:     key,
 		headers: safeHeaders(public.Header),

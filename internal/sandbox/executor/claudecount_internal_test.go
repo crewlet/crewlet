@@ -228,6 +228,47 @@ func TestASyntheticOrUncountedReplyIsNoAnchor(t *testing.T) {
 	}
 }
 
+// A COUNT NAMES THE MODEL OF THE REPLY IT RESTS ON, by the archive's read and by the box's: the newest counted
+// one's, never a reply's the harness wrote itself; none before the first since a restart, and none for a name no
+// record carries beside a count.
+//
+// Mutation: name the first reply's, or any newer record's, keep the one before a restart, carry a name past its bound,
+// or have either read name none, and a case goes red.
+func TestAClaudeCodeCountNamesTheModelItsReplyIsOf(t *testing.T) {
+	t.Parallel()
+	reply := func(parent, uuid, id, model string) string {
+		return cntReply(parent, uuid, id, model, cntUsage(1000, 0, 0, 50), cntText)
+	}
+	brief, held := cntUser("", "u1", `"the brief"`), strings.Repeat("m", sandbox.MaxCountAnchorBytes)
+	first := reply("u1", "u2", "m1", "claude-one")
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"one reply":                       {[]string{brief, first}, "claude-one"},
+		"a later one on another":          {[]string{brief, first, reply("u2", "u3", "m2", "claude-two")}, "claude-two"},
+		"one the harness wrote after":     {[]string{brief, first, reply("u2", "u3", "m2", claudeSynthetic)}, "claude-one"},
+		"a restart, and no reply since":   {[]string{brief, first, cntBoundary("b1"), cntUser("b1", "u4", `"the summary"`)}, ""},
+		"no reply":                        {[]string{brief}, ""},
+		"one at its bound":                {[]string{brief, reply("u1", "u2", "m1", held)}, held},
+		"one past it":                     {[]string{brief, first, reply("u2", "u3", "m2", held+"m")}, ""},
+		"one a record would escape":       {[]string{brief, first, reply("u2", "u3", "m2", "claude<two>")}, ""},
+		"one of a provider's own account": {[]string{brief, reply("u1", "u2", "m1", "us.anthropic.claude-one-v1:0")}, "us.anthropic.claude-one-v1:0"},
+	} {
+		body := cntThread(c.lines...)
+		read, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, body)), ctSession, "2.1.358", testPass(t))
+		if err != nil || read.anchor != c.want {
+			t.Errorf("%s: the archive's count is of the model %q (%v), want %q", name, read.anchor, err, c.want)
+		}
+		box, _ := cntBox(body, nil)
+		got := New(ClaudeCode{}).ReadMainThread(t.Context(), box, sandbox.MainThreadAsk{Session: ctSession,
+			Release: "2.1.358", Count: true})
+		if got.Anchor != c.want {
+			t.Errorf("%s: the box's count is of the model %q, want %q", name, got.Anchor, c.want)
+		}
+	}
+}
+
 // AN UNMETERED REPLY IS NO ANCHOR: the harness never anchors on a provisional
 // record, so one is charged as a record of its id.
 //
@@ -516,12 +557,12 @@ func TestTheMetersFloorFigureIsWhatTheLayerReadsOfAReply(t *testing.T) {
 	t.Parallel()
 	meter := func(t *testing.T, body string) (int64, *sandbox.ResumedCount) {
 		t.Helper()
-		figure, count, _, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, body)), ctSession,
+		read, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, body)), ctSession,
 			"2.1.310", testPass(t))
 		if err != nil {
 			t.Fatalf("meterArchive: %v", err)
 		}
-		return figure, count
+		return read.tokens, read.count
 	}
 	brief, anchor := cntUser("", "u1", `"the brief"`), cntAnchor("u1", "u2", "m1", 100, 20, 1000, 50)
 	figure, count := meter(t, cntThread(brief, anchor, cntBoundary("b1"), cntUser("b1", "u4", `"the summary"`)))
@@ -596,12 +637,12 @@ func TestAPrecompactMemberMarksTheCapturesCount(t *testing.T) {
 	for _, name := range saved {
 		archive := cntArchive(t, cntThread(cntUser("", "u1", `"the brief"`), cntAnchor("u1", "u2", "m1", 1, 0, 0, 1)),
 			tarMember{h: tar.Header{Name: name, Mode: 0o600, Typeflag: tar.TypeReg}, body: "{}"})
-		_, count, _, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, "2.1.310", testPass(t))
+		read, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, "2.1.310", testPass(t))
 		if err != nil {
 			t.Fatalf("meterArchive: %v", err)
 		}
-		if count.Mark != sandbox.CountPrecompact {
-			t.Errorf("an archive holding %s counts %+v, want the mark precompact", name, count)
+		if read.count.Mark != sandbox.CountPrecompact {
+			t.Errorf("an archive holding %s counts %+v, want the mark precompact", name, read.count)
 		}
 	}
 }
@@ -624,12 +665,12 @@ func TestAnArchiveTheLayerGivesNoReadingLeavesNoCount(t *testing.T) {
 	} {
 		archive := cntArchive(t, body, tarMember{h: tar.Header{Name: extra, Mode: 0o600, Typeflag: tar.TypeReg},
 			body: body})
-		_, count, _, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, "2.1.310", testPass(t))
+		read, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, "2.1.310", testPass(t))
 		if err != nil {
 			t.Fatalf("%s: meterArchive: %v", name, err)
 		}
-		if count.Mark != sandbox.CountUnread || count.Restart != nil {
-			t.Errorf("%s: the count is %+v, want unread, naming no restart", name, count)
+		if read.count.Mark != sandbox.CountUnread || read.count.Restart != nil {
+			t.Errorf("%s: the count is %+v, want unread, naming no restart", name, read.count)
 		}
 	}
 }
@@ -645,11 +686,11 @@ func TestAWriterBelowTheCountFloorLeavesNoCount(t *testing.T) {
 	archive := cntArchive(t, cntThread(cntUser("", "u1", `"the brief"`), cntAnchor("u1", "u2", "m1", 1, 0, 0, 1),
 		cntBoundary("b1"), cntUser("b1", "u4", `"the summary"`), cntAnchor("u4", "u5", "m2", 1, 0, 0, 1)))
 	for _, release := range []string{"2.1.300", ""} {
-		_, count, _, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, release, testPass(t))
+		read, err := meterArchive(t.Context(), bytes.NewReader(archive), ctSession, release, testPass(t))
 		if err != nil {
 			t.Fatalf("meterArchive: %v", err)
 		}
-		wantMark(t, count, sandbox.CountRelease)
+		wantMark(t, read.count, sandbox.CountRelease)
 	}
 }
 
@@ -957,7 +998,7 @@ func TestACountMarkedForWhatItsBytesCannotBoundNamesItsRestart(t *testing.T) {
 		`"role":"assistant","context_management":{"applied_edits":[{"type":"clear_tool_uses_20250919",`+
 			`"cleared_tool_uses":3,"cleared_input_tokens":9000}]},`, 1)
 	saved, _ := claudePrecompact(ctSession)
-	_, precompacted, _, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(restarted...),
+	precompacted, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(restarted...),
 		tarMember{h: tar.Header{Name: saved[0], Mode: 0o600, Typeflag: tar.TypeReg}, body: "{}"})), ctSession,
 		"2.1.322", testPass(t))
 	if err != nil {
@@ -975,7 +1016,7 @@ func TestACountMarkedForWhatItsBytesCannotBoundNamesItsRestart(t *testing.T) {
 			[]string{cntAttachment("u5", "u6", `{"type":"message_pdf_reads","pages":12}`)})...), mark: sandbox.CountPDF},
 		"media": {count: cntCount(slices.Concat(restarted, []string{cntUser("u5", "u6", cntImage)})...),
 			mark: sandbox.CountMedia},
-		"the take's precompact": {count: precompacted, mark: sandbox.CountPrecompact},
+		"the take's precompact": {count: precompacted.count, mark: sandbox.CountPrecompact},
 	} {
 		if tc.count == nil || tc.count.Mark != tc.mark {
 			t.Errorf("%s: the count is %+v, want the mark %q", name, tc.count, tc.mark)
@@ -1013,12 +1054,12 @@ func TestAMarkedCaptureStillSaysWhetherAJobRestartedItsSession(t *testing.T) {
 	// the collection read's count of the box's copy.
 	captured := func(lines ...string) *sandbox.ResumedCount {
 		t.Helper()
-		_, count, _, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(lines...))), ctSession,
+		read, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(lines...))), ctSession,
 			"2.1.322", testPass(t))
-		if err != nil || count == nil || count.Mark != sandbox.CountMedia {
-			t.Fatalf("the capture counts %+v (%v), want the mark media", count, err)
+		if err != nil || read.count == nil || read.count.Mark != sandbox.CountMedia {
+			t.Fatalf("the capture counts %+v (%v), want the mark media", read.count, err)
 		}
-		return count
+		return read.count
 	}
 	collected := func(lines ...string) *sandbox.ResumedCount {
 		t.Helper()
@@ -1131,8 +1172,8 @@ func benchMeterAndScrub(b *testing.B, body []byte) {
 	b.Logf("an archive of %d bytes, %d of plaintext", len(archive), len(body))
 	b.Run("meter", func(b *testing.B) {
 		for b.Loop() {
-			if _, count, _, err := meterArchive(b.Context(), bytes.NewReader(archive), ctSession,
-				"2.1.322", testPass(b)); err != nil || count == nil {
+			if read, err := meterArchive(b.Context(), bytes.NewReader(archive), ctSession,
+				"2.1.322", testPass(b)); err != nil || read.count == nil {
 				b.Fatalf("meterArchive: %v", err)
 			}
 		}

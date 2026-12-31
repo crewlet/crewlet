@@ -42,8 +42,8 @@ const (
 // stream's memory figure counts for the keys' stage waiting on its claims
 // ([keyStage.frontier]). Every token's and AWS secret's claim is known within
 // it ([ruleStage.markerToStepAt]), so a window decided early can be wrong only
-// on what the password's reader, or an AWS secret's quoted key, decides past
-// it. A smaller H refuses more texts ([ErrDecidedEarly]), a larger one fewer;
+// on what the password's reader, an AWS secret's quoted key or an address
+// decides past it. A smaller H refuses more texts ([ErrDecidedEarly]), a larger one fewer;
 // at this one no text of the package's corpus, generators or benchmark is.
 var holdBytes = sync.OnceValue(func() int {
 	longest := 0
@@ -89,9 +89,9 @@ const wholeBytes = stageStep
 // there was known, and a claim it read then came otherwise: what it wrote is
 // not [Secrets] of the text and may hold what Secrets redacts, so the caller
 // must neither keep nor show any of it. A text gets it only where a key's
-// block is read beside a password's key, or an AWS secret's quoted key, whose
-// claim is decided more than the claims' lag past it: texts no credential's
-// format writes.
+// block is read beside a password's key, an AWS secret's quoted key or an
+// address, whose claim is decided more than the claims' lag past it: texts no
+// credential's format writes.
 var ErrDecidedEarly = errors.New("redact: the stream decided a window before a claim it read was known")
 
 // decidedEarly is [ErrDecidedEarly] and the first byte of the text from which
@@ -575,8 +575,8 @@ func newPipeline(out *endSink, keys bool, hold int) *pipeline {
 		return p
 	}
 	// The readers of what the rules claim, behind every rule but the
-	// password's: each AWS secret's key and separator, and the password's
-	// keys with the values they name ([claimed]).
+	// password's: each AWS secret's key and separator, an address's opening
+	// and user, and the password's keys with the values they name ([claimed]).
 	var readers fanout
 	for _, r := range table {
 		if r.keyed == passwordRule() {
@@ -676,13 +676,13 @@ var stageBytes = sync.OnceValue(func() int {
 const keysBytes = pieceBytes + 4*keyReach + stageAdvance + keyAhead
 
 // feedMost is the largest bound a stage's input is given: the keys' stage's,
-// keysBytes and the stream's hold ([holdBytes]), which is 27 rules each a
+// keysBytes and the stream's hold ([holdBytes]), which is 28 rules each a
 // step, a piece and the longest replacement (31 bytes); a rule's stage's
 // ([stageBytes]) is far below it. holdBytes is read off the rules at run
 // time, so this restates it as a constant that bounds every buffer a feed
 // makes ([feed.reserve]), and TestEveryStagesInputIsBoundWithinFeedMost
 // holds the two equal: a rule added or a replacement lengthened moves both.
-const feedMost = keysBytes + 27*(stageStep+pieceBytes+31)
+const feedMost = keysBytes + 28*(stageStep+pieceBytes+31)
 
 // feed hands the stages b, the next of the text, a piece at a time
 // ([pieceBytes]): the pieces of the text as written, each ending at an offset
@@ -1163,8 +1163,8 @@ func (c *claimSource) token(t [2]int) {
 }
 
 // word claims w, a key, its separator's end and its value's end, the last -1
-// while to come: a key and separator with no value, or an AWS secret's, whose
-// value is claimed as a token is.
+// while to come: a key and separator with no value, or an AWS secret's or an
+// address's, whose value is claimed as a token is.
 func (c *claimSource) word(w [3]int) {
 	c.valued(w, w[1], [6]int{}, [2]int{}, nil)
 }
@@ -1485,9 +1485,8 @@ func (s *ruleStage) resume(pos int, eof bool) {
 // the keys' stage would hold the text meanwhile. Stepping here, every token's
 // and AWS secret's claim is known within the claims' lag, and so is every
 // run's end but a Google token's before its dots ([ruleStage.carryToken],
-// [keyStage.ended]). NEVER THE PASSWORD'S READER: it reads [MaxReach] past a
-// key in its own input, past a marker standing for any length, so what it
-// holds before a marker is decided only with what follows it.
+// [keyStage.ended]). NEVER THE PASSWORD'S READER, which reads [MaxReach] past
+// any marker, so what it holds before one is decided only with what follows.
 func (s *ruleStage) markerToStepAt() (edit, bool) {
 	if s.src == nil || s.mode == reads || s.in.eof {
 		return edit{}, false
@@ -1500,9 +1499,23 @@ func (s *ruleStage) markerToStepAt() (edit, bool) {
 	if k < 0 || es[k].at < s.pos {
 		return edit{}, false
 	}
-	m := es[k]
-	if m.rawEnd < 0 || s.raw.at(s.in.end)-s.raw.at(s.pos) > stageStep+pieceBytes {
-		return m, true
+	if es[k].rawEnd >= 0 && s.raw.at(s.in.end)-s.raw.at(s.pos) <= stageStep+pieceBytes {
+		return edit{}, false
+	}
+	if s.r.keyed != addressRule() {
+		return es[k], true
+	}
+	// An address reads past the markers in it, so its stage steps at the last
+	// one that stands in no address being read.
+	lo := max(s.in.base, s.pos-stageReach)
+	text := s.in.window(lo, es[k].at)
+	for k >= 0 && es[k].at >= s.pos {
+		opens := addressOpenAt(text[:es[k].at-lo])
+		if opens < 0 {
+			return es[k], true
+		}
+		for k--; k >= 0 && es[k].at-lo > opens; k-- {
+		}
 	}
 	return edit{}, false
 }
@@ -1514,10 +1527,11 @@ func (s *ruleStage) markerToStepAt() (edit, bool) {
 // IT: no token's pattern takes a `[` (the run token's subject is anything but
 // one), nor an AWS secret's separator or value ([awsSecretByte]), nor an
 // armour's label, which a run's end and a value's read past their dashes
-// ([pemArmour]); so the window up to the `[`, the bracket included, decides
-// it as the whole input does. No decision begins inside a marker either: an
-// AWS secret's key a marker spells is followed by the `]`, which no separator
-// takes. A run the stage reads on ends at the `[` too.
+// ([pemArmour]), and no address stands open there ([ruleStage.markerToStepAt]);
+// so the window up to the `[`, the bracket included, decides it as the whole
+// input does. No decision begins inside a marker either: an AWS secret's key a
+// marker spells is followed by the `]`, which no separator takes. A run the
+// stage reads on ends at the `[` too.
 func (s *ruleStage) stepAtMarker(m edit) {
 	lo := max(s.in.base, s.pos-stageReach)
 	text := s.in.window(lo, m.end)
@@ -1664,7 +1678,7 @@ func (s *ruleStage) scan(text []byte, lo, at, limit int, eof bool) int {
 		}
 	}()
 	pending := -1
-	if s.mode == finds && !eof {
+	if s.mode == finds && s.r.pending != nil && !eof {
 		pending = s.pendingSeparator(text, at)
 	}
 	// done is where the window's input is written to, and from where the
@@ -1764,6 +1778,9 @@ func (s *ruleStage) commit(text []byte, lo, at, c int) int {
 // trusted reports whether the window holds every read that decided ev.
 func (s *ruleStage) trusted(text []byte, ev event) bool {
 	switch {
+	case s.mode == finds && s.r.pending == nil:
+		// An address's key is one by the password after it.
+		return ev.key[0]+stageReach <= len(text)
 	case s.mode == finds:
 		// Its pattern's match ends at what is no space, read in the
 		// window ([ruleStage.pendingSeparator]).

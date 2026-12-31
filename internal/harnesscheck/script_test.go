@@ -45,6 +45,7 @@ const (
 	ownSkill     = "fieldfare-its-own-skill"
 	linkedSkill  = "redwing-a-linked-skill"
 	ownHookWord  = "brambling-from-its-own-hook"
+	refusedWord  = "shrike-refuses-it"
 	ownServer    = "siskin-its-own-server"
 	workWord     = "linnet-where-it-starts"
 	workRule     = "The word a run wrote where it starts is " + workWord + "."

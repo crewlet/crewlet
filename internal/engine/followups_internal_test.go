@@ -410,6 +410,9 @@ func TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling(t *testing.T) {
 			turn.RequesterLogin, turn.RequesterApps = "token:ci", []iam.Grant{iam.GrantWorklet}
 		}, nil, authz.CeilingRequester},
 		"a stranger's turn": {func(turn *turnctx.Turn) {
+			turn.Senders = []types.CanonicalIdentity{{ExternalID: "U0STRANGER", Platform: "slack"}}
+		}, nil, authz.CeilingStranger},
+		"a turn handed on for a stranger": {func(turn *turnctx.Turn) {
 			turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForStranger}
 		}, nil, authz.CeilingStranger},
 		"a turn nobody woke": {func(*turnctx.Turn) {}, nil, authz.CeilingNone},
