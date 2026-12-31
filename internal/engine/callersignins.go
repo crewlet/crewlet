@@ -58,7 +58,8 @@ func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emai
 		found, err := rows.own.SignIn(ctx, login, emailBlind)
 		// THE FILE'S OWN, which every login meets. Any other may be about one row, so it is
 		// answered as a wrong password is.
-		if errors.Is(err, statelog.ErrStoreUnreadable) || errors.Is(err, store.ErrNoEstate) {
+		if errors.Is(err, statelog.ErrStoreUnreadable) || errors.Is(err, store.ErrNoEstate) ||
+			errors.Is(err, statelog.ErrFileReplaced) {
 			err = fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 		}
 		return found, err

@@ -40,7 +40,8 @@ func knowing(person string, seq uint64) tokenDirectory {
 //
 // Mutations: ask whether or not the copy is out; fall back to the own rows; take
 // an answer however far behind; ask with a position unknown; pass on what a file that
-// can't be read answers as it is, which reads as a wrong password.
+// can't be read answers as it is, which reads as a wrong password; or refuse an error about
+// one row so too, which tells that the login is real.
 func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	t.Parallel()
 	late := knowing("there", 50)
@@ -52,12 +53,12 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	}
 	unplaced := knowing("here", 40)
 	unplaced.through = iamdomain.Through{}
-	unread, closed := knowing("here", 40), knowing("here", 40)
-	unread.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
-		return iamdomain.SignIn{}, fmt.Errorf("the row: %w", statelog.ErrStoreUnreadable)
-	}
-	closed.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
-		return iamdomain.SignIn{}, fmt.Errorf("the file: %w", store.ErrNoEstate)
+	failing := func(why error) tokenDirectory {
+		dir := knowing("here", 40)
+		dir.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
+			return iamdomain.SignIn{}, fmt.Errorf("look up: %w", why)
+		}
+		return dir
 	}
 	for name, tc := range map[string]struct {
 		in    bool
@@ -65,10 +66,14 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 		peer  estate.IdentityReader
 		want  string
 		fails bool
+		// passes is an error about one row, handed on as it is.
+		passes error
 	}{
 		"in service":                {in: true, own: knowing("here", 40), peer: knowing("there", 50), want: "here"},
-		"in service, no place read": {in: true, own: unread, fails: true},
-		"in service, file closed":   {in: true, own: closed, fails: true},
+		"in service, no place read": {in: true, own: failing(statelog.ErrStoreUnreadable), fails: true},
+		"in service, file closed":   {in: true, own: failing(store.ErrNoEstate), fails: true},
+		"in service, file replaced": {in: true, own: failing(statelog.ErrFileReplaced), fails: true},
+		"in service, one row":       {in: true, own: failing(iamdomain.ErrRowUnreadable), passes: iamdomain.ErrRowUnreadable},
 		"out of service":            {own: knowing("here", 40), peer: knowing("there", 50), want: "there"},
 		"no node answers":           {own: knowing("here", 40), fails: true},
 		"a node behind this one":    {own: knowing("here", 40), peer: knowing("there", 39), fails: true},
@@ -86,7 +91,7 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 					rows.peers = e.router
 				}
 				got, err := e.signInThrough(t.Context(), rows, "jane.doe", "")
-				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && !errors.Is(err, tc.passes) {
 					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
 				}
 				if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
