@@ -994,7 +994,8 @@ func TestAnEvictedNodeInALaterGenerationIsReadmittedFirst(t *testing.T) {
 // them, or they're given up and a goes on. b, or b and e, read since their eviction what the log lost, and what a's rows lack. Where
 // those are past the log's end, no gate of a's lands. A trim's damaged row keeps every node from starting, a new one too.
 //
-// SO DOES THE EVICTED NODE'S OWN ANSWER, which has it readmitted before it evicts anybody: two that are evicted lead nowhere.
+// SO DOES THE EVICTED NODE'S OWN ANSWER, which has it readmitted before it evicts anybody: two that are evicted lead nowhere. Where the
+// log lost its beginning and nobody else is left, a new node leads nowhere either, and none is offered ([rowsAreLeft]).
 //
 // Mutations: name one of two to stop where none may run; say nothing of the damaged row; send a to readmit where its gate doesn't
 // land; send it to a new node that can't read on; leave out that the asked node is evicted.
@@ -1213,13 +1214,69 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			w.holdsRooms(a, 1, 3, 9)
 		})
 	}
+	t.Run("the evicted one's own, and nobody else is left", rowsAreLeft)
+}
+
+// rowsAreLeft is b, evicted by a, over a generation that only c opened, which a evicted too, on a log that lost its beginning. a and c
+// are gone. d, new and with an empty database, neither follows the log nor takes b's rows, and its readmission of b doesn't land.
+func rowsAreLeft(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	every := func(nodes ...*fleetNode) {
+		for _, n := range nodes {
+			n.build()
+			n.sync()
+		}
+	}
+	a.opensRoom(1)
+	every(a, b, c)
+	w.quiet["a"] = true // its row stays below what the trim takes
+	a.opensRoom(2)
+	a.opensRoom(3)
+	every(a, b, c)
+	keep := len(w.log.recs)
+	c.opensRoom(9)
+	c.sync()
+	w.restored(keep)
+	every(c)
+	c.goesOn(false)
+	every(a)
+	a.takes("c", false)
+	a.takes("b", false)
+	every(a, b)
+	w.trimmedTo(3)
+	w.goesAway(a)
+	w.goesAway(c)
+	d := w.join("d")
+	w.onlyRuns("b", "d")
+	every(b, d)
+	if at := b.stands(); at.seq != 3 || at.gen != 0 || !at.stopped {
+		w.fails("b stands at %+v, want it stopped at 3 in generation 0", at)
+	}
+	said := b.asksUnflagged()
+	b.says(said, "`crewlet retention readmit b -confirm b`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else")
+	if strings.Contains(said, "start a data node under another id") || strings.Contains(said, "force flag") {
+		w.fails("b is told %q, want no way named that leads nowhere", said)
+	}
+	d.beat(true, map[string]bool{"b": true})
+	if at := d.stands(); at.seq != 0 || d.up() {
+		w.fails("d, on an empty database beside a log without its beginning, stands at %+v and follows it", at)
+	}
+	if res, err := d.gates("b", true, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
+		w.fails("d readmitted b, so the answer leaves out a way that leads on")
+	}
+	b.sync()
+	if after, _, done := b.goesOnAnyhow(); done {
+		w.fails("b went on, past what it was told: %s", after)
+	}
 }
 
 // AN EVICTED NODE IS SENT TO NO OTHER EVICTED ONE, whose readmission every node drops. a evicted b and e. Where both read on and the log
 // was deleted, e counts and reaches further than b. Where the log lost what b read and went on, e doesn't count, though it follows it.
 // It does again once a, which lost records as well, opened a generation and e took its rows.
 //
-// Mutation: take an evicted node's gate for one that counts.
+// Mutation: name an evicted node that follows the log, or whose gate would count otherwise.
 func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
 	t.Parallel()
 	const deleted, wentOn, later = "the log was deleted", "it was restored and went on", "it went on in a generation"

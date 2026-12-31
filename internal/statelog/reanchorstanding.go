@@ -26,7 +26,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 
 	g, gated := d.gates(spec)
 	if !gated {
-		return says, nil, false, d.rowsStand(ctx, aloneThere(in.FirstSeq, false, true))
+		return says, nil, false, d.rowsStand(ctx, aloneThere(in.FirstSeq, false))
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
@@ -37,7 +37,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		// node at the new generation is left to readmit this one.
 		self, past := gates.standing[g.subject(d.NodeID)], in.forcedPast(plan.Case, plan.Opens, gates.whole)
 		if self.evicts && (!guard.Force || !past) {
-			return says, nil, false, evictedOnLog(d.NodeID, spec.Name, self, "", aloneThere(gates.first, past, in.handsOn(plan.Case)))
+			return says, nil, false, evictedOnLog(d.NodeID, spec.Name, self, "", aloneThere(gates.first, past))
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
@@ -82,7 +82,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if !self.evicts {
 		return says, stays, false, nil
 	}
-	alone := aloneThere(gates.first, !guard.Force && in.forcedPast(plan.Case, plan.Opens, gates.whole), in.handsOn(plan.Case))
+	alone := aloneThere(gates.first, !guard.Force && in.forcedPast(plan.Case, plan.Opens, gates.whole))
 	if self.listed && self.writer == d.NodeID {
 		// ITS OWN ROWS SAY SO, and name who did it.
 		if err = d.rowsStand(ctx, alone); err != nil {
@@ -102,23 +102,13 @@ func (in ReanchorInputs) forcedPast(which ReanchorCase, opens, whole bool) bool 
 	return in.goesOn() && !whole && (in.offLog() || which == ReanchorPassed)
 }
 
-// handsOn is whether a new node may take a snapshot of these rows in the case which: they go on from the log as it is, and ask
-// nothing. Any other node offers none ([SkipReason]).
-func (in ReanchorInputs) handsOn(which ReanchorCase) bool {
-	return which != ReanchorRecreated && !in.offLog() && !in.below() && !in.lostRead()
-}
-
-// takesOver is how a new node comes to readmit one on a log that lost its beginning, and rowsEnd what is left where none can.
-const (
-	takesOver = "start a data node under another id with an empty database for it, once that has taken this node's snapshot: it can't " +
-		"follow a log without its beginning. If it takes none, this node's rows can't go on, so keep a copy of its database"
-	rowsEnd = "Its rows can't go on otherwise, so keep a copy of its database"
-)
+// noneFollows is what is said where nobody can readmit an evicted node and no flag takes its rows on. NOT THAT THEY END THERE: a new
+// node goes on with a snapshot that this one took earlier, where it did.
+const noneFollows = "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"
 
 // aloneThere is what is left to do about this node's eviction where no node that counts is left to readmit it, on a log that begins
-// at first: the force flag where that takes it past, and else a new node, WHICH CAN'T FOLLOW A LOG WITHOUT ITS BEGINNING, so that it
-// needs a snapshot of these rows, where they give one (hands).
-func aloneThere(first uint64, forced, hands bool) string {
+// at first: the force flag where that takes it past, and else a new node, where the log still has its beginning.
+func aloneThere(first uint64, forced bool) string {
 	switch {
 	case forced:
 		return "If no node that counts is left to do that, re-run with the force flag"
@@ -126,10 +116,7 @@ func aloneThere(first uint64, forced, hands bool) string {
 		return "If there's none, start a data node under another id with an empty database and do it there. What " +
 			"only this node's rows hold is lost if that one has to re-anchor the log first"
 	}
-	if hands {
-		return "If there's none, " + takesOver
-	}
-	return rowsEnd
+	return noneFollows
 }
 
 // keepOut is which of peers an eviction in v keeps out. NOBODY EVICTED THEM FOR THIS REANCHOR, which passes them by a flag:
@@ -176,7 +163,7 @@ func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates) ([]Carried
 	}
 	if gates.readmits(d.NodeID) {
 		// SINCE THE EVICTION ITS ROWS HOLD, which is of the deleted log.
-	} else if err := d.rowsStand(ctx, aloneThere(gates.first, false, true)); err != nil {
+	} else if err := d.rowsStand(ctx, aloneThere(gates.first, false)); err != nil {
 		var no *Unavailable
 		if out := errors.As(err, &no) && no.Reason == ReasonEvicted; !out || gates.whole {
 			return nil, err
@@ -280,7 +267,7 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
 		plan.Generation, opened)
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, open, aloneThere(gates.first, false, true))
+		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, open, aloneThere(gates.first, false))
 	}
 	if _, out := gates.dropped[plan.Generation]; out {
 		return nil, nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
