@@ -68,7 +68,14 @@ func lostSaid(lost []LostRecord) string {
 type LostHolder struct {
 	RegisterRow
 	Proven bool
+
+	// Before is that its eviction isn't known to be later than the loss ([Standings.evictedAfter]), so it gave up what the node alone
+	// had and not this record. Told of [ReanchorInputs.Voids] alone.
+	Before bool
 }
+
+// consents is whether evicting it was the decision to do without what it holds.
+func (h LostHolder) consents() bool { return h.Evicted && !h.Before }
 
 // WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
 // holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]), or these rows' own last
@@ -169,18 +176,24 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
 		return err
 	}
-	in.Voids = in.voids(lost)
-	return nil
+	in.Voids, err = in.voids(ctx, d, spec, db, log, lost)
+	return err
 }
 
 // voids is [ReanchorInputs.Voids], those of Kept whose generation this reanchor goes past. lost is Kept's, in its order: what the newest
 // generation and each one it stands after were opened over. NOT WHAT ONE WAS THAT THE NEWEST LEFT: who opened it gave that up then.
-func (in ReanchorInputs) voids(lost []ReanchoredRows) (voids []LostRecord) {
+func (in ReanchorInputs) voids(ctx context.Context, d Domain, spec StreamSpec, db store.ReplicatedReader, log StandingLog,
+	lost []ReanchoredRows) (voids []LostRecord, err error) {
+
 	if in.served() {
-		return nil
+		return nil, nil
 	}
-	if _, _, err := in.Case(); err != nil {
-		return nil // nothing is re-anchored, so nothing goes void
+	if _, _, caseErr := in.Case(); caseErr != nil {
+		return nil, nil // nothing is re-anchored, so nothing goes void
+	}
+	standings, err := NewStandings(ctx, d, spec, log, db)
+	if err != nil {
+		return nil, err
 	}
 	for i, r := range in.Kept {
 		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
@@ -189,9 +202,20 @@ func (in ReanchorInputs) voids(lost []ReanchoredRows) (voids []LostRecord) {
 			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven }) {
 			continue
 		}
+		r.Holders = slices.Clone(r.Holders)
+		for k, h := range r.Holders {
+			if !h.Evicted {
+				continue
+			}
+			after, afterErr := standings.evictedAfter(ctx, h.Node, lost[i])
+			if afterErr != nil {
+				return nil, fmt.Errorf("statelog: read whether %s was evicted before %s lost %s: %w", h.Node, spec.Name, r.Held, afterErr)
+			}
+			r.Holders[k].Before = !after
+		}
 		voids = append(voids, r)
 	}
-	return voids
+	return voids, nil
 }
 
 // recordsOf is lost as an answer lists it.

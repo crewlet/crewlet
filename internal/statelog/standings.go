@@ -98,6 +98,61 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 	return word.evicts, found, err
 }
 
+// evictedAfter is whether the eviction of node that is in force was written once the log had lost what r was opened over. BY WHERE IT
+// STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, and one built again holds
+// nothing older. FALSE WHERE THE LOG DOESN'T SHOW THAT, as of one it lost too, which a generation record brought along.
+func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
+	if s.gated && s.gates.evicting(node) {
+		return true, nil
+	}
+	word, found, err := s.word(ctx, node)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		if word, err = s.rowsWord(ctx, node); err != nil {
+			return false, err
+		}
+	}
+	if !word.evicts || word.listed || word.carried {
+		return false, nil
+	}
+	created, _, _, err := s.gates.log.Span(ctx)
+	if err != nil {
+		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
+	}
+	switch {
+	case !SameRecord(created, r.Held.StreamCreatedAt):
+		return true, nil
+	case r.Lacked > 0:
+		return word.seq >= r.Lacked, nil
+	}
+	return r.Seq > 0 && word.seq > r.Seq, nil
+}
+
+// rowsWord is the eviction of node that these rows hold, as the log's own record, zero where the log no longer holds that one.
+func (s *Standings) rowsWord(ctx context.Context, node string) (standingRecord, error) {
+	if s.rows == nil {
+		return standingRecord{}, nil
+	}
+	rows, err := s.rows(ctx)
+	if err != nil {
+		return standingRecord{}, err
+	}
+	for _, row := range rows {
+		if row.NodeID != node || row.Back {
+			continue
+		}
+		from := Unpack(s.gates.stream, int64(row.From))
+		there, onLogErr := HoldsRecord(ctx, s.gates.log, from.Seq, row.At)
+		if onLogErr != nil || !there {
+			return standingRecord{}, onLogErr
+		}
+		return standingRecord{node: node, by: row.By, seq: from.Seq, at: row.At, gen: from.Generation, evicts: true}, nil
+	}
+	return standingRecord{}, nil
+}
+
 // EvictedAt is the broker's instant of the eviction of node that is the log's last word on
 // it, on the deleted log for one a generation record carries, and zero where that is none or
 // a readmission.

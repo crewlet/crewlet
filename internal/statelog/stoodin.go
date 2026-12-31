@@ -153,10 +153,11 @@ func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.Rea
 func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
 
 // voidsAsked is which of [ReanchorInputs.Voids] the operator is asked about: what a node that isn't evicted may still hold. WHAT ONLY
-// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it.
+// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it. NOT WHERE
+// THE LOG STILL HELD IT THEN: nobody decided to do without that ([LostHolder.Before]).
 func (in ReanchorInputs) voidsAsked() []LostRecord {
 	return slices.DeleteFunc(slices.Clone(in.Voids), func(r LostRecord) bool {
-		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted && h.Node != in.Node })
+		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.consents() && h.Node != in.Node })
 	})
 }
 
@@ -180,7 +181,15 @@ func (in ReanchorInputs) voidsSaid() string {
 // generations it goes past were opened over ([ReanchorInputs.Voids]): ONE FLAG ACCEPTS ALL OF IT, so one refusal says it.
 func (in ReanchorInputs) losing(refusal error) error {
 	if len(in.voidsAsked()) > 0 {
-		refusal = joined(refusal, in.voidsSaid())
+		var before []string
+		for _, r := range in.voidsAsked() {
+			for _, h := range r.Holders {
+				if h.Evicted && h.Before && !slices.Contains(before, h.Node) {
+					before = append(before, h.Node)
+				}
+			}
+		}
+		refusal = in.evictedBefore(joined(refusal, in.voidsSaid()), before...)
 	}
 	if in.ReadBefore == nil {
 		if in.ReadUnread == "" {
