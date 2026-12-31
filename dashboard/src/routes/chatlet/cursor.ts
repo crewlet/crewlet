@@ -19,7 +19,10 @@
  * comes back older than it was, each place this tab read beyond it is offered
  * again ([ReadCursors.follow]). THE READER'S OWN WORD COMES FIRST: a room they
  * marked unread, here or in another tab, stays where they put it until they
- * read further in it.
+ * read further in it. ONE CASE THIS TAB CANNOT TELL: a room marked unread in
+ * another tab at a place past the one the record held has its mark moved
+ * forward, as reading moves it, so what was read here and still waits to be
+ * written goes over it.
  *
  * AND A WRITER IS ONE SEAT'S. What it holds is how far somebody read as one
  * seat, and the flush that writes it is made as whoever the session is when it
