@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -23,7 +24,9 @@ import (
 // is the box's alone, and its runs' plugin is [museNotesPlugin].
 
 // museOwnID matches the id of every run's notes plugin.
-var museOwnID = regexp.MustCompile(`^` + museNotesPlugin + `(-[0-9a-f]{12})?$`)
+var museOwnID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^` + museNotesPlugin + `(-[0-9a-f]{12})?$`)
+})
 
 // museMarked ends a marker's name, after its plugin's id.
 const museMarked = ".crewlet"
