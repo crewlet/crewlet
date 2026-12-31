@@ -4,17 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // WHERE A CLAUDE CODE BOX COMPACTS A CONTINUED SESSION, asked of the harness
 // itself in the box the launch gets, under the environment, settings and model
-// its run has. So the engine keeps no window of any model, and one released
-// after this build is answered like any other. Two control requests on
+// its run has, those its start brings among them ([claudePointSettings]). So the
+// engine keeps no window of any model, and one released after this build is
+// answered like any other. Two control requests on
 // stream-json's stdin, in one start that sends no message: `get_context_usage`
 // states the point, `get_settings` the merged settings. Measured on 2.1.310,
 // 2.1.322, 2.1.330 and 2.1.354: 0.3 to 0.6 s, nothing paid, no session written,
@@ -56,17 +62,28 @@ const (
 // for the launch's model, a mark where it states none this build can use, and
 // an error where the box could not be asked.
 func (ClaudeCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, come []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
-	return claudePointWithin(ctx, box, ask, claudePointWait)
+	return claudePointWithin(ctx, box, ask, come, claudePointWait)
 }
 
 // claudePointWithin is [ClaudeCode.readBoxPoint], the question ending in the box
 // at wait.
 func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
-	wait time.Duration) (sandbox.BoxPoint, error) {
+	come []sandbox.HarnessMemoryFile, wait time.Duration) (sandbox.BoxPoint, error) {
 
-	script, err := claudePointScript(ctx, PathsFor(box), ask)
+	paths := PathsFor(box)
+	start, err := claudePointSettings(ctx, box, paths, come)
+	if err != nil {
+		return sandbox.BoxPoint{}, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(start)) {
+		if err = writeJSON(ctx, box, paths.ClaudePointStart()+"/.claude/"+name, start[name]); err != nil {
+			return sandbox.BoxPoint{}, fmt.Errorf("executor: writing the settings to ask the box's Claude Code under: %w", err)
+		}
+	}
+	apart := start != nil
+	script, err := claudePointScript(ctx, paths, ask, apart)
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
@@ -80,15 +97,79 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
 	said, _ := shellword.LoginSaid(res.Stdout)
-	point := claudePointOf(said)
+	// AN AGENT'S DEFINITION THE QUESTION MAY NOT HAVE FOUND: the seat's, which the box has once the run starts, and,
+	// for one asked apart, the workspace's. It says where the session compacts only where the launch names no model.
+	point := claudePointOf(said, ask.Model == "" && (apart || claudeKeepsAnAgent(ask.Memory)))
 	point.Release = ask.Release
 	return point, nil
 }
 
+// claudeMovesPoint is every setting but those that hold rules, hooks and plugins: WHICH ONES MOVE THE POINT IS
+// CLAUDE CODE'S TO SAY, and it is asked.
+func claudeMovesPoint(key string) bool {
+	in, _, _ := strings.Cut(key, ".")
+	return in == "env" || !executorkeep.HoldsClaudeSettings(in)
+}
+
+// claudeKeepsAnAgent reports whether memory, a seat's, holds a definition of an agent.
+func claudeKeepsAnAgent(memory *sandbox.HarnessMemory) bool {
+	return memory != nil && slices.ContainsFunc(memory.Files, func(f sandbox.HarnessMemoryFile) bool {
+		return strings.Contains(f.Path, "/agents/") // of a folder or of a skill that is a plugin
+	})
+}
+
+// ClaudePointStart is the directory the question starts in where the run's start brings settings
+// ([claudePointSettings]), removed as it ends and by every clear.
+func (p Paths) ClaudePointStart() string { return p.WorkDir() + "/claude-point" }
+
+// claudePointSettings is the settings files of that directory, by name, nil for none of come: what come brings the
+// home, which Claude Code ranks over the home's own there, and over it what the workspace, where the run starts, has
+// and is brought.
+//
+// NEVER THE QUESTION'S OWN `--settings`: one value Claude Code can't read costs all of the file it stands in, and
+// nothing says so, so the question would run the home's hooks and send the box's sign-in where a settings file says
+// (measured on 2.1.358). In a directory's file it costs that file, as it does in a run, and each setting that moves
+// the point counts there as in the home's.
+func claudePointSettings(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	come []sandbox.HarnessMemoryFile) (map[string]map[string]json.RawMessage, error) {
+
+	if len(come) == 0 {
+		return nil, nil
+	}
+	seats := map[string]string{}
+	for _, f := range come {
+		seats[f.Path] = f.Content
+	}
+	home, work := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	claudeSettingsOver(home, claudesettings.Members(json.RawMessage(seats[claudeSettingsStored])))
+	for _, at := range []string{claudeWorkSettingsStored, claudeWorkLocalSettingsStored} { // the lower first
+		stands, err := box.ReadFile(ctx, path.Join(paths.Home, at))
+		if err != nil {
+			return nil, fmt.Errorf("executor: reading the settings a Claude Code run starts beside: %w", err)
+		}
+		claudeSettingsOver(work, claudesettings.Members(stands))
+		claudeSettingsOver(work, claudesettings.Members(json.RawMessage(seats[at])))
+	}
+	return map[string]map[string]json.RawMessage{
+		path.Base(claudeWorkSettingsStored): home, path.Base(claudeWorkLocalSettingsStored): work}, nil
+}
+
+// claudeSettingsOver puts each of over in its place in under, an object's members in the object's.
+func claudeSettingsOver(under, over map[string]json.RawMessage) {
+	for name, raw := range over {
+		if was, is := claudesettings.Members(under[name]), claudesettings.Members(raw); was != nil && is != nil {
+			claudeSettingsOver(was, is)
+			raw, _ = json.Marshal(was) // of values each of which was read as JSON
+		}
+		under[name] = raw
+	}
+}
+
 // claudePointScript is the question: the harness started as a launch starts it
 // ([claudeHome], [unrequestedSwitches]) on the launch's model, and asked
-// ([claudeToAsk]).
-func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (string, error) {
+// ([claudeToAsk]): where its run starts, in the workspace, or, where apart, in the
+// question's own directory ([Paths.ClaudePointStart]).
+func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, apart bool) (string, error) {
 	switches, err := unrequestedSwitches(ctx, ClaudeCode{}, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
@@ -97,12 +178,16 @@ func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (
 	request := func(id, subtype string) string {
 		return q(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"` + subtype + `"}}`)
 	}
+	enter := ""
+	if at := q(paths.ClaudePointStart()); apart {
+		enter = "trap " + q("rm -rf -- "+at) + " EXIT; cd -- " + at + " || exit 1\n"
+	}
 	return fmt.Sprintf(`PATH=%s:"$PATH"; export PATH
 %s%s%s
-for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
+%sfor n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
 printf '%%s\n' %s %s | %s
 `,
-		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false),
+		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false), enter,
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
 		claudeToAsk(ask.Model)), nil
@@ -135,22 +220,25 @@ type claudeControlLine struct {
 			Threshold *int64 `json:"autoCompactThreshold"`
 			On        *bool  `json:"isAutoCompactEnabled"`
 			Effective *struct {
-				Env map[string]json.RawMessage `json:"env"`
+				Env   map[string]json.RawMessage `json:"env"`
+				Agent string                     `json:"agent"`
 			} `json:"effective"`
 		} `json:"response"`
 	} `json:"response"`
 }
 
 // claudePointOf is the point the question's answer, out, states: none where one
-// of [claudePointMoves] is set, or where either request went unanswered or its
-// answer lacks what is read of it; Never where compaction is off; else the
-// threshold. The settings can hold a credential, so nothing of them is quoted.
+// of [claudePointMoves] is set, where either request went unanswered or its answer
+// lacks what is read of it, or where the session runs as an agent whose own model
+// decides and whose definition it may not have found (unfound); Never where
+// compaction is off; else the threshold. The settings can hold a credential, so
+// nothing of them is quoted.
 //
 // A FLOOR ON TWO OLDER MODELS: where `autocompactSource` is `auto` (2.1.358:
 // Sonnet 4.5 and Haiku 4.5 alone) Claude Code goes by no count and compacts once
 // its provider refuses the prompt, which the box cannot say. A session past the
 // threshold is then told its task again though it goes on whole.
-func claudePointOf(out string) sandbox.BoxPoint {
+func claudePointOf(out string, unfound bool) sandbox.BoxPoint {
 	moved := func(name, where string) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointSettings, name+" is set in "+where+", which moves where Claude Code "+
 			"compacts and not the point it states")
@@ -180,6 +268,9 @@ func claudePointOf(out string) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointUnread, "the box's Claude Code did not answer where it compacts")
 	case !*usage.On:
 		return sandbox.BoxPoint{Never: true, BoxBytes: claudeBoxBytes}
+	case settings.Effective.Agent != "" && unfound:
+		return pointMarked(sandbox.PointSettings, "the session runs as an agent its settings name, whose own model decides where "+
+			"it compacts, and which the box may hold only once the run starts")
 	case usage.Threshold == nil || *usage.Threshold <= 0:
 		return pointMarked(sandbox.PointUnread, "the box's Claude Code compacts, and did not say where")
 	}

@@ -63,7 +63,7 @@ const (
 // answers, as [Runner.CheckCarry]'s: a point, a mark, and an error where the
 // box could not be asked.
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
 	return openCodePointWithin(ctx, box, ask, openCodePointWait)
 }

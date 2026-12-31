@@ -61,7 +61,8 @@ const (
 	// source's raw bytes, never parsed, so a false find only tells more; a
 	// Claude Code box's, where a variable moves it off the point it states; a
 	// Codex box's, where its limit counts a part of the session or its model
-	// runs under a token budget.
+	// runs under a token budget; and either's, where its run's start changes a
+	// setting in a way the box can't be asked under ([PointAsk.Memory]).
 	PointSettings PointMark = "settings"
 )
 
@@ -172,6 +173,12 @@ type PointAsk struct {
 	Env map[string]string
 	// SeededLogin is [RunRequest.SeededLogin] of the run.
 	SeededLogin bool
+	// Memory is the run's ([RunRequest.Memory]), nil for none. A SETTING THE SEAT
+	// KEEPS MAY MOVE THE POINT, and the run's start alone lays it in the box: until
+	// then the box has what its setup left and, in the job before's own box
+	// (MemorySetup, the run's too), what that job did.
+	Memory      *HarnessMemory
+	MemorySetup MemorySetup
 }
 
 // PointReader is a [Runner] that reads a box's point before a run

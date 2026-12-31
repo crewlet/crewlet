@@ -41,11 +41,15 @@ type layeredFile struct {
 	// AtLaunch says that an entry its harness can't read ends the run, so a launch asks too: a release
 	// may stop reading what an earlier one read.
 	AtLaunch bool
+
+	// MovesPoint reports whether the entry of key may move where the harness compacts
+	// ([Runner.pointSettings]); nil where none does.
+	MovesPoint func(key string) bool
 }
 
 // layeredIn is what an entry is judged by: the file it is of, what the launch gives its run, whether the
 // setup's part of any such file holds an entry of a key, and the text of every file of the run's, each
-// file by its stored path.
+// file by its stored path: nil where the box's own were not read, so that nothing is refused by them.
 type layeredIn struct {
 	at    string
 	own   launchOwn
