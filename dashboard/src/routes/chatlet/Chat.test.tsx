@@ -22,6 +22,7 @@ import { MAX_READER_MARKS } from "~/contract/chat.ts";
 import { href, samePath } from "~/app/router.tsx";
 import { currentReader, noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
+import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { QueryError, type ChatReadState, type QueryName } from "~/protocol/index.ts";
 import {
   ADA,
@@ -1042,7 +1043,7 @@ describe("a room's place", () => {
       flush(async () => {
         await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
       });
-    return { presses, markUnread, interval, record, store };
+    return { presses, row, markUnread, interval, record, store };
   }
 
   // Mutation: leave the cursor writer out of the press, and the reading that
@@ -1094,6 +1095,24 @@ describe("a room's place", () => {
     expect(marks(presses)).toEqual(
       Array.from({ length: SENDS_UNCONFIRMED }, () => ({ rewind: { [GENERAL]: twelve - 1 } })),
     );
+  });
+
+  // WHY A MARK WAS NOT TAKEN IS SAID, since it was pressed in a message's tray
+  // or menu, which draw no refusal. Mutation: say nothing of what it came to.
+  test.each([
+    ["refused", "this node is draining"],
+    ["pressed offline", WRITE_REASONS.offline],
+  ])("a mark on a message that was %s says why", async (how, why) => {
+    const { row, markUnread, store } = await openRoom(undefined, (tool) =>
+      refusedForNow(tool, why),
+    );
+    if (how === "pressed offline") flush(() => store.setConnected(false));
+    await markUnread();
+    fireEvent.click(within(row).getByRole("button", { name: "Save for later" }));
+    for (const title of ["Not marked unread", "Not saved for later"]) {
+      const [toast] = await screen.findAllByText(title);
+      expect(toast!.parentElement!.textContent).toBe(title + why);
+    }
   });
 
   // Mutation: have the press only `see` the room, which this tab had read as

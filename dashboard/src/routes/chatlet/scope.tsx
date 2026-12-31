@@ -36,6 +36,7 @@
  */
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useToast } from "@crewlethq/ui";
 
 import { pressable } from "~/components/WriteButton.tsx";
 import { MAX_READER_MARKS } from "~/contract/chat.ts";
@@ -431,12 +432,24 @@ export interface ReaderMarks {
  */
 export function useReaderMarks(cursors: ReadCursors): ReaderMarks {
   const { store } = useClient();
+  const toast = useToast();
   const read = useChatRead();
   const mark = useAct("mark_chat_read");
   const saved = useMemo(() => new Set((read?.saved ?? []).map((s) => s.message_id)), [read?.saved]);
   const saveHold = saved.size >= MAX_READER_MARKS ? FULL_SAVED : "";
-  return useMemo<ReaderMarks>(
-    () => ({
+  return useMemo<ReaderMarks>(() => {
+    // WHY A PRESS WAS NOT TAKEN IS SAID IN A TOAST: it came from a message's
+    // own tray or menu, and nothing stays beside it to draw the sentence.
+    const landed = (result: ActResult | null, not: string): boolean => {
+      if (result === null) {
+        if (!mark.access.can) toast.failed(mark.access.reason, { title: not });
+        return false;
+      }
+      if (result.kind === "refused")
+        toast.failed([result.sentence, result.hint].filter(Boolean).join(" "), { title: not });
+      return result.kind === "applied" || result.kind === "pending";
+    };
+    return {
       isSaved: (id) => saved.has(id),
       saveHold,
       save: async (channelID, messageID, saving) => {
@@ -444,7 +457,7 @@ export function useReaderMarks(cursors: ReadCursors): ReaderMarks {
         const result = await markRead(mark, store, saving ? { save: which } : { unsave: which }, {
           done: saving ? "Saved for later" : "Removed from Saved",
         });
-        return landed(result);
+        return landed(result, saving ? "Not saved for later" : "Not removed from Saved");
       },
       rewind: async (channelID, view) => {
         const at = packPosition(view.position);
@@ -459,16 +472,11 @@ export function useReaderMarks(cursors: ReadCursors): ReaderMarks {
         // NOTHING WAS SENT, OR THE ENGINE SAID NO: the place did not move. An
         // outcome nobody can vouch for may have moved it, and keeps its hold.
         if (result === null || result.kind === "refused") takeBack();
-        return landed(result);
+        return landed(result, "Not marked unread");
       },
-    }),
-    [saved, saveHold, mark, store, cursors],
-  );
+    };
+  }, [saved, saveHold, mark, store, cursors, toast]);
 }
 
 /** What Save says once Saved holds as many messages as the engine keeps. */
 export const FULL_SAVED = `Saved holds ${MAX_READER_MARKS} messages, the most it keeps. Take one out of Saved to save this one.`;
-
-function landed(result: ActResult | null): boolean {
-  return result !== null && (result.kind === "applied" || result.kind === "pending");
-}
