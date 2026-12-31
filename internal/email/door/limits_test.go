@@ -71,8 +71,8 @@ func TestAWideNetworkIsTwo(t *testing.T) {
 }
 
 // TestAHosterLeavesRoomForOthers: whoever has all of a hoster's IPv6 comes from another /48 each time, of which
-// that has 65,536. All in it together leave something of what strangers may have to those of another one, and a
-// customer with one of the /48 leaves something of the hoster's to the others there.
+// that has 65,536. All in it together leave something of what strangers may have to everybody else, and one
+// customer with a /48 leaves something of the hoster's to the others there.
 func TestAHosterLeavesRoomForOthers(t *testing.T) {
 	t.Parallel()
 	d := newWorld(t).door()
@@ -391,31 +391,56 @@ func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
 	})
 }
 
-// TestNobodyPaysForHisNeighbour: a hoster gives each customer a /64, and many of those are in one
-// /48, or one address out of 256. A customer who holds places for nothing uses up no more than half of what
-// that has.
-func TestNobodyPaysForHisNeighbour(t *testing.T) {
-	for eve, honest := range map[string]string{"2606:4700:0:1::1": "2606:4700:0:2::1", "94.1.1.1": "94.1.1.2"} {
-		paysForNobody(t, ip(eve), ip(honest))
+// TestHowLongANeighbourIsKeptOut: a hoster gives each customer a /64, and many of those are in one /48, or one
+// address out of 256. WITH ONE MESSAGE AT A TIME, whose proof has twenty seconds, nobody keeps the one beside him out:
+// he uses up no more than half of what the two have. Two at once from one address have both places of its network,
+// which pays for both. So the address beside it finds none for some of the time, and for more of it where each takes
+// longer. In the next network one is free all the while.
+func TestHowLongANeighbourIsKeptOut(t *testing.T) {
+	for _, c := range []struct {
+		from, beside string
+		atOnce       int
+		each         time.Duration
+		without      int // percent of an hour
+	}{
+		{"94.1.1.1", "94.1.1.2", 1, 20 * time.Second, 0},
+		{"2606:4700:0:1::1", "2606:4700:0:2::1", 1, 20 * time.Second, 0},
+		{"94.1.1.1", "94.1.1.2", 2, 10 * time.Second, 4},
+		{"94.1.1.1", "94.1.1.2", 2, 20 * time.Second, 31},
+		{"94.1.1.1", "94.1.2.1", 2, 20 * time.Second, 0},
+		{"2606:4700:0:1::1", "2606:4700:0:2::1", 2, 20 * time.Second, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			places, from, beside := newCrowd(maxPlaces, placesOf, keptPlaces), ip(c.from), ip(c.beside)
+			var all sync.WaitGroup
+			defer all.Wait()
+			start := time.Now()
+			for range c.atOnce {
+				all.Go(func() {
+					for time.Since(start) < time.Hour {
+						if p, _ := places.enter(from); p != nil {
+							time.Sleep(c.each)
+							p.pay()
+							p.leave()
+						}
+						time.Sleep(time.Second)
+					}
+				})
+			}
+			without := 0
+			time.Sleep(time.Second / 2) // between two seconds, when nobody comes or goes
+			for range 3600 {
+				if !places.room(beside) {
+					without++
+				}
+				time.Sleep(time.Second)
+			}
+			if got := without * 100 / 3600; got != c.without {
+				t.Errorf("beside %d messages at once of %v each from %s there is no place for %s for %d percent of an hour, want %d",
+					c.atOnce, c.each, c.from, c.beside, got, c.without)
+			}
+		})
 	}
-}
-
-func paysForNobody(t *testing.T, eve, honest email.Network) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		c := newCrowd(maxPlaces, placesOf, keptPlaces)
-		for range 100 {
-			if p, _ := c.enter(eve); p != nil {
-				time.Sleep(10 * time.Second)
-				p.pay()
-				p.leave()
-			}
-			if !c.room(honest) {
-				t.Fatal("a customer pays for his neighbour's messages")
-			}
-			time.Sleep(time.Second)
-		}
-	})
 }
 
 // TestTheLastPlaceIsTheLast: a new writer never has the last free place, and one that comes
