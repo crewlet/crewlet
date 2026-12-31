@@ -2446,6 +2446,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.buildBackups(); err != nil {
 		return nil, fmt.Errorf("engine: backups: %w", err)
 	}
+	e.limitLastWholeCopies()
 
 	// Every mailbox a wake travels through, before anything below can send one:
 	// each seat's inbox and priority lane, and the inbound edge's durable. Both

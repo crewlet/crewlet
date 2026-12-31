@@ -687,8 +687,8 @@ func (e *Engine) gitBackgroundBudget() int64 {
 }
 
 // cacheVolume is what sizing the code cache reads of this node's disk: the
-// free space on a directory's volume, what the node's own scheduled backups hold
-// there ([backupsOn]), whether two directories draw on one pool of space, and the
+// free space on a directory's volume, what the node itself removes there as it fills
+// ([givesWayOn]), whether two directories draw on one pool of space, and the
 // embedded broker's claim on the volume it stores its streams on — through the
 // queue where it is the JetStream one, and none where it keeps no streams on this
 // node's disk. [Options.cacheDisk] in its place where a case set one.
@@ -697,7 +697,7 @@ func (e *Engine) cacheVolume(ctx context.Context) cacheVolume {
 		return *e.cacheDisk
 	}
 	return cacheVolume{free: machine.FreeBytes, same: machine.SameVolume,
-		backups: func(dir string) int64 { return backupsOn(ctx, e.boot, dir) },
+		givesWay: func(dir string) (backups, kept int64) { return givesWayOn(ctx, e.boot, dir) },
 		broker: func() (jetstream.VolumeClaim, bool, error) {
 			if b, ok := e.backends.Queue.(brokerVolume); ok {
 				return b.VolumeClaim()
@@ -714,12 +714,12 @@ type brokerVolume interface {
 }
 
 // cacheVolume is [Engine.cacheVolume]'s four readings, as seams a test
-// replaces. A nil backups is a node that keeps none there.
+// replaces. A nil givesWay is a node that removes nothing there.
 type cacheVolume struct {
-	free    func(dir string) (int64, error)
-	backups func(dir string) int64
-	same    func(a, b string) bool
-	broker  func() (jetstream.VolumeClaim, bool, error)
+	free     func(dir string) (int64, error)
+	givesWay func(dir string) (backups, kept int64)
+	same     func(a, b string) bool
+	broker   func() (jetstream.VolumeClaim, bool, error)
 }
 
 // codeCacheSize is the budget a cache is held to, where it came from, and
@@ -728,7 +728,7 @@ type codeCacheSize struct {
 	budget  int64
 	derived bool
 
-	// room is the space the cache can use: free plus held and backups, less
+	// room is the space the cache can use: free plus held, backups and kept, less
 	// broker, spools and patches. What a derived budget is a share of, and
 	// what an explicit one is compared with.
 	room int64
@@ -737,8 +737,9 @@ type codeCacheSize struct {
 	held int64
 
 	// backups is what this node's own scheduled backups hold on the cache's
-	// volume, which they give back as it fills ([backupsOn]).
-	backups int64
+	// volume, and kept what its broker keeps there of whole copies: both give it
+	// back as it fills ([givesWayOn]).
+	backups, kept int64
 
 	// broker is what the embedded broker may still write to the cache's
 	// volume — its store limit less what it stores — where it shares the
@@ -776,7 +777,7 @@ func (s codeCacheSize) cacheBudget() config.CacheBudget {
 // volume's other tenants, which the cache fills before it evicts anything.
 func (s codeCacheSize) log(ctx context.Context, dir string) {
 	attrs := []any{"dir", dir, "bytes", s.budget, "derived", s.derived, "room", s.room,
-		"free", s.free, "held", s.held, "backups", s.backups, "broker", s.broker, "spools", s.spools,
+		"free", s.free, "held", s.held, "backups", s.backups, "whole_copies", s.kept, "broker", s.broker, "spools", s.spools,
 		"transfers", s.transfers, "patches", s.patches, "dedicated", s.dedicated}
 	switch {
 	case s.derived && s.budget < config.GitletCacheMaxBytesFloor:
@@ -798,8 +799,8 @@ func (s codeCacheSize) log(ctx context.Context, dir string) {
 
 // codeCacheBudget sizes the cache prepared at layout: gitlet.cache_max_bytes
 // where set, else a share ([config.Gitlet.CacheBudget]) of the ROOM: free space
-// PLUS layout.Held and the node's own backups (free space excludes both, so the
-// budget would shrink each restart) LESS what a broker on the volume may still
+// PLUS layout.Held and what gives way there ([givesWayOn]; free space excludes both,
+// so the budget would shrink each restart) LESS what a broker on the volume may still
 // write (an unset stream.store_max_bytes derives from the same space), the request
 // spools of transfers slots ([host.SpoolAllowance]) and the patch spools
 // ([query.PatchSpoolAllowance]). DEDICATED where no tenant shares the volume
@@ -815,8 +816,8 @@ func codeCacheBudget(boot *config.Bootstrap, layout cache.Layout, transfers int,
 	}
 	size := codeCacheSize{free: f, held: layout.Held, spools: host.SpoolAllowance(transfers),
 		transfers: transfers, patches: query.PatchSpoolAllowance, dedicated: true}
-	if v.backups != nil {
-		size.backups = v.backups(layout.Dir)
+	if v.givesWay != nil {
+		size.backups, size.kept = v.givesWay(layout.Dir)
 	}
 	for _, tenant := range storeDirs(boot, true) {
 		if v.same(layout.Dir, tenant.Path) {
@@ -834,10 +835,10 @@ func codeCacheBudget(boot *config.Bootstrap, layout cache.Layout, transfers int,
 		size.broker, size.brokerLimit = claim.Unclaimed(), claim.Limit
 		if size.broker < 0 {
 			// A SERVER HOLDING TO NO LIMIT may take every free byte.
-			size.broker = f + size.backups
+			size.broker = f + size.backups + size.kept
 		}
 	}
-	size.room = f + size.backups + layout.Held - size.broker - size.spools - size.patches
+	size.room = f + size.backups + size.kept + layout.Held - size.broker - size.spools - size.patches
 	size.budget, size.derived = boot.Gitlet.CacheBudget(size.room, size.dedicated)
 	if size.derived && size.budget <= 0 {
 		return codeCacheSize{}, size.noRoom(layout.Dir, boot.Stream.StoreMaxBytes)
@@ -871,6 +872,9 @@ func (s codeCacheSize) noRoom(dir string, declared int64) error {
 	free := fmt.Sprintf("%d bytes free", s.free)
 	if s.backups > 0 {
 		free += fmt.Sprintf(" beside the %d this node's own backups there give back as it fills,", s.backups)
+	}
+	if s.kept > 0 {
+		free += fmt.Sprintf(" beside the %d of what its broker keeps there of whole copies, which gives way too,", s.kept)
 	}
 	remedies := s.remedies()
 	return fmt.Errorf("engine: gitlet.cache_dir %s has no room for the code cache: its volume has "+

@@ -128,9 +128,10 @@ func TestABucketForRestoredFilesHasRoomForThem(t *testing.T) {
 }
 
 // BEFORE A NODE'S BROKER RUNS its limit is what it will start under: the one written, or its share of the disk, where the
-// streams that it holds count as free, since they all go, and what is still to come onto that disk doesn't.
+// streams that it holds count as free, since they all go, as does what it keeps of whole copies, and what is still to come
+// onto that disk doesn't.
 //
-// Mutations: leave out what the broker holds; leave out what is still to come.
+// Mutations: leave out what the broker holds; leave out what is still to come; count what it keeps twice.
 func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 	t.Parallel()
 	ctx, b := t.Context(), testBootstrap(t)
@@ -139,19 +140,24 @@ func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	const held = int64(4) << 40 // A file with a hole in it: more than the disk has free.
-	events := filepath.Join(b.Stream.StoreDir, "events.blk")
-	if err := os.WriteFile(events, nil, 0o600); err != nil {
-		t.Fatal(err)
+	holds := func(at ...string) {
+		t.Helper()
+		file := filepath.Join(append([]string{b.Stream.StoreDir}, at...)...)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600), os.Truncate(file, held)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Truncate(events, held); err != nil {
-		t.Fatal(err)
-	}
+	holds("events.blk")
 	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(held) || room.left != room.limit ||
 		room.source != jetstream.BudgetServerStore || room.bucket != 0 {
 		t.Errorf("with %d bytes of streams that go there is room for %+v", held, room)
 	}
 	if room := roomOnceStarted(ctx, &b, held); room.limit >= unstatedLimit(held) || room.left != room.limit {
 		t.Errorf("with as much still to come there is room for %+v", room)
+	}
+	holds("last-whole", "S", "msgs", "1.blk")
+	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(2*held) || room.limit >= unstatedLimit(3*held) {
+		t.Errorf("with as much kept of whole copies there is room for %+v", room)
 	}
 	b.Stream.StoreMaxBytes = 5 * gibibyte
 	if room := roomOnceStarted(ctx, &b, held); room != (restoreRoom{limit: 5 * gibibyte, left: 5 * gibibyte, source: jetstream.BudgetServerStore}) {

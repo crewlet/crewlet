@@ -88,7 +88,7 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	}
 	all.Wait()
 	for i := range servers { // NOBODY COMPARED THE COPIES, so nothing vouches for them.
-		if shortcopy.BeforeStart(t.Context(), c.Configs[i].StoreDir, c.Configs[i].ServerName, nil) {
+		if shortcopy.BeforeStart(t.Context(), c.Configs[i].StoreDir, c.Configs[i].ServerName, nil).Clean {
 			t.Errorf("server %d's first start takes its copies for whole, unseen", i)
 		}
 	}

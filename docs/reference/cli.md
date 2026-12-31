@@ -2551,19 +2551,29 @@ reserve](../guides/retention.md#the-gate-reserve)); `-` on the usage log.
 `HEADROOM` is what is left of the rest, the ceiling ordinary writes are
 refused at, so a log at `0%` still takes an eviction.
 
-Under the replica line come two tables about the node's embedded broker, each
-left out while it is empty. Neither is an alarm:
+Under the replica line come three tables about the node's embedded broker, each
+left out while it is empty. None is an alarm:
 
 ```
 OLD BLOCKS (node-1)         DIRECTORY                                                 KEPT AT LEAST UNTIL
 CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400.000Z  2031-04-05T03:14:00Z
+
+LAST WHOLE (node-1)         SIZE     GIVEN UP  DIRECTORY         KEPT AT LEAST UNTIL
+2 stream(s)                 8.4 MiB  0         /data/last-whole  -
 
 NOT COMPARED (node-1)       BESIDE  SINCE                 WHY
 CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopped or can't be reached
 ```
 
 `OLD BLOCKS` is what a [refill of a short
-copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
+copy](../guides/deployment.md#the-old-blocks) set aside. On a node that runs alone
+the date is `-`, and they stay until you remove them. `LAST WHOLE` is one
+line for all that the node keeps of [the last whole
+copies](../guides/deployment.md#the-last-whole-copies) beside the broker's own
+files: of how many streams, its size and where it is. `GIVEN UP` is of how many
+streams nothing is kept for want of room, and the date the earliest that the last
+of what was set aside goes, or all of it on a node that runs alone. It is `-`
+where there is none. `NOT COMPARED` is, on
 a node whose broker last started after a crash, a stream of which nobody could
 tell for ten minutes whether its copy there is [whole beside another
 member's](../guides/deployment.md#a-member-whose-copy-is-short).
