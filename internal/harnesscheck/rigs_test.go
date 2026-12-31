@@ -86,8 +86,9 @@ type rig struct {
 	// before what it says it started with, which the runner's check looks for.
 	startHook map[string]string
 	// ownSettings is the settings file, by path below the home, a run has entries in beside a
-	// person's, with a field in it that no release knows, and one in a server of theirs. The
-	// first run's home has it: what stands in it after the run is what a person has left.
+	// person's, with a field in it that no release knows, and one in a server of theirs, and what
+	// it names beside it. The first run's home has it: what stands in it after the run is what a
+	// person has left.
 	ownSettings map[string]string
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
@@ -253,8 +254,10 @@ var rigs = map[string]rig{
 		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
-		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" + ownTOML +
-			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" +
+			"model_instructions_file = \"house.md\"\n" + ownTOML +
+			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n",
+			".codex/house.md": "Do as you are asked.\n"},
 		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
 			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
 			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",

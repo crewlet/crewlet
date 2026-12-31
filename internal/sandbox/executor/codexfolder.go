@@ -61,6 +61,9 @@ var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConf
 		Instructions: codexInstructions,
 	}}
 
+// codexDotNames are the ones of the folder's that begin with a dot which are Codex's own.
+var codexDotNames = []string{".codex-viewers", ".credentials.json", ".env", ".hook-trust", ".sandbox*", ".tmp"}
+
 // codexInstructions are the names Codex reads one file of a directory's instructions by, the first
 // that holds any.
 var codexInstructions = []string{"AGENTS.override.md", "AGENTS.md"}
