@@ -321,6 +321,19 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
+	// Nor is it passed by the floor it published itself, from the generation its rows were at.
+	own := coord.TrimFloor{Domain: pages.domain.Name(), Generation: 1, RemovedFrom: stats.CreatedAt, At: time.Now().UTC(), By: n.s.nodeID}
+	if err := back.Fleet.PutFloor(t.Context(), own); err != nil {
+		t.Fatal(err)
+	}
+	n.s.publishPositions(t.Context())
+	if err := pages.runner.StreamIdentity(); err == nil || errors.Is(err, statelog.ErrGenerationPassed) {
+		t.Errorf("after a beat over this node's own floor the log is %v, want what couldn't be read", err)
+	}
+	own.Generation = 0
+	if err := back.Fleet.PutFloor(t.Context(), own); err != nil {
+		t.Fatal(err)
+	}
 
 	copies := n.s.judgeCopy(t.Context()).domains
 	if at := copies[pages.domain.Name()]; !at.wrong || at.why != statelog.RefuseStoreUnreadable || copies[identity.domain.Name()].wrong {
