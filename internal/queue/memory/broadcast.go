@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -94,12 +95,40 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 	return nil
 }
 
-// Hear calls h each time a letter is stored on topic, a mailbox, or its lane.
+// Hear calls h after a letter was stored on topic, a mailbox, or its lane: one listener
+// on each of [queue.HeardOn]'s subjects, and one call at a time over both. Nothing is
+// missed here, where no link and no leader stands between.
 func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubscribe, error) {
 	if h == nil {
 		return nil, ErrNilHandler
 	}
-	return queue.HearOf(ctx, q, topic, h)
+	subjects, err := queue.HeardOn(topic)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		calling sync.Mutex
+		stops   []queue.Unsubscribe
+	)
+	stop := func(ctx context.Context) error {
+		errs := make([]error, 0, len(stops))
+		for _, s := range stops {
+			errs = append(errs, s(ctx))
+		}
+		return errors.Join(errs...)
+	}
+	for _, subject := range subjects {
+		one, err := q.Listen(ctx, subject, func(string, []byte) {
+			calling.Lock()
+			defer calling.Unlock()
+			h()
+		})
+		if err != nil {
+			return nil, errors.Join(err, stop(context.WithoutCancel(ctx)))
+		}
+		stops = append(stops, one)
+	}
+	return stop, nil
 }
 
 // listeningLocked is the listeners whose pattern matches subject. Called with mu held.

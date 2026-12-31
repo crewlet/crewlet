@@ -119,15 +119,6 @@ func (q *Queue) Listen(ctx context.Context, pattern string, h queue.ListenFunc) 
 	}, nil
 }
 
-// Hear calls h each time a mailbox's stream says that it stored a letter on topic
-// or its lane ([streamSpec]'s heard), from its leader and once a quorum has it.
-func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubscribe, error) {
-	if h == nil {
-		return nil, ErrNilHandler
-	}
-	return queue.HearOf(ctx, q, topic, h)
-}
-
 // listen runs one handler on one message, turning a panic into a lost message:
 // one bad listener must not stop the subscription's delivery goroutine, which
 // every later message on the pattern arrives through.

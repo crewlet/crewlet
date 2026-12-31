@@ -34,11 +34,11 @@ import (
 // seat's wake router".
 
 // routeBackstop is how long a router waits for a nudge before it reads the
-// held inbox again. The nudge is a broadcast ([queue.EventQueue.Hear]), so a
-// missed one only delays a join by this much; each read asks both lanes of the
-// inbox and fetches all that they hold over again, up to [routeReadLimit], so the
-// figure is that cost per busy seat: two minutes keeps a seat's runs of an hour
-// to thirty reads.
+// held inbox again. A letter's own nudge comes within seconds
+// ([queue.EventQueue.Hear]), so this is for a seat that can't hear and for a read
+// that failed; each read asks both lanes of the inbox and fetches all that they hold
+// over again, up to [routeReadLimit], so the figure is that cost per busy seat: two
+// minutes keeps a seat's runs of an hour to thirty reads.
 const routeBackstop = 2 * time.Minute
 
 // routeMeetBackstop is [routeBackstop] while a listed run is in a meet: a

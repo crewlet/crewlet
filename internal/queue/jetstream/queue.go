@@ -405,6 +405,9 @@ type Queue struct {
 	feedRestarts atomic.Pointer[func(FeedRestart)]
 	feedTiming   watchTiming
 
+	// hearings is what this client hears of its mailboxes' letters ([Queue.Hear]).
+	hearings hearings
+
 	// answering is the gate of each [Queue.Serve] registration of this
 	// client still standing, by its subject, for [Queue.Answering]. Made by
 	// the first registration, so a Queue built without one reads empty.
@@ -2384,6 +2387,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 
 	if q.nc != nil {
 		q.endFeeds(ctx)
+		q.endHearings(ctx)
 		// LAST before the close: what a loop hands back as it ends is an
 		// answer too, and so is what goes back from an ended pull.
 		q.awaitAnswers(ctx)

@@ -1176,12 +1176,13 @@ type EventQueue interface {
 	// silent while the client runs. Mailboxes are refused ([StreamPattern]).
 	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
 
-	// Hear calls h each time a letter has been stored on topic, a mailbox, or on
-	// its lane, whoever published it, until the returned Unsubscribe runs: one
-	// call at a time. A read begun at the call ([EventQueue.Backlog]) has the
-	// letter in it. A HINT AND NO MORE: it names no letter, and one is missed
-	// where the broker changes leaders or this client's link is down, so whoever
-	// must not miss a letter also looks unasked. A log's topic is refused.
+	// Hear calls h after a letter was stored on topic, a mailbox, or on its lane,
+	// whoever published it, until the returned Unsubscribe runs: one call at a
+	// time, which may stand for several letters. A read begun at the call
+	// ([EventQueue.Backlog]) has them in it. A HINT AND NO MORE: it names no
+	// letter, and may come for none. What was stored while this client's link was
+	// down, or the broker changed leaders, it comes for within seconds after. A
+	// log's topic is refused.
 	Hear(ctx context.Context, topic string, h func()) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
