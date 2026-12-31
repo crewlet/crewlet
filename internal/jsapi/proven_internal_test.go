@@ -72,12 +72,12 @@ func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 // Mutations: let what is known go after a while; never take less, or never an older stream; count from the
 // first word of less though more was stated or written since, or from another leader's; have a write below
 // the end count for the end; leave out a write of meanwhile, or of just before the question, or hold that
-// against a word for good; hold a word to what was known as it came; let what is known of a stream before
-// stand; take an older stream's word.
+// against a word for good or a stream made after it; hold a word to what was known as it came; let what is
+// known of a stream before stand; take an older stream's word.
 func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		first := time.Now()
 		var p Proof
 		says := func(what string, index Index, taken bool) {
 			t.Helper()
@@ -119,9 +119,10 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		p.Wrote(13, time.Now())
 		p.Wrote(12, time.Now()) // told of last, and of before all that follows
 		time.Sleep(lessFor)
-		says("less again, after a write showed more", Index{Last: 11, Made: first, By: "another"}, false)
+		says("less again, after a write showed more", Index{Last: 12, Made: first, By: "another"}, false)
 
 		// OF A STREAM THAT LOST ITS LAST MESSAGES, which this process goes on writing to, and reads seldom.
+		time.Sleep(time.Millisecond)
 		p.Wrote(4, time.Now())
 		time.Sleep(time.Hour)
 		p.Wrote(5, time.Now())
@@ -138,8 +139,7 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 			t.Errorf("another question's, that crossed that one = %v, want it taken", err)
 		}
 
-		time.Sleep(lessFor)
-		second := first.Add(time.Second)
+		second := time.Now().Add(time.Millisecond) // after that write, so at once
 		before = p.known()
 		says("of a stream made anew", Index{Last: 1, Made: second}, true)
 		upTo("then", 1)
@@ -150,19 +150,26 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		says("of the new one again", Index{Last: 2, Made: second}, true)
 
 		// OF ONE THAT IT WROTE TO BEFORE IT ASKED: from a leader that was replaced before that write.
-		third := second.Add(time.Second)
 		p.Wrote(9, time.Now())
-		time.Sleep(lessFor)
+		time.Sleep(2 * time.Millisecond)
+		third := time.Now()
 		p.Wrote(4, time.Now())
 		time.Sleep(time.Millisecond)
 		says("of the third, before an own write", Index{Last: 3, Made: third}, false)
 		says("of it, with that", Index{Last: 4, Made: third}, true)
-		upTo("then", 4)
+		p.Wrote(5, time.Now())
+		p.Wrote(7, time.Now())
+		p.Wrote(6, time.Now()) // of a stream made anew, and crossed the last to the one before
+		time.Sleep(time.Millisecond)
+		says("before two own writes that crossed", Index{Last: 5, Made: third}, false)
+		time.Sleep(lessFor)
+		says("of it, with both", Index{Last: 7, Made: third}, true)
+		upTo("then", 7)
 		first, second = second, third
 
 		// OF ONE MADE ANEW BY A CLOCK THAT IS BEHIND, whose writes may show more than was known.
 		says("of one made before", Index{Last: 1, Made: first}, false)
-		p.Wrote(5, time.Now())
+		p.Wrote(8, time.Now())
 		time.Sleep(lessFor)
 		says("once no old leader states it", Index{Last: 2, Made: first}, true)
 		upTo("then", 2)
@@ -176,6 +183,13 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 			t.Errorf("of a stream made anew, asked for before a write that was stored meanwhile = %v, want it taken", err)
 		}
 		upTo("with the write", 2)
+		before, asked = p.known(), time.Now()
+		p.Wrote(50, asked)
+		time.Sleep(time.Millisecond)
+		if err := p.keep(Index{Last: 1, Made: time.Now()}, asked, before); err != nil {
+			t.Errorf("of a stream made after a write that was stored meanwhile = %v, want it taken", err)
+		}
+		upTo("without that write", 1)
 		if p.trip > 2*time.Millisecond {
 			t.Errorf("an answer is expected in %v, though none took longer than two milliseconds", p.trip)
 		}
