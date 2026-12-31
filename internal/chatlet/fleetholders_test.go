@@ -1307,6 +1307,62 @@ func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
 	}
 }
 
+// THE FORCE FLAG IS NAMED FOR AN EVICTED NODE'S ROWS WHERE IT TAKES THEM ON, and nowhere else. The log was restored and then lost its
+// first records. b's rows reach past its end, and the flag goes on with them, whether the log still
+// holds the eviction or b's rows alone do. Where b's database was replaced by an older copy they don't, the log holds what they read
+// next, and its eviction stands.
+//
+// Mutations: name the flag wherever it goes past the other nodes; in no such case; not where b's own rows say it.
+func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first    uint64
+		replaced bool
+	}{
+		"its rows reach past the log": {2, false}, "the trim took its eviction": {4, false}, "its database was replaced": {2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			w.asksItself()
+			a, b := w.nodes[0], w.nodes[1]
+			every := func() {
+				for _, n := range w.nodes {
+					n.build()
+					n.sync()
+				}
+			}
+			a.opensRoom(1)
+			a.opensRoom(2)
+			every()
+			a.takes("b", false)
+			every()
+			a.opensRoom(3)
+			every()
+			keep, kept := len(w.log.recs), b.copied()
+			a.opensRoom(8)
+			every()
+			w.restored(keep)
+			w.trimmedTo(c.first)
+			every()
+			if c.replaced {
+				b.replaced(kept)
+				b.sync()
+			}
+			w.onlyRuns("b")
+			said := b.asksUnflagged()
+			b.says(said, "`crewlet retention readmit b -confirm b`")
+			named := strings.Contains(said, "If there's none, the force flag takes them on all the same") ||
+				strings.Contains(said, "If no node that counts is left to do that, re-run with the force flag")
+			after, _, done := b.goesOnAnyhow()
+			if named != done || done == c.replaced {
+				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,
+					!c.replaced, said, after)
+			}
+		})
+	}
+}
+
 // NOR DOES A LATER GENERATION HIDE IT. b, evicted, read c's room-9, which the log lost, and a re-anchored while the register had b's older
 // row alone, so nobody gave that up. Once the log is restored again and b's row shows it, a asks, and both ways lead on. A record that
 // a's rows went through isn't asked about.

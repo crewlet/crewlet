@@ -1784,8 +1784,9 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 	if !in.OwnEvicted || strings.Contains(strings.Join(shown, "\n"), readmit) {
 		return ""
 	}
+	which, _, err := in.Case()
 	if in.apart() == nil {
-		switch which, _, err := in.Case(); {
+		switch {
 		case err != nil && len(in.ReanchoredPeers) == 0, which == ReanchorServed, which == ReanchorReplaced && !in.opensOver():
 			return ""
 		}
@@ -1811,7 +1812,7 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 	none := "Its rows can't go on otherwise, so keep a copy of its database"
 	if in.FirstSeq <= 1 {
 		none = "If there's none, start a data node under another id with an empty database for it"
-	} else if in.goesOn() { // [ReanchorDeps.stood]: the log no longer says who counts
+	} else if err == nil && in.forcedPast(which, which == ReanchorReplaced && in.opensOver(), false) {
 		none = "If there's none, the force flag takes them on all the same"
 	}
 	return fmt.Sprintf(out+"readmit it FIRST (%s) on a node that isn't evicted and follows the log, and ask here again. The register "+
