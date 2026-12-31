@@ -354,7 +354,9 @@ Two fixed rules come before the check, since text alone decides them. The agent 
 
 Every email is signed (DKIM), by which a receiver takes it for the company's own. Crewlet makes the key once for all its servers, as soon as `domain` is written, with email off too, and keeps it among [its own keys](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). The domain publishes the key's other half in a DNS entry whose name is made of the key, such as `crewlet-1a2b3c4d._domainkey.agents.example.com`. A signature holds for two days.
 
-Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), encrypted where that server can, or [through your relay](#through-a-relay) where you have one. Each server sends one email at a time to one receiving domain.
+Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), or [through your relay](#through-a-relay) where you have one. Each server sends one email at a time to one receiving domain.
+
+**Crewlet encrypts it wherever the other server can**, and sends it in the clear to one that offers no encryption, or none that works, as mail servers do everywhere. It doesn't check whose certificate that server shows: the server's name comes from the DNS, and whoever can change what passes between two servers can often change that too, so encryption keeps out whoever only listens. [Beside each email](#who-can-read-it) stands how it left, through a relay as far as the relay.
 
 ### Until it may leave
 
@@ -529,7 +531,7 @@ Where the room is all taken, an email that is still coming in from the network w
 
 Every email that was taken, checked or written is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. Sealed in it are the other side's address and name, the subject and the ids of messages, under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). An email is found by keyed hashes of them. In the clear stand
 
-- the agent's handle, times, sizes, how far an email got, and which emails belong together;
+- the agent's handle, times, sizes, how far an email got, whether it left encrypted, and which emails belong together;
 - the seat and the account of whoever asked for one that answers nobody, and the apps they could use;
 - whether the other side is one of your people, a system, a site or an outsider, whether they are new, and whether it is a [stray](#who-wrote);
 - what the checks said of it, whether it may shut its writer out, and the signs that a refusal ended in.
@@ -571,6 +573,7 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. They have a tab **Mail** on the agent's page of the dashboard, which nobody else sees: the agent's address to copy, and its conversations, the newest first. While email is off the tab is gone, but for an administrator where emails of the agent are still kept. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show the same, and every agent's together to an administrator. You see
 
 - whom Crewlet took the other side for, one of your people, a system, a site or an outsider, what proves it, why an email from a colleague's address counts as [an outsider's](#who-wrote), and whether it is a stray;
+- whether one that left was [encrypted](#how-an-email-leaves) on its way to the other mail server or to your relay, or went in the clear;
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept. Of emails that a rule refused, of automatic replies and of notices the company keeps a thousand a day, and the metric [`crewlet.email.messages`](../reference/metrics.md) counts them all.
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said.
