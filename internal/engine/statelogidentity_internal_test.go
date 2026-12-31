@@ -14,6 +14,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -578,7 +579,7 @@ func aProvisionedTrackerLog(t *testing.T) (*stateLog, *jetstream.Queue, *jetstre
 	// start without one.
 	s := &stateLog{
 		nodeID: "node-a", db: db,
-		ceilings: ceilings, run: t.Context(), ring: fileKeysOf(t, &boot).Signing(),
+		ceilings: ceilings, run: t.Context(), ring: fleetKeysOn(t, coordmem.NewFleet(), &boot).Signing(),
 	}
 	// The replicated estate first, as the runtime's start opens it before
 	// reading any checkpoint.

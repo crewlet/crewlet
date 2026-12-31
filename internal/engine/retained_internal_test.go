@@ -71,7 +71,7 @@ func retain(t *testing.T, e *Engine, b config.Bootstrap, why retentionCause,
 
 	t.Helper()
 	domain := iamdomain.Domain{}
-	ring := fileKeysOf(t, &b).Signing()
+	ring := fleetKeysOn(t, e.backends.Fleet, &b).Signing()
 	switch why {
 	case retainedUnderUnknownKey:
 		ring = recordseal.OneKey("rotated-in", "keyring-material-this-node-was-not-restarted-with")

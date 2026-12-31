@@ -973,6 +973,8 @@ type Engine struct {
 	// ONE per process keeps a row this node wrote readable.
 	keys   fleetKeys
 	cipher secrets.Cipher
+	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]).
+	keysFollowed *loop
 
 	// profile is what this node declared it does: claims seats, serves inbound
 	// traffic, runs the fleet's singleton duties. The duty gate reads it on
@@ -1702,12 +1704,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = opts.Bootstrap.Validate(); err != nil {
 		return nil, fmt.Errorf("engine: the bootstrap config (Tier A) is invalid: %w", err)
 	}
-	// The keyring first, which opens nothing: a node without a usable one is
-	// refused with nothing to unwind.
-	keys, err := keysIn(opts.Bootstrap)
-	if err != nil {
-		return nil, err
-	}
 	// The completion poll's cadence, checked whether or not this node ever runs
 	// a sandbox: an apply can bring it its first ([checkSandboxPollInterval]).
 	if err = checkSandboxPollInterval(opts.SandboxPollInterval); err != nil {
@@ -1884,7 +1880,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	if err = e.buildSigners(keys, opts, boxURLs, e.FleetTime()); err != nil {
+	if err = e.buildSigners(backends.Keys, opts, boxURLs, e.FleetTime()); err != nil {
 		return nil, err
 	}
 	// A note waiting on an executor's record, which any node files and reads:
@@ -2074,8 +2070,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// What this node logs at error from here on is counted, whatever fails next.
 	e.startErrorCount()
 
-	// The first thing that outlives this call, so the failure path stops it if
+	// The first things that outlive this call, so the failure path stops them if
 	// the boot goes no further.
+	e.followKeys(ctx)
 	e.startDataView(ctx)
 
 	// The audit trail before the native backends, whose identity writer and
@@ -3501,8 +3498,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	// store a copy reads and whose broker a snapshot counts the fleet over and a
 	// backup lets its trim hold go on.
 	e.waitCopies(ctx)
-	// Once nothing reads or writes a file any more, as a backup's copy does.
+	// Once nothing reads or writes a file any more, as a backup's copy does, and
+	// nothing seals or signs.
 	e.stopFollowingObjects()
+	e.stopFollowingKeys()
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}
@@ -3567,10 +3566,10 @@ func (e *Engine) Incarnation() string { return e.incarnation }
 // to one process, so a second open would contend with itself.
 func (e *Engine) Backends() *Backends { return e.backends }
 
-// Cipher is this node's keyring: the ONE cipher of the process, exposed like
+// Cipher seals and opens under the fleet's keys: the ONE cipher of the process, exposed like
 // [Engine.Backends]. `crewlet run` composes the config, secret and sign-in
-// surfaces beside the engine and each seals or opens under the keyring built
-// from Tier A (the reconciler authenticates a peer's revision under it, and a
+// surfaces beside the engine and each seals or opens under those keys
+// (the reconciler authenticates a peer's revision under them, and a
 // revision sealed under anything else no node could open). Handing them this
 // one makes "one keyring" a fact. Never nil on an engine [New] built.
 func (e *Engine) Cipher() secrets.Cipher { return e.cipher }

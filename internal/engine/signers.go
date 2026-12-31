@@ -21,8 +21,8 @@ import (
 // WHAT THIS NODE SEALS AND SIGNS WITH is built here, once, as it starts, and reads the keys at every use ([keyring.Source]): one
 // that is renewed reaches all of it while the node runs. Whatever is added goes by the same keys, never by a copy of them.
 
-// fleetKeys is the keys that the whole fleet seals and signs under, as this node goes by them: the same ones, in the three shapes
-// that they are read in.
+// fleetKeys is the keys that the whole fleet seals and signs under, as this node goes by them ([fleetkeys.Keys]): the same ones, in
+// the three shapes that they are read in.
 type fleetKeys interface {
 	// Sealing is what is encrypted: the company's secrets, its documents, what people type.
 	Sealing() keyring.Source[secrets.Keyring]
@@ -32,46 +32,18 @@ type fleetKeys interface {
 	Tokens() runtoken.Source
 }
 
-// fileKeys is the keys in a node's own file.
-type fileKeys struct {
-	sealing secrets.Keyring
-	tokens  runtoken.Material
-}
-
-// keysIn is the keys in boot's file, or why it has none that are usable: it holds none, or they are still wrapped
-// ([config.Secrets.OpenFromVault]).
-func keysIn(boot *config.Bootstrap) (fileKeys, error) {
+// keysIn is the keys in boot's file, which open the fleet's, or why there are none: it has none, one of them is no key, or they are
+// still wrapped ([config.Secrets.OpenFromVault]).
+func keysIn(boot *config.Bootstrap) (secrets.Keyring, error) {
 	if boot == nil {
-		return fileKeys{}, fmt.Errorf("engine: no bootstrap config, so no keyring")
+		return secrets.Keyring{}, fmt.Errorf("engine: no bootstrap config, so no keyring")
 	}
-	sealing, err := boot.Secrets.Keyring()
+	file, err := boot.Secrets.Keyring()
 	if err != nil {
-		return fileKeys{}, fmt.Errorf("engine: secrets keyring: %w", err)
+		return secrets.Keyring{}, fmt.Errorf("engine: secrets keyring: %w", err)
 	}
-	if err = sealing.Validate(); err != nil {
-		return fileKeys{}, fmt.Errorf("engine: secrets keyring: %w", err)
-	}
-	tokens, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return fileKeys{}, fmt.Errorf("engine: secrets keyring: %w", err)
-	}
-	return fileKeys{sealing: sealing, tokens: tokens}, nil
+	return file, nil
 }
-
-// Sealing implements [fleetKeys].
-func (k fileKeys) Sealing() keyring.Source[secrets.Keyring] { return k.sealing }
-
-// Signing implements [fleetKeys].
-func (k fileKeys) Signing() recordseal.Source {
-	ring := recordseal.Keyring{ActiveID: k.tokens.ActiveID, Keys: make([]recordseal.Key, 0, len(k.tokens.Keys))}
-	for _, key := range k.tokens.Keys {
-		ring.Keys = append(ring.Keys, recordseal.Key{ID: key.ID, Material: key.Material})
-	}
-	return ring
-}
-
-// Tokens implements [fleetKeys].
-func (k fileKeys) Tokens() runtoken.Source { return k.tokens }
 
 // buildSigners builds them over keys: each is described at the field of [Engine] that it is kept in. opts lends a bridge or a
 // receiver, boxes is the addresses that a box dials, and clock is the fleet's time, which every token below is stamped and judged on.

@@ -1085,7 +1085,7 @@ func (s *Service) countRefused(r *http.Request, in admission, attempt authevents
 // counts it. keys are the ones this node's keyring lacks, and detail is what the
 // person reads.
 //
-// NO RETRY-AFTER: the key comes back with a restart on a keyring that has it.
+// NO RETRY-AFTER: the key comes back with a restart on a file that opens it.
 func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, keys []string, detail string) {
 
@@ -1094,9 +1094,9 @@ func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
 	log.ErrorContext(r.Context(), "api_sign_in_key_missing",
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		"keys", keys, logging.Remote(auth.ClientOf(r)),
-		"hint", "Passwords are sealed under a key this node's keyring doesn't "+
-			"hold. Add the key back to secrets.keys. If it's gone, run "+
-			"crewlet iam check to see who it keeps out and what to do for each.")
+		"hint", "Passwords are sealed under a key this node doesn't hold: "+keyring.Shut+
+			". If the key is gone, run crewlet iam check to see who it keeps out and "+
+			"what to do for each.")
 	httpjson.UnavailableWith(w, httpjson.CodeIdentityUnavailable, 0,
 		httpjson.Detail{"detail": detail})
 }

@@ -44,7 +44,7 @@ func countedSurface(t *testing.T) (http.Handler, *countedFleet) {
 	t.Helper()
 	fleet := &countedFleet{Fleet: coordmem.NewFleet()}
 	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Fleet: fleet, Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...), fleet
 }

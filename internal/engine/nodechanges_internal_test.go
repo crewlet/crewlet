@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -58,7 +59,7 @@ func changingNode(t *testing.T) (*Engine, *saidQueue) {
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 	q := &saidQueue{}
-	return &Engine{testNode: "node-a", backends: &Backends{Store: db, Queue: q}}, q
+	return &Engine{testNode: "node-a", backends: &Backends{Store: db, Queue: q, Fleet: coordmem.NewFleet()}}, q
 }
 
 // starts is what e says as it starts on a file amended from b's.
@@ -68,7 +69,7 @@ func starts(t *testing.T, e *Engine, q *saidQueue, b config.Bootstrap, amend fun
 	if amend != nil {
 		amend(&b)
 	}
-	e.boot, e.keys = &b, fileKeysOf(t, &b)
+	e.boot, e.keys = &b, fleetKeysOn(t, e.backends.Fleet, &b)
 	e.sayWhatChanged(t.Context())
 	return q.taken()
 }
@@ -154,11 +155,12 @@ func TestADefaultANewBuildMovesIsNotTheFilesChange(t *testing.T) {
 }
 
 // A CREDENTIAL THAT MOVED IS SAID TO HAVE, and neither it nor anything of the keyring
-// but its ids is in what the node keeps. A rotation of the keyring is that alone: every
-// digest is under another key, which is no credential moving.
+// but its ids is in what the node keeps. Another key in the file is that alone, and hides
+// no credential that moved with it, and neither does a renewal of the fleet's own: the
+// digests are under the first of those.
 //
 // Mutations: keep the value itself; compare digests of two keys; keep none, and a new
-// token is not told; leave the key's id out.
+// token is not told; leave the key's id out; name the key in use for the first.
 func TestACredentialThatMovedIsSaidAndNeverKept(t *testing.T) {
 	t.Parallel()
 	e, q := changingNode(t)
@@ -178,16 +180,24 @@ func TestACredentialThatMovedIsSaidAndNeverKept(t *testing.T) {
 		}
 	}
 	for _, start := range []struct {
-		name  string
-		amend func(*config.Bootstrap)
-		want  []string
+		name    string
+		renewed bool // The fleet's own key, since the start before.
+		amend   func(*config.Bootstrap)
+		want    []string
 	}{
-		{"the first", token("ops-token-one-3f9a"), nil},
-		{"one with another token", token("ops-token-two-71cd"), []string{"`api.auth.tokens[0].token` was changed"}},
-		{"one with another key", rotated("ops-token-two-71cd"), []string{
+		{"the first", false, token("ops-token-one-3f9a"), nil},
+		{"one with another token", false, token("ops-token-two-71cd"), []string{"`api.auth.tokens[0].token` was changed"}},
+		{"one with another key", false, rotated("ops-token-two-71cd"), []string{
 			"`secrets.active_key_id` went from test to next", "`secrets.keys[1].id` was set to next"}},
-		{"one with a third token", rotated("ops-token-three-c08e"), []string{"`api.auth.tokens[0].token` was changed"}},
+		{"one with a third token, on the first key again", false, token("ops-token-three-c08e"), []string{
+			"`api.auth.tokens[0].token` was changed",
+			"`secrets.active_key_id` went from next to test", "`secrets.keys[1].id` was removed, from next"}},
+		{"one with a fourth, on a renewed key of the fleet's", true, token("ops-token-four-55e0"), []string{
+			"`api.auth.tokens[0].token` was changed"}},
 	} {
+		if start.renewed {
+			comesIntoUse(t, e.backends.Fleet, &b, "222222222222", 2)
+		}
 		if got := starts(t, e, q, b, start.amend); !slices.Equal(got, start.want) {
 			t.Errorf("%s says %q, want %q", start.name, got, start.want)
 		}

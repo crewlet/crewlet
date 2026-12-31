@@ -37,7 +37,7 @@ type ranOn struct {
 
 // moved reports whether is is not what was. WHERE NEITHER FILE GAVE IT, the two builds'
 // defaults differ, which is the release's change and not the file's. Two digests under
-// different keys can't be compared, and the keyring's own ids say that rotation.
+// different keys can't be compared: a fleet that lost its store may go by another first one.
 func (was ranOn) moved(is ranOn) bool {
 	return (was.given || is.given) &&
 		(was.shown != is.shown || (was.keyID == is.keyID && was.digest != is.digest))

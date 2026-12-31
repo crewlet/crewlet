@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
@@ -194,8 +195,7 @@ func (s *AnswerSeal) Open(run PendingRun) (AnswerWords, error) {
 	switch verdict {
 	case recordseal.Verified:
 	case recordseal.KeyUnknown:
-		return AnswerWords{}, fmt.Errorf("%w (it holds %s) — add the key the fleet sealed it "+
-			"under to secrets.keys", ErrAnswerKeyUnknown, words.And(s.verifier.KeyIDs()))
+		return AnswerWords{}, fmt.Errorf("%w (it holds %s): %s", ErrAnswerKeyUnknown, words.And(s.verifier.KeyIDs()), keyring.Shut)
 	default:
 		return AnswerWords{}, fmt.Errorf("%w: the frame does not verify under the key it names",
 			ErrAnswerUnopened)

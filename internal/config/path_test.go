@@ -78,10 +78,10 @@ func TestAnUnreadableKeyIsReportedAtItsMaterial(t *testing.T) {
 		{ID: "k1", Material: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		{ID: "k2", Material: "not base64!"},
 	}}
-	_, err := s.Cipher()
+	_, err := s.Keyring()
 	var f *Fault
 	if !errors.As(err, &f) {
-		t.Fatalf("Cipher() = %v, want a fault", err)
+		t.Fatalf("Keyring() = %v, want a fault", err)
 	}
 	if want := (Path{"secrets", "keys", 1, "material"}); !reflect.DeepEqual(f.Path, want) {
 		t.Errorf("path = %#v (%s), want %#v", f.Path, f.Path, want)

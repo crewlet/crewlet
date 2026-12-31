@@ -842,16 +842,11 @@ Anybody whose password changed since needs a new reset link
 (`reset-password`), issued **after** `invalidate-all`: the generation ends an
 earlier link, so it is `410 reset_spent` when its person opens it.
 
-Then read `crewlet iam people`: a restore under a different keyring shows every
-person as *can't be read: this node's keyring is missing its key* rather than
-as somebody with no name, and refuses their passwords as [ones it can't
-check](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not);
-putting that key back on the ring ends both. Somebody
-removed **before** the artefact was taken stays removed: its rows hold their
-tombstone and none of their values, though its stream snapshot still holds the
-identity log's records that wrote them if the trim had not passed them, and the
-restored log trims them on its ordinary schedule. Somebody removed after it is
-the first case above, and the reason a backup is what an erasure has to
+Somebody removed **before** the artefact was taken stays removed: its rows hold
+their tombstone and none of their values, though its stream snapshot still holds
+the identity log's records that wrote them if the trim had not passed them, and
+the restored log trims them on its ordinary schedule. Somebody removed after it
+is the first case above, and the reason a backup is what an erasure has to
 outlast: until every backup taken before the trim passed a removed person's
 records is deleted, whoever holds the keyring can read, and restore, the
 person from it. See [what a

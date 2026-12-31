@@ -203,6 +203,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -315,10 +316,10 @@ type Manifest struct {
 	// what lets an operator see that before trying.
 	EngineVersion string `json:"engine_version"`
 
-	// Keys names every key of the taking node's keyring (secrets.keys), each
-	// with a fingerprint ([KeyFingerprint]), never the material: what its sealed
-	// values and signed records may be under, so a restore refuses a node whose
-	// keyring lacks one or holds other material under its id.
+	// Keys names every key in the taking node's file (secrets.keys), each
+	// with a fingerprint ([KeyFingerprint]), never the material: any of them opens
+	// the fleet's own keys, which everything in the backup is sealed and signed
+	// under, so a restore refuses a node whose file has none of them.
 	Keys []KeyRef `json:"keys,omitempty"`
 
 	// Stores describes the database copies, one per estate: the node's own
@@ -487,6 +488,10 @@ type Options struct {
 	// replicated estate reads no log and needs none.
 	Keyring recordseal.Source
 
+	// File is the keys in this node's file, which the manifest names
+	// ([Manifest.Keys]). Empty names none, and a restore asks for none.
+	File secrets.Keyring
+
 	// Logs is the stream of every state-log domain this build registers
 	// (the engine's register). Required where the node holds the replicated
 	// estate, and refused at [New] when empty or repeated.
@@ -589,6 +594,8 @@ type Service struct {
 	// ring is the keyring each declaring log's records are opened with
 	// ([Options.Keyring]).
 	ring recordseal.Source
+	// file is the keys that the manifest names ([Options.File]).
+	file secrets.Keyring
 	// logs is every registered domain's stream ([Options.Logs]).
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
@@ -708,7 +715,7 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: ring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, file: opts.File, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -850,12 +857,11 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	// the copy is older, and no node judges the point fresh late.
 	proved := s.clock.Proved()
 	started := s.now()
-	ring, _ := s.ring.Ring()
 	manifest := Manifest{
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
-		Keys:          keyRefs(ring),
+		Keys:          keyRefs(s.file),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -1281,15 +1287,14 @@ func KeyFingerprint(material string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)[:16]), nil
 }
 
-// keyRefs is ring's keys as a manifest names them, sorted by id. A key whose
-// material does not decode (refused at boot) keeps an empty fingerprint.
-func keyRefs(ring recordseal.Keyring) []KeyRef {
-	refs := make([]KeyRef, 0, len(ring.Keys))
-	for _, k := range ring.Keys {
-		fp, _ := KeyFingerprint(k.Material)
-		refs = append(refs, KeyRef{ID: k.ID, Fingerprint: fp})
+// keyRefs is the keys in a node's file as a manifest names them, sorted by id. A key whose
+// material is no key (refused at boot) keeps an empty fingerprint.
+func keyRefs(file secrets.Keyring) []KeyRef {
+	refs := make([]KeyRef, 0, len(file.Keys))
+	for _, id := range slices.Sorted(maps.Keys(file.Keys)) {
+		fp, _ := KeyFingerprint(secrets.EncodeKey(file.Keys[id]))
+		refs = append(refs, KeyRef{ID: id, Fingerprint: fp})
 	}
-	slices.SortFunc(refs, func(a, b KeyRef) int { return strings.Compare(a.ID, b.ID) })
 	return refs
 }
 

@@ -1167,7 +1167,7 @@ func TestTheRestoreOpensTheObjectItsRowNamesAsItStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{objects: &objectStore{store: objects}, keys: fileKeys{sealing: secrets.Keyring{ActiveID: "k1",
+	e := &Engine{objects: &objectStore{store: objects}, keys: sealsUnder{ring: secrets.Keyring{ActiveID: "k1",
 		Keys: map[string][]byte{"k1": []byte("crewlet-test-sealing-key-32bytes")}}}}
 	sessions, err := e.ExecutorSessions()
 	if err != nil || sessions == nil {

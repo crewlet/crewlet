@@ -14,7 +14,6 @@
   - `internal/api/authapi.TestAnInvitationNoPersonIssuedKeepsThePlainRequest`
   - `internal/api/authapi.TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns`
   - `internal/api/authapi.TestEachAnswerTheIssuerRefusesWithLandsOnWhatThePersonCanDo`
-  - `internal/config.TestAnIssuersKeyringHoldsAtMostTheKeysTheNodePublishes`
   - `internal/oidc.TestAnIssuerThatAdvertisesNoRequestObjectsIsSentNone`
   - `internal/api/authapi.TestAnInvitationToAnAddressNoRequestCarriesIsRefusedByName`
 - **Tag-status:** unreleased

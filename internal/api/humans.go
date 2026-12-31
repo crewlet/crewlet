@@ -226,8 +226,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	// the surface's interface would pass its own refusal.
 	sealer := e.PersonSealer()
 	if sealer == nil {
-		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
-			"`secrets.keys` in this node's config file")
+		return nil, nil, errors.New("api: sign-in needs the fleet's keys")
 	}
 	// A NODE WITH NO ISSUER hands the surface no interface, rather than one holding nil.
 	var issuer authapi.RelyingParty
@@ -454,8 +453,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	// panic.
 	sealer := e.PersonSealer()
 	if sealer == nil {
-		return nil, errors.New("api: the people directory needs a keyring. " +
-			"Set `secrets.keys` in this node's config file")
+		return nil, errors.New("api: the people directory needs the fleet's keys")
 	}
 	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
 	// the same company the request guard reads.

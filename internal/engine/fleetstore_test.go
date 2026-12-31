@@ -21,10 +21,10 @@ import (
 )
 
 // putSecret writes one value onto the fleet's store the way every writer of it
-// does, through fleetsecrets under the node's own keyring.
-func putSecret(t *testing.T, b *config.Bootstrap, fs *engine.FleetStore, name, value string) {
+// does, through fleetsecrets under the fleet's keys.
+func putSecret(t *testing.T, fs *engine.FleetStore, name, value string) {
 	t.Helper()
-	cipher, err := b.Secrets.Cipher()
+	cipher, err := secrets.NewCipher(fs.Keys.Sealing())
 	if err != nil {
 		t.Fatalf("cipher: %v", err)
 	}
@@ -35,14 +35,20 @@ func putSecret(t *testing.T, b *config.Bootstrap, fs *engine.FleetStore, name, v
 	}
 }
 
-// readSecret reads one value back off whichever store holds it.
-func readSecret(t *testing.T, b *config.Bootstrap, fleet coord.Secrets, name string) string {
+// peersCipher seals and opens as a node with b's file does on the fleet whose store is fleet.
+func peersCipher(t *testing.T, b *config.Bootstrap, fleet coord.Fleet) secrets.Cipher {
 	t.Helper()
-	cipher, err := b.Secrets.Cipher()
+	cipher, err := secrets.NewCipher(engine.FleetKeysOn(t, fleet, b).Sealing())
 	if err != nil {
 		t.Fatalf("cipher: %v", err)
 	}
-	got, err := fleetsecrets.New(fleet, cipher).Get(t.Context(), name)
+	return cipher
+}
+
+// readSecret reads one value back off whichever store holds it.
+func readSecret(t *testing.T, b *config.Bootstrap, fleet coord.Fleet, name string) string {
+	t.Helper()
+	got, err := fleetsecrets.New(fleet, peersCipher(t, b, fleet)).Get(t.Context(), name)
 	if err != nil {
 		t.Fatalf("get %s: %v", name, err)
 	}
@@ -70,7 +76,7 @@ func TestAStoppedNodesFleetStoreIsReachedAndTheEngineReadsIt(t *testing.T) {
 	if !strings.Contains(fs.Where, dir) {
 		t.Errorf("Where = %q, want it to name the store directory %s", fs.Where, dir)
 	}
-	putSecret(t, b, fs, "GITHUB_TOKEN", "ghp-offline")
+	putSecret(t, fs, "GITHUB_TOKEN", "ghp-offline")
 	fs.Close()
 
 	again, err := engine.OpenFleetStore(t.Context(), b)
@@ -212,7 +218,7 @@ func TestAnExternalBrokersFleetStoreIsDialled(t *testing.T) {
 	if !strings.Contains(fs.Where, "external broker") {
 		t.Errorf("Where = %q, want it to say it reached the external broker", fs.Where)
 	}
-	putSecret(t, b, fs, "JIRA_TOKEN", "on-the-cluster")
+	putSecret(t, fs, "JIRA_TOKEN", "on-the-cluster")
 	fs.Close()
 
 	back, err := openBackends(t, b)
