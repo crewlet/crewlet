@@ -444,6 +444,12 @@ func deferFrame(t *testing.T, db *store.DB, seq int64, body, framed []byte) {
 // stream: the bytes are uploaded before the record naming them is written. By
 // name the bucket sorts after the logs only by accident, so the order is
 // pinned here against a stream named to sort first.
+//
+// THE COORDINATION BUCKETS COME AFTER EVERY LOG for the same reason: the key a
+// record is signed under is in its bucket before the record is written. That is
+// pinned against a log named to sort behind them.
+//
+// Mutations: go by the names alone; only put the object stream last.
 func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -451,6 +457,7 @@ func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	seedStream(t, nc, "A_OBJECTS", "objects.>", 2)
 	trackerLog(t, nc)
 	appendBarriers(t, nc, 2)
+	seedStream(t, nc, "Z_LOG", "z.>", 2)
 	seedBucket(t, nc, "x", "k", "v")
 	manifest, err := windowService(t, db, nc, &backup.Objects{Stream: rides("A_OBJECTS"),
 		Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
@@ -463,9 +470,9 @@ func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	for _, s := range manifest.Streams {
 		names = append(names, s.Name)
 	}
-	want := []string{trackerLogStream, "KV_x", "A_OBJECTS"}
+	want := []string{trackerLogStream, "Z_LOG", "KV_x", "A_OBJECTS"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("snapshotted %v, want %v — every other stream sorted, the object stream last", names, want)
+		t.Fatalf("snapshotted %v, want %v: the logs, the buckets, the object stream last", names, want)
 	}
 }
 

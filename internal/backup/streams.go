@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -124,6 +125,9 @@ type StreamArtifact struct {
 	State  json.RawMessage `json:"state"`
 }
 
+// bucketPrefix begins the name of each stream that is a key-value bucket's (nats.go, jetstream/kv.go).
+const bucketPrefix = "KV_"
+
 // snapshotStreams captures every stream the broker holds under root but the one
 // named without ([Objects.Bucket]), and the one named last (the object store's
 // own bucket on `nats`) after every other. Either may be "".
@@ -135,6 +139,12 @@ type StreamArtifact struct {
 // was in the bucket before the object snapshot began, which lets the backup
 // count one the store holds afterwards as carried ([objectPass.finish]). Taken
 // first, the bucket would miss files written while the logs' snapshots ran.
+//
+// THE COORDINATION BUCKETS AFTER EVERY LOG, by the same rule. A fleet's key is
+// in its bucket before a record is signed under it, so a bucket copied after the
+// logs holds the key of each of their records. Copied first it may lack one that
+// came into use meanwhile, and a restored node couldn't read what is under it.
+//
 // Each File is relative to the backup's directory, the path a restore joins.
 func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
 	dest *disk, last, without string,
@@ -148,9 +158,16 @@ func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprov
 		return nil, err
 	}
 	names = slices.DeleteFunc(names, func(name string) bool { return name == without })
-	if i := slices.Index(names, last); last != "" && i >= 0 {
-		names = append(slices.Delete(names, i, i+1), last)
+	turn := func(name string) int {
+		switch {
+		case name == last:
+			return 2
+		case strings.HasPrefix(name, bucketPrefix):
+			return 1
+		}
+		return 0
 	}
+	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(turn(a), turn(b)) })
 	dir := filepath.Join(dest.dir, streamDirName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("backup: create %s: %w", dir, err)
