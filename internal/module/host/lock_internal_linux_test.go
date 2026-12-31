@@ -414,12 +414,12 @@ func TestAWorkerNamesItsFolder(t *testing.T) {
 		return cmd
 	}
 	file := filepath.Join(dir, programFile)
-	_, err := h.compileOn(t.Context(), p, dir, 1)
+	_, err := h.compileOn(t.Context(), p, dir, 1, 1)
 	wantReason(t, err, Unloadable, "open "+file+": no such file or directory")
 	if err := os.WriteFile(file, []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.compileOn(t.Context(), p, dir, 1)
+	_, err = h.compileOn(t.Context(), p, dir, 1, 1)
 	wantReason(t, err, Unloadable, "the program in "+dir+" has SHA-256 ")
 }
 
