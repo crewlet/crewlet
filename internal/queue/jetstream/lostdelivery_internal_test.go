@@ -106,7 +106,20 @@ type seatMail struct {
 func seatMailOn(t *testing.T, q *Queue) seatMail {
 	t.Helper()
 	seat := uuid.New() // only a seat's own inbox carries a lane
-	m := seatMail{topic: topics.AgentInbox(seat), group: topics.AgentInboxGroup(seat)}
+	return mailOn(t, q, topics.AgentInbox(seat), topics.AgentInboxGroup(seat))
+}
+
+// largeMailOn is [seatMailOn] for the mailbox whose letters may each fill most of a
+// drain ([queue.LargestMessage]): a seat's hold a quarter of one.
+func largeMailOn(t *testing.T, q *Queue) seatMail {
+	t.Helper()
+	return mailOn(t, q, topics.CustodyRecords, "keepers")
+}
+
+// mailOn is topic's mailbox on q, read by group.
+func mailOn(t *testing.T, q *Queue, topic, group string) seatMail {
+	t.Helper()
+	m := seatMail{topic: topic, group: group}
 	if _, err := q.EnsureSubscription(t.Context(), m.topic, m.group); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}
