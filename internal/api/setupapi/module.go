@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -45,6 +46,10 @@ type ModuleState struct {
 	// typed, the secret a person pastes at the vendor among them.
 	Kept []connection.Kept `json:"kept,omitempty"`
 
+	// CanBe is what its app could also be for the company: its chat, its work tracker or its
+	// knowledge base, where the company has not made it that already.
+	CanBe []config.Use `json:"can_be,omitempty"`
+
 	of *connection.Connection
 }
 
@@ -60,6 +65,30 @@ type AgentState struct {
 
 	// Kept are the values the engine keeps for the agent that nobody typed.
 	Kept []connection.Kept `json:"kept,omitempty"`
+
+	// TurnsOn is what a save of the agent's form turns it on with, of one that is off.
+	TurnsOn *connection.TurnsOn `json:"turns_on,omitempty"`
+}
+
+// keysOf gives each address of reqs, the company's form of c, the agents whose own keys go
+// there: c's, and those of the products that rest on it.
+func (s *Service) keysOf(company *config.Company, roster *org.Organization, c *connection.Connection, reqs []setup.Requirement) {
+	for i := range reqs {
+		if reqs[i].Kind != setup.KindURL {
+			continue
+		}
+		holders := c.KeysAt(c, reqs[i].Field, s.resolve)
+		for _, name := range company.RestOn(c.Name) {
+			if product, err := connection.Of(company, name); err == nil {
+				holders = append(holders, product.KeysAt(c, reqs[i].Field, s.resolve)...)
+			}
+		}
+		for role := range roster.AllRoles() {
+			if role.IsAgent() && slices.Contains(holders, role.Handle()) {
+				reqs[i].KeysOf = append(reqs[i].KeysOf, role.Name)
+			}
+		}
+	}
 }
 
 // moduleSeats is every agent's own part of a connection, one that is off among
@@ -85,7 +114,13 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 			InboundPath: c.Pasted(handle),
 			Module: &AgentState{
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
+				TurnsOn: c.TurnsOn(handle),
 			},
+		}
+		if !c.Made {
+			// Nothing reads what an agent holds for an app the company is not
+			// connected to.
+			state.Satisfied, state.Detail = false, "Waiting for "+c.Module.Title+" to be connected"
 		}
 		if s.webhookBase != "" && state.InboundPath != "" {
 			state.PublicURL = s.webhookBase + state.InboundPath
@@ -127,6 +162,8 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		verdict = setup.Verdict{Summary: err.Error()}
+	case refuseUnready(w, err):
+		return false
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed", "kind", state.Kind, "field", field, "seat", seat, "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
@@ -137,14 +174,30 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		return true
 	}
 	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
-		"outcome", string(verdict.Outcome), "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
+		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+	detail := map[string]string{"detail": inWords(verdict), "field": field}
+	if link := linkOf(verdict); link != "" {
+		detail["action_url"] = link
+	}
+	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, detail)
 	return false
 }
 
+// refuseUnready answers w for err where a module's program had not begun as whoever asked it
+// stopped waiting: a 503 to ask again after, since nothing typed is at fault.
+func refuseUnready(w http.ResponseWriter, err error) bool {
+	run, _ := errors.AsType[*host.RunError](err)
+	if !host.Unready(err) {
+		return false
+	}
+	httpjson.UnavailableWith(w, httpjson.CodeModuleNotReady, 1, httpjson.Detail{"reason": run.Why})
+	return true
+}
+
 // setAside keeps what an agent of a module's signs in with until its vendor has ended it,
-// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SAVED: a save that
-// fails after it leaves the agent with what it had, and nothing ends that.
+// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SEALED
+// ([setup.Submission.Before]): a save that fails after it leaves the agent with what it
+// had, and nothing ends that.
 func (s *Service) setAside(r *http.Request, state ToolState, seat string, values map[string]string) error {
 	if state.Module == nil || seat == "" {
 		return nil
@@ -154,14 +207,23 @@ func (s *Service) setAside(r *http.Request, state ToolState, seat string, values
 		pasted[field] = strings.TrimSpace(value)
 	}
 	name, value, err := state.Module.of.SetAside(seat, pasted, s.resolve)
-	if err != nil || name == "" {
-		return err
+	if err != nil {
+		return &keepError{err}
+	}
+	if name == "" {
+		return nil
 	}
 	if err := s.secrets.Set(r.Context(), name, value, authorOf(attributionOf(r)), secrets.SourceSetup, s.now()); err != nil {
-		return fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)
+		return &keepError{fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)}
 	}
 	return nil
 }
+
+// keepError is why what an agent signs in with could not be set aside, so that nothing took
+// its place.
+type keepError struct{ error }
+
+func (e *keepError) Unwrap() error { return e.error }
 
 // inWords is a verdict as one text, for an answer that holds no more.
 func inWords(v setup.Verdict) string {
@@ -175,30 +237,41 @@ func inWords(v setup.Verdict) string {
 	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), " ")
 }
 
-// left is what a teardown would have deleted with the connection, by name: what
-// the engine kept for it, and all that is its agents'.
-func (s ToolState) left() []string {
-	if s.Module == nil {
-		return nil
-	}
-	var out []string
-	add := func(kept []connection.Kept) {
-		for _, k := range kept {
-			if k.Present {
-				out = append(out, k.SecretName)
-			}
+// linkOf is where a verdict is put right, for an answer that holds one address beside its
+// text. THE FIRST WARNING THAT NAMES ONE COUNTS: the text begins with that warning, and an
+// answer with one button has one place to send a person to.
+func linkOf(v setup.Verdict) string {
+	for _, w := range v.Warnings {
+		if w.ActionURL != "" {
+			return w.ActionURL
 		}
 	}
-	add(s.Module.Kept)
+	return ""
+}
+
+// left is what no teardown takes, by name: what the engine kept for the connection
+// and for its agents. named is what works at the app until somebody revokes it there.
+// found is what a check read for the company, an ID say, which the next connection
+// reads again.
+//
+// AN AGENT'S IS NEVER GIVEN UP: its account stays, to be turned on again, and an ID
+// there is half of what it signs in with. Without it the app would have to make the
+// agent another.
+func (s ToolState) left(read connection.Lookup) (named, found []string) {
+	if s.Module == nil {
+		return nil, nil
+	}
+	named, found = s.Module.of.Left("", read)
 	for _, seat := range s.Seats {
-		add(seat.Module.Kept)
+		works, _ := s.Module.of.Left(seat.Handle, read)
+		named = append(named, works...)
 		for _, r := range seat.Requirements {
 			if r.SealedOnly && r.Present {
-				out = append(out, r.SecretName)
+				named = append(named, r.SecretName)
 			}
 		}
 	}
-	return out
+	return named, found
 }
 
 // installed is the module the state is of a connection to, "" for a surface this
@@ -214,12 +287,12 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at.
-func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil {
-		return state.Module.of.Ingress()
+// ingress says who keeps the address the integration's events arrive at.
+func (s ToolState) ingress() integration.Ingress {
+	if s.Module != nil {
+		return s.Module.of.Ingress()
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // refuseUnread answers for a module this node has not read yet, which works

@@ -13,7 +13,7 @@ import (
 // Mutation: hand the duty over whatever the address, or over none.
 func TestANodeTellsPeopleWhereItsDashboardIsHTTPS(t *testing.T) {
 	t.Parallel()
-	e, boot := bootNode(t, "", func(b *config.Bootstrap) { b.API.ExternalURL = "https://crewlet.example.com" })
+	e, boot := bootNode(t, func(b *config.Bootstrap) { b.API.ExternalURL = "https://crewlet.example.com" })
 	push := pushOf(boot, e)
 	if push == nil {
 		t.Fatal("a node with an https address tells nobody")
@@ -22,7 +22,7 @@ func TestANodeTellsPeopleWhereItsDashboardIsHTTPS(t *testing.T) {
 		push.External != "https://crewlet.example.com" {
 		t.Errorf("the duty is handed %+v", push)
 	}
-	e, boot = bootNode(t, "", func(b *config.Bootstrap) { b.API.ExternalURL = "http://127.0.0.1:8080" })
+	e, boot = bootNode(t, func(b *config.Bootstrap) { b.API.ExternalURL = "http://127.0.0.1:8080" })
 	if push := pushOf(boot, e); push != nil {
 		t.Errorf("a node with no https address tells people: %+v", push)
 	}

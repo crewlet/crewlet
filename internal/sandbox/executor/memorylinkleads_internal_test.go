@@ -161,6 +161,9 @@ func TestALinkIntoACheckoutOrAHarnessesOwnIsNotTaken(t *testing.T) {
 				t.Fatal(err)
 			}
 			changes := changesByPath(take)
+			if fi, err := os.Lstat(paths.ClaudeConfigDir()); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				want[claudeFolder] = executorkeep.LeftPlaceUnusable // the folder's own link, wherever the memory's leads
+			}
 			if !maps.Equal(leftByPath(take), want) {
 				t.Errorf("the take leaves out %v, want %v", leftByPath(take), want)
 			}
@@ -288,7 +291,7 @@ func TestALinkAroundAHomeWhoseOwnDirectoriesLieElsewhereIsRefused(t *testing.T) 
 // A LINK ABOVE A SCOPE IS THE WAY TO IT, NEVER JUDGED: a person's `~/.claude`
 // kept in a dotfiles checkout, its projects a link of their own or not, keeps
 // the seat's memory over two launches, each take reading through the links and
-// each launch writing through them, the links standing.
+// each launch writing through them, the links standing, and names the folder alone.
 //
 // Mutation, red: judge a scope whose directory is reached through a link above.
 func TestALinkAboveAScopeIntoACheckoutKeepsItsMemory(t *testing.T) {
@@ -304,8 +307,9 @@ func TestALinkAboveAScopeIntoACheckoutKeepsItsMemory(t *testing.T) {
 			for _, note := range []string{"first.md", "second.md"} {
 				put(t, dir, note, note+"\n")
 				take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
-				if got := takenPaths(take); err != nil || !slices.Equal(got, []string{cm + note}) || !take.LeftOut.Empty() {
-					t.Fatalf("the take carried %v and left out %v (%v), want %s alone", got, take.LeftOut, err, note)
+				if got := takenPaths(take); err != nil || !slices.Equal(got, []string{cm + note}) ||
+					!maps.Equal(leftByPath(take), map[string]executorkeep.LeftOutReason{claudeFolder: executorkeep.LeftPlaceUnusable}) {
+					t.Fatalf("the take carried %v and left out %v (%v), want %s, and the folder that is a link", got, take.LeftOut, err, note)
 				}
 				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: cm + note, Content: note + "\n"})
 				launchClaudeMemory(t, r, box, mem)
@@ -323,7 +327,7 @@ func TestALinkAboveAScopeIntoACheckoutKeepsItsMemory(t *testing.T) {
 }
 
 // EVERY SCOPE'S LINK IS JUDGED, a shared one and a keyed one too: over every
-// store of the harness memory table, a link into a checkout takes nothing and
+// store but a harness's own folder, a link into a checkout takes nothing and
 // calls nothing removed, and so does one to where another scope of its row
 // lies, which would be taken twice.
 //
@@ -331,7 +335,7 @@ func TestALinkAboveAScopeIntoACheckoutKeepsItsMemory(t *testing.T) {
 // scopes.
 func TestEveryScopesLinkIsHeldToWhereItLeads(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		for _, tc := range []struct {
 			name string
 			why  executorkeep.LeftOutReason

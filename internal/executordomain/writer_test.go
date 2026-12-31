@@ -309,6 +309,7 @@ func (w *nodeWaiter) Reached() statelog.Position {
 func (w *nodeWaiter) StreamIdentity() error                               { return nil }
 func (w *nodeWaiter) Truncated() error                                    { return nil }
 func (w *nodeWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *nodeWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 func (w *nodeWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

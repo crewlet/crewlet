@@ -7,12 +7,13 @@
  * values of the fields it is drawn from, each held to its own rule first.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, CodeBlock } from "@crewlethq/ui";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
+import { untilReady } from "./untilReady.ts";
 
 /** How long typing rests before the block is redrawn. */
 const REDRAW_MS = 250;
@@ -69,19 +70,26 @@ type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 /**
  * A live block, drawn first as the engine listed it (nothing for an installed
  * module's, which its program writes once asked) and then from what is
- * typed in `typed` (the fields it is drawn from), the latest answer winning.
+ * typed in `typed` (the fields it is drawn from), the latest answer winning. One
+ * whose program is not ready yet is asked again until it is ([untilReady]).
  */
 export function LiveBlock({
   kind,
   field,
+  called,
   view,
+  again,
   typed,
   to,
   onRefused,
 }: {
   kind: string;
   field: string;
+  /** What the form calls it, as a sentence names it: "setup script", "public key". */
+  called: string;
   view: SetupPublicView;
+  /** That the block has to be used again, said above it and only where there is one. */
+  again?: ReactNode;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
   /** What a connection not made yet is to, as the form has it. */
@@ -95,53 +103,70 @@ export function LiveBlock({
   });
   // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
   const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
-  const latest = useRef(0);
   const asked = JSON.stringify({ values: typed, query: to });
   useEffect(() => {
-    const seq = ++latest.current;
+    let wanted = true;
     const timer = setTimeout(() => {
       const { values, ...whose } = JSON.parse(asked) as {
         values: Record<string, string>;
         query?: ConnectionTo;
       };
-      rest
-        .request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
-          ...whose,
-          body: { field, values },
-        })
+      untilReady(
+        () =>
+          rest.request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
+            ...whose,
+            body: { field, values },
+          }),
+        () => wanted,
+      )
         .then(({ body: answer }) => {
-          if (seq !== latest.current) return;
+          if (!wanted) return;
           const { public: next, needs } = answer as { public?: SetupPublicView; needs?: string };
           setDrawn(
             next
               ? { view: next }
-              : { note: needs ?? "This block cannot be drawn yet.", atField: false },
+              : {
+                  note: needs ?? "Fill in the form, and Crewlet writes it here.",
+                  atField: false,
+                },
           );
         })
         .catch((err: unknown) => {
-          if (seq !== latest.current) return;
+          if (!wanted) return;
           // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) names no
           // field and says nothing of what is typed: it is said as who answered.
           const turned = err instanceof RestError && !err.unanswered ? err : null;
           const note = turned
-            ? turned.detail || turned.hint || "The block cannot be drawn from what is typed."
+            ? turned.detail || turned.hint || "Crewlet can't write this from what is typed."
             : refusalText(err);
           const at = turned ? String(turned.body.field ?? "") : "";
           if (at) refused.current?.(at, note);
           setDrawn({ note, atField: at !== "" });
         });
     }, REDRAW_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      wanted = false;
+      clearTimeout(timer);
+    };
   }, [kind, field, asked]);
-  if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
+  if (!drawn) return <Callout variant="neutral" title={`Writing the ${called}…`} live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
-      <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />
+      <Callout
+        variant="neutral"
+        title={`Fix the answer above to see the ${called}`}
+        live="polite"
+      />
     ) : (
-      <Callout variant="neutral" title="This block cannot be drawn yet" live="polite">
+      <Callout variant="neutral" title="Not written yet" live="polite">
         {drawn.note}
       </Callout>
     );
   }
-  return <CodeBlock code={drawn.view.text} language={drawn.view.language} wrap={false} />;
+  return (
+    <>
+      {again}
+      <CodeBlock code={drawn.view.text} language={drawn.view.language} wrap={false} />
+    </>
+  );
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,28 +16,23 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
-	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // THE RESTART THE LINE ASKS FOR IS THE CURE, HOWEVER STALE THE FILE.
 //
-// A revision that moves a native backend says native_backend_needs_restart. That
-// cures only if the restarted node BOOTS on the revision: one booted on its stale
-// -company file applied the store's revision at its first tick and said the line
-// again, at every restart. So the node restarts as
-// `crewlet run crewlet.yaml -company company.yaml` does, and its first tick says
-// nothing. THE CONTROL boots it on the stale file and hears the line, so a silent
-// tick for another reason cannot pass; it is also the node a live switch leaves
-// behind, whose tracker is refused as `native_backend_needs_restart`. Mutation:
-// answer [queries.ErrUnknown] for every absent half (internal/api's
-// `nativeAbsent`), and the control fails. NOT PARALLEL: it swaps the logger.
+// A revision that turns Gitlet on says native_backend_needs_restart. That cures only if
+// the restarted node BOOTS on the revision: one booted on its stale -company file applied
+// the store's revision at its first tick and said the line again, at every restart. So
+// the node restarts as `crewlet run crewlet.yaml -company company.yaml` does, and its
+// first tick says nothing. THE CONTROL boots it on the stale file and hears the line, so
+// a silent tick for another reason cannot pass; it is also the node a live switch leaves
+// behind, which names Gitlet to its readers as awaiting a restart. The same revision
+// turns Worklet on, which either node serves. NOT PARALLEL: it swaps the logger.
 func TestARestartAfterALiveSwitchSaysNothingAtTheFirstTick(t *testing.T) {
 	logs := &jsonLines{}
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
@@ -64,11 +58,12 @@ func TestARestartAfterALiveSwitchSaysNothingAtTheFirstTick(t *testing.T) {
 			if err != nil {
 				t.Fatalf("load Tier A: %v", err)
 			}
+			brokertest.GitletCacheIn(&boot.Gitlet)
 			seedEngineStore(t, boot)
 
-			// THE LIVE SWITCH: the store's revision runs Worklet, which the
-			// file the node was started with did not.
-			payload, err := json.Marshal(parse(t, companyYAML))
+			// THE LIVE SWITCH: the store's revision runs Gitlet and Worklet, which
+			// the file the node was started with did not.
+			payload, err := json.Marshal(parse(t, companyYAML+"code:\n  backend: gitlet\n"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,48 +83,35 @@ func TestARestartAfterALiveSwitchSaysNothingAtTheFirstTick(t *testing.T) {
 			if tc.fromFile {
 				opts.Company, opts.ActivatedAt = stale, time.Time{}
 			}
-			opts.Mode = statelog.ModeNormal
-			e, err := engine.New(t.Context(), opts)
+			e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), opts)
 			if err != nil {
 				t.Fatalf("engine.New: %v", err)
 			}
 			t.Cleanup(func() { e.Stop(context.Background()) })
 
 			before := logs.count(t, "native_backend_needs_restart")
-			if _, err := startReconciler(t.Context(), e, boot, plan, fixtureCipher, quiet()); err != nil {
+			if _, err := startReconciler(t.Context(), e, boot, plan, e.Cipher(), quiet()); err != nil {
 				t.Fatalf("startReconciler: %v", err)
 			}
 			if got := logs.count(t, "native_backend_needs_restart") - before; got != tc.want {
 				t.Errorf("the first tick said %d restart lines, want %d", got, tc.want)
 			}
 
-			// AND WHAT THE LINE SAYS TO THE LOG, THE NODE SAYS TO ITS
-			// READERS: the service is named as awaiting a restart, which the
-			// org projection carries, and a question about it is refused
-			// under the line's own code with no wait, rather than as a
-			// tracker this company does not run. A node that serves it
-			// names nothing and answers.
-			awaiting := e.AwaitingRestart(e.Company().Config)
-			kept := api.NativeSources(e).Work.(queries.Keeper).Kept()
-			if !tc.fromFile {
-				if len(awaiting) != 0 || kept != nil {
-					t.Errorf("a node serving Worklet awaits %v and answers its "+
-						"questions %v, want neither", awaiting, kept)
-				}
-				return
+			// AND WHAT THE LINE SAYS TO THE LOG, THE NODE SAYS TO ITS READERS: Gitlet
+			// awaits a restart, which the org projection carries. Worklet, which the
+			// same revision turned on, answers on either node.
+			var want []string
+			if tc.fromFile {
+				want = []string{"code"}
 			}
-			if !slices.Equal(awaiting, []string{"tracker"}) {
-				t.Errorf("the node awaits a restart for %v, want the tracker alone", awaiting)
+			if awaiting := e.AwaitingRestart(e.Company().Config); !slices.Equal(awaiting, want) {
+				t.Errorf("the node awaits a restart for %v, want %v", awaiting, want)
 			}
-			if !errors.Is(kept, queries.ErrUnavailable) || errors.Is(kept, queries.ErrUnknown) {
-				t.Fatalf("a Worklet question on a node built without it is %v, want "+
-					"unavailable and never unknown", kept)
+			if _, serves := engine.OperatorCode(e); serves == tc.fromFile {
+				t.Errorf("the node serves Gitlet: %t, want %t", serves, !tc.fromFile)
 			}
-			said := stream.UnavailableOf(kept)
-			if said.Refusal != string(httpjson.CodeNativeBackendNeedsRestart) ||
-				said.RetryAfter != 0 || !strings.Contains(said.Detail, "Worklet") {
-				t.Errorf("the refusal reads %+v, want native_backend_needs_restart "+
-					"naming Worklet with no wait", said)
+			if kept := api.NativeSources(e).Work.(queries.Keeper).Kept(); kept != nil {
+				t.Errorf("a Worklet question is refused: %v", kept)
 			}
 		})
 	}

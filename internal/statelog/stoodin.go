@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,10 +13,13 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// StoodIn is how far db's rows have read its log, zero for nowhere. IN A GENERATION ONCE THEY CONSUMED THE
+// StoodIn is how far db's rows have read d's log, zero for nowhere. IN A GENERATION ONCE THEY CONSUMED THE
 // RECORD THAT OPENED IT: one they only saw opened, or were passed by, isn't theirs.
-func StoodIn(ctx context.Context, db ReadEstate, stream string) (coord.StoodIn, error) {
-	cp, reanchors, held, err := reanchoredCheckpoint(ctx, db, stream)
+//
+// BY THE NEWEST RECORD THEY HOLD, not the checkpoint: a read's barrier moves that and says nothing, so one that a
+// restore took is no loss to ask about. On a log each node re-anchors for itself they name none.
+func StoodIn(ctx context.Context, db ReadEstate, d Domain) (coord.StoodIn, error) {
+	cp, reanchors, held, err := reanchoredCheckpoint(ctx, db, d.Stream().Name)
 	if err != nil || !held || cp.At.Seq == 0 {
 		return coord.StoodIn{}, err
 	}
@@ -24,7 +28,16 @@ func StoodIn(ctx context.Context, db ReadEstate, stream string) (coord.StoodIn, 
 	}) {
 		return coord.StoodIn{}, nil
 	}
-	return coord.StoodIn{StreamCreatedAt: cp.KeyedTo, Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt}, nil
+	at := coord.StoodIn{StreamCreatedAt: cp.KeyedTo, Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt}
+	if !d.ClaimsIdentity() {
+		return at, nil
+	}
+	newest, found, err := NewestConsumed(ctx, db, d)
+	if err != nil || !found || newest.Generation != at.Generation {
+		return coord.StoodIn{}, err
+	}
+	at.Seq, at.StoredAt = newest.Seq, newest.StoredAt
+	return at, nil
 }
 
 // StoodSince is what a node's row says of where it stood once its rows say now, was what the row before said and
@@ -47,6 +60,24 @@ func StoodSince(was, now coord.StoodIn, live time.Time) coord.StoodIn {
 		return now
 	}
 	return was
+}
+
+// furthestStood is which of a and b, two words of one node in no known order, is the furthest that it ever read, on the log created
+// at live: the one that the other gives way to ([StoodSince]). NUMBERS OF TWO LOGS AREN'T COMPARED. Where neither gives way, one
+// is of an earlier log, and that one it is, also over a place on the log as it is now: the node never decided to go on without it.
+// On one log each gives way to the other only where both were stored in one instant, and the higher sequence is the later there.
+func furthestStood(a, b coord.StoodIn, live time.Time) coord.StoodIn {
+	one, other := StoodSince(a, b, live), StoodSince(b, a, live)
+	if SameRecord(one.StreamCreatedAt, other.StreamCreatedAt) {
+		if other.Seq > one.Seq {
+			return other
+		}
+		return one
+	}
+	if other.StreamCreatedAt.Before(one.StreamCreatedAt) {
+		return other
+	}
+	return one
 }
 
 // stoodAt is whether s is a place in the very generation that rec opened, on log, created at live: at its record
@@ -77,8 +108,8 @@ func NumberUsed(created time.Time, gen uint32, stood coord.StoodIn, live time.Ti
 
 // ReadBefore is how far this node had read by stood, its row in the register, where db's rows don't hold that and
 // don't come to it by the log: ITS DATABASE WAS REPLACED SINCE, and what it had read went with it. Nil where
-// nothing says so.
-func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorInputs, stood coord.StoodIn) (*HeldRecord, error) {
+// nothing says so. open is that this node asks about it already ([JudgeRead]).
+func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorInputs, stood coord.StoodIn, open bool) (*HeldRecord, error) {
 	if !in.ClaimsIdentity || stood.Seq == 0 {
 		return nil, nil
 	}
@@ -86,30 +117,22 @@ func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorIn
 	if err != nil {
 		return nil, err
 	}
-	// BY THE CHECKPOINT, whether or not it is past the record that opened its generation.
-	switch at := cp.At; {
-	case !held:
-	case !SameRecord(cp.KeyedTo, stood.StreamCreatedAt):
-		if at.Generation > 0 && (SameRecord(cp.KeyedTo, in.StreamCreatedAt) || cp.KeyedTo.After(stood.StreamCreatedAt)) {
-			return nil, nil // they were re-anchored since, which asked
-		}
-	case at.Generation > stood.Generation, at.Generation == stood.Generation &&
-		(SameRecord(cp.StoredAt, stood.StoredAt) || cp.StoredAt.After(stood.StoredAt)):
-		return nil, nil
+	if reads, err := rowsRead(ctx, db, log, cp, held, stood, in.StreamCreatedAt, in.FirstSeq, open); err != nil || reads {
+		return nil, err
 	}
 	if SameRecord(stood.StreamCreatedAt, in.StreamCreatedAt) {
 		// ON THE LOG, it is read again, or what a trim took before it is asked about as the log's beginning. SO IS THE
 		// RECORD ITSELF where the trim took it too, of the very generation that is gone on in. NOT IN A GENERATION THIS
 		// REANCHOR GOES PAST: evicting who wrote there gave up what only that node had.
-		if stood.Seq < in.FirstSeq && stood.Generation == max(in.Generation, in.over()) {
+		if !open && stood.Seq < in.FirstSeq && stood.Generation == max(in.Generation, in.over()) {
 			return nil, nil
 		}
 		if onLog, err := HoldsRecord(ctx, log, stood.Seq, stood.StoredAt); err != nil || onLog && !in.goesPast(stood.StreamCreatedAt, stood.Generation) {
 			return nil, err
 		}
 	}
-	return &HeldRecord{StreamCreatedAt: stood.StreamCreatedAt, Generation: stood.Generation, Seq: stood.Seq,
-		StoredAt: stood.StoredAt}, nil
+	read := heldRecord(stood)
+	return &read, nil
 }
 
 // goesPast is whether a reanchor from these facts leaves out generation gen of the log created then: one of this
@@ -122,11 +145,32 @@ func (in ReanchorInputs) goesPast(created time.Time, gen uint32) bool {
 	return SameRecord(created, in.StreamCreatedAt) && gen > max(own, in.over())
 }
 
+// lostRead is whether this node had read more than its rows and the log hold, or may have.
+func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.ReadUnread != "" }
+
+// asksRowless is whether this node asks that while its rows hold nothing of the log YET, as right after they were moved
+// aside: they come with the log or a snapshot. [ReanchorInputs.Case] goes by it, so it asks no case.
+func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
+
 // losing is refusal, which may be nil, and what this node had read before its database was replaced
 // ([ReadBefore]): ONE FLAG ACCEPTS BOTH, so one refusal says both.
 func (in ReanchorInputs) losing(refusal error) error {
 	if in.ReadBefore == nil {
-		return refusal
+		if in.ReadUnread == "" {
+			return refusal
+		}
+		if in.served() {
+			return joined(refusal, fmt.Sprintf("%s. %s. Otherwise re-run with the discard flag", in.ReadBy.unread(in.Stream, in.ReadUnread),
+				takenBack(in.Stream, in.servedBy(), in.AsksEvicted)))
+		}
+		return joined(refusal, fmt.Sprintf("%s. %s, so look there first. Otherwise re-run with the discard flag, which "+
+			"follows the log as it is and gives up for good what else this node may have read",
+			in.ReadBy.unread(in.Stream, in.ReadUnread), in.ReadBy.waysToRead()))
+	}
+	if in.served() {
+		return joined(refusal, fmt.Sprintf("by %s this node had read %s up to %s, and neither the log nor the rows it has "+
+			"now hold that. %s.%s Otherwise re-run with the discard flag", cmp.Or(in.ReadBy, WitnessRegister).said(),
+			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy(), in.AsksEvicted), in.lostAsWell()))
 	}
 	which, gone := "this log", fmt.Sprintf("Neither %s nor the rows it has now hold that", in.Stream)
 	if !SameRecord(in.ReadBefore.StreamCreatedAt, in.StreamCreatedAt) {
@@ -144,10 +188,10 @@ func (in ReanchorInputs) losing(refusal error) error {
 		held = fmt.Sprintf(" The rows of %s, evicted since, may hold the same: start %s, FIRST, %s. This node then "+
 			"takes its rows.", words.And(in.GonePeers), each, thenReadmit("<node>"))
 	}
-	say := fmt.Sprintf("this node's database was replaced. By its row in the positions register it had read %s up to %s. "+
-		"%s. If you still have the replaced database, stop this node, put "+
-		"that one back and start it again, which loses nothing.%s Otherwise re-run with the discard flag, which gives "+
-		"up for good what those rows don't hold of it", which, *in.ReadBefore, gone, held)
+	say := fmt.Sprintf("this node's database was replaced. By %s it had read %s up to %s. "+
+		"%s. If you still have the replaced database, %s. If you don't have it, this node's newest backup or another data "+
+		"node may hold more, so look there first.%s%s Otherwise re-run with the discard flag, which gives "+
+		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, in.back("that one"), held, in.lostAsWell())
 	return joined(refusal, say)
 }
 

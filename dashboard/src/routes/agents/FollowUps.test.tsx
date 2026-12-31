@@ -18,6 +18,7 @@ import {
   SeatFollowUps,
 } from "./FollowUps.tsx";
 import type { FollowUpRow, FollowUpsAnswer, FollowUpsForMeAnswer } from "~/contract/followups.ts";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { Router } from "~/app/router.tsx";
 import { indexOrg, seatLookup } from "~/lib/seats.ts";
 import { useAct, type Act } from "~/lib/useAct.ts";
@@ -199,6 +200,50 @@ test.each([
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(write.run).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain(reason);
+});
+
+// A TASK OUT OF AN EMAIL is not the reader's to read unless the email is: the row
+// says it is hidden and the list why, in the engine's words, once, and its
+// Cancel, which the reader still has, quotes nothing. One the reader may read is
+// drawn, and kept out of what goes along with a question to Ask Crewlet.
+//
+// Mutation: draw the empty task in its quote marks, drop the sentence, or drop
+// the mark from the task or from Cancel's name.
+test("a follow-up's task out of an email is hidden with the reason, or kept from Ask Crewlet", async () => {
+  const swe = INDEX.byHandle.get("swe")!;
+  const why = "You may not read those emails.";
+  mine = {
+    followups: [
+      followUp({ task: "", emails: "email", working_for: { kind: "seat", seat: "cto" } }),
+    ],
+    emails_withheld: why,
+  };
+  for (const list of [
+    <SeatFollowUps seat={swe} index={INDEX} trail={false} now={NOW} />,
+    <CompanyFollowUps index={INDEX} who={WHO} now={NOW} />,
+  ]) {
+    mount(list);
+    expect(await screen.findByText("Hidden")).toBeTruthy();
+    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("“”");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel this follow-up" }));
+    const dialog = await screen.findByRole("dialog", { name: /Cancel this follow-up\?/ });
+    expect(dialog.textContent).not.toContain("“”");
+    cleanup();
+  }
+
+  for (const emails of ["email", undefined]) {
+    answers.set("swe", {
+      handle: "swe",
+      followups: [followUp({ task: "Refund the zebra.", ...(emails ? { emails } : {}) })],
+    });
+    mount(<SeatFollowUps seat={swe} index={INDEX} trail now={NOW} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Cancel the follow-up “Refund/ }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("Refund the zebra.");
+    const told = JSON.stringify(buildPageView(document.body));
+    expect(told.includes("zebra"), `a turn that held ${emails ?? "none"}`).toBe(!emails);
+    cleanup();
+  }
 });
 
 // A SEAT'S FOLLOW-UPS ARE ITS TRAIL: where the reader may not read it, the

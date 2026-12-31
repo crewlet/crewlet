@@ -30,6 +30,13 @@
   - the dashboard's `src/app/assistant/view.test.ts` (nothing in a subtree marked `data-assistant-private` is in that outline)
   - the dashboard's `src/routes/live/trace/holds.test.tsx` (nor who used the browser or what they did there, as a turn's trace says it)
   - the dashboard's `src/routes/live/browser/control/ControlLayer.test.tsx` (nor are the controls a person takes the browser by, in any of their states)
+  - the dashboard's `src/app/assistant/emailWords.test.tsx` (nor a word of a turn that held an email, on any screen that draws one)
+  - `internal/api.TestEveryReadOfATrailAsksTheRightToItsEmails`
+  - `internal/api/queries.TestAnAnswerSaysWhyAnEmailsWordsAreMissing`
+  - `internal/api/queries.TestARunsOutputAsksTheRightToItsEmails`
+  - `internal/api/queries.TestAQuestionOutOfAnEmailIsReadByWhoIsAsked`
+  - `internal/api/stream.TestAnEventOfEmailsIsPushedByTheRightToThem`
+  - `internal/events/types.TestNoNameThatStaysOfAnEventIsOfSomebodysWords`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -230,6 +237,32 @@ alike, and refuses each in the person's words.
 
 ## Amendment: an agent's email is its own to answer
 
-`send_email`, `read_email` and `close_email` are an agent seat's own verbs too ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)). An answer goes out in the agent's name, in a turn about the email that it answers, and is checked against what that turn has read. A person has no such turn, and neither has their assistant: a person who wants to write to somebody does it from their own mail program.
+`send_email`, `read_email`, `list_emails` and `close_email` are an agent seat's own verbs too ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)). An email goes out in the agent's name, in a turn that knows who asked for it, and is checked against what that turn has read. A person has no such turn, and neither has their assistant: a person who wants to write to somebody does it from their own mail program, or asks the agent to.
 
-`sign_up_email` is one as well. The address that it gives and the code that comes there are the agent's alone, for its account at that site.
+`sign_up_email` is one as well. The address that it gives and the code that comes there are the agent's alone, for its account at that site: whoever has the agent look up its emails is shown nothing that a site sent.
+
+## Amendment: a trail that repeats an email asks the email's right too
+
+What an agent was told, said and did in a turn that held an email repeats it, and
+the trail is an `AssistRead`: so the assistant read there what `email.read` keeps
+from it. Every event, turn, call, run, kept session and follow-up says what it holds
+of the agent's emails ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)),
+and every question and push that shows its words decides `email.read` on that agent
+beside its own right. The agent's lead and an administrator are admitted, and
+`assistantNever` refuses the assistant by itself: no question knows it.
+
+**Only the words go**, since "why did it fail" needs the rest: how the turn ended and
+why, its tools by name, its states, times and cost stay, and the answer says once why
+the words are missing. What stays is a list, so a field that nobody decided on shows
+nothing. A run's live output is words alone, so it is refused.
+
+**Here the assistant's answer differs from its person's to the same request**, which
+the walk of the routes never sees, as it holds who is admitted and not what they are
+told. A walk of its own asks every read that the assistant's table names, as an
+administrator, a lead and somebody whom a run asks, each in person and through their
+assistant. A new read is walked with them, or is named there with the reason why it
+repeats no turn's words.
+
+**A question that a run puts to a person is theirs, whatever it holds**, and not the
+assistant's in their place: that is decided as `email.read` on the person's own record,
+which every person has and no assistant.

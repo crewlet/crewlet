@@ -17,9 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
-	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -90,19 +88,16 @@ func (c *secretsClient) List(ctx context.Context) ([]secrets.Record, error) {
 	return held.Rows, err
 }
 
-// Inventory reads GET /secrets once: every stored name, and the counts the
-// node's listing carries beside them (the engine's own keys, the identity
-// estate's values, the assistant's, the executor sessions', the harness memory
-// that waits and the access log's commands, per keyring key, none of them named), which the node
-// answers from one pass of the bucket.
+// Inventory reads GET /secrets once: every stored name, the key in use, and the
+// counts of what else a rekey moves (the engine's own keys, the identity
+// estate's values and the access log's commands, per key, none of them named),
+// which the node answers from one pass of the bucket.
 func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 	var body struct {
-		EngineKeys secrets.EngineKeys           `json:"engine_keys"`
-		Identity   *iamdomain.SealedCount       `json:"identity_values"`
-		Assistant  *assistantdomain.SealedCount `json:"assistant_values"`
-		Executor   *executordomain.SealedCount  `json:"executor_values"`
-		Waiting    *secretsapi.WaitingCount     `json:"waiting_memory_values"`
-		Access     *accessdomain.SealedCount    `json:"access_values"`
+		Active     string                    `json:"active_key_id"`
+		EngineKeys secrets.EngineKeys        `json:"engine_keys"`
+		Identity   *iamdomain.SealedCount    `json:"identity_values"`
+		Access     *accessdomain.SealedCount `json:"access_values"`
 		Secrets    []struct {
 			Name          string         `json:"name"`
 			KeyID         string         `json:"key_id"`
@@ -130,9 +125,8 @@ func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 			OperatorID: row.OperatorID, Source: row.Source, WriteOnly: row.WriteOnly,
 		})
 	}
-	return heldSecrets{Rows: out, Held: engineHeld{Keys: body.EngineKeys, Identity: body.Identity,
-		Assistant: body.Assistant, Executor: body.Executor, Waiting: body.Waiting,
-		Access: body.Access}}, nil
+	return heldSecrets{Rows: out, Active: body.Active,
+		Held: engineHeld{Keys: body.EngineKeys, Identity: body.Identity, Access: body.Access}}, nil
 }
 
 // Set stores or rotates one value, and reports the author the node recorded.
@@ -176,7 +170,7 @@ func (c *secretsClient) Set(ctx context.Context, name, value string, _ secrets.A
 // node stamps the author, as on [secretsClient.Set], and its answer for a
 // batch names none, since it is the caller's own credential.
 func (c *secretsClient) SetMany(ctx context.Context, values map[string]string, _ secrets.Author,
-	_ secrets.Source, _ time.Time, deferReload bool) (storedSecret, error) {
+	_ secrets.Source, _ time.Time) (storedSecret, error) {
 
 	if len(values) > secretsapi.MaxRevealNames {
 		return storedSecret{}, fmt.Errorf("%d values, and one write stores at most %d",
@@ -187,11 +181,7 @@ func (c *secretsClient) SetMany(ctx context.Context, values map[string]string, _
 			return storedSecret{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	body := map[string]any{"values": values}
-	if deferReload {
-		body["defer_reload"] = true
-	}
-	raw, err := json.Marshal(body)
+	raw, err := json.Marshal(map[string]any{"values": values})
 	if err != nil {
 		return storedSecret{}, err
 	}
@@ -270,42 +260,40 @@ func (c *secretsClient) Values(ctx context.Context, names []string) (map[string]
 func (c *secretsClient) Unset(ctx context.Context, name string) (removedSecret, error) {
 	var body struct {
 		Removed bool                `json:"removed"`
+		ReadBy  []string            `json:"read_by"`
 		Reload  *configapi.Reloaded `json:"reload"`
 	}
 	err := c.call(ctx, http.MethodDelete, "/secrets/"+url.PathEscape(name), nil, &body)
 	if err != nil {
 		return removedSecret{}, err
 	}
-	return removedSecret{Removed: body.Removed, Reload: body.Reload}, nil
+	return removedSecret{Removed: body.Removed, ReadBy: body.ReadBy, Reload: body.Reload}, nil
 }
 
-// Rekey re-seals every stale row on the node.
-//
-// The key id travels so the NODE can refuse a mismatch. A CLI whose Tier A
-// names a different active key than the node's is an operator rekeying onto a
-// key the fleet will not be sealing with — silent success there would report
-// a completed rotation over rows sealed under something else.
+// Rekey has the node re-seal every row that is under another key than the
+// fleet's in use.
 //
 // READ TO THE LISTING'S BOUND ([maxListingBytes]), not one row's: the answer
 // names every row the rekey moved, so it grows with the company as the listing
 // does. Held to the bound every one-value answer shared (68 KiB), a rotation
 // the node had finished was reported as a failure once its names passed it — a
 // few thousand of them.
-func (c *secretsClient) Rekey(ctx context.Context, activeKeyID string) (rotation, error) {
+func (c *secretsClient) Rekey(ctx context.Context) (rotation, error) {
 	var body struct {
+		Under      string                       `json:"key_id"`
 		Moved      []string                     `json:"moved"`
 		EngineKeys int                          `json:"engine_keys_moved"`
 		Identity   *secretsapi.IdentityResealed `json:"identity"`
 		Access     *secretsapi.AccessResealed   `json:"access"`
 	}
 	err := c.callWithin(ctx, http.MethodPost,
-		"/secrets/rekey?key_id="+url.QueryEscape(activeKeyID), "", nil, &body, maxListingBytes,
+		"/secrets/rekey", "", nil, &body, maxListingBytes,
 		"a rekey this long names more secrets than this build reads at once")
 	if err != nil {
 		return rotation{}, err
 	}
 	return rotation{
-		Rekeyed:  fleetsecrets.Rekeyed{Moved: body.Moved, EngineKeys: body.EngineKeys},
+		Rekeyed:  fleetsecrets.Rekeyed{Under: body.Under, Moved: body.Moved, EngineKeys: body.EngineKeys},
 		Identity: body.Identity, Access: body.Access,
 	}, nil
 }
@@ -436,8 +424,7 @@ func (c *secretsClient) refusal(status int, path string, header http.Header, raw
 	case status == http.StatusNotFound && body.Error == "not_found":
 		// THE SENTINEL, so a caller can tell "no such secret" from
 		// "the node refused". `secrets get` prints one and reports the
-		// other, and the provisioning sink treats absence as a value to
-		// mint rather than as a failure to abort on.
+		// other.
 		return fmt.Errorf("%w: %s", secrets.ErrNotFound,
 			strings.TrimPrefix(strings.SplitN(path, "?", 2)[0], "/secrets/"))
 	case status == http.StatusNotFound:
@@ -476,21 +463,4 @@ func refusedTheToken(err error) bool {
 	var refusal *nodeRefusal
 	return errors.As(err, &refusal) && refusal.Code != string(httpjson.CodeWriteOnly) &&
 		(refusal.Status == http.StatusUnauthorized || refusal.Status == http.StatusForbidden)
-}
-
-// Reload re-activates the company the node runs, unchanged (`POST
-// /config/reload`): what a provisioning run that sealed its values with the
-// re-activation deferred sends once at its end, so the running company reads
-// them. It seals nothing, so a value rotated meanwhile is never overwritten.
-func (c *secretsClient) Reload(ctx context.Context, summary string) (*configapi.Reloaded, error) {
-	var answer struct {
-		RevisionID string `json:"revision_id"`
-		Epoch      int64  `json:"epoch"`
-	}
-	if err := c.callWith(ctx, http.MethodPost, "/config/reload", "",
-		http.Header{"X-Summary": {summary}}, nil, &answer, maxRowAnswerBytes,
-		"no answer about one re-activation is this long"); err != nil {
-		return nil, err
-	}
-	return &configapi.Reloaded{RevisionID: answer.RevisionID, Epoch: answer.Epoch}, nil
 }

@@ -459,6 +459,10 @@ type RunHandle struct {
 	// requests its stream shows to ([Result.TurnCapExceeded]).
 	TurnCap int
 
+	// Straggling is how far past TurnCap the job's requests may go, its own agent
+	// asking nothing more ([RunHold.Straggling]). Zero on a handle a runner's Start answers.
+	Straggling int
+
 	// BridgeUnconnected says the job's record holds no word that its harness
 	// connected its bridge ([LaunchRecord.BridgeConnected]), as [PendingRun.Handle]
 	// reads it for a collection: a run its harness ended without it is no
@@ -974,11 +978,12 @@ type Result struct {
 	// harness.Provider.RunEnded; empty past [MaxRunEventBytes] ([boundBox]).
 	Limits string
 
-	// NoLimitExit says the run's exit status is not the one its harness ends
-	// a run with on its vendor's limit, so its ending reads as no limit
-	// whatever its words say: a box file the model can write could spell one.
-	// Set by a runner that knows that status (Qwen Code's 173), never by one
-	// that does not, whose endings read as they always have.
+	// NoLimitExit says the run did not end on its vendor's limit, so its ending
+	// reads as none whatever its words say: a box file the model can write could
+	// spell one, and so could the brief a hook refused. Set by a runner that
+	// knows the exit status its harness ends a run with on one (Qwen Code's 173),
+	// or reads that the run asked its model nothing (Claude Code's `num_turns` 0);
+	// never by one that does neither, whose endings read as they always have.
 	NoLimitExit bool
 
 	// Transcript is the agent's activity log — what it said, each tool it

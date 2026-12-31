@@ -54,22 +54,21 @@ var deskValues = outside.Values{
 	"args.tag": {"billing", "vip/eu"},
 }
 
-// EACH CONNECTION TO A MODULE THAT NAMES PAGES IS A VENDOR, beside this build's own
-// and under its own name, and a module nobody connected yet is one too. Mutation: list
-// the installed modules alone, and a second account has no pages.
+// EACH CONNECTION TO A MODULE THAT NAMES PAGES IS A VENDOR under its own name,
+// and a module nobody connected yet is one too. Mutation: list the installed
+// modules alone, and a second account has no pages.
 func TestAConnectionToAModuleIsAVendor(t *testing.T) {
 	t.Parallel()
-	built := outside.BuiltIn().Kinds()
 	for rest, want := range map[string][]string{
 		"": {"desk"},
 		"integrations:\n  desk: {settings: {country: nl}}\n  desk_eu: {module: desk}\n": {"desk", "desk_eu"},
 	} {
-		if got := outside.Of(deskCompany(t, moduletest.Desk+deskPages, rest)).Kinds(); !slices.Equal(got, slices.Concat(built, want)) {
-			t.Errorf("the vendors are %q, want this build's and %q", got, want)
+		if got := outside.Of(deskCompany(t, moduletest.Desk+deskPages, rest)).Kinds(); !slices.Equal(got, want) {
+			t.Errorf("the vendors are %q, want %q", got, want)
 		}
 	}
 	for name, c := range map[string]*config.Company{"no pages": deskCompany(t, moduletest.Desk, ""), "no company": nil} {
-		if got := outside.Of(c).Kinds(); !slices.Equal(got, built) {
+		if got := outside.Of(c).Kinds(); len(got) > 0 {
 			t.Errorf("%s: the vendors are %q", name, got)
 		}
 	}
@@ -93,8 +92,8 @@ func TestAProductIsAVendorOfItsOwn(t *testing.T) {
 		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
 			t.Fatal(err)
 		}
-		if got := outside.Of(c).Kinds(); !slices.Equal(got, slices.Concat(outside.BuiltIn().Kinds(), want)) {
-			t.Errorf("with %s the vendors are %q, want this build's and %q", connected, got, want)
+		if got := outside.Of(c).Kinds(); !slices.Equal(got, want) {
+			t.Errorf("with %s the vendors are %q, want %q", connected, got, want)
 		}
 	}
 }
@@ -195,7 +194,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 		"In Acme Desk, go to Settings and click API.": {"desk"},
 		"Open desk.example.com and sign in.":          {"desk"},
 		"Acme Desk holds three tickets.":              nil,
-		"In Jira, click Settings.":                    {"jira"},
+		"In Acme Hub, click Settings.":                nil,
 	} {
 		if got := outside.Of(c).Mentions(said); !slices.Equal(got, want) {
 			t.Errorf("%q sends somebody to %q, want %q", said, got, want)
@@ -204,7 +203,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 	vendors := outside.Of(c)
 	one, _ := vendors.Vendor("desk")
 	two, _ := vendors.Vendor("desk_eu")
-	if other := vendor(t, "jira"); !one.Same(two) || one.Same(other) {
+	if !one.Same(two) || one.Same(hub) {
 		t.Error("two connections to one app are two apps, or two apps one")
 	}
 }

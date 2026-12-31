@@ -70,6 +70,9 @@ type DelegatedRequest struct {
 	Escalates []string
 	// Unread is why the request could not be read, "" where it was.
 	Unread string
+	// WordsOf is whose words from outside the company the run that asks has, as
+	// [WorkingFor.WordsOf] spells them, "" for none: what the parts say may be theirs.
+	WordsOf string
 }
 
 // RequestPart is one titled piece of a request.

@@ -408,7 +408,11 @@ function SeatPeekBody({
           ) : (
             <>
               This seat's executor is waiting on a question:{" "}
-              <RunQuestionNotice question={sandbox.question} empty="(no question recorded)" />
+              <RunQuestionNotice
+                question={sandbox.question}
+                empty="(no question recorded)"
+                emails={sandbox.emails}
+              />
             </>
           )}
         </Callout>

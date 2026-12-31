@@ -1,7 +1,6 @@
 package jsapi_test
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -14,27 +13,13 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// noneHeld is an answer that the stream holds no such message.
-func noneHeld(nc *nats.Conn, asked *jsapitest.Read) error {
-	return reply(nc, asked, server.JSApiMsgGetResponse{ApiResponse: server.ApiResponse{Error: server.NewJSNoMessageFoundError()}})
-}
-
-// firstly is by for the first asks questions and the truth after them.
-func firstly(asks int, by answer) answer {
-	return func(nc *nats.Conn, asked *jsapitest.Read) error {
-		if asked.N <= asks {
-			return by(nc, asked)
-		}
-		return asked.Pass()
-	}
-}
-
-// NOTHING AT A SEQUENCE IS THE WORD OF A LEADER THAT LEADS, and a message there is anybody's: the
-// copy of one that was replaced holds what it held, and lacks what was stored since. So only the
-// nothing costs a question, and one within half a second.
+// NOTHING FROM A SEQUENCE ON IS HELD TO THE STREAM'S END, and a message there is anybody's: the copy
+// of a leader that was replaced holds what it held, and lacks what was stored since. So only the
+// nothing costs more, and a pass only where the stream goes on past there.
 //
-// Mutations: take the nothing as it comes; ask before a message is taken too; keep no word.
-func TestNothingAtASequenceIsTheWordOfALeaderThatLeads(t *testing.T) {
+// Mutations: take the nothing as it comes; ask before a message is taken too; look for it past the
+// end; hold the pass to no end.
+func TestNothingFromASequenceOnIsHeldToTheStreamsEnd(t *testing.T) {
 	t.Parallel()
 	t.Run("a leader that was replaced", func(t *testing.T) {
 		t.Parallel()
@@ -50,71 +35,68 @@ func TestNothingAtASequenceIsTheWordOfALeaderThatLeads(t *testing.T) {
 			t.Errorf("the message at 2 = %q, %v; want the one stored since", msg.Data, err)
 		}
 	})
-	t.Run("one that holds it", func(t *testing.T) {
-		t.Parallel()
-		p := provenBy(t, false, truly, truly, truly)
-		for range 2 {
-			if msg, err := p.leader.At(t.Context(), "log.a", 2); err != nil || string(msg.Data) != "new" {
-				t.Fatalf("the message at 2 = %q, %v; want \"new\"", msg.Data, err)
+	past := states(func(info *server.StreamInfo) { info.State.LastSeq = 1000 })
+	for name, tc := range map[string]struct {
+		info, get, pass answer
+		seq             uint64
+		want            string // none for nothing there
+		infos, passes   int
+	}{
+		"one that holds it": {info: truly, get: truly, pass: truly, seq: 2, want: "new"},
+		// Asked for what is there, for the newest, and by its place once a pass found it.
+		"one that lacks it":        {info: truly, get: inTurn(truly, none, theOld), pass: truly, seq: 2, want: "new", infos: 1, passes: 1},
+		"a pass over a short copy": {info: inTurn(truly, past), get: truly, pass: truly, seq: 3, infos: 2, passes: 2},
+		"nothing of it there":      {info: truly, get: truly, pass: truly, seq: 3, infos: 1, passes: 1},
+		"past the end":             {info: truly, get: truly, pass: truly, seq: 9, infos: 1},
+		"a broker that makes none": {info: truly, get: truly, pass: noPass, seq: 3, infos: 1, passes: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := provenBy(t, tc.info, tc.get, truly, tc.pass)
+			msg, err := p.leader.Next(t.Context(), "log.a", tc.seq)
+			if tc.want == "" && !errors.Is(err, jsapi.ErrNoMessage) || tc.want != "" && (err != nil || string(msg.Data) != tc.want) {
+				t.Errorf("the next on log.a from %d = %q, %v; want %q", tc.seq, msg.Data, err, tc.want)
 			}
-		}
-		if n := p.info.Count(); n != 0 {
-			t.Errorf("a message that was found cost %d questions, want none", n)
-		}
-	})
-	t.Run("nothing there", func(t *testing.T) {
-		t.Parallel()
-		p := provenBy(t, false, truly, truly, truly)
-		asks := func() int {
-			t.Helper()
-			before := p.info.Count()
-			if msg, err := p.leader.At(t.Context(), "log.a", 9); !errors.Is(err, jsapi.ErrNoMessage) {
-				t.Fatalf("a message past the end = %q, %v; want ErrNoMessage", msg.Data, err)
+			if infos, passes := p.info.Count(), p.passes.Count(); infos != tc.infos || passes != tc.passes {
+				t.Errorf("it took %d infos and %d passes, want %d and %d", infos, passes, tc.infos, tc.passes)
 			}
-			return p.info.Count() - before
-		}
-		if asks() == 0 {
-			t.Error("nothing was found, and nobody asked whether the leader still leads")
-		}
-		served := false
-		for range 100 { // for a slow box, as in TestALeadersWordServesTheReadsAfterIt
-			if served = asks() == 0; served {
-				break
+		})
+	}
+}
+
+// THE NEWEST BY ITS PLACE IS READ OFF A COPY THAT REACHES THE STREAM'S END, whatever is said to a read
+// of one message, and where the leader names nothing no pass is made for it.
+//
+// Mutations: hold the pass to no end; take a copy that is short for what there is; make the pass for a
+// subject nobody wrote.
+func TestTheNewestByItsPlaceIsReadOffACopyThatReachesTheEnd(t *testing.T) {
+	t.Parallel()
+	how := jsapi.Pass{HeadersOnly: true, Term: time.Minute, Quiet: time.Minute}
+	past := states(func(info *server.StreamInfo) { info.State.LastSeq = 1000 })
+	for name, info := range map[string]answer{"at once": truly, "after a copy that was short": inTurn(truly, past)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := provenBy(t, info, theOld, truly, truly)
+			got, err := p.leader.NewestOn(t.Context(), "log.a", how)
+			if err != nil || got.Sequence != 2 || len(got.Data) > 0 {
+				t.Errorf("log.a's newest = %d with %q, %v; want 2, and none of its data", got.Sequence, got.Data, err)
 			}
-		}
-		if !served {
-			t.Error("the leader was asked anew for each nothing, though its word is good for half a second")
-		}
-	})
-	t.Run("a member away", func(t *testing.T) {
-		t.Parallel()
-		p := provenBy(t, false, oneAway, firstly(3, func(nc *nats.Conn, asked *jsapitest.Read) error {
-			var req server.JSApiMsgGetRequest
-			if err := json.Unmarshal(asked.Request(), &req); err != nil {
-				return err
+			if n := p.get.Count(); n != 0 {
+				t.Errorf("%d messages were read whole, want none", n)
 			}
-			if req.LastFor != "" {
-				return theOld(nc, asked)
-			}
-			return noneHeld(nc, asked)
-		}), truly) // asked for the message, for what follows it and for the newest one
-		if msg, err := p.leader.At(t.Context(), "log.a", 2); err != nil || string(msg.Data) != "new" {
-			t.Errorf("the message at 2 = %q, %v; want \"new\"", msg.Data, err)
-		}
-		if n := p.passes.Count(); n != 1 {
-			t.Errorf("it took %d passes, want 1", n)
-		}
-	})
-	t.Run("a member away, and nothing there", func(t *testing.T) {
-		t.Parallel()
-		p := provenBy(t, false, oneAway, truly, truly)
-		if msg, err := p.leader.At(t.Context(), "log.a", 9); !errors.Is(err, jsapi.ErrNoMessage) {
-			t.Errorf("a message past the end = %q, %v; want ErrNoMessage", msg.Data, err)
-		}
-		if n := p.passes.Count(); n != 0 {
-			t.Errorf("it took %d passes, want none past the end the leader states", n)
-		}
-	})
+		})
+	}
+	p := provenBy(t, truly, truly, truly, truly)
+	if got, err := p.leader.NewestOn(t.Context(), "log.never", how); !errors.Is(err, jsapi.ErrNoMessage) {
+		t.Errorf("a subject nobody wrote = %d, %v; want ErrNoMessage", got.Sequence, err)
+	}
+	if n := p.passes.Count(); n > 1 { // the one that says what the stream's newest message is
+		t.Errorf("a subject nobody wrote took %d passes, want none of its own", n)
+	}
+	p = provenBy(t, truly, truly, truly, noPass)
+	if got, err := p.leader.NewestOn(t.Context(), "log.a", how); !errors.Is(err, jsapi.ErrOtherCopy) {
+		t.Errorf("on a broker that makes no pass = %d, %v; want ErrOtherCopy", got.Sequence, err)
+	}
 }
 
 // A STREAM'S INFO IS THE WORD OF A LEADER THAT HEARS A MAJORITY: one that was cut off goes on
@@ -140,55 +122,18 @@ func TestAnInfoIsTheWordOfALeaderThatHearsAMajority(t *testing.T) {
 	for name, by := range map[string]answer{"one cut off": alone, "one without a leader": unled} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := provenBy(t, false, firstly(1, by), truly, truly)
+			p := provenBy(t, inTurn(truly, by), truly, truly, truly)
 			if info, err := p.leader.Info(t.Context()); err != nil || info.State.LastSeq != 3 {
 				t.Errorf("the info = %+v, %v; want the current leader's, ending at 3", info, err)
 			}
-			p = provenBy(t, false, by, truly, truly)
+			p = provenBy(t, by, truly, truly, truly)
 			if info, led, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || led || info.State.LastSeq != 1 {
 				t.Errorf("what a start hears = %+v, a leader's: %v, %v; want the copy's, ending at 1", info, led, err)
 			}
 		})
 	}
-	p := provenBy(t, false, truly, truly, truly)
+	p := provenBy(t, truly, truly, truly, truly)
 	if info, led, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || !led || info.State.LastSeq != 3 {
 		t.Errorf("what a start hears from a leader = %+v, a leader's: %v, %v; want its info, ending at 3", info, led, err)
-	}
-}
-
-// THE LEADER'S WORD COMES WITH EVERY INFO, so a reader that has just asked where a stream ends
-// asks nothing more for its newest message, and no longer goes by it once a write was refused.
-//
-// Mutation: keep it of an index alone.
-func TestAnInfoServesTheReadsAfterIt(t *testing.T) {
-	t.Parallel()
-	p := provenBy(t, false, truly, truly, truly)
-	word := new(jsapi.Proof)
-	leader := p.leader.Sharing(word)
-	asks := func() int {
-		t.Helper()
-		before := p.info.Count()
-		got, err := leader.Proven(t.Context(), "log.a", jsapi.Reading{HeadersOnly: true, Term: time.Minute, Quiet: time.Minute})
-		if err != nil || got.Sequence != 2 {
-			t.Fatalf("log.a's newest = %d, %v; want 2", got.Sequence, err)
-		}
-		return p.info.Count() - before
-	}
-	served := false
-	for range 100 { // for a slow box, as in TestALeadersWordServesTheReadsAfterIt
-		word.End() // the one that came with the read before
-		if _, err := leader.Info(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if served = asks() == 0; served {
-			break
-		}
-	}
-	if !served {
-		t.Error("no read went by the word that came with an info")
-	}
-	word.End()
-	if n := asks(); n != 1 {
-		t.Errorf("asked for the leader's word %d times once a write was refused, want once", n)
 	}
 }

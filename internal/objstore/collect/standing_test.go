@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -204,55 +205,114 @@ func TestTheAuditAsksOnlyAfterRequiredReferences(t *testing.T) {
 	}
 }
 
-// A STORE MOVE WALKS THE REQUIRED AND THE DERIVED TABLES, AND NEVER A RETIRED
-// ONE (ADR-0081), while the audit walks the Required tables alone: a derived
-// object left behind by a move is one every node of the moved fleet builds
-// again, and a retired one is one no reader of the moved fleet is left to
-// want. Every reference a move's walk hands on carries its table's standing,
-// which is how the move tells an object it owes the target from one it copies
-// where the source has it.
-func TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone(t *testing.T) {
+// WHAT AN OBJECT HAS TO BE IS SAID BY THE REQUIRED TABLES' ROWS ALONE: the company is owed no object that another names.
+func TestARequiredRowSaysWhatItsObjectHasToBe(t *testing.T) {
 	t.Parallel()
 	h := newStandingHarness(t)
-	live := h.putObject("a file's bytes")
-	h.name(liveRefs, live, "file.md")
-	replaced := h.putObject("the bytes a rewrite replaced")
-	h.name(retiredRefs, replaced, "replaced.md")
-	index := h.putObject("an index the engine builds again")
-	h.name(derivedRefs, index, "index")
-	box := h.putObject("a sealed box a reader goes on without")
-	h.name(expendableRefs, box, "box")
-
-	walked := func(walks []objstore.Walk) map[objstore.Key]objstore.Standing {
-		t.Helper()
-		out := map[objstore.Key]objstore.Standing{}
-		for _, w := range walks {
-			for {
-				page, whole, err := w.Next(t.Context())
-				if err != nil || !whole {
-					t.Fatalf("a walk's page = %v (whole %v)", err, whole)
-				}
-				if len(page) == 0 {
-					break
-				}
-				for _, ref := range page {
-					out[ref.Object.Key] = ref.Standing
-				}
-			}
+	among := make([]objstore.Key, 0, 5)
+	var live objstore.Object
+	for _, table := range []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs, expendableRefs} {
+		o := h.putObject("the bytes of " + table.Table)
+		h.name(table, o, table.Table+".md")
+		if among = append(among, o.Key); table.Standing == objstore.Required {
+			live = o
 		}
-		return out
 	}
-	src := h.c.opts.References[0]
-	if got, want := walked(src.Moved(statelog.Position{})), map[objstore.Key]objstore.Standing{
-		live.Key: objstore.Required, index.Key: objstore.Derived,
-	}; !maps.Equal(got, want) {
-		t.Errorf("a store move walked %v; want the live object and the derived one, each with "+
-			"its table's standing, and neither the retired nor the expendable one", got)
+	h.name(liveRefs, h.putObject("another file's bytes"), "another.md")
+	among = append(among, h.putObject("what no row names").Key)
+	want := map[objstore.Key]objstore.Reference{live.Key: {Object: live, NamedBy: "live_refs.md", Table: "live_refs"}}
+	if got, whole, err := h.c.opts.References.Named(t.Context(), among, false); err != nil || !whole || !maps.Equal(got, want) {
+		t.Errorf("of all these the rows say %+v (all of them: %t), %v; want %+v", got, whole, err, want)
 	}
-	if got, want := walked(src.Required(statelog.Position{})), map[objstore.Key]objstore.Standing{
-		live.Key: objstore.Required,
-	}; !maps.Equal(got, want) {
-		t.Errorf("the audit walked %v; want the live object alone", got)
+	if got, whole, err := h.c.opts.References.Named(t.Context(), nil, false); err != nil || !whole || len(got) != 0 {
+		t.Errorf("of none the rows say %+v (all of them: %t), %v", got, whole, err)
+	}
+}
+
+// spared is a source whose expendable rows name key, or can't be read.
+type spared struct {
+	*fakeSource
+	key   objstore.Key
+	fails error
+}
+
+func (s *spared) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return map[objstore.Key]struct{}{s.key: {}}, s.fails
+}
+
+// ONLY AN EXPENDABLE ROW SAYS THAT A READER GOES ON WITHOUT ITS OBJECT, whichever source it is in. A source that can't say leaves the whole
+// unanswered, since a move would copy what it has no place for.
+//
+// Mutations: read every table, or each that isn't required; ask one source alone; pass over one that fails.
+func TestOnlyAnExpendableRowNamesWhatAReaderGoesOnWithout(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	other := &spared{fakeSource: &fakeSource{}, key: objstore.KeyAt(time.Now())}
+	among, want := []objstore.Key{other.key}, map[objstore.Key]struct{}{other.key: {}}
+	for _, table := range []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs, expendableRefs} {
+		o := h.putObject("the bytes of " + table.Table)
+		h.name(table, o, table.Table+".md")
+		if among = append(among, o.Key); table.Standing == objstore.Expendable {
+			want[o.Key] = struct{}{}
+		}
+	}
+	waits := Records("waiting", func(context.Context) ([]objstore.Key, error) { return among, nil })
+	refs := append(slices.Clone(h.c.opts.References), waits, other)
+	if got, err := refs.Expendable(t.Context(), among); err != nil || !maps.Equal(got, want) {
+		t.Errorf("a reader goes on without %v, %v; want %v", got, err, want)
+	}
+	if got, err := refs.Expendable(t.Context(), among[1:2]); err != nil || len(got) != 1 {
+		t.Errorf("of a file alone it goes on without %v, %v; want no more than the other source names", got, err)
+	}
+	other.fails = errors.New("the log is closed")
+	if _, err := refs.Expendable(t.Context(), among); !errors.Is(err, other.fails) {
+		t.Errorf("with a source that can't say: %v", err)
+	}
+}
+
+// barred is a source whose log stands at one position, and which keeps what it was asked at.
+type barred struct {
+	*fakeSource
+	at    statelog.Position
+	asked []statelog.Position
+}
+
+func (b *barred) Barrier(context.Context) (statelog.Position, error) { return b.at, nil }
+
+func (b *barred) Named(ctx context.Context, among []objstore.Key, at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	b.asked = append(b.asked, at)
+	return b.fakeSource.Named(ctx, among, at)
+}
+
+// EVERY SOURCE IS ASKED, each at its own log's newest position where the rows have to be current, and one that can't read
+// all of its rows is said.
+func TestEverySourcesRowsAreAsked(t *testing.T) {
+	t.Parallel()
+	source := func(seq uint64) *barred {
+		return &barred{fakeSource: &fakeSource{named: map[objstore.Key]objstore.Reference{}}, at: statelog.Position{Seq: seq}}
+	}
+	first, second := source(3), source(5)
+	one, other := objstore.Object{Key: objstore.KeyAt(time.Now()), Size: 1}, objstore.Object{Key: objstore.KeyAt(time.Now()), Size: 2}
+	first.name(one, "one.md")
+	second.name(other, "other.md")
+	for _, current := range []bool{false, true} {
+		for _, broken := range []*barred{nil, first, second} {
+			if broken != nil {
+				broken.incomplete = true
+			}
+			got, whole, err := References{first, second}.Named(t.Context(), []objstore.Key{one.Key, other.Key}, current)
+			if err != nil || whole != (broken == nil) || got[one.Key].NamedBy != "ENG/one.md" || got[other.Key].NamedBy != "ENG/other.md" {
+				t.Errorf("current %t: the rows say %+v (all of them: %t), %v", current, got, whole, err)
+			}
+			first.incomplete, second.incomplete = false, false
+		}
+		var at [2]statelog.Position
+		if current {
+			at = [2]statelog.Position{first.at, second.at}
+		}
+		if got := [2]statelog.Position{first.asked[len(first.asked)-1], second.asked[len(second.asked)-1]}; got != at {
+			t.Errorf("current %t: they were asked at %v, want %v", current, got, at)
+		}
 	}
 }
 
@@ -343,9 +403,8 @@ func TestADerivedReferenceIsKeptAndNeverAudited(t *testing.T) {
 // ELSE (ADR-0081): a sealed box a conversation's next turn may restore is kept
 // from collection while its row names it, and goes at the next pass once the
 // row does, with no grace of its own. The audit never asks after it (covered
-// with the other standings in TestTheAuditAsksOnlyAfterRequiredReferences), a
-// store move never walks it (TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone),
-// and no backup carries it (internal/backup).
+// with the other standings in TestTheAuditAsksOnlyAfterRequiredReferences), and
+// no backup carries it (internal/backup).
 func TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands(t *testing.T) {
 	t.Parallel()
 	h := newStandingHarness(t)
@@ -368,5 +427,35 @@ func TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands(t *testing.T) {
 	}
 	if h.held(box.Key) {
 		t.Fatal("an object only a removed expendable row named outlived it")
+	}
+}
+
+// WHAT THE ROWS HAVE IN THE STORE IS COUNTED BY STANDING, each object once: the company's storage limit is held to the required ones alone, and a
+// store that all of it goes into has to take what is kept beside them too.
+//
+// Mutations: count every table whatever is asked; the required ones whatever is asked; an object once for each row that names it.
+func TestEachStandingIsCountedWhereItIsAskedFor(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	file, old := h.putObject("a live file's bytes"), h.putObject("one that was replaced")
+	index, box := h.putObject("an index over them"), h.putObject("a box sealed for its conversation's next turn")
+	h.name(liveRefs, file, "live.md")
+	h.name(liveRefs, file, "its version before.md")
+	h.name(retiredRefs, old, "old.md")
+	h.name(derivedRefs, old, "the index of it")
+	h.name(derivedRefs, index, "index")
+	h.name(expendableRefs, box, "box")
+	for name, tc := range map[string]struct {
+		of   []objstore.Standing
+		want objstore.Amount
+	}{
+		"what the company is owed":      {of: []objstore.Standing{objstore.Required}, want: objstore.Amount{Objects: 1, Bytes: file.Size}},
+		"what is kept beside it":        {of: []objstore.Standing{objstore.Retired, objstore.Derived}, want: objstore.Amount{Objects: 2, Bytes: old.Size + index.Size}},
+		"what a reader goes on without": {of: []objstore.Standing{objstore.Expendable}, want: objstore.Amount{Objects: 1, Bytes: box.Size}},
+		"nothing":                       {},
+	} {
+		if got, complete, err := h.c.opts.References.Stored(t.Context(), tc.of...); err != nil || !complete || got != tc.want {
+			t.Errorf("%s is %+v (complete %v, %v), want %+v", name, got, complete, err, tc.want)
+		}
 	}
 }

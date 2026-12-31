@@ -78,6 +78,11 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// AccountsChosen is whether an agent gets one only once somebody gives it one, and works
+	// with the company's until then ([module.CompanyDefault]). BY ITSELF, IN AN UPDATE, it is
+	// that alone: each agent that nobody chose for moves from its own account to the company's.
+	AccountsChosen bool `json:"accounts_chosen"`
+
 	// Permissions are the ones each agent is given there, one by one, as somebody
 	// chooses for it.
 	Permissions []Permission `json:"permissions"`
@@ -86,8 +91,8 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
-	// Runs are the texts of the program's that a person runs at the vendor, with all the
-	// rights they have there ([module.Run]).
+	// Runs are the texts of the program's that a person runs or pastes at the vendor, with
+	// all the rights they have there ([module.Run]).
 	Runs []Run `json:"runs"`
 
 	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
@@ -101,7 +106,7 @@ type Asks struct {
 	Jobs []Job `json:"jobs"`
 
 	// Products are the module's, each with what it asks for beside that once it is
-	// connected.
+	// connected: a host the module talks to anyway is not said again.
 	Products []Product `json:"products"`
 
 	// levels are what an agent may be given there, least first: whether an update
@@ -122,11 +127,11 @@ type Product struct {
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
 type Job string
 
-// JobChat is the company's chat: its people and agents talk there and nowhere else, and it
-// shows there that an agent works.
+// JobChat is the company's chat, where the company names the connection for that. An agent
+// that is written to there wakes and is shown at work whether or not it does.
 const JobChat Job = "chat"
 
-// JobChatThread is what was said in a thread of that chat, which an agent is shown as its
+// JobChatThread is what was said in a thread there, which an agent is shown as its
 // program tells it.
 const JobChatThread Job = "chat_thread"
 
@@ -160,6 +165,8 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+	// Optional is one that can be left out, by itself or with another answer of the form.
+	Optional bool `json:"optional"`
 }
 
 // SignIn is a person's sign-in at the vendor for the company: what goes out with it is done
@@ -172,25 +179,34 @@ type SignIn struct {
 	// Scopes are what the vendor asks them to allow, by its own names, with what every
 	// level needs that an agent can be given.
 	Scopes []string `json:"scopes"`
+
+	// Optional says that it does some of its work where nobody signed in.
+	Optional bool `json:"optional"`
 }
 
-// beyond is s for a version before that had known, nil where that asked for as much.
+// beyond is s for a version before that had known, nil where that asked for as much. One that
+// a company could leave out, and can't now, is more.
 func (s *SignIn) beyond(known *SignIn) *SignIn {
 	if s == nil || known == nil {
 		return s
 	}
 	more := *s
-	if more.Scopes = without(s.Scopes, known.Scopes, itself); len(more.Scopes) == 0 {
+	more.Scopes = without(s.Scopes, known.Scopes, itself)
+	if len(more.Scopes) == 0 && (s.Optional || !known.Optional) {
 		return nil
 	}
 	return &more
 }
 
-// Run is a text that the program writes and a person runs at the vendor, by the setting it
-// answers.
+// Run is a text that the program writes and a person runs or pastes at the vendor, by the
+// setting it answers.
 type Run struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
+
+	// Text is one to paste, such as a public key. A LIST THAT DOESN'T SAY means a script,
+	// which is the more to agree to.
+	Text bool `json:"text"`
 }
 
 // Trip is one way a person is sent to the vendor and back, by what its button says.
@@ -328,11 +344,8 @@ type AtlasPart struct {
 // Of is what d asks for. A product says nothing of the program: there is one, and the module
 // brings it.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false),
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, slices.Concat(d.PageHosts(), d.MessageHost())), Secrets: secrets(d.Company, false),
 		Program: d.Program != nil && d.Base == nil}.Beyond(Asks{})
-	for _, p := range d.Products {
-		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category, Asks: Of(p)})
-	}
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -348,13 +361,14 @@ func Of(d *module.Definition) Asks {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
+		a.AccountsChosen = d.CompanyOr() == module.CompanyDefault
 		a.Ends = d.Revokes()
 	}
 	for _, p := range d.Permissions() {
 		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
 	}
 	for _, s := range d.Runs() {
-		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label})
+		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label, Text: !s.Run.Language.Prints()})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
@@ -364,7 +378,8 @@ func Of(d *module.Definition) Asks {
 		for _, l := range d.Levels() {
 			levels = append(levels, l.Value)
 		}
-		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...)}
+		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...),
+			Optional: k.SignIn.Optional}
 	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
@@ -416,6 +431,19 @@ func Of(d *module.Definition) Asks {
 	for _, k := range d.Atlas.Owns {
 		a.Owns = append(a.Owns, string(k))
 	}
+	for _, p := range d.Products {
+		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category,
+			Asks: Of(p).beside(a)})
+	}
+	return a
+}
+
+// beside is a product's a less the names its module has already, which is connected before
+// the product is. ONLY WHAT IS THE SAME THING FOR BOTH, a host or a kind of name: two
+// secrets or tools that are called the same are still two.
+func (a Asks) beside(m Asks) Asks {
+	a.Hosts, a.Links = without(a.Hosts, m.Hosts, itself), without(a.Links, m.Links, itself)
+	a.Git, a.Owns = without(a.Git, m.Git, itself), without(a.Owns, m.Owns, itself)
 	return a
 }
 
@@ -429,7 +457,7 @@ func eventOf(e module.Event) Event {
 		when = append(when, t.Path.String(), t.Is, t.Not, t.Has, t.Present)
 	}
 	for _, f := range e.For {
-		if f.Because != "" {
+		if f.Because != "" && !slices.Contains(out.Told, f.Because) { // Two ways may say the same.
 			out.Told = append(out.Told, f.Because)
 		}
 		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
@@ -475,21 +503,28 @@ func (a Asks) Beyond(before Asks) Asks {
 		Owns:    without(a.Owns, before.Owns, itself),
 		Servers: without(a.Servers, before.Servers, itself),
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
-		Program:  a.Program && !before.Program,
-		Accounts: a.Accounts && !before.Accounts,
-		Ends:     a.Ends && !before.Ends,
+		Program: a.Program && !before.Program,
+		Ends:    a.Ends && !before.Ends,
+
+		// WHOSE ACCOUNT AN AGENT WORKS WITH that nobody chose for: its own is more than none,
+		// and the company's may reach more than its own did.
+		Accounts:       a.Accounts && (!before.Accounts || before.AccountsChosen && !a.AccountsChosen),
+		AccountsChosen: a.AccountsChosen && !before.AccountsChosen,
 
 		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
-		Runs:        without(a.Runs, before.Runs, func(r Run) string { return r.Name }),
-		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
-		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
-		Products:    newProducts(a.Products, before.Products),
+		// ONE THAT WAS PASTED AND IS RUN NOW is new, and not the reverse.
+		Runs: slices.DeleteFunc(append([]Run{}, a.Runs...), func(r Run) bool {
+			return slices.ContainsFunc(before.Runs, func(b Run) bool { return b.Name == r.Name && (r.Text || !b.Text) })
+		}),
+		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
+		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+		Products: newProducts(a.Products, before.Products),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.AccountsChosen && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
@@ -607,7 +642,7 @@ func secrets(p module.Party, agents bool) []Secret {
 	var out []Secret
 	for _, s := range p.Settings {
 		if s.Kind == module.SettingSecret {
-			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents})
+			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents, Optional: s.Optional || s.Only != nil})
 		}
 	}
 	return out
@@ -696,6 +731,9 @@ var errNothing = errors.New("nothing stands here")
 // stands is what stands at a place of a host once given is answered: what
 // somebody types stands there by its label.
 func stands(d *module.Definition, place string, given map[string]string) (string, error) {
+	if _, kept := d.Find(place); kept != nil {
+		return "<" + cmp.Or(kept.Label, place) + ">", nil // Whatever part of it: nobody has it yet.
+	}
 	v, ok, err := d.Value(place, func(name string) (any, bool, error) {
 		if o, ok := given[name]; ok {
 			return o, true, nil
@@ -720,3 +758,14 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 
 // typed is how an answer that somebody types is written.
 func typed(s *module.Setting) string { return "<" + s.Label + ">" }
+
+// HostSaid is one of a's hosts as a person is told of it: a whole address that somebody
+// types has no name before they do.
+func HostSaid(host string) string {
+	label, opens := strings.CutPrefix(host, "<")
+	label, closes := strings.CutSuffix(label, ">")
+	if !opens || !closes || strings.ContainsAny(label, "<>") {
+		return host
+	}
+	return "the address you give as " + label
+}

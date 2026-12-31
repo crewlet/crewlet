@@ -26,8 +26,12 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
   }),
 );
 
-/** Every app connected and needing attention: the widest state a line draws ("Needs attention"). */
+/**
+ * Every app connected and needing attention, the widest state a line draws ("Needs attention"),
+ * and email with the widest of its own ("Can’t be read").
+ */
 const ATTENTION = {
+  email: { standing: null, unread: true },
   byKey: new Map(
     CATALOG.map((e) => [
       e.key,
@@ -60,7 +64,7 @@ async function mount(width: number, theme: "light" | "dark") {
   document.body.append(host);
   root = createRoot(host);
   const groups = directoryGroups(DIRECTORY, {
-    kind: "google_cloud",
+    kind: "ssh",
     model: ATTENTION,
     services: SERVICES,
   });
@@ -91,12 +95,11 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "every group under its heading at %ipx, each name whole beside its mark and its state",
     async (width) => {
       await mount(width, theme);
-      expect(drawn().at(-1)).toEqual(["Cloud and Infrastructure", ["Google Cloud", "SSH"]]);
+      expect(drawn().at(-1)).toEqual(["Cloud and Infrastructure", ["SSH"]]);
       const apps = new Set(
-        DIRECTORY.flatMap((g) => g.lines)
-          .filter((line) => line.kind !== "service")
-          .map((line) => (line.kind === "product" ? line.name : entryOf(line)!.name)),
+        DIRECTORY.flatMap((g) => g.lines).flatMap((line) => entryOf(line)?.name ?? []),
       );
+      expect(host!.textContent).toContain("Can’t be read");
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {
         // Whole on one line: never cut, never wrapped.

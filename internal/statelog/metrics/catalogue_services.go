@@ -231,7 +231,8 @@ func serviceInstruments() []Instrument {
 				"answered, `failed` when a store or the publish failed, or " +
 				"`refused_` and the reason (`self`, `unknown_run`, `requester`, " +
 				"`not_working`, `cycle`, `caller_done`, `invalid`, `unreachable` " +
-				"for another seat's run the caller's may not wait on). " +
+				"for a run of another seat, or its sessions, that the caller's " +
+				"may not call into a meet). " +
 				"`refused_requester` climbing is runs of one seat working for " +
 				"different people on the same work. The `seat_run_*` lines name the runs.",
 		},
@@ -250,7 +251,7 @@ func serviceInstruments() []Instrument {
 				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
 				"`not_in_meet`, `left`, `closed`, `no_outcome`, `outcome_stands`, " +
 				"`budget`, `everyone_waits`, `awaited`, `meets_full`, " +
-				"`caller_done`, `invalid`). `not_started` climbing is seats " +
+				"`caller_done`, `apart`, `invalid`). `not_started` climbing is seats " +
 				"calling colleagues who are busy, paused or choosing to stay out; " +
 				"`closed` against `put`, meets closed before everyone in them was " +
 				"done; `refused_budget`, meets " +

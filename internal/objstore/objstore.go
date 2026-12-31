@@ -1,5 +1,5 @@
 // Package objstore is the fleet's object store: bytes too large to carry in a
-// replicated row, kept in ONE store every node reaches, one object per upload.
+// replicated row, kept in a store every node reaches, one object per upload.
 //
 // # What is replicated, and where the bytes go
 //
@@ -12,6 +12,10 @@
 // is, or an S3-compatible bucket (s3obj) where the deployment has one. Either
 // is one store the whole fleet shares, so no node decides on its own what to
 // hold, fetch or repair — the backend does the copies.
+//
+// THERE ARE SEVERAL WHILE THE FILES ARE MOVED ([Keeping]): a put goes into one
+// of them, a read asks each that may hold the object, a delete removes it from
+// all, and only whoever moves the files copies any (internal/objstore/move).
 //
 // # One object per upload, under a key minted for it
 //
@@ -142,7 +146,7 @@
 // ([Room]), under the room's lock so puts at once never share the last of it:
 // refused as a [*Full] past it, since a store need not hold a quota of its
 // own. What is used is counted from the rows that name objects
-// ([StoredBytes]), never by listing the store, plus what reservations hold.
+// ([Stored]), never by listing the store, plus what reservations hold.
 // Bytes a reservation already holds, and rewrites of what the rows already
 // name, go through [Store.Unlimited].
 //
@@ -155,8 +159,7 @@
 // objects their rows name from collection, and only a Required table's are
 // audited, and copied, counted or asked after by a backup — any other's
 // bytes ride a `nats` backup's stream snapshot uncounted, like anything else
-// the bucket holds — while a store move copies a Required table's objects and
-// a Derived one's. The first Derived objects are a repository's published
+// the bucket holds. The first Derived objects are a repository's published
 // layers, which one Gitlet node builds and every other installs only once it has
 // checked them, and which a restore leaves to be published again (ADR-0091).
 // The collector (internal/objstore/collect) deletes what
@@ -341,7 +344,7 @@ func (k *Key) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// namespace is what every object's name begins with in a backend: the engine's
+// Namespace is what every object's name begins with in a backend: the engine's
 // own corner of the store.
 //
 // A NAMESPACE RATHER THAN THE BARE KEY, so the collector claims only names the
@@ -349,17 +352,17 @@ func (k *Key) UnmarshalText(text []byte) error {
 // prefix may hold objects named by UUIDs of its own, and a bare key would make
 // every one of them look like the engine's. The backup's copy of an S3 store
 // keeps the same layout, so it restores with one sync.
-const namespace = "files/"
+const Namespace = "files/"
 
 // Name is the name k's object is stored under in a backend.
-func (k Key) Name() string { return namespace + k.String() }
+func (k Key) Name() string { return Namespace + k.String() }
 
 // KeyOfName reads a backend name back as a key, refusing a name that is not
 // one the store would have written — which is what the collector judges by.
 func KeyOfName(name string) (Key, error) {
-	rest, ok := strings.CutPrefix(name, namespace)
+	rest, ok := strings.CutPrefix(name, Namespace)
 	if !ok {
-		return Key{}, fmt.Errorf("%w: %q is not under %q", ErrBadKey, name, namespace)
+		return Key{}, fmt.Errorf("%w: %q is not under %q", ErrBadKey, name, Namespace)
 	}
 	return ParseKey(rest)
 }
@@ -459,14 +462,12 @@ type ReferenceTable struct {
 
 	// Standing is whether the rows are references the company is owed
 	// ([Required]: kept from collection, audited, accounted for by every
-	// backup, copied by a store move), retired ones whose rows only keep
-	// their objects from collection for a grace ([Retired]), or derived ones
-	// naming objects the engine can build again, kept from collection while
-	// a row names them and copied by a store move, and nothing else
-	// ([Derived]), or expendable ones naming objects a reader goes on
-	// without, kept from collection while a row names them and nothing else
-	// ([Expendable]). Stated by every declaration — see [Standing] for why
-	// there is no default.
+	// backup), retired ones whose rows only keep their objects from collection
+	// for a grace ([Retired]), or derived ones naming objects the engine can
+	// build again ([Derived]) and expendable ones naming objects a reader goes
+	// on without ([Expendable]), both kept from collection while a row names
+	// them and nothing else. Stated by every declaration — see [Standing] for
+	// why there is no default.
 	Standing Standing
 
 	// Log is the stream of the state log whose applier writes the table —
@@ -534,11 +535,11 @@ func JoinOwner(owner ...string) string { return strings.Join(owner, "/") }
 // is owed, retired ones kept for a grace, or derived ones the engine can
 // build again (ADR-0081); every consumer reads its duties off this table:
 //
-//	Standing    Kept from collection  Audited  Carried by a backup  Copied by a store move  Declares a log
-//	Required    yes                   yes      yes                  yes                     yes
-//	Retired     yes, for its grace    no       no                   no                      no
-//	Derived     yes, while named      no       no                   yes                     no
-//	Expendable  yes, while named      no       no                   no                      no
+//	Standing    Kept from collection  Audited  Carried by a backup  Copied by a move     Declares a log
+//	Required    yes                   yes      yes                  yes                  yes
+//	Retired     yes, for its grace    no       no                   yes                  no
+//	Derived     yes, while named      no       no                   yes                  no
+//	Expendable  yes, while named      no       no                   between two buckets  no
 //
 // A backup recurs and is rarely restored, so it skips rebuildable bytes. NO
 // DEFAULT: the zero value is refused ([ReferenceTable.Validate]).
@@ -554,11 +555,11 @@ const (
 
 	// Retired is a reference the company has stopped relying on and keeps
 	// only for a grace — a replaced object a reader that has not caught up
-	// may still be fetching. It keeps the object from collection and does
-	// nothing else: the audit never asks after it, and no backup copies,
-	// counts or asks after it — on `nats` its bytes ride the bucket's stream
-	// snapshot like any other object the bucket holds, uncounted. Its
-	// domain deletes the row once the grace has passed, and the
+	// may still be fetching, from another store too once the files are moved.
+	// It keeps the object from collection: the audit never asks after it, and
+	// no backup copies, counts or asks after it — on `nats` its bytes ride the
+	// bucket's stream snapshot like any other object the bucket holds,
+	// uncounted. Its domain deletes the row once the grace has passed, and the
 	// collector's next pass deletes the object as it deletes any object
 	// nothing names.
 	Retired Standing = "retired"
@@ -566,9 +567,9 @@ const (
 	// Derived is a reference to an object the engine can build again from
 	// Required rows (an index over a repository's packs): losing one costs a
 	// rebuild, not data. Kept from collection while a row names it and copied
-	// by a store move ([PassMove]), skipped by the audit (`objects_missing`
-	// alarms lost DATA) and by backups, since a restored row naming a missing
-	// object is built again; a move that cannot read one whole leaves it.
+	// by a move, skipped by the audit (`objects_missing` alarms lost DATA) and
+	// by backups, since a restored row naming a missing object is built again;
+	// a move that cannot read one whole leaves it.
 	//
 	// IT OWES NO GRACE, unlike Retired: every reader goes on without it when
 	// a read fails, so the domain may delete the row the moment it replaces
@@ -578,11 +579,11 @@ const (
 	// Expendable is a reference to an object nothing is owed and nothing
 	// builds again, which a reader goes on without: a box a conversation's
 	// last turn left, sealed for its next turn (ADR-0204). Kept from
-	// collection while a row names it, and nothing else: never audited, never
-	// carried by a backup, and left behind by a store move, after which the
-	// next turn starts in a new box, told why. Unlike Retired it owes no
-	// grace, since its domain bounds the row's life itself; unlike Derived no
-	// move copies it, since it is gigabytes a conversation may never resume.
+	// collection while a row names it, never audited and never carried by a
+	// backup. A move takes it from one bucket to another, and never into the
+	// broker's own, where it is gigabytes that no node restores a box from:
+	// the next turn starts in a new one, told why. Unlike Retired it owes no
+	// grace, since its domain bounds the row's life itself.
 	Expendable Standing = "expendable"
 )
 
@@ -713,9 +714,7 @@ func (t ReferenceTable) ObjectsAmong(n int) (string, error) {
 //
 // A KEYSET PAGE ON THE KEY COLUMN'S INDEX ([ReferenceTable.WalkOf]); NULL is
 // excluded by name, since a row naming no object is no reference. ONLY FOR A
-// TABLE SOME PASS WALKS (Required, or Derived for a store move: [Pass.Reads]);
-// refused for a retired one. Which pass may walk which table is the walk's to
-// refuse before this is built: the audit's and a backup's refuse a derived one.
+// REQUIRED TABLE, and refused for any other.
 func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a page of %d references", n)
@@ -723,11 +722,10 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 	if err := t.Validate(); err != nil {
 		return "", err
 	}
-	if !walked(t.Standing) {
+	if t.Standing != Required {
 		return "", fmt.Errorf("objstore: %s is declared %s: its rows keep objects from "+
-			"collection and name none any pass is owed, so nothing walks them as "+
-			"references — the audit and a backup read Required tables alone, a store "+
-			"move Required and Derived ones", t.Table, t.Standing)
+			"collection and name none that the company is owed, so nothing walks them as "+
+			"references: the audit and a backup read Required tables alone", t.Table, t.Standing)
 	}
 	return `SELECT ` + t.Key + `, ` + t.Hash + `, ` + t.Size + `, ` +
 		strings.Join(t.Owner, `, `) + ` FROM ` + t.Table +
@@ -740,12 +738,12 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 // [ReferenceTable.ReferencesAfter]'s columns — so [ReferenceTable.ScanReferences]
 // decodes it. A backup asks it of the keys the records past its copy name, to
 // learn which the copy names too and as what, with n seeks of the key column's
-// index rather than a read of the bytes it carried.
+// index rather than a read of the bytes it carried; a move of the objects to
+// another backend, of what each one it copies has to be (internal/objstore/move).
 //
-// ONLY FOR A TABLE A BACKUP CARRIES ([PassBackup] — a Required one), since a
-// backup is the one pass that asks it, and refused for any other, whose
-// objects no backup carries: a consumer that asked it of one has
-// forgotten to leave the table out, and fails here.
+// ONLY FOR A REQUIRED TABLE, since both ask what the company is owed, and
+// refused for any other: a consumer that asked it of one has forgotten to leave
+// the table out, and fails here.
 func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a question about %d references", n)
@@ -753,7 +751,7 @@ func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if err := t.Validate(); err != nil {
 		return "", err
 	}
-	if !PassBackup.Reads(t.Standing) {
+	if t.Standing != Required {
 		return "", fmt.Errorf("objstore: %s is declared %s: its rows name no object a "+
 			"backup carries, so nothing asks which of them it names", t.Table, t.Standing)
 	}

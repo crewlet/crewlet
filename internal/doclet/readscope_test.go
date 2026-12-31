@@ -52,7 +52,6 @@ func (r *roundTrip) retainReported(reported uint64, position int64,
 	authority, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: doclet.Domain{},
 		Spec:   doclet.Domain{}.Stream(),
-		Mode:   statelog.ModeNormal,
 		DB:     r.db,
 		Waiter: r.waiter,
 		Health: func() (statelog.Health, error) {

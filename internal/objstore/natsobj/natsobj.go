@@ -39,11 +39,11 @@
 // (store.objects.nats_max_bytes, `crewlet fleet set`). Unset, the engine
 // derives the figure a bucket is created with: the smaller of a quarter of the
 // broker's limit and what the state logs' five eighths and a 1 GiB coordination
-// floor leave. A full bucket answers [objstore.ErrFull] inside an
-// [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
-// read-only for good once `crewlet objects migrate --to s3` has moved the
-// fleet off it. The bucket advertises no presign: every byte goes through the
-// node.
+// floor leave. One that the company's files have left keeps [AtRest] once it is
+// emptied, until they are to come back (internal/objstore/move), and [Open] leaves
+// it at that. A full bucket answers [objstore.ErrFull] inside an
+// [objstore.Full] naming [FullRemedy]. The bucket advertises no presign: every
+// byte goes through the node.
 //
 // # The bucket's own format, written and read through the stream
 //
@@ -335,6 +335,19 @@ const (
 // them.
 const MessageBytes = 128 << 10
 
+// RoomFor is the most of the bucket's reservation that so many objects, of so many
+// bytes between them, take: what has to be free of it for all of them to go in.
+//
+// A 512th OF THEIR BYTES beside them, for what the broker stores with each piece
+// (its subject, [objectHeader] and its own record, 161 bytes to a [MessageBytes]), and
+// A KIBIBYTE FOR EACH OBJECT: its last piece, which may be all but empty, and the
+// metadata that names it, half a KiB between them.
+func RoomFor(objects int, bytes int64) int64 { return bytes + bytes/512 + int64(objects)<<10 }
+
+// AtRest is how much the bucket may hold while the company's files are elsewhere and nothing of theirs is left in it, so that the broker has the
+// rest of its reservation for others. NO BUCKET THAT FILES GO INTO HAS SO LITTLE: store.objects.nats_max_bytes takes a gibibyte at least.
+const AtRest = 1 << 20
+
 // putHeldBytes is what a put holds beside its buffer, its publisher and its
 // state, which its buffer is charged with: a put of a few bytes is a put all
 // the same.
@@ -441,7 +454,7 @@ type Backend struct {
 	// the floor ([jsapi.Leader.Carrying]). Read through
 	// [Backend.leaderFor], never by name.
 	leader, pieces *jsapi.Leader
-	// proof is the leader's last word that nobody leads beside it ([jsapi.Leader.Proven]).
+	// proof is where the stream ends, as far as this node knows ([jsapi.Leader.Proven]).
 	proof *jsapi.Proof
 	// stall is [objstore.Stall], the longest a put waits for the broker to
 	// acknowledge any of its messages out, and a get or a walk for its next
@@ -538,11 +551,29 @@ const deliveryOverhead = 4 << 10
 // existing bucket is never reconfigured, and how many copies it is kept in is
 // the whole fleet's to say (coord.FleetSettings), so no node refuses it for them.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	return open(ctx, js, cfg, cfg.timing())
+}
+
+// timing is how long what a node of that kind asks of the broker may take.
+func (cfg Config) timing() jsprovision.Timing {
 	timing := jsprovision.Clustered(cfg.Clustered).Timing()
 	if cfg.AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return open(ctx, js, cfg, timing)
+	return timing
+}
+
+// Bind opens the bucket to read what is in it, however little it may hold. IT MAKES NONE AND CHANGES NOTHING: where there is none it answers
+// [jetstream.ErrStreamNotFound], and [Config.MaxBytes] isn't read.
+func Bind(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	if err := checkLink(cfg); err != nil {
+		return nil, err
+	}
+	timing := cfg.timing()
+	if _, err := jsapi.SettingsOf(ctx, timing, js, Stream); err != nil {
+		return nil, fmt.Errorf("natsobj: look up the %s bucket: %w", Bucket, err)
+	}
+	return bound(js, cfg, timing)
 }
 
 // open is [Open] at timing, which only this package's own tests set to
@@ -613,12 +644,15 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	if err := checkCeiling(ctx, ceiling, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
 	}
+	return bound(js, cfg, timing)
+}
+
+// bound is the bucket that js reaches, which is there.
+func bound(js jetstream.JetStream, cfg Config, timing jsprovision.Timing) (*Backend, error) {
 	leader, err := jsapi.NewLeader(js, Stream)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's leader: %w", Stream, err)
 	}
-	proof := new(jsapi.Proof)
-	leader = leader.Sharing(proof)
 	api, err := jsapi.Of(js)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's consumers: %w", Stream, err)
@@ -628,7 +662,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	// carries a piece in milliseconds, and a term sized for a leaf link at
 	// the floor would hold a member's dropped piece read seven seconds
 	// before it is asked again, where the read term asks it at two.
-	b := &Backend{js: js, readers: ofStream{js}, leader: leader, pieces: leader, proof: proof, stall: objstore.Stall,
+	b := &Backend{js: js, readers: ofStream{js}, leader: leader, pieces: leader, proof: new(jsapi.Proof), stall: objstore.Stall,
 		beginPace: listBeginPace, window: newMemberWindow(), buffers: objstore.NewBuffers(putBuffersBytes),
 		api: api, timing: timing}
 	if cfg.AcrossLink {
@@ -815,7 +849,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 // ([objstore.Full.Remedy]): three gestures, each an operator's.
 const FullRemedy = "an operator makes room: gives the bucket more (crewlet fleet " +
 	"set store.objects.nats_max_bytes=…), moves the files to a bucket of its own " +
-	"(crewlet objects migrate -to s3), or lets the collector remove what nothing names"
+	"(crewlet fleet set store.objects.backend=s3 …), or lets the collector remove what nothing names"
 
 // Usage answers how much of the bucket's reservation its objects take, from
 // the stream's own state and configuration: the ceiling the BROKER enforces,
@@ -831,37 +865,6 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 		return objstore.Usage{}, fmt.Errorf("natsobj: read the %s stream's usage: %w", Stream, err)
 	}
 	return objstore.Usage{Bytes: int64(info.State.Bytes), MaxBytes: info.Config.MaxBytes}, nil
-}
-
-// Seal makes the bucket read-only for good: the broker refuses every put and
-// every delete after it, and every object stays readable.
-//
-// IT IS THE FENCE A MOVE TO ANOTHER STORE CLOSES BEHIND ITSELF. `crewlet
-// objects migrate --to s3` seals the bucket once its final pass has copied
-// every object and before it moves the fleet's record, so a node still
-// running on this bucket (one not yet restarted onto the new store) has its
-// uploads refused rather than stored where no node will look for them. A
-// sealed stream cannot be unsealed, which is the point: the bucket is kept
-// for an operator to read and delete, never to write again. Sealing a sealed
-// bucket is not an error.
-func (b *Backend) Seal(ctx context.Context) error {
-	// NO WAIT FOR A COPY THAT IS TAKEN ANEW (internal/shortcopy), whose mark this
-	// writes back: only nodes that publish lift it, and by a move's end each has
-	// stopped that or is stopping, so nothing says that the wait would end. The
-	// stream's leader lifts it once the nodes run normally again, sealed or not.
-	if err := jsapi.TryChangeSettings(ctx, b.timing, b.js, Stream, func(ctx context.Context, is *jetstream.StreamInfo) error {
-		cfg := is.Config
-		if cfg.Sealed {
-			return nil
-		}
-		cfg.Sealed = true
-		//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
-		_, err := b.js.UpdateStream(ctx, cfg)
-		return err
-	}); err != nil {
-		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
-	}
-	return nil
 }
 
 // info is the bucket's stream info as the stream's LEADER states it, never as a
@@ -918,18 +921,10 @@ func (r leaderReads) Last(ctx context.Context, subject string) (jsapi.Message, e
 }
 
 // Proven is the newest message on subject as the group holds it, whoever answers as its
-// leader ([jsapi.Leader.Proven]), term being what a read's own consumer is given. A broker of
-// somebody else's that can't say so while a member is away is taken at its word, as the
-// coordination store takes it, which says it in the log.
-func (r leaderReads) Proven(ctx context.Context, subject string, term time.Duration) (jsapi.Delivery, error) {
+// leader ([jsapi.Leader.Proven]).
+func (r leaderReads) Proven(ctx context.Context, subject string, how jsapi.Reading) (jsapi.Delivery, error) {
 	return jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (jsapi.Delivery, error) {
-		d, err := r.l.Proven(ctx, subject, jsapi.Reading{Term: term, Quiet: jsapi.PassIdle})
-		if errors.Is(err, jsapi.ErrOtherCopy) {
-			var msg jsapi.Message
-			if msg, err = r.l.Last(ctx, subject); err == nil {
-				d, err = msg.Delivery()
-			}
-		}
+		d, err := r.l.Proven(ctx, subject, how)
 		return d, jsapi.ClientError(err)
 	})
 }
@@ -998,7 +993,11 @@ func (b *Backend) meta(ctx context.Context, name string) (jetstream.ObjectInfo, 
 // metaAt is [Backend.meta] and the stream sequence of the message it read,
 // set with [objstore.ErrCorrupt] too, since that message is still there.
 func (b *Backend) metaAt(ctx context.Context, name string) (jetstream.ObjectInfo, uint64, error) {
-	msg, err := b.leaderFor(metaSubject(name)).Proven(ctx, metaSubject(name), b.timing.OwnTerm)
+	msg, err := b.leaderFor(metaSubject(name)).Proven(ctx, metaSubject(name), jsapi.Reading{Proof: b.proof,
+		Term: b.timing.OwnTerm, Quiet: jsapi.PassIdle,
+		// A BROKER OF SOMEBODY ELSE'S THAT CAN'T SAY MORE IS TAKEN AT ITS WORD, as the coordination store
+		// takes it, which says so in the log.
+		Unproven: func(error) {}})
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return jetstream.ObjectInfo{}, 0, objstore.ErrNotFound

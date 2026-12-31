@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -53,10 +54,7 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	}
 	var plugin struct {
 		Hooks map[string][]struct {
-			Hooks []struct {
-				Type, Command string
-				Timeout       int
-			}
+			Hooks []claudeCommandHook
 		}
 	}
 	if err = json.Unmarshal(raw, &plugin); err != nil {
@@ -70,16 +68,55 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	if hook.Type != "command" || hook.Timeout != hookHoldSeconds {
 		t.Errorf("the hook is a %s under %d s, want a command under %d s", hook.Type, hook.Timeout, hookHoldSeconds)
 	}
-	words := strings.ReplaceAll(hook.Command, "'", "")
+	words := strings.Join(append([]string{hook.Command}, hook.Args...), " ")
 	for _, part := range []string{p.ClaudeNoteHelper() + " -adapter claude-hook", "-config " + p.ClaudeTakeConfig(),
 		"-stream " + p.Stream(), "-report " + p.Stream(), "-out " + p.ClaudeSaid(), "-hold-file " + p.HoldURL(),
 		"-ended " + p.HoldEnded(), "-asking " + p.HoldAsking(), "-limit 30"} {
 		if !strings.Contains(words, part) {
-			t.Errorf("the hook %q lacks %q", hook.Command, part)
+			t.Errorf("the hook %q lacks %q", words, part)
 		}
 	}
-	if strings.Contains(hook.Command, "engine.example.com") {
-		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", hook.Command)
+	if strings.Contains(words, "engine.example.com") {
+		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", words)
+	}
+}
+
+// A CAPPED RUN'S NOTE AT ITS FINISH IS LEFT TO THE HOOK THAT COUNTS: every settings
+// file hands the bridge's own hook the finish of a run with no cap alone, since Claude
+// Code ends a run that is handed anything at its --max-turns with its answer lost. A
+// step's notes are the bridge's hook's in both.
+//
+// Mutations, each red: the finish hooked whatever the cap; hooked for neither; a step's
+// notes left out with it.
+func TestACappedClaudeRunsLastNoteIsLeftToTheHookThatCounts(t *testing.T) {
+	t.Parallel()
+	for _, turns := range []int{0, 30} {
+		box := sandbox.NewFakeSandbox("b")
+		p := PathsFor(box)
+		req := claudeHeldRequest()
+		req.Limits.MaxTurns, req.AutoMode = turns, &sandbox.AutoMode{}
+		req.MCPServers["crewlet"] = sandbox.MCPServer{URL: "https://engine.example.com/mcp/tok", Transport: "http", AlwaysLoaded: true}
+		if _, err := (ClaudeCode{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{p.ClaudeNotesSettings(), p.ClaudeNotesSettingsPinned(), p.ClaudeNotesSettingsGuarded(),
+			p.ClaudeAutoSettings()} {
+			raw, err := box.ReadFile(t.Context(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings struct {
+				Hooks map[string]json.RawMessage `json:"hooks"`
+			}
+			if err = json.Unmarshal(raw, &settings); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			for event, want := range map[string]bool{claudeEventToolBatch: true, claudeEventFinish: turns == 0} {
+				if got := strings.Contains(string(settings.Hooks[event]), `"steer_take"`); got != want {
+					t.Errorf("a cap of %d: %s has the bridge take notes at %s: %v, want %v", turns, file, event, got, want)
+				}
+			}
+		}
 	}
 }
 
@@ -341,6 +378,87 @@ func TestAClaudeTurnAHookEndedForGoodKeepsItsLastWords(t *testing.T) {
 			if res.Text != tc.text || (tc.said != "" && !res.Success) {
 				t.Errorf("the run reads as text %q, success %v (%s); want %q and a success", res.Text, res.Success, res.Error, tc.text)
 			}
+		})
+	}
+}
+
+// A TURN THAT ASKED ITS MODEL NOTHING TAKES NO ANSWER WITH IT: Claude Code goes on to one
+// on the end of a sub-agent whose report it has handed over already, a success of no words,
+// or on a background command's end that a UserPromptSubmit hook refuses, a success of the
+// hook's (both recorded on 2.1.358), and the run's result is the one before it: on the line
+// the script ends the stream with, whatever awk its box runs, and where the stream stands
+// in for a result file nobody wrote. A turn that failed or that asked is how the run ended,
+// and so is the run's only one, such as a refused brief's, which failed for what it says.
+//
+// Mutations, each red: the stream's last result taken by either; a turn passed over that
+// failed or asked, or that is the run's only one; the words a hook kept left out for one;
+// one with words of Claude Code's own taken; the script's own line not taken past one.
+func TestAClaudeTurnThatAskedNothingTakesNoAnswerWithIt(t *testing.T) {
+	t.Parallel()
+	told := subagentLines(t, ClaudeCode{}, "2.1.358", "handback")
+	begun, idle := told[len(told)-2], told[len(told)-1]
+	but := func(old, now string) []string {
+		if !strings.Contains(idle, old) {
+			t.Fatalf("the recorded turn holds no %s", old)
+		}
+		return append(slices.Clone(told[:len(told)-1]), strings.Replace(idle, old, now, 1))
+	}
+	recorded := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.358", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	// A turn a hook refused, on a background command's end, after the run's own.
+	then := func(name string) []string { return append(slices.Clone(told[:len(told)-1]), recorded(name)) }
+	prevented := `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"","terminal_reason":"` +
+		claudePreventedReason + `"}`
+	const unasked = "without asking its model anything"
+	for name, tc := range map[string]struct {
+		lines          []string
+		said           string
+		text, standsIn string
+		fails          string // what its failure says; "" for a run that succeeded
+	}{
+		"on a report handed over":        {told, "", "check-answer-woken", "check-answer-woken", ""},
+		"on two":                         {append(slices.Clone(told), begun, idle), "", "check-answer-woken", "check-answer-woken", ""},
+		"past one a hook ended for good": {[]string{claudeAsked, prevented, begun, idle}, `"kept"`, "kept", "", ""},
+		"the run's only one":             {[]string{begun, idle}, "", "", "", unasked},
+		"a refused brief":                {[]string{recorded("result-prompt-refused.json")}, "", "", "", "operation blocked by hook"},
+		"one that failed":                {but(`"is_error":false`, `"is_error":true`), "", "", "", "it reported an error"},
+		"one that asked":                 {but(`"num_turns":0`, `"num_turns":10`), "", "", "", ""},
+		"one with words of its own":      {but(`"result":""`, `"result":"Unknown command"`), "", "check-answer-woken", "check-answer-woken", ""},
+		"one a hook refused":             {then("result-turn-refused.json"), "", "check-answer-woken", "check-answer-woken", ""},
+		"one a hook stopped":             {then("result-turn-stopped.json"), "", "check-answer-woken", "check-answer-woken", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.Join(tc.lines, "\n") + "\n"
+			ends := func(t *testing.T, how, line, want string) {
+				t.Helper()
+				if res := (ClaudeCode{}).Parse([]byte(line)); res.Text != want || res.Success != (tc.fails == "") ||
+					!strings.Contains(res.Error, tc.fails) {
+					t.Errorf("%s, the run reads as text %q, success %v (%s); want %q, failing by %q", how, res.Text, res.Success,
+						res.Error, want, tc.fails)
+				}
+			}
+			reading := (&Runner{harness: ClaudeCode{}, lineBound: maxLineBytes}).newEventReading(true)
+			if err := reading.feed(bufio.NewReader(strings.NewReader(stream)), true); err != nil {
+				t.Fatal(err)
+			}
+			ends(t, "the stream standing in", stream[reading.last.off:reading.last.off+reading.last.n], tc.standsIn)
+			forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+				p := museScriptHome(t, nil)
+				for file, text := range map[string]string{p.Stream(): stream, p.ClaudeSaid(): tc.said} {
+					if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The run's wrapper copies the stream's last line into the result file.
+				lines := strings.Split(strings.TrimSpace(stream+string(runSh(t, awk.with("over=\n"+claudeOverLine(p))))), "\n")
+				ends(t, "under "+awk.name, lines[len(lines)-1], tc.text)
+			})
 		})
 	}
 }

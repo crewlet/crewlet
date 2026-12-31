@@ -66,7 +66,9 @@
  * answers to an admin and to whoever leads the seat (`seat/profile.ts`'
  * `mayReadTrail`);
  * every other reader finds those tabs drawn and locked, saying what would
- * open them, and nothing is asked.
+ * open them, and nothing is asked. Its EMAIL is for the same people, and its
+ * tab is NOT DRAWN AT ALL for anybody else, nor while there is no email
+ * (`seat/mail/useSeatMail.ts`).
  *
  * # Tabs are sections
  *
@@ -175,6 +177,8 @@ import type { AgentRow } from "~/protocol/index.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { Access } from "./seat/Access.tsx";
 import { HarnessMemory } from "./seat/HarnessMemory.tsx";
+import { Mail } from "./seat/mail/Mail.tsx";
+import { useSeatMail } from "./seat/mail/useSeatMail.ts";
 import { SeatMeets } from "./seat/Meets.tsx";
 import { Overview } from "./seat/Overview.tsx";
 import {
@@ -233,7 +237,9 @@ export function SeatScreen({ handle }: { handle: string }) {
   );
   const runs = useServicesRun();
   const ask = useServicesAsk();
-  const [tab, setTab] = useTab<SeatTab>("tab", seatTabs(human, runs));
+  const mail = useSeatMail(seat, viewer, index);
+  const tabs = seatTabs(human, runs, mail.shown);
+  const [tab, setTab] = useTab<SeatTab>("tab", tabs);
   // A `tab=` NAMING A SECTION lands on the tab holding it, scrolled to the section.
   const route = useRoute();
   const asked = route.query.get("tab") ?? "";
@@ -446,7 +452,6 @@ export function SeatScreen({ handle }: { handle: string }) {
     );
   }
 
-  const tabs = seatTabs(human, runs);
   const openWork = work.data?.total_hint;
   return (
     <div className="prof-frame">
@@ -626,6 +631,15 @@ export function SeatScreen({ handle }: { handle: string }) {
                 also={TRAIL_WORDS}
               />
             ))}
+          {tab === "mail" && (
+            <Mail
+              seat={seat}
+              address={mail.address}
+              admin={viewer.admin}
+              nameOf={nameOf}
+              now={now}
+            />
+          )}
           {tab === "settings" && (
             <div className="col gap-4">
               <Settings seat={seat} agent={agent} setup={setup} />
@@ -864,7 +878,7 @@ function Notices({
   const failureFacts = failure && (
     <>
       {facts && ` (${facts})`}
-      <TechnicalDetails text={failure.detail} />
+      <TechnicalDetails text={failure.detail} emails={failure.emails} />
     </>
   );
   const eventLink = failure?.event_id ? (
@@ -962,7 +976,11 @@ function Notices({
           ) : (
             <>
               This seat's executor is waiting on a question:{" "}
-              <RunQuestionNotice question={sandbox.question} empty="(no question recorded)" />
+              <RunQuestionNotice
+                question={sandbox.question}
+                empty="(no question recorded)"
+                emails={sandbox.emails}
+              />
             </>
           )}
         </Callout>

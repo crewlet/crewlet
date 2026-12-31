@@ -12,9 +12,9 @@ A founder designs a company structure, defines its mission, and deploys AI agent
 
 - **Organizational hierarchy**: departments, teams and roles; seats are held by AI agents or [human teammates](humans-in-the-org.md)
 - **Communication**: channels, direct messages and external tools (a vendor's chat, the work-item tracker, the code host)
-- **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira, a code host's issues); see [The Tracker](task-engine.md)
+- **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira from a module, a code host's issues); see [The Tracker](task-engine.md)
 - **Code hosting**: agents read, review and track code via their code host's MCP tools, and author code in their own checkout, as their executor's run in the [code sandbox](code-sandbox.md). A company can also host its repositories in Gitlet, the engine's own git host (`code.backend: gitlet`). Repositories are declared in configuration or made by a seat's tools, and kept as replicated rows with each push's bytes in the object store. Seats read them on the server and change them in their own names: a branch through an engine-built commit landed as a push, a repository or a change through one record on the code log and no push. A seat's coding box clones and pushes over git as one more git user, with its run's own credential, each push recorded under the run that made it; see [Gitlet](gitlet.md)
-- **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages, searched by keyword over a BM25 index this node holds, or a live Confluence search
+- **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages, searched by keyword over a BM25 index this node holds, or a live search of a connected wiki
 - **Decision-making**: structured DACI framework with clear authority
 
 ---
@@ -53,14 +53,14 @@ The hierarchy is informational and delegation-routing, with no special upward es
 
 ```mermaid
 flowchart TB
-    EXT["<b>External surfaces</b> (all optional)<br/>Jira · Confluence · installed modules"]
+    EXT["<b>External surfaces</b> (all optional)<br/>MCP servers · installed modules"]
     SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>MCP servers · a code sandbox"]
 
     subgraph proc["<b>crewlet run</b> — one node by default; node.roles picks the groups"]
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
         SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · meets<br/>Provider chain: fallback models, each a harness"]
-        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · identity sweep · object collector · storage count · fleet settings · node removals<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · machine history · delegated decisions sweep<br/>atlas collect · atlas wake"]
+        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · identity sweep · object collector · storage count · fleet settings · node removals · files move<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · machine history · delegated decisions sweep<br/>atlas collect · atlas wake"]
         CORE["<b>always on, whatever the roles</b><br/>notification service — parse, resolve, wake<br/>config reconciler · node presence · observability edge · chat hub<br/>usage publisher, on a data node"]
     end
 
@@ -86,7 +86,7 @@ flowchart TB
 
 **[Architecture](architecture.md)** draws the engine at six zoom levels: what sits outside the boundary, what runs inside one node, a trigger's hop-by-hop path across a fleet, what a turn does, where every table and bucket lives, and what changes with a second node.
 
-**Infrastructure**: none to operate. The stream is a NATS JetStream server the process embeds; the store is two local files it creates. Outgrowing one node moves only the stream: the embedded servers join one cluster, or every node dials one external NATS (see [Running a Fleet](../guides/fleet.md)). The client code is the same either way, and the store stays each node's own files. Tracing is OpenTelemetry.
+**Infrastructure**: none to operate. The stream is a NATS JetStream server the process embeds; the store is two local files it creates. A fleet's embedded servers form one cluster, or every node dials one external NATS (see [Running a Fleet](../guides/fleet.md)). The client code is the same either way, and the store stays each node's own files. A company that outgrows one node [moves to an external NATS](../guides/fleet.md#from-one-node-to-several). Tracing is OpenTelemetry.
 
 **One node type**: `crewlet run` is the node; `node.roles` picks what it does from `data` (hold the company's durable state), `gitlet` (serve the company's git repositories, where it hosts them), `ingress` (serve the HTTP API and webhooks), `mail` (take and send the agents' email, where the company has it on), `seats` (run agents) and `workers` (the company-wide singleton duties). The default is all six: the whole stack in one engine. API nodes of their own are the same command with `-roles data,ingress` (serves the API, claims no seats), so both topologies are one code path. An agent host can hold no data: `-roles seats` on a scratch store, joined as a leaf, small and disposable, its seats reading and writing through a node that holds the data ([ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md)).
 
@@ -160,9 +160,7 @@ adr/                      # Architecture decision records — a decision that
 cmd/crewlet/              # The one binary: run, validate, schema, migrate,
                           #   budgets, backup, retention, worklet, objects,
                           #   gitlet, fleet, feeds, seats, artifacts, chatlet,
-                          #   secrets, config, iam, llm, search, assistant,
-                          #   and the two integration CLIs, jira and
-                          #   confluence
+                          #   secrets, config, iam, llm, search, assistant
 internal/
 ├── engine/               # The wiring: which concrete thing satisfies which seam
 ├── config/               # The two config tiers → typed structs → JSON Schema
@@ -269,9 +267,10 @@ internal/
 ├── mcp/                  # MCP client and child-process supervision
 ├── tools/                # The registry, and the per-phase tool surfaces
 ├── notify/               # The backend-neutral notification spine
-├── jira/ confluence/     # The third-party apps: client, parser,
-│   atlassian/ ssh/       #   prompt, provisioning reconcile, each
-│                         #   contributing only what is genuinely its own
+├── module/               # The format installed modules are written in, and
+│                         #   what answers for a connection to one
+├── ssh/                  # The company's servers: the certificate authority,
+│                         #   each seat's certificates, the reconcile
 ├── integration/          # The app-neutral reconcile spine: the finding
 │                         #   vocabulary every pass reports in, the cadence
 │                         #   derived from who has to act, the fleet singleton
@@ -282,7 +281,7 @@ internal/
 │                         #   plus the guard every writer at a surface takes
 ├── configplane/          # The activation pointer's cadence and postures
 ├── node/                 # The node's own identity, presence and drain
-├── provision/            # The shared provisioning grammar and its sinks
+├── provision/            # Where a provisioning pass records what it mints
 ├── backup/               # A verified copy of both estates, taken from inside
 │                         #   the engine — the only place either is reachable
 ├── maintenance/          # The retention sweep, behind one singleton duty

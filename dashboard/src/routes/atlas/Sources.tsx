@@ -32,6 +32,7 @@ import { QueryState } from "~/components/common.tsx";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { UnreadSetting } from "~/components/SettingEditor.tsx";
 import { WriteButton } from "~/components/WriteButton.tsx";
+import { INTEGRATIONS_PAGE } from "~/contract/integrations.ts";
 import type {
   AtlasSourceScope,
   AtlasSourceStanding,
@@ -345,7 +346,7 @@ export function SourcesPage() {
             (answer.sources.length === 0 ? (
               <EmptyState
                 title="No source is connected"
-                description="The atlas reads a vendor whole once its integration is connected, and a server once it opts in. Connect one under Company, Integrations."
+                description={`The atlas reads a vendor whole once its integration is connected, and a server once it opts in. Connect one under ${INTEGRATIONS_PAGE}.`}
               />
             ) : (
               <>

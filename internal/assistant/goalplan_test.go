@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -298,9 +297,11 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	t.Parallel()
 	prober := &runProber{}
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: slices.Concat(releaseProbes(), googlecloud.Probes()),
+		return check.Bounds{Probes: append(releaseProbes(), check.Probe{Integration: "acme_cloud", Name: "api_enabled",
+			Fields: []string{"state"}, Calls: 1, Said: "Whether an API is on.", Params: []check.ProbeParam{
+				{Name: "project", Bound: true}, {Name: "service", Pattern: regexp.MustCompile("^[a-z]+$")}}}),
 			Values: map[string]map[string][]string{
-				"google_cloud": {"project": {"acme-prod"}}, "shop": {"app": {"com.acme.mobile"}}},
+				"acme_cloud": {"project": {"acme-prod"}}, "shop": {"app": {"com.acme.mobile"}}},
 			Hosts: check.PublicHosts{Exact: []string{"status.acme-hosted.example"}},
 		}, map[string]check.Prober{"shop": prober}, nil
 	}
@@ -309,7 +310,7 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 		case "GET /setup/integrations/shop":
 			return evals.JSON(map[string]any{"key": strings.TrimPrefix(r.Path, "/setup/integrations/"),
 				"requirements": []any{}})
-		case "GET /setup/integrations/google_cloud":
+		case "GET /setup/integrations/acme_cloud":
 			return exec.Response{Status: http.StatusForbidden, Header: http.Header{}, Body: []byte(`{}`)}
 		}
 		return assistanttest.Routes(nil)(r)
@@ -320,8 +321,8 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Watch the project", "steps": []any{
 				map[string]any{"id": "api", "title": "The API is on", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
-						"target": map[string]any{"project": "acme-prod", "service": "run.googleapis.com"},
+					"check": map[string]any{"kind": "vendor_probe", "integration": "acme_cloud", "probe": "api_enabled",
+						"target": map[string]any{"project": "acme-prod", "service": "run"},
 						"cond":   map[string]any{"op": "equals", "value": "ENABLED"}}}}}),
 			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
@@ -389,12 +390,12 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 	}
 	steps := func(handle string) []any {
 		return []any{
-			map[string]any{"id": "scope", "title": "Choose its Google Cloud projects",
+			map[string]any{"id": "scope", "title": "Choose its SSH servers",
 				"kind": "crewlet", "text": "Pick the projects it works in on its sheet.",
-				"open": map[string]any{"screen": "integration-agent-action", "kind": "google_cloud",
+				"open": map[string]any{"screen": "integration-agent-action", "kind": "ssh",
 					"handle": handle, "action": "scope"}},
 			map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-				"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
+				"open": map[string]any{"screen": "integration-agent", "kind": "ssh",
 					"handle": handle}},
 		}
 	}
@@ -404,9 +405,9 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 			Person: &person,
 			Rounds: []evals.Round{
 				evals.Call("c1", catalog.StartPlanTool, map[string]any{
-					"title": "Give Site Reliability Engineer its Google Cloud projects", "steps": steps(handle)}),
+					"title": "Give Site Reliability Engineer its SSH servers", "steps": steps(handle)}),
 				evals.Say("Its projects are next.")}})
-		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its Google Cloud projects", nil)
+		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its SSH servers", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,11 +425,11 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", said)
 	}
 	for id, want := range map[string]wire.Link{
-		"scope": {Label: "Site Reliability Engineer's Google Cloud scope",
+		"scope": {Label: "Site Reliability Engineer's SSH scope",
 			Screen: "integration-agent-action",
-			Href:   "#/company/integrations/google_cloud?do=scope&seat=sre&tab=agents"},
-		"row": {Label: "Site Reliability Engineer on Google Cloud", Screen: "integration-agent",
-			Href: "#/company/integrations/google_cloud?seat=sre&tab=agents"},
+			Href:   "#/company/integrations/ssh?do=scope&seat=sre&tab=agents"},
+		"row": {Label: "Site Reliability Engineer on SSH", Screen: "integration-agent",
+			Href: "#/company/integrations/ssh?seat=sre&tab=agents"},
 	} {
 		if got := stepOf(*card, id).Open; got == nil || *got != want {
 			t.Errorf("step %s opens %+v, want %+v", id, got, want)
@@ -461,20 +462,20 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/google_cloud/access/seats/ada/google_cloud" {
+		if r.Method+" "+r.Path == "GET /setup/integrations/ssh/access/seats/ada/ssh" {
 			return evals.JSON(map[string]any{"status": "refused"})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
 	unrefused := map[string]any{"kind": "engine_read", "route": catalog.AccessSeatRoute,
-		"path":  map[string]any{"kind": "google_cloud", "handle": "ada", "lane": "google_cloud"},
+		"path":  map[string]any{"kind": "ssh", "handle": "ada", "lane": "ssh"},
 		"field": "/status", "cond": map[string]any{"op": "not_equals", "value": "refused"}}
 	f := assistanttest.NewRig(t, evals.RigOptions{Catalogue: api, Handler: handler, Person: &admin,
 		Rounds: []evals.Round{evals.Call("c1", catalog.StartPlanTool, map[string]any{
-			"title": "Fix ada's Google Cloud key", "steps": []any{
+			"title": "Fix ada's SSH key", "steps": []any{
 				map[string]any{"id": "row", "title": "The row is no longer refused", "kind": "check",
 					"check": unrefused}}}), evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "Fix my Google Cloud key", nil)
+	accepted, err := f.Ask("plan", "Fix my SSH key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +497,7 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "ada's Google Cloud row is Refused."
+	const want = "ada's SSH row is Refused."
 	if s := stepOf(got, "row"); s.Check == nil || s.Check.Said != want {
 		t.Errorf("the step's check reads %+v, want %q", s.Check, want)
 	}

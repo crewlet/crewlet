@@ -2,7 +2,6 @@ package setupapi
 
 import (
 	"cmp"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -29,9 +28,9 @@ func decode(body []byte, into any) error {
 // mintInto generates the values the caller asked the engine to produce.
 //
 // A MINT IS A DIFFERENT REQUEST FROM A VALUE, which is why it arrives as a
-// separate list. A shared token is a password nobody should be asked to
-// invent, and a client that could supply one under the same key as a mint
-// request would eventually supply a weak one by accident.
+// separate list. A key is nothing a person should be asked to make, and a
+// client that could supply one under the same name as a mint request would
+// eventually supply a weak one by accident.
 func mintInto(values map[string]string, reqs []setup.Requirement, generate []string) error {
 	byField := map[string]setup.Requirement{}
 	for _, r := range reqs {
@@ -64,7 +63,7 @@ func mintInto(values map[string]string, reqs []setup.Requirement, generate []str
 			return fmt.Errorf(
 				"%s was both supplied and asked to be generated; send one or the other", field)
 		}
-		value, err := r.Shape.Mint(mint)
+		value, err := r.Shape.Mint()
 		if err != nil {
 			return fmt.Errorf("generate %s: %w", field, err)
 		}
@@ -72,19 +71,6 @@ func mintInto(values map[string]string, reqs []setup.Requirement, generate []str
 	}
 	return nil
 }
-
-// mint produces a shared token.
-//
-// crypto/rand's text encoding: 26 base32 characters over 128 bits of entropy,
-// URL-safe for a third-party app's header field. The same generator the
-// provisioning passes use.
-//
-// NOT EVERY MINTABLE FIELD TAKES ONE. A field the app accepts in exactly one
-// form says so with [setup.Requirement.Shape], and this is what the rest get.
-// Config validation cannot check the shape of the `${VAR}` the document gets,
-// so a token minted where a signing key belongs would verify nothing, and nothing
-// else would catch it.
-func mint() string { return rand.Text() }
 
 // refuseEmpty rejects a submission that clears a required field.
 //

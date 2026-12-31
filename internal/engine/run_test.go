@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,10 +17,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -44,7 +45,7 @@ func newEngineIn(ctx context.Context, t *testing.T, opts engine.Options) *engine
 		})
 	}
 	if opts.Company == nil {
-		opts.Company = parsedCompany(t, companyDoc)
+		opts.Company = parsedCompany(t, companyDoc) //nolint:contextcheck // read under the test's own context, whatever the engine boots under
 	}
 	e, err := engine.New(ctx, opts)
 	if err != nil {
@@ -156,11 +157,11 @@ func TestABadConfigFailsBeforeAnythingIsClaimed(t *testing.T) {
 //
 // The unconfigured node is the case, the one that once booted keyless; it runs
 // the core runtime from boot now, and the refusal must be the keyring's own
-// rather than a signer's that happens to come first. The keyring is built from Tier A alone, so a refusal after the
-// store opened would leave the file behind for nothing.
+// rather than a signer's that happens to come first. What it takes is in Tier A
+// alone, so a refusal after the store opened would leave the file behind for
+// nothing.
 //
-// Mutation: let openCipher answer nil for an empty keyring and this engine
-// builds; move it back below OpenBackends and the store file exists.
+// Mutation: check it only once the stores are open, and the store file exists.
 func TestAKeylessNodeIsRefusedBeforeAnythingOpens(t *testing.T) {
 	t.Parallel()
 	storePath := filepath.Join(t.TempDir(), "crewlet.db")
@@ -468,54 +469,24 @@ func TestAStoppedEngineAppliesNothing(t *testing.T) {
 	}
 }
 
-// A SECOND STOP DOES NOTHING: a repeated teardown would withdraw an admission
-// already removed and warn an operator to exclude the node. A failed start's
-// cleanup is the ordinary way to reach a second Stop. Lent backends keep the
-// coordination store open across both, so a second teardown is counted here.
+// A SECOND STOP DOES NOTHING: every step of a teardown runs against what the first
+// closed, so a repeated one warns of what it can give back no more, and says that the
+// engine stopped again. A failed start's cleanup is the ordinary way to a second Stop.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: tear down at each Stop.
 func TestASecondStopTearsNothingDownAgain(t *testing.T) {
-	t.Parallel()
-	b := bootstrap(t, func(b *config.Bootstrap) {
-		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	})
-	back, err := engine.OpenBackends(t.Context(), b, nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
+	logs := &logBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	e := newEngine(t, engine.Options{})
+	for _, stop := range []string{"the first", "a second"} {
+		e.Stop(context.Background())
+		if told := len(logs.records(t, "engine_stopped")); told != 1 {
+			t.Fatalf("after %s Stop the engine has said %d times that it stopped, want once", stop, told)
+		}
 	}
-	t.Cleanup(func() { back.Close(context.Background()) })
-	withdrawals := &countingWithdrawals{fleet: back.Fleet}
-	back.Fleet = withdrawals
-
-	e, err := engine.New(t.Context(), engine.Options{
-		Bootstrap: b, Company: parsedCompany(t, companyDoc), Backends: back,
-	})
-	if err != nil {
-		t.Fatalf("engine.New: %v", err)
-	}
-	e.Stop(context.Background())
-	if got := withdrawals.n.Load(); got != 1 {
-		t.Fatalf("the first Stop withdrew the admission %d times, want once", got)
-	}
-	e.Stop(context.Background())
-	if got := withdrawals.n.Load(); got != 1 {
-		t.Errorf("a second Stop withdrew the admission again (%d withdrawals): it "+
-			"ran the teardown a second time", got)
-	}
-}
-
-// countingWithdrawals is a fleet that counts the admission withdrawals made
-// through it.
-type countingWithdrawals struct {
-	fleet
-	n atomic.Int32
-}
-
-// fleet names [coord.Fleet] for embedding: embedded under its own name, the
-// field would collide with the interface's Fleet method.
-type fleet = coord.Fleet
-
-func (c *countingWithdrawals) ForgetAdmission(ctx context.Context, nodeID, incarnation string) error {
-	c.n.Add(1)
-	return c.fleet.ForgetAdmission(ctx, nodeID, incarnation)
 }
 
 // A PARTIAL SET IS REFUSED, NAMING WHAT IS MISSING, rather than run silently
@@ -537,6 +508,7 @@ func TestBackendsSuppliedWithoutEveryEstateAreRefused(t *testing.T) {
 		"Coord": func(p *engine.Backends) { p.Coord = nil },
 		"Fleet": func(p *engine.Backends) { p.Fleet = nil },
 		"Store": func(p *engine.Backends) { p.Store = nil },
+		"Keys":  func(p *engine.Backends) { p.Keys = nil },
 	} {
 		partial := *back
 		strip(&partial)

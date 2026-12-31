@@ -108,12 +108,11 @@ type Sources struct {
 	Research ResearchReader
 	Searcher ResearchSearcher
 
-	// AwaitingRestart is which of Crewlet's own services the company it is
-	// handed turns on that this node serves only once restarted, by the org
-	// projection's keys for them (`engine.Engine.AwaitingRestart`); nil names
-	// none. Asked of the company the projection is being built from rather
-	// than read beside it, for Company's reason: two reads can straddle a
-	// publish.
+	// AwaitingRestart is what the company it is handed turns on that this node
+	// serves only once restarted, by the org projection's key for it: `code`,
+	// or nothing (`engine.Engine.AwaitingRestart`); nil names none. Asked of the
+	// company the projection is being built from rather than read beside it, for
+	// Company's reason: two reads can straddle a publish.
 	AwaitingRestart func(*config.Company) []string
 
 	// Delegated is the access log's verdicts, which `delegated_decisions`
@@ -128,9 +127,13 @@ type Sources struct {
 	// (delegatedcode.go); nil serves none of its three questions.
 	DelegatedCode DelegatedCode
 
-	// ModuleLinks are the link hosts that the company's modules bring, each of
-	// kind [LinkHostModule] (linkhosts.go); nil brings none.
+	// ModuleLinks are the link hosts that the company's modules bring
+	// (linkhosts.go); nil brings none.
 	ModuleLinks func(ctx context.Context) []LinkHost
+
+	// ModuleApps are the apps that the company's modules connect, by the word
+	// each goes by (linkhosts.go); nil brings none.
+	ModuleApps func(ctx context.Context) map[string]ModuleApp
 
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
 	// atlas question.
@@ -192,18 +195,16 @@ type Sources struct {
 	// alone, which offers a suspended person as somebody to hand work to.
 	WithheldContacts func() func(handle string) bool
 
-	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — an Atlassian account
-	// id, an account at a connected app — through the serving node's own chain: its secret
-	// store, then the environment it was handed (the engine's
-	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
-	// resolves them through the same chain ([builtin.Corpus]). Nil reads
-	// the process environment.
+	// Env resolves a `${VAR}` a seat's CONTACT IDS carry (an account at a
+	// connected app) through the serving node's own chain: its secret store, then
+	// the environment it was handed (the engine's LookupSecret). `colleague`
+	// reports those ids, and a seat's own lookup resolves them through the same
+	// chain ([builtin.Corpus]). Nil reads the process environment.
 	//
 	// THE NODE'S CHAIN because the routing that mentions a person resolves
 	// the same fields through it: an id sealed in the store, read from the
 	// process environment, showed no id for a person deliveries still
-	// reached. It resolves contact ids and the `link_hosts` addresses, and
-	// nothing else: who a caller IS is the identity directory's answer.
+	// reached. It resolves contact ids and nothing else: who a caller IS is the identity directory's answer.
 	Env org.EnvLookup
 
 	// CompanyWriters is Tier A's `api.auth.company_writers`: the ids of
@@ -484,12 +485,6 @@ type Sources struct {
 	// a silent integration has to know which half broke.
 	Verifiable func(ctx context.Context) []string
 
-	// Held names, by surface, why its route refuses every delivery although
-	// its material resolved (a Forge product with no cloud id), or is nil
-	// when this process cannot say. Read with Verifiable, from the same
-	// runtime: a held surface's secret is usable and its deliveries still fail.
-	Held func(ctx context.Context) map[string]string
-
 	// Reconciles is what the integration reconcile loop last found for
 	// each surface, or nil when this process cannot say.
 	//
@@ -508,16 +503,6 @@ type Sources struct {
 	// status alone, which names its findings by digest, for a reader that
 	// shows none (the Advisor duty's signature). Nil is "cannot say".
 	ReconcileStatuses func(ctx context.Context) []integration.State
-
-	// Converges reports whether a reconcile pass converges a surface in
-	// this build, or is nil when this process cannot say.
-	//
-	// The one fact the tool roll-up needs that no row carries: the Forge relay
-	// has no pass, so it never gets a report, and without this its card would
-	// read "connecting" for as long as it is configured. Nil is "cannot say", and
-	// the roll-up then reads an unreported surface as connecting rather than
-	// guessing either way.
-	Converges func(kind integration.Kind) bool
 
 	// Work and Pages are Worklet and Doclet, read through this node's
 	// estate router: a data node's copy of each state-log domain — this
@@ -904,8 +889,8 @@ func Register(r *Registry, s Sources) {
 		r.Register("turn_outcomes", Everybody(), s.turnOutcomes)
 		// WHO READ A PAGE, from every data node's days — see pagereads.go.
 		// Gated on the USAGE domain rather than on Doclet's pages: a
-		// read is recorded with its backend, so a company on Confluence
-		// has readers too. Doclet's, as the pages are.
+		// read is recorded with its backend, so a company on another
+		// wiki has readers too. Doclet's, as the pages are.
 		r.Register("page_reads", Requires(iam.GrantDoclet), s.pageReads)
 	}
 	if s.Coord != nil {
@@ -1136,8 +1121,8 @@ func Register(r *Registry, s Sources) {
 		r.Register("sign_in_policy", Requires(iam.GrantAdmin), s.signInPolicy)
 	}
 	// The NATIVE backends, each gated on its own reader: a company can run
-	// Worklet on Confluence, or Doclet on
-	// Jira, and registering the pair together would offer one screen a
+	// Worklet beside a connection's wiki, or Doclet beside a connection's
+	// tracker, and registering the pair together would offer one screen a
 	// question its half of the company cannot answer. Each is its app's —
 	// the tracker's questions the tracker's, the pages' the knowledge
 	// base's — with the overview's cross-app answers (`company_feed`,
@@ -1458,6 +1443,7 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 	// — the seat trail's readers' ([Sources.reach]). See livestate's
 	// mask.go for the split.
 	reach := s.reach(ctx, seat.Handle())
+	words := s.emailWords()
 	answer := map[string]any{
 		"handle":   seat.Handle(),
 		"agent_id": agentID,
@@ -1478,7 +1464,8 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 		// same transcript the live one was, so a reader without the
 		// seat's body is shown each row's columns — when, which phase,
 		// what it cost, its summary — and not its payload.
-		"llm_history": maskHistory(history, reach),
+		// A turn that held emails is shown whoever may read those.
+		"llm_history": maskHistory(words.rows(ctx, history), reach),
 		// The cursor the caller pages with, or "" at the end of the
 		// record. Its absence is why a seat's transcript was a hard fifty
 		// rows with no way past them, while the events it was made of sat
@@ -1497,18 +1484,19 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 	// exactly the kind of trap that survives until something depends on it.
 	if overlay := s.State.AgentOverlay(agentID); overlay != nil {
 		answer["live"] = overlay.For(reach)
+		words.live(ctx, seat.Handle(), overlay.LiveCalls)
 	}
-	return answer, nil
+	return words.noted(answer), nil
 }
 
 // reach is what the asking principal may see of the live state of the seat
-// with handle: its body where the authority table's `audit.seat.read` admits
-// them to the seat — an admin, or its lead — through the SAME decision the
-// seat's turns, memory and sessions are read under, never a second copy
-// of who that is; the work item it is on where they hold Worklet; the
-// company's configuration (which entries served a run, a failure's own text)
-// where they are an admin; and their own record, to which an executor's
-// question may be put.
+// with handle: its body where the authority table's `audit.seat.read` admits them
+// to the seat (an admin, or its lead), THE SAME decision the seat's turns, memory
+// and sessions are read under; the work item it is on where they hold Worklet; the
+// company's configuration (which entries served a run, a failure's own text) where
+// they are an admin; its agent's emails, which the words of a turn that held any ask
+// beside the body, where `email.read` admits them; and their own record, to which a
+// run's question may be put, with whether an email's words in one are theirs to read.
 //
 // AN UNDECIDABLE DECISION IS NO BODY: a chart this node cannot read withholds
 // the transcript and still shows the status, because what is withheld is the
@@ -1524,6 +1512,9 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	r := livestate.Reach{Tracker: principal.Can(iam.GrantWorklet),
 		Record: iam.RecordOwner(principal)}
 	r.Config = readsConfig(ctx)
+	r.Emails = s.mayReadEmailOf(ctx, "agent", handle) == nil
+	r.OwnEmails = authz.Decide(ctx, principal, authz.ActionEmailRead,
+		authz.Object{Kind: authz.KindPerson, ID: r.Record, Owner: r.Record}, s.Chart, s.FleetTime).Allowed
 	switch {
 	case r.Config:
 		r.Body = true
@@ -1659,11 +1650,13 @@ func (s Sources) liveCall(ctx context.Context, p Params) (any, error) {
 	// an empty list included — see [livestate.Overlay.LiveCallSeq].
 	answer := map[string]any{"agent_id": agentID, "handle": handle,
 		"live_calls": []any{}, "live_call_seq": 0}
+	words := s.emailWords()
 	if overlay := s.State.AgentOverlay(agentID); overlay != nil {
 		answer["live_call_seq"] = overlay.LiveCallSeq
 		answer["live_calls"] = livestate.MaskCalls(overlay.LiveCalls, s.reach(ctx, handle))
+		words.live(ctx, handle, overlay.LiveCalls)
 	}
-	return answer, nil
+	return words.noted(answer), nil
 }
 
 // phaseHistory is the seat's finished calls, newest first, as the rows the
@@ -1695,7 +1688,7 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 	}
 	listing, coverage, err := s.Events.SeatPhases(ctx, agentID, before)
 	if err != nil {
-		log.WarnContext(ctx, "agent_history_unavailable", "agent_id", agentID, "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "agent_history_unavailable", "agent_id", agentID, "error", err)
 		return []store.EventRecord{}, "", nil
 	}
 	records := listing.Rows
@@ -1729,7 +1722,8 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 // store filtered, and the difference shows up as rows that vanish when a reader
 // scrolls.
 func (s Sources) events(ctx context.Context, p Params) (any, error) {
-	q, err := s.eventFilters(p)
+	words := s.emailWords()
+	q, err := s.eventFilters(ctx, p, words)
 	if err != nil {
 		return nil, err
 	}
@@ -1764,8 +1758,8 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := listing.Rows
-	return map[string]any{
+	rows := words.rows(ctx, listing.Rows)
+	return words.noted(map[string]any{
 		"events": rows,
 		// The cursor the caller pages with next, echoed rather than left
 		// for a client to assemble: (time, id) is the table's key and a
@@ -1782,7 +1776,7 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 		// is named here, because its rows are simply absent from the page
 		// and nothing else on it could say so.
 		"coverage": coverage,
-	}, nil
+	}), nil
 }
 
 // eventSeries answers the log's own time axis.
@@ -1792,7 +1786,7 @@ func (s Sources) events(ctx context.Context, p Params) (any, error) {
 // show is worse than no bar at all. The store compiles both from one predicate;
 // this makes sure both are handed the same one.
 func (s Sources) eventSeries(ctx context.Context, p Params) (any, error) {
-	filters, err := s.eventFilters(p)
+	filters, err := s.eventFilters(ctx, p, s.emailWords())
 	if err != nil {
 		return nil, err
 	}
@@ -1830,7 +1824,7 @@ func (s Sources) eventSeries(ctx context.Context, p Params) (any, error) {
 // ONE READER, for the reason the store has one predicate: a filter added to the
 // list and forgotten here would draw an axis over a wider set than the rows
 // beneath it, silently.
-func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
+func (s Sources) eventFilters(ctx context.Context, p Params, words *emailWords) (store.ListQuery, error) {
 	q := store.ListQuery{
 		Type:     p.String("type"),
 		Source:   p.String("source"),
@@ -1855,6 +1849,9 @@ func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
 		// records, one migration later. See ADR-0017.
 		WorkKey: p.String("work_key"),
 	}
+	// WHO WROTE TO AN AGENT is an email's to say, so nobody finds it out by
+	// narrowing the log to an address who is not shown it on the rows.
+	q.HideEmailActors = q.Actor != "" && words.may(ctx, "") != nil
 	item, err := workItemParam(p)
 	if err != nil {
 		return store.ListQuery{}, err
@@ -1946,7 +1943,7 @@ func workItemParam(p Params) (string, error) {
 	backend, id, ok := strings.Cut(raw, ":")
 	if !ok || backend == "" || id == "" {
 		return "", fmt.Errorf("%w: work_item=%q is not a work item's identity. "+
-			"Send `<backend>:<id>` (for example `native:<task id>` or `jira:<issue id>`), "+
+			"Send `<backend>:<id>` (for example `native:<task id>`, or a connected tracker's name and its item's id), "+
 			"never its key", ErrBadParams, raw)
 	}
 	return raw, nil
@@ -2077,7 +2074,9 @@ func (s Sources) event(ctx context.Context, p Params) (any, error) {
 		}
 		return nil, err
 	}
-	return EventAnswer{EventRecord: rec, Coverage: coverage}, nil
+	words := s.emailWords()
+	rec = words.row(ctx, rec)
+	return EventAnswer{EventRecord: rec, Coverage: coverage, EmailsWithheld: words.note()}, nil
 }
 
 // trace answers every row sharing one trace.
@@ -2098,12 +2097,13 @@ func (s Sources) trace(ctx context.Context, p Params) (any, error) {
 	// filled (see internal/eventfan), because a trace of exactly the cap
 	// holds every row it has and `len(rows) == cap` would badge a complete
 	// trace as cut.
-	return map[string]any{
+	words := s.emailWords()
+	return words.noted(map[string]any{
 		"trace_id":  id,
-		"events":    trace.Rows,
+		"events":    words.rows(ctx, trace.Rows),
 		"truncated": trace.Total > len(trace.Rows),
 		"coverage":  coverage,
-	}, nil
+	}), nil
 }
 
 // retention answers what the state log's history costs and what is stopping it

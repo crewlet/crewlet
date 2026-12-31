@@ -59,7 +59,7 @@ const (
 
 	// emailSlowFor is how long this server knows that a receiver is slow: twice the longest
 	// wait between two tries of an email, so that each finds it.
-	emailSlowFor = 6 * time.Hour
+	emailSlowFor = 2 * book.TriedAgainWithin
 
 	// emailReadTime is how long this server reads for one step, before its claim. A long thread
 	// is some hundred files, and one takes a tenth of a second. Nobody has measured it.
@@ -67,7 +67,8 @@ const (
 
 	// emailUnreadFor is how long an email may wait that can't be read, until it goes no further:
 	// what a file that somebody restores from a backup may take. A server that can read it, as a
-	// newer one may, has taken it by then. Nobody has measured it.
+	// newer one may, has taken it by then. Nobody has measured it. WHOEVER HAS WAITED FOR A DAY WAITS
+	// NO SECOND ONE for that ([emailTextAwaited]).
 	emailUnreadFor = 24 * time.Hour
 
 	// emailEndAsk is what one attempt at writing down how a step ended may take: several times
@@ -80,6 +81,9 @@ const (
 	emailEndRest     = time.Second
 	emailEndRestMost = 30 * time.Second
 )
+
+// A SLOW RECEIVER IS STILL KNOWN AS ONE AT ITS NEXT TRY, though that has to wait for a place until another try is over.
+var _ [(emailSlowFor - book.TriedAgainWithin - emailTryTime) / time.Second]struct{}
 
 // emailAtOnce brings the next step of an email forward to now, as the book's own clock has it:
 // a moment that has passed counts as that ([email.Outcome.Due]).
@@ -95,7 +99,7 @@ func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since t
 		look, err := emailChecker{e}.Out(ctx, letter)
 		o := email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}
 		if err != nil && ctx.Err() != nil { // Email went off, and that is why.
-			o, err = email.Outcome{Due: emailAtOnce}, nil
+			o, err = email.Outcome{Due: emailAtOnce}, ctx.Err()
 		}
 		return o, err
 	})
@@ -108,7 +112,13 @@ func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road 
 		if message, err = e.signedEmail(ctx, emails, m); err != nil {
 			return err
 		}
-		return e.emailSendingShut() // LAST, since it took a while to read.
+		if err = e.emailNamesAsked(ctx); err != nil {
+			return err
+		}
+		if err = e.emailSendingShut(); err != nil { // LAST, since it took a while to read.
+			return emailShut{err}
+		}
+		return nil
 	}, func(by string) (email.Outcome, error) {
 		return e.tryEmail(ctx, work, emails, road, m, message, by)
 	})
@@ -121,9 +131,6 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 	ready func(ctx context.Context) error, do func(by string) (email.Outcome, error)) error {
 	reading, read := context.WithTimeout(ctx, emailReadTime)
 	defer read()
-	if m.Due.After(since) {
-		since = m.Due
-	}
 	// WHAT IS GIVEN UP IS SO WITHOUT A CLAIM: whoever waits for it gets the fixed sentence.
 	givesUp := func(reason string) error {
 		return emails.End(work, m.ID, "", email.Outcome{State: email.StateStopped, Reason: reason})
@@ -136,12 +143,14 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 		err = ready(reading)
 	}
 	switch {
-	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
-		return givesUp(book.ReasonUnread)
-	case err != nil:
-		return err
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case err != nil:
+		lost, unasked := e.unreadForGood(ctx, emails, since, m, err)
+		if lost {
+			return givesUp(book.ReasonUnread)
+		}
+		return errors.Join(err, unasked)
 	}
 	by := uuid.NewString()
 	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
@@ -155,6 +164,29 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 	return errors.Join(err, e.endEmail(work, emails, m.ID, by, o))
 }
 
+// unreadForGood is whether m goes no further because it can't be read, which err says why. WHOEVER HAS WAITED
+// FOR A DAY WAITS AN HOUR MORE AND NO LONGER, whatever fails, since the fixed sentence needs no file and
+// nobody's account. Where that couldn't leave either no such hour begins: one outage can shut the way out
+// and keep an email from being read. What nobody waits for so long has a day from since, or from when it
+// was due, and only a file that is lost ends it. THE WAIT FOR AN EARLIER EMAIL IS NO FAILURE TO READ m, so no hour
+// of m's own begins with it: the check goes on without that one ([Engine.theirWords]).
+func (e *Engine) unreadForGood(ctx context.Context, emails allEmails, since time.Time, m email.Message, err error) (bool, error) {
+	if m.Due.After(since) {
+		since = m.Due
+	}
+	switch {
+	case errors.Is(err, errEarlierAwaited):
+		return false, nil
+	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
+		return true, nil
+	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), !e.emailMayLeave(),
+		e.email.unread.awaited(m.ID, e.now()):
+		return false, nil
+	}
+	waiting, _, err := emails.List(ctx, email.Filter{Thread: m.Thread, States: []email.State{email.StateAccepted, email.StateHanded}})
+	return slices.ContainsFunc(waiting, func(in email.Message) bool { return in.Late }), err
+}
+
 // hasLeft is whether m was written for a colleague at an address that nobody active in the company
 // has any more. The check let through what only a colleague may read, so it is for nobody now. The
 // fixed sentence tells nothing and goes to them all the same.
@@ -164,7 +196,7 @@ func (e *Engine) hasLeft(ctx context.Context, m email.Message) (bool, error) {
 	}
 	account, _, err := e.emailPeople().At(ctx, m.Party.Address)
 	if err != nil {
-		return false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
+		return false, leftUnread(err)
 	}
 	return account == "", nil
 }
@@ -209,8 +241,9 @@ func (e *Engine) emailChecksAtOnce() int {
 	return max(slots, 1) // Without a model the lane says so ([Engine.emailChecksShut]).
 }
 
-// emailChecksShut is why the first model can't be asked about an email of ours now, in the
-// words that its test has for it, and nil where it can.
+// emailChecksShut is why no email of ours can be checked now, in the words that the first model's test
+// has for it, and nil where one can. WHAT ITS LAST TRIAL FOUND COUNTS, beside what is known without
+// one: a server works on emails before any model has answered it.
 func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Ripe, error) {
 	c := emailChecker{e}
 	if err := e.emailOn(); err != nil {
@@ -219,17 +252,20 @@ func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Rip
 	company := e.Company()
 	m, err := c.model(ctx, company, false)
 	if err == nil {
-		err = c.meter(company, checkFirst).room(ctx)
+		err = c.meter(company, checkFirstOfAll).room(ctx)
 	}
 	if err != nil {
 		return email.Ripe{}, errors.New(m.told(err).Said)
+	}
+	if held := e.emailModelHeld(); held != nil {
+		return email.Ripe{}, errors.New(held.Said)
 	}
 	return email.Ripe{}, nil
 }
 
 // letterOf is m as the check gets it.
 func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message) (email.Letter, error) {
-	l := email.Letter{To: m.Party}
+	l := email.Letter{Kind: m.Kind, To: m.Party}
 	if m.Kind != email.KindAnswer { // The subject of an answer is the other side's.
 		l.Subject = m.Subject
 	}
@@ -237,69 +273,137 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 	if l.Body, err = emails.Body(ctx, m.ID); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	if l.Theirs, err = theirWords(ctx, emails, m.Thread); err != nil {
+	if l.Theirs, err = e.theirThread(ctx, emails, m); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s answers can't be read: %w", m.Agent, err)
 	}
 	return l, nil
 }
 
-// theirWords is what the other side wrote in a thread and an agent has, the newest first, and
-// of a long one as much as the check compares. ONE THAT IS LOST IS NOT PASSED OVER as one that was
-// erased is: nobody meant it to be forgotten, and without it their words could pass for a source.
-func theirWords(ctx context.Context, emails allEmails, thread uuid.UUID) (string, error) {
-	var words strings.Builder
-	f := email.Filter{Thread: thread, States: []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}}
+// theirThread is what the other side wrote in the thread of m and an agent has, the newest first, as much of it
+// as the check compares. Without one that only another server has yet, their words could pass for a source, so
+// the list is brought up to date first. The check never goes on without the email that m answers. Of several that
+// is the newest, and an older one is awaited for an hour like any other.
+func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Message) (string, error) {
+	var words earlierWords
+	var awaited error
+	f := email.Filter{Thread: m.Thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
 	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
-		var page []email.Message
-		var err error
-		if page, more, err = emails.List(ctx, f); err != nil {
+		page, further, err := emails.List(ctx, f)
+		if err != nil {
 			return "", err
 		}
+		var those []email.Earlier
 		for _, in := range page {
-			f.Before, f.BeforeID = in.At, in.ID
-			if in.Out || words.Len() >= mailcheck.MaxTheirs {
-				continue
-			}
-			switch body, err := emails.Body(ctx, in.ID); {
-			case err == nil:
-				words.WriteString(body.Text + "\n\n")
-			case !errors.Is(err, email.ErrLost):
-				return "", err
-			}
+			those = append(those, email.Earlier{ID: in.ID, Name: in.Party.Name})
+			f.Before, f.BeforeID, f.UpToDate = in.At, in.ID, false
 		}
-		more = more && len(page) > 0
+		err = e.theirWords(ctx, emails, &words, those, mailcheck.MaxTheirs, m.Answers)
+		switch {
+		case errors.Is(err, errEarlierAwaited): // Whatever stands further back may be lost too.
+			awaited = err
+		case err != nil:
+			return "", err
+		}
+		more = further && len(page) > 0
 	}
-	return words.String(), nil
+	if awaited != nil {
+		return "", awaited
+	}
+	return words.all(ctx), nil
 }
 
-// emailRoad takes an email to the receiver's own mail server, once ([mailout.Road]).
+// errEarlierAwaited is an email that stands before the one to check, and whose file may come back. The log has it
+// as long as the check waits, so it says what follows.
+var errEarlierAwaited = errors.New("an earlier email of the conversation is lost, and the check goes on without it after an hour")
+
+// earlierWords is what a check is shown of the emails that stand before the one to check, and the numbers of
+// those that it goes on without.
+type earlierWords struct {
+	strings.Builder
+	without []string
+}
+
+// all is that for a check which goes on now. THE LOG NAMES WHAT IT GOES ON WITHOUT, once for each check: a try
+// that still waits for another one doesn't come here, and there is one every minute.
+func (w *earlierWords) all(ctx context.Context) string {
+	if len(w.without) > 0 {
+		log.WarnContext(ctx, "email_checked_without_earlier", "earlier", w.without, "detail", "the files of these emails have "+
+			"been gone or damaged for an hour, so a later one of the conversation is checked without them, and the check is told so")
+	}
+	return w.String()
+}
+
+// theirWords adds to words what those emails say, each below the name that its writer gave in it, and none
+// behind the one that makes them so many bytes. ONE WHOSE FILE IS GONE OR DAMAGED HAS AN HOUR TO COME BACK, then
+// the check goes on without it and is told so, unless it is needed. The rest is read meanwhile, so that the
+// hours of all that are lost run at once. ONE THAT IS NOT IN THE BOOK IS NEVER PASSED OVER, since a server that
+// is behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
+func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *earlierWords, those []email.Earlier, bytes int,
+	needed ...uuid.UUID) error {
+
+	var awaited error
+	for _, m := range those {
+		if words.Len() >= bytes {
+			break
+		}
+		body, err := emails.Body(ctx, m.ID)
+		givenUp := e.email.unread.tried(m.ID, err, e.now())
+		switch {
+		case err == nil:
+			words.WriteString(mailcheck.Before(m.Name, body.Text))
+		case slices.Contains(needed, m.ID), !errors.Is(err, emaildomain.ErrUnreadable):
+			return err
+		case givenUp:
+			words.WriteString(mailcheck.Lost(m.Name))
+			words.without = append(words.without, m.ID.String())
+		default:
+			awaited = fmt.Errorf("%w: email %s: %w", errEarlierAwaited, m.ID, err)
+		}
+	}
+	return awaited
+}
+
+// emailRoad takes an email out of here once: to the receiver's own mail server ([mailout.Road]), or
+// to the company's relay ([emailWayOut]).
 type emailRoad interface {
 	Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error)
 }
 
 // emailRoad is the way that this node's emails leave by.
 func (e *Engine) emailRoad() emailRoad {
-	if e.email.road != nil {
-		return e.email.road
+	straight := e.email.road
+	if straight == nil {
+		outside := e.emailOutside()
+		straight = &mailout.Road{Names: outside.names, Dial: outside.dial, Carrier: e.emailProcesses()}
 	}
-	return &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
+	return emailWayOut{engine: e, straight: straight}
 }
-
-// errEmailKeyUnread is a node that can't sign an email yet.
-var errEmailKeyUnread = errors.New("This server hasn't read the key yet that agents' emails are signed with. " + //nolint:staticcheck // a sentence for people, beside those of the tests
-	"It asks again by itself, and its log says what fails.")
 
 // emailSendingShut is why this server may send no email now, for people to read, and nil where
 // it may.
 func (e *Engine) emailSendingShut() error {
-	if err := e.emailOn(); err != nil {
+	if err := e.emailForbidden(); err != nil {
 		return err
 	}
 	if held := e.emailSendingHeld(); held != nil {
 		return errors.New(held.Said)
 	}
-	if e.emailKey() == nil {
-		return errEmailKeyUnread
+	// BEFORE ITS TEST SAYS SO, which is asked once a minute: the next email would hear the same.
+	return e.emailRelayShut()
+}
+
+// emailMayLeave is whether this server may send an email now ([Engine.emailSendingShut]).
+func (e *Engine) emailMayLeave() bool { return e.emailSendingShut() == nil }
+
+// emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
+// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may find
+// no way, or be turned away, as at a relay that takes so many logins at once and no more.
+func (e *Engine) emailForbidden() error {
+	if err := e.emailOn(); err != nil {
+		return err
+	}
+	if held := e.emailSendingHeld(emailNamesTest, emailOutTest); held != nil {
+		return errors.New(held.Said)
 	}
 	return nil
 }
@@ -344,7 +448,7 @@ func emailTakenBefore(ctx context.Context, emails allEmails, r email.Ripe, m ema
 }
 
 // emailSlow is which receivers' mail servers were slow at the last try from this server, each by
-// the domain of its owner ([mailtext.Owner]), and since when.
+// the domain of its owner ([mailtext.Owner]), or the company's relay by its host, and since when.
 type emailSlow struct {
 	mu    sync.Mutex
 	since map[string]time.Time
@@ -387,14 +491,20 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	defer cut()
 	stays := context.AfterFunc(ctx, cut)
 	defer stays()
+	c := e.Company()
 	receiver, began, soon := mailtext.Owner(m.Party.Address.Domain()), time.Now(), emailSlowTime
+	if relay := c.Config.Email.Relay; relay.On() {
+		// IT IS THE RELAY THAT IS SLOW, and none of the receivers behind it. So it has the whole try
+		// the next time, and every place, since no email gets past it.
+		receiver = string(relay.Host)
+	}
 	if slices.Contains(e.email.slow.receivers(), receiver) {
 		soon = emailTryTime
 	}
 	early := time.AfterFunc(soon, cut)
 	defer early.Stop()
 	leaves := false // Whether the other server may have the whole email.
-	said, err := road.Try(try, mailout.Envelope(e.Company().Config.Email.ServerName, m), message, func(ctx context.Context) error {
+	said, err := road.Try(try, mailout.Envelope(c.Config.Email.SendsAs(), m), message, func(ctx context.Context) error {
 		if lost := emails.Ahead(ctx, m.ID, by); lost != nil {
 			return lost
 		}
@@ -402,16 +512,19 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 		if !stays() || !early.Stop() {
 			return errEmailCut
 		}
-		shut := e.emailSendingShut()
-		leaves = shut == nil
-		return shut
+		no := e.emailForbidden()
+		leaves = no == nil
+		return no
 	})
 	o, came := triedEmail(said, err)
+	noLogin, _ := errors.AsType[*smtptalk.NoLogin](err)
 	switch {
 	case leaves, o.State != "", errors.Is(err, email.ErrLost): // What was said is what counts.
 	case ctx.Err() != nil:
 		// WHATEVER THE ROAD MAKES OF IT, which can be that nobody answered.
-		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", nil
+		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", ctx.Err()
+	case noLogin != nil:
+		o, came, err = email.Outcome{Reason: e.relayFault(c, noLogin)}, string(smtptalk.Later), nil
 	case try.Err() != nil:
 		o, came, err = email.Outcome{Reason: "it took longer than a try may"}, string(smtptalk.Later), nil
 	}
@@ -426,7 +539,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 func (e *Engine) signedEmail(ctx context.Context, emails allEmails, m email.Message) ([]byte, error) {
 	key := e.emailKey()
 	if key == nil {
-		return nil, errEmailKeyUnread
+		return nil, errors.New(emailKeyless.Said)
 	}
 	house, domain := emailHouse(e.Company()), m.Return.Domain()
 	var message []byte
@@ -450,7 +563,7 @@ func (e *Engine) signedEmail(ctx context.Context, emails allEmails, m email.Mess
 
 // emailHouse is the company as its agents' emails show it.
 func emailHouse(c *Company) mailout.House {
-	return mailout.House{Company: c.Config.Name, Domain: c.Config.Email.Domain, Contact: c.Config.Email.Contact,
+	return mailout.House{Company: c.Config.Name, Domain: string(c.Config.Email.Domain), Contact: c.Config.Email.Contact,
 		Footer: c.Config.Email.Footer, Agent: func(handle string) string {
 			if seat := c.Org.AgentSeatByHandle(handle); seat != nil {
 				return seat.Name

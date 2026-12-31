@@ -42,9 +42,9 @@ func (f *Fleet) PutPositions(_ context.Context, p coord.NodePositions) error {
 	return nil
 }
 
-// Positions reads every node's row, each with the instant it was stored, in
-// node order so two captures of one estate are diffable.
-func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
+// ReadablePositions reads every node's row, each with the instant it was stored, in
+// node order so two captures of one estate are diffable. None is unread: nothing here has to decode.
+func (f *Fleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]coord.NodePositions, 0, len(f.positions))
@@ -53,13 +53,7 @@ func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
 		row.Domains = maps.Clone(row.Domains)
 		out = append(out, row)
 	}
-	return out, nil
-}
-
-// ReadablePositions is [Fleet.Positions]: nothing here has to decode.
-func (f *Fleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	rows, err := f.Positions(ctx)
-	return rows, nil, err
+	return out, nil, nil
 }
 
 // PositionsOf reads one node's row.
@@ -205,48 +199,6 @@ func (f *Fleet) ForgetBackupPoint(_ context.Context, owner string) error {
 	return nil
 }
 
-// PutAdmission records that a node is about to publish.
-func (f *Fleet) PutAdmission(_ context.Context, a coord.Admission) error {
-	if err := a.Validate(); err != nil {
-		return err
-	}
-	if err := holdRecord(coord.AdmissionKey(a.NodeID), a, coord.SmallValueBytes); err != nil {
-		return err
-	}
-	if a.At.IsZero() {
-		a.At = time.Now().UTC()
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.admissions == nil {
-		f.admissions = map[string]coord.Admission{}
-	}
-	a.StoredAt = stamp[coord.InPositions](f)
-	f.admissions[a.NodeID] = a
-	return nil
-}
-
-// Admissions reads every node's, in node order so two captures are diffable.
-func (f *Fleet) Admissions(_ context.Context) ([]coord.Admission, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]coord.Admission, 0, len(f.admissions))
-	for _, node := range slices.Sorted(maps.Keys(f.admissions)) {
-		out = append(out, f.admissions[node])
-	}
-	return out, nil
-}
-
-// ForgetAdmission withdraws one, conditional on the incarnation holding it.
-func (f *Fleet) ForgetAdmission(_ context.Context, nodeID, incarnation string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if held, found := f.admissions[nodeID]; found && held.Incarnation == incarnation {
-		delete(f.admissions, nodeID)
-	}
-	return nil
-}
-
 // PutCaptureStamp writes a node's capture stamp record, stored at the twin's
 // own instant. See the KV backend.
 func (f *Fleet) PutCaptureStamp(_ context.Context, r coord.CaptureStampRecord) error {
@@ -334,20 +286,16 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// NodeRecords reads of every node what read asks for. See the KV backend.
+// NodeRecords reads of every node what read asks for, none of it unread: nothing here has to decode.
+// See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (out coord.NodeRecords, err error) {
 	if read.Positions {
-		if out.Positions, err = f.Positions(ctx); err != nil {
+		if out.Positions, _, err = f.ReadablePositions(ctx); err != nil {
 			return out, err
 		}
 	}
 	if read.Clocks {
 		if out.Clocks, err = f.Clocks(ctx); err != nil {
-			return out, err
-		}
-	}
-	if read.Admissions {
-		if out.Admissions, err = f.Admissions(ctx); err != nil {
 			return out, err
 		}
 	}

@@ -34,8 +34,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
+	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -142,8 +142,8 @@ type invocation struct {
 // knobs configure the process's one logger and are read from the process.
 func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) {
 	// A stored-value read that failed part way stops the command with a panic:
-	// the lookup has no error to return and its only other answer, unset, mints
-	// over a working secret ([readFailed]). Answered here as the command's
+	// the lookup has no error to return and its only other answer, unset, is
+	// untrue ([readFailed]). Answered here as the command's
 	// failure; any other panic is a bug and goes on.
 	defer func() {
 		if r := recover(); r != nil {
@@ -288,8 +288,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "jira", "confluence":
-		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
 		return fmt.Errorf("unknown command %q", cmd)
@@ -329,15 +327,16 @@ Usage:
                               row it produced and which nothing undoes
   crewlet objects status      Where the company's files are kept, and what the
                               object store's collector last found missing
-  crewlet objects migrate     Move the company's files to an S3 bucket: copy on a
-                              live fleet, then -final in maintenance mode
+  crewlet objects give-up <store>  Have the company's files go on without a store
+                              that is gone for good, one that they are being moved
+                              out of; without -confirm, say what that comes to
   crewlet gitlet <cmd>        Gitlet: status, verify a node's cache,
                               import a repository the node fetches (or -local, pushed
                               from this machine), export a bundle, purge-unreachable
                               (credential is git's helper)
   crewlet fleet restart <node>  Have a node finish its work, go down and start again
-                              (-mode for that start alone, -now not to wait, -wait
-                              to follow it); one goes at a time, unless -force
+                              (-now not to wait, -wait to follow it); one goes at
+                              a time, unless -force
   crewlet fleet drain <node>  Have a node finish its work and take no more, still
                               serving, until it is restarted
   crewlet fleet stop <node>   Have a node finish its work, go down and stay so until
@@ -415,8 +414,6 @@ Usage:
                               program in
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
-  crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
-  crewlet confluence <cmd>    Register the inbound hooks
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -1182,7 +1179,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	if err != nil {
 		return err
 	}
-	nodeID, nodeMode, dev := planned.nodeID, planned.mode, planned.dev
+	nodeID, dev := planned.nodeID, planned.dev
 	if dev != nil {
 		// Loud, every boot: the whole surface is open to this machine.
 		log.Warn("api_dev_principal_enabled",
@@ -1199,17 +1196,6 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	start.kept = true
 	nodeLog, endNodeLog := keepLog(boot)
 	ends = append(ends, release, endNodeLog)
-	// But for the one start a restart was asked to be in another ([nodestart]).
-	asked, err := start.node.AskedMode()
-	switch {
-	case err != nil:
-		log.Warn("start_mode_unread", "error", err.Error(), "mode", nodeMode,
-			"hint", "whether this start was asked to run in a mode of its own couldn't be read, so "+
-				"it runs as its command line says")
-	case asked != "":
-		log.Info("start_mode_asked", "mode", asked, "command_line", nodeMode)
-		nodeMode = asked
-	}
 	// Tier A's advisories ([logBootstrapAdvisories]), said on every start only
 	// here: after every refusal Tier A can draw ([validateFolded]), where a
 	// warning is noise; after the log file attaches; and after every flag
@@ -1286,7 +1272,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	start.process = incarnation.New(nodeID)
 	e, plan, err := bootEngine(ctx, boot, seed, stored,
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
-			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
+			opts.Metrics, opts.NextStart = recorder, nextStart
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
 			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
@@ -1596,6 +1582,9 @@ type httpSurface struct {
 	// auth is the sign-in surface, whose post-answer work (a stale
 	// password's rewrite) must stop before the engine its writes go to.
 	auth *authapi.Service
+	// setup is the setup surface, whose checks outlive the requests that asked
+	// for them and must give their integrations back before the engine goes.
+	setup *setupapi.Service
 	// runs and turns read the durable run record and the turn record back
 	// over the projection every interval; they write into it, so stop before
 	// the app.
@@ -1709,6 +1698,10 @@ func (s *httpSurface) stop(ctx context.Context, log *slog.Logger) {
 	// the same grace.
 	if s.auth != nil {
 		s.auth.Stop(grace)
+	}
+	// Likewise the checks of an integration that people asked for.
+	if s.setup != nil {
+		s.setup.Stop(grace)
 	}
 	log.InfoContext(ctx, "api_stopped")
 }
@@ -1844,11 +1837,6 @@ func artifactDataSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	return surface, &queries.ArtifactDataSource{Gate: gate, Reads: data}, rooms, nil
 }
 
-// companySecrets reads verification material from the engine's current epoch
-// on every request: a receiver holding a captured one would keep rejecting
-// deliveries signed with a rotated secret, looking like an attack until restart.
-func companySecrets(e *engine.Engine) webhooks.Secrets { return e.WebhookSecrets() }
-
 // companySurface is the config surface a node writes the company document
 // through, or nil on a node that holds no estate (see [runEngine]): the
 // surface refuses a write taking away a held human seat, and without `data`
@@ -1863,6 +1851,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		Store: e.Backends().Store, Cipher: cipher,
 		// Each MCP server's OAuth grant, which removing the server revokes.
 		Grants: e,
+		// What the fleet recorded of a connection that ends, or is made anew.
+		Statuses: e.Backends().Fleet,
 		// The activation pointer; without it every /config write reached a nil plane.
 		Plane: e.Backends().Fleet,
 		// The nudge, so a change lands on every node in milliseconds, not
@@ -1881,7 +1871,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// ([config.TierWarnings]), as `crewlet validate` compares; what the
 		// node resolved is the apply's log line ([config.NodeTierWarnings]).
 		TierWarnings: func(c *config.Company) []config.Warning {
-			return append(config.TierWarnings(boot, c), engine.BoxCredentialWarnings(c)...)
+			return append(config.TierWarnings(e.Backends().Over(boot), c), engine.BoxCredentialWarnings(c)...)
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
 		SignInLimits: boot.API.Auth.SignInLimits(),
@@ -1903,6 +1893,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The credential store /secrets writes: removing an MCP server offers
 		// the values only it read and deletes those the caller names.
 		Secrets: fleetsecrets.New(e.Backends().Fleet, cipher),
+		// And what the whole fleet's settings read of it, which none deletes.
+		FleetReads: e.FleetSettings().References,
 	})
 }
 
@@ -2014,15 +2006,15 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
-		ActiveKeyID: boot.Secrets.ActiveKeyID,
-		// The identity estate's half of a rotation and the access log's
-		// commands, and the assistant's, the executor sessions' and the
-		// waiting harness memory's, which a rotation waits out.
+		// What a rekey moves beside the store's rows, the identity estate's
+		// values and the access log's commands, and what it leaves and the
+		// listing counts: the assistant's, the executor sessions' and the
+		// waiting harness memory's.
 		Identity: keyring, Assistant: assistantValues, Executor: executorValues,
 		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads
 		// re-activates its revision (ADR-0070) through `POST /config/reload`'s Reload.
-		Config: configSurface,
+		Config: configSurface, FleetReads: e.FleetSettings().References,
 	})
 	if err != nil {
 		return nil, err
@@ -2223,7 +2215,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 					// unreachable coordination store is no evidence about
 					// anybody's integrations, and the two send an operator
 					// opposite ways.
-					log.Warn("integration_status_unreadable", "error", err)
+					log.Log(ctx, logging.UnreadLevel(ctx), "integration_status_unreadable", "error", err)
 					return nil
 				}
 				return states
@@ -2234,14 +2226,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				//nolint:govet // shadow: scoped to this block; see .golangci.yml
 				states, err := e.IntegrationStatuses(ctx)
 				if err != nil {
-					log.Warn("integration_status_unreadable", "error", err)
+					log.Log(ctx, logging.UnreadLevel(ctx), "integration_status_unreadable", "error", err)
 					return nil
 				}
 				return states
 			},
-			// Which surfaces a pass converges, so the roll-up can tell one
-			// awaiting its first report from one that never gets any.
-			Converges: e.Converges,
 			// The durable record of every detached executor, whole: the board
 			// needs the row's own facts (branch, pause TTL, bridge call log)
 			// the live panel lacks. The fleet's record, since a run is
@@ -2329,10 +2318,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// (internal/backup). The engine's one service, so a request and the
 		// node's own schedule never copy at once.
 		Backup: e.Backups(),
-		// The move of the company's files to S3, which only the engine can
-		// make: it reads the objects and the estate naming them, and ends
-		// with the fleet's coordination record.
-		Objects: e,
 		// The runtime audit goes onto this node's own queue, whose publish
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
@@ -2368,12 +2353,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// whichever node the load balancer picks, so a node-local claim
 		// would suppress nothing.
 		Inbound: api.Inbound{
-			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
 			Publisher:  e.Backends().Queue,
 			Claims:     e.Backends().Fleet,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
-			CloudIDs:   e.AtlassianCloudIDs(),
 			Modules:    e.WebhookModules(),
 		},
 	}
@@ -2424,7 +2407,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// half kept elsewhere is a question this node does not have. See
 	// [api.NativeSources], which sets every one or none.
 	api.NativeSources(e).Into(&opts.Sources)
-	// Settings > Models: the model routes, writing through the config
+	// Settings › Models & Fleets: the model routes, writing through the config
 	// surface and the fleet's store under one keyring, audited on this node's
 	// queue, and the questions reading every model's state. A failure returns
 	// without a surface, so it closes the assistant, as every path after the
@@ -2511,6 +2494,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 
 	surface := &httpSurface{
 		app: app, projector: projector, runs: runs, turns: turns, seeding: seeding, auth: humans.SignIn,
+		setup:    setupSurface,
 		drainGit: app.DrainGit, assistant: assistantSvc, bridge: e.Bridge(),
 	}
 	// The public listener was bound by the rule the app serves one by
@@ -3128,28 +3112,32 @@ func operatorLogFormat() logging.Format {
 }
 
 // engineConfigWriter is the engine's own way back onto the company: the same
-// PATCH /config surface every other write uses — one merge, one validation,
-// one compare-and-set onto the document.
+// config surface every other write uses — one validation, one compare-and-set
+// onto the document.
 type engineConfigWriter struct{ surface *configapi.Service }
-
-func (w engineConfigWriter) Apply(ctx context.Context, patch []byte, summary string,
-	by iam.Actor) error {
-
-	_, err := w.surface.Apply(ctx, configapi.ApplyRequest{
-		Patch: patch, Summary: summary, By: by,
-	})
-	return err
-}
 
 // Disconnect is the one write of a disconnect: the block gone and the agents
 // on through it turned off, as one revision ([configapi.Service.Disconnect]).
 func (w engineConfigWriter) Disconnect(ctx context.Context, kind integration.Kind, summary string,
-	by iam.Actor) ([]string, error) {
+	by iam.Actor, still func(context.Context) error) ([]string, error) {
 
 	done, err := w.surface.Disconnect(ctx, configapi.DisconnectRequest{
-		Kind: string(kind), Summary: summary, By: by,
+		Kind: string(kind), Summary: summary, By: by, Still: still,
 	})
-	return done.SeatsOff, err
+	return done.SeatsOff, disconnectFault(err)
+}
+
+// disconnectFault says of a disconnect's failed write whether the company's
+// settings refused it, or nobody did and the next tick makes it again.
+func disconnectFault(err error) error {
+	var raced *configapi.RacedError
+	switch {
+	case errors.As(err, &raced):
+		return fmt.Errorf("%w: %w", integration.ErrDisconnectUnavailable, err)
+	case configapi.RefusedByCompany(err):
+		return fmt.Errorf("%w: %w", integration.ErrBlockNotRemoved, err)
+	}
+	return err
 }
 
 // Reload re-activates the current document, so a pass that sealed a

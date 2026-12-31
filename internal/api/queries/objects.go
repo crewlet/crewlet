@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
@@ -81,10 +82,24 @@ type ObjectCollect struct {
 	Aged       int       `json:"aged"`
 	Deleted    int       `json:"deleted"`
 	Referenced int       `json:"referenced"`
-	Abandoned  int       `json:"abandoned"`
-	Skipped    string    `json:"skipped,omitempty"`
-	SweepError string    `json:"sweep_error,omitempty"`
-	Error      string    `json:"error,omitempty"`
+
+	// Kept is how many objects that no row names it left there for the sake
+	// of Held, another company's collector, which is absent where none is.
+	Kept int          `json:"kept"`
+	Held *ObjectsHeld `json:"held,omitempty"`
+
+	Abandoned  int    `json:"abandoned"`
+	Skipped    string `json:"skipped,omitempty"`
+	SweepError string `json:"sweep_error,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ObjectsHeld is another company's collector that works in the same place, for
+// whose files' sake this company's deletes nothing there, rendered.
+type ObjectsHeld struct {
+	Left   time.Time `json:"left"`
+	Until  time.Time `json:"until"`
+	Beside bool      `json:"beside"`
 }
 
 // ObjectAudit is the last audit attempt, rendered, and what the last audit to
@@ -125,9 +140,12 @@ func RenderObjects(r engine.CollectionReport) FleetObjects {
 	if c := r.Status.Collect; !c.At.IsZero() {
 		out.Collect = &ObjectCollect{
 			At: c.At, Completed: c.Completed, Listed: c.Listed, Aged: c.Aged,
-			Deleted: c.Deleted, Referenced: c.Referenced, Abandoned: c.Abandoned,
+			Deleted: c.Deleted, Referenced: c.Referenced, Kept: c.Kept, Abandoned: c.Abandoned,
 			Skipped: c.Skipped, SweepError: c.SweepError,
 			Error: c.Error,
+		}
+		if h := c.Held; h != nil {
+			out.Collect.Held = &ObjectsHeld{Left: h.Left, Until: h.Until, Beside: h.Beside}
 		}
 	}
 	if a := r.Status.Audit; !a.At.IsZero() {
@@ -165,7 +183,7 @@ func (s Sources) objects(ctx context.Context) FleetObjects {
 	r, found, err := s.Objects.ObjectCollection(ctx)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "fleet_objects_unavailable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_objects_unavailable", "error", err)
 		return FleetObjects{State: ObjectsUnavailable}
 	case !found:
 		return FleetObjects{State: ObjectsNotYet}

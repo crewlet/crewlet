@@ -45,11 +45,13 @@ func WaitsThrough(at Position) Position { return waitsThrough(at) }
 // of its own rather than a branch reachable only through a loop.
 func CurrentThrough(at, released Position) Position { return currentThrough(at, released) }
 
-// StanceAt is a runner standing at at, with nothing reached past it, as a
+// StanceAt is r standing at at, with nothing reached past it, as a
 // reading of the log's end pairs it ([Runner.ObserveEnd]): a case names
 // positions no runner stands at (the zero before its loop loads the row, a
 // checkpoint from before a reanchor).
-func StanceAt(at Position) Stance { return Stance{At: at, reached: at} }
+func (r *Runner) StanceAt(at Position) Stance {
+	return Stance{At: at, reached: at, shortEnds: r.Stance().shortEnds}
+}
 
 // LogTrackerTo points a tracker's transition lines at a logger a case reads:
 // the lines (when an alarm started, how long it stood) are half of what a
@@ -66,4 +68,9 @@ func FetchArtefactReporting(ctx context.Context, nc *nats.Conn, offer Offer, des
 	return fetchArtefact(ctx, nc, offer, dest, transferPace{
 		wait: TransferChunkWait, report: report, log: loggerOr(logger),
 	})
+}
+
+// ReadOnBy is [ReanchorInputs.readOn] for this package's own tests: who of in's evicted nodes can read on.
+func (in ReanchorInputs) ReadOnBy(ctx context.Context, places LogPlaces) ([]ReadsOn, error) {
+	return in.readOn(ctx, places)
 }

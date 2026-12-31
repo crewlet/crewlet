@@ -187,12 +187,12 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	var c changes
 	c.factOf("agent", "Agent", agent)
 	c.move("enabled", title, onWords(before.Enabled), onWords(after.Enabled))
-	c.move("level", title+" role", levelWords(offer, before.Level), levelWords(offer, after.Level))
+	c.move("level", title+" role", offer.LevelName(before.Level), offer.LevelName(after.Level))
 	for _, p := range offer.Permissions {
 		c.move("permissions."+p.Key, p.Name, before.Permissions[p.Key].Label(),
 			after.Permissions[p.Key].Label())
 	}
-	c.move("scope", "Scope", scopeWords(before.Scope), scopeWords(after.Scope))
+	c.move("scope", "Scope", scopeWords(offer, before.Scope), scopeWords(offer, after.Scope))
 	step := 0
 	for _, sp := range plan.Plans {
 		if sp.Handle != seat.Handle || sp.Lane != lane {
@@ -350,11 +350,12 @@ func accessLevel(offer seataccess.Options, named, title string) (string, error) 
 	}); i >= 0 {
 		return offer.Levels[i].ID, nil
 	}
-	var ids, offered []string
+	var ids []string
+	var said, offered []words.Said
 	for _, l := range offer.Levels {
-		offered = append(offered, l.Name)
+		offered = append(offered, words.Said(seataccess.SaidName(l.Name)))
 		if strings.EqualFold(l.Name, named) {
-			ids = append(ids, l.ID)
+			ids, said = append(ids, l.ID), append(said, words.Said(seataccess.SaidName(l.ID)))
 		}
 	}
 	switch len(ids) {
@@ -365,7 +366,7 @@ func accessLevel(offer seataccess.Options, named, title string) (string, error) 
 			ErrInvalidArguments, title, named, words.Or(offered))
 	}
 	return "", fmt.Errorf("%w: %s offers %d roles called %q; name one by its id: %s",
-		ErrInvalidArguments, title, len(ids), named, words.Or(ids))
+		ErrInvalidArguments, title, len(ids), named, words.Or(said))
 }
 
 // redecode reads a decoded answer into a typed one.
@@ -384,29 +385,16 @@ func onWords(on bool) string {
 	return "Off"
 }
 
-// levelWords is a level by the vendor's name for it.
-func levelWords(offer seataccess.Options, id string) string {
-	if id == "" {
-		return ""
-	}
-	// A SET OF LEVELS (Confluence's space permissions by operation) is
-	// named level by level, as the picker draws it.
-	if levels, ok := offer.LevelsOf(id); ok {
-		names := make([]string, 0, len(levels))
-		for _, level := range levels {
-			names = append(names, level.Name)
-		}
-		return strings.Join(names, ", ")
-	}
-	return id
-}
-
-// scopeWords is a scope as a list, or the vendor's default reach.
-func scopeWords(scope []string) string {
+// scopeWords is a scope as a list of the vendor's names, or its default reach.
+func scopeWords(offer seataccess.Options, scope []string) string {
 	if len(scope) == 0 {
 		return "Default reach"
 	}
-	return strings.Join(scope, ", ")
+	named := make([]string, 0, len(scope))
+	for _, entry := range scope {
+		named = append(named, offer.ScopeName(entry))
+	}
+	return strings.Join(named, ", ")
 }
 
 // AccessSeatRoute is one agent's lane at one integration, in words.

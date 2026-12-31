@@ -396,21 +396,26 @@ func TestAStoredSkillFileTheLaunchSkippedIsNamedBesideItsSkill(t *testing.T) {
 // its harness's state files holds nothing the run removed
 // ([memoryStore.StateFiles]), and a note's file declared so would lose the text
 // moved into it. So a new one answers here, and each declared is one a row keeps.
+// One of its configuration has answered by its kind ([executorkeep.LeftOut.Holds]).
 //
-// Mutations, each red: drop a state file's declaration; declare MEMORY.md one.
+// Mutations, each red: drop a state file's declaration; declare MEMORY.md one, or
+// settings.json; hold Claude Code's folder as notes.
 func TestEveryFileARowNamesApartHoldsTextOrIsDeclaredState(t *testing.T) {
 	t.Parallel()
 	// Each path a row names that may hold a note's text.
-	text := []string{"MEMORY.md", "USER.md", ".archive", "observations"}
+	text := []string{"MEMORY.md", "USER.md", ".archive", "observations", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md",
+		"AGENTS.override.md"}
 	named := 0
 	for harness, row := range harnessMemory {
 		paths := Paths{Home: "/home/user"}
 		var files []string
 		for f := range row.Formats {
-			files = append(files, row.homeRel(paths, f))
+			if row.kindAt(paths, f) != executorkeep.FileConfig {
+				files = append(files, row.homeRel(paths, f))
+			}
 		}
 		for _, s := range row.Scopes {
-			if s.File {
+			if s.File && s.Kind != executorkeep.FileConfig {
 				files = append(files, row.homeRel(paths, s.stored()))
 			}
 		}

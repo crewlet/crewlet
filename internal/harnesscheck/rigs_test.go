@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -73,9 +74,8 @@ type rig struct {
 	// says nothing of a request a sub-agent lost: what does is read in the box, and is
 	// held to one a sub-agent loses.
 	delegates string
-	// leavesAgent leaves a sub-agent at work beside the run's agent, for a harness whose
-	// runner stops one itself as the engine ends the run: the harness tells its agent of
-	// that in a turn of its own, whose words are none of the run's ([fact.asksAtOnce]).
+	// leavesAgent leaves a sub-agent at work as the run's agent answers, nil for a harness
+	// that has none beside its agent: a run of its waits for one, or ends with it.
 	leavesAgent *handing
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
@@ -85,6 +85,29 @@ type rig struct {
 	// own run as a session starts, saying nothing: what the harness writes of it comes
 	// before what it says it started with, which the runner's check looks for.
 	startHook map[string]string
+	// ownSettings is the settings file, by path below the home, a run has entries in beside a
+	// person's, with a field in it that no release knows, and one in a server of theirs, and what
+	// it names beside it. The first run's home has it: what stands in it after the run is what a
+	// person has left.
+	ownSettings map[string]string
+	// homeSkills is the directory, by path below the home, its runs' own skills are written in
+	// where the home keeps a person's, "" for a harness given them another way.
+	homeSkills string
+	// ownFiles is what a run writes for itself in its harness's own folder and where it starts, by
+	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
+	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
+	// and where it leads, below the home both; ownFault the setting among them for which the
+	// harness would read none of its file, or the file, for which it would read none of its kind.
+	ownFiles map[string]string
+	ownWords []string
+	ownLinks map[string]string
+	ownFault executorkeep.LeftOut
+	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
+	// to a file the harness keeps more in, by that file's path below the home.
+	ownAdds map[string]ownAdd
+	// installs is the command by which a run has its harness install the plugins {PLUGINS} of the
+	// marketplace whose repository is at {MARKET}, "" for a harness whose plugins no seat keeps.
+	installs string
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -97,6 +120,11 @@ type rig struct {
 	// the run held to no cap and its web allowed ([fact.offersEveryOther]).
 	asPerson string
 	refused  []string
+	// refusal is how a harness with no switch for those, which offers a run each all the
+	// same, answers a call of one that the run's hook refused, and barred what a call of
+	// each takes ([fact.refusesEach]).
+	refusal string
+	barred  map[string]map[string]any
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -109,12 +137,27 @@ type rig struct {
 	edge *edge
 }
 
-// handing is a harness's tool that hands a sub-agent its work, and what a call of it takes
-// beside that. It is called by name whether a request lists it or not: Qwen Code keeps its own
-// behind its tool search and takes the call all the same (0.33.1).
+// handing is a harness's tool that hands a sub-agent its work, as brief, and what a call of
+// it takes beside that. It is called by name whether a request lists it or not: Qwen Code
+// keeps its own behind its tool search and takes the call all the same (0.33.1).
+//
+// group is the namespace the tool is called in, where its harness has it in one: Codex takes
+// no call of a tool of its own by the name alone. told is a harness that tells its agent of a
+// sub-agent its runner stopped as the engine ended the run, in a turn whose words are none of
+// the run's ([fact.asksAtOnce]). untold is one that opens no turn on a sub-agent's end, so the
+// run's box puts what that one answered in the message that says it ended
+// ([fact.wakesOnceItEnds]; Codex, measured on 0.180.0).
 type handing struct {
-	tool string
-	args map[string]any
+	tool, group, brief string
+	args               map[string]any
+	told, untold       bool
+}
+
+// call hands a sub-agent words.
+func (h *handing) call(words string) wiretest.Call {
+	args := maps.Clone(h.args)
+	args[h.brief] = words
+	return wiretest.Tool{Name: h.tool, Namespace: h.group}.Call(args)
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -145,6 +188,18 @@ const openCodeProvider = `{"providers":{"standin":{"package":"@opencode/ai/provi
 const hermesProvider = "model:\n  provider: openrouter\n  base_url: \"{URL}/v1\"\n  default: stand-in\n" +
 	"  context_length: 100000\n"
 
+// unknownField is a setting no harness has.
+const unknownField = "crewlet_check_of_a_field_nobody_knows"
+
+// ownTOML and ownJSON are a person's settings with [unknownField] in them and in a server.
+const (
+	ownTOML = unknownField + " = \"kept\" # theirs\n\n[mcp_servers.theirs]\ncommand = \"true\"\nenabled = false\n" + unknownField + " = \"kept\"\n"
+	ownJSON = `{"` + unknownField + `": "kept", "mcpServers": {"theirs": {"command": "true", "enabled": false, "` + unknownField + `": "kept"}}}` + "\n"
+)
+
+// leftName is what an agent calls the work it leaves a sub-agent at ([rig.leavesAgent]).
+const leftName = "left at work"
+
 // key is the one credential every rig signs in with: a word, since nothing
 // checks it.
 const key = "stand-in-not-a-key"
@@ -163,25 +218,67 @@ var rigs = map[string]rig{
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
-		edge:           &edge{slack: 200, counts: claudeCounts},
-		startsTrusted:  true,
-		unreviewed:     map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-		startHook:      map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
-		delegates:      "Agent",
+		edge:          &edge{slack: 200, counts: claudeCounts},
+		startsTrusted: true,
+		unreviewed:    map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+		startHook:     map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
+		delegates:     "Agent",
+		leavesAgent: &handing{tool: "Agent", brief: "prompt", args: map[string]any{"description": leftName,
+			"subagent_type": "general-purpose", "run_in_background": true}},
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
+		ownFiles: map[string]string{".claude/CLAUDE.md": ownRule + "\n",
+			".claude/agents/" + ownAgent + ".md":          "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it.\n",
+			".claude/skills/" + ownSkill + "/SKILL.md":    "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".claude/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`,
+			// Read where no CLAUDE.md stands beside it.
+			"workspace/AGENTS.md":                                 workRule + "\n",
+			"workspace/.claude/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.claude/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.claude/settings.json":                     `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + workHookWord + `"}]}]}}`},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
+		ownAdds: map[string]ownAdd{
+			".claude.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
+				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
+			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
+				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
+		installs: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
+			`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
 	},
 	executor.CodexName: {
-		model:  "stand-in",
-		listed: codexModel,
-		auth:   harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		homeSkills: ".codex/skills",
+		model:      "stand-in",
+		listed:     codexModel,
+		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" +
+			"model_instructions_file = \"house.md\"\n" + ownTOML +
+			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n",
+			".codex/house.md": "Do as you are asked.\n"},
+		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
+			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
+			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".codex/rules/default.rules":                         `prefix_rule(pattern=["touch", "own"], decision="forbidden")` + "\n",
+			".codex/rules/faulty.rules":                          "prefix_rule(\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":        "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                workRule + "\n",
+			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workSkill},
+		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFault: executorkeep.LeftOut{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
 		toolSwitches: "`codex features list`, and the `agents` and `tools` tables of its configuration",
 		handsUnseen:  true,
-		edge:         &edge{},
+		// As its own models call it (0.180.0); one it does not know is offered another, in
+		// `multi_agent_v1`, with no name to give.
+		leavesAgent: &handing{tool: "spawn_agent", group: "collaboration", brief: "message", untold: true,
+			args: map[string]any{"task_name": strings.ReplaceAll(leftName, " ", "_")}},
+		edge: &edge{},
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
@@ -190,15 +287,17 @@ var rigs = map[string]rig{
 
 		cutReplies: true,
 		extracts:   true,
-		leavesAgent: &handing{tool: "agent", args: map[string]any{"subagent_type": "general-purpose",
-			"run_in_background": true}},
+		leavesAgent: &handing{tool: "agent", brief: "prompt", told: true, args: map[string]any{"description": leftName,
+			"subagent_type": "general-purpose", "run_in_background": true}},
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
 		home:        map[string]string{".config/opencode/opencode.json": openCodeProvider},
 		hostSeeds:   map[string]string{".crewlet-config/opencode.json": openCodeProvider},
 		handsUnseen: true,
-		edge:        &edge{},
+		leavesAgent: &handing{tool: "subagent", brief: "prompt", args: map[string]any{"description": leftName,
+			"agent": "general", "background": true}},
+		edge: &edge{},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
@@ -207,19 +306,28 @@ var rigs = map[string]rig{
 		// 1.0.129 counted the brief and what it adds at 31 to 43 tokens, and two
 		// sessions alike up to 23 apart: a point read some 170 high goes red, or 100
 		// low. The engine leaves 1,024 (copilotBoxBytes).
-		edge: &edge{slack: 200, words: true, spread: 50},
+		edge:        &edge{slack: 200, words: true, spread: 50},
+		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
+		leavesAgent: &handing{tool: "task", brief: "prompt", args: map[string]any{"description": leftName,
+			"name": "left", "agent_type": "general-purpose", "mode": "background"}},
 	},
 	executor.GrokName: {
-		model: "stand-in",
-		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
-		env:   map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
+		ownSettings: map[string]string{".grok/config.toml": ownTOML},
+		homeSkills:  ".grok/skills",
+		model:       "stand-in",
+		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:         map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
 			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
 		handsUnseen: true,
+		leavesAgent: &handing{tool: "Task", brief: "prompt", args: map[string]any{"description": leftName,
+			"subagent_type": "generalPurpose", "run_in_background": true}},
 	},
 	executor.MuseName: {
-		model:      "stand-in",
-		wholeNames: true,
+		ownSettings: map[string]string{".config/muse/settings.json": strings.Replace(ownJSON, "{", "{\"schema_version\":1,", 1)},
+		homeSkills:  ".agents/skills",
+		model:       "stand-in",
+		wholeNames:  true,
 		spent: wiretest.Refusal{Status: http.StatusPaymentRequired, Body: `{"error":{"message":"Billing verification failed.",` +
 			`"type":"billing_error","param":null,"code":"billing_error"}}`},
 		home: map[string]string{
@@ -229,10 +337,13 @@ var rigs = map[string]rig{
 				`"obtained_via":"device_code","refresh_token":"` + key + `","subs_active":false}}}`,
 		},
 		handsUnseen: true,
+		leavesAgent: &handing{tool: "subagent_spawn", brief: "objective",
+			args: map[string]any{"command_id": "spawn-1", "role": "helper"}},
 	},
 	executor.KimiName: {
-		model: "stand-in",
-		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		ownSettings: map[string]string{".kimi-code/mcp.json": ownJSON},
+		model:       "stand-in",
+		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		// Loading tools as it goes is among what its model can do: Kimi Code keeps a
 		// server's tools back from such a model alone, so to any other the runner's
 		// word that the engine's are not to be is worth nothing.
@@ -244,12 +355,14 @@ var rigs = map[string]rig{
 		// Moonshot's, as Kimi Code's own code names it.
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"error":{"message":"You exceeded your ` +
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
-		leavesAgent: &handing{tool: "Agent", args: map[string]any{"run_in_background": true}},
+		leavesAgent: &handing{tool: "Agent", brief: "prompt", told: true,
+			args: map[string]any{"description": leftName, "run_in_background": true}},
 	},
 	executor.HermesName: {
-		model:    "openrouter/stand-in",
-		env:      map[string]string{"OPENROUTER_API_KEY": key},
-		staysPut: true,
+		homeSkills: ".hermes/skills",
+		model:      "openrouter/stand-in",
+		env:        map[string]string{"OPENROUTER_API_KEY": key},
+		staysPut:   true,
 		// It loads the skills of the repositories its person trusts, by their paths; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
@@ -270,6 +383,15 @@ var rigs = map[string]rig{
 		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		env:         map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},
 		handsUnseen: true,
+		asPerson:    `agy --settings '{"modelProvider":"gemini"}' -p`,
+		refused:     []string{"ask_question", "run_workflow", "swarm"},
+		refusal:     "tool call denied by pre-tool hook",
+		barred: map[string]map[string]any{
+			"ask_question": {"questions": []any{map[string]any{"question": "Which?", "options": []any{"one", "other"}}}},
+			"run_workflow": {"Script": "print(1)", "Description": "the check's", "WaitMsBeforeAsync": 1000},
+			"swarm":        {"action": "status"}},
+		leavesAgent: &handing{tool: "invoke_subagent", brief: "Prompt",
+			args: map[string]any{"TypeName": "self", "Role": leftName}},
 	},
 }
 
@@ -316,6 +438,7 @@ func (r rig) at(url string) rig {
 		return out
 	}
 	r.env, r.home, r.hostSeeds, r.hostArgs = fill(r.env), fill(r.home), fill(r.hostSeeds), slices.Clone(r.hostArgs)
+	r.ownSettings = fill(r.ownSettings)
 	for i, arg := range r.hostArgs {
 		r.hostArgs[i] = strings.ReplaceAll(arg, "{URL}", url)
 	}

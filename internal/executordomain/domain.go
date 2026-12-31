@@ -56,9 +56,10 @@ const ExecutorLogDuplicates = 2 * time.Minute
 // ([Reader.Session]), taken up only while it names the object the read froze;
 // a relaunch's turn row, twice (runner, then launch) at a mean of one a turn;
 // a first launch's sealed box, where no box of its last turn is on its node
-// ([Reader.BoxArchive]); and list_sessions and read_session's one a turn, a
-// judgment without production data that this alarm's drift corrects. Past ten
-// a turn, seats relaunch or read sessions in a loop: worth telling an operator.
+// ([Reader.BoxArchive]); and one a turn for list_sessions, read_session and a
+// meet's call, which reads a few for each colleague it names, a judgment without
+// production data that this alarm's drift corrects. Past ten a turn, seats
+// relaunch or read sessions in a loop: worth telling an operator.
 const LinearizableReadsPerSeatDay = 150
 
 // Stream is the executor log, at the domain's whole budget.

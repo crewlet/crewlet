@@ -124,8 +124,7 @@ func (e *Engine) tokenSourceFor(ctx context.Context, server *config.MCPServer,
 // answers every request within it: refused credentials (a secret revoked, a
 // grant or scope not allowed) stay refused until somebody changes them, and a
 // vendor down is down for every request. A change to what it signs in with is
-// a new source ([serviceIdentity.key]), which asks at once (the shape of
-// googleauth.SeatIssuer's held refusal).
+// a new source ([serviceIdentity.key]), which asks at once.
 func (s *serviceIdentity) issue(ctx context.Context) (oauth.Tokens, error) {
 	e := s.engine
 	asked := e.now()

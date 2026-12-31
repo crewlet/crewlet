@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -149,10 +150,9 @@ func TestAVisitsErrorComesBackUnwrapped(t *testing.T) {
 	}
 }
 
-// A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: eight key
+// A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: many key
 // classes share the positions register, and "read crewlet_positions" names
-// none of the trim floors, trim holds or admissions, three
-// very different outages.
+// neither the trim floors nor the trim holds, two very different outages.
 func TestAFailedListingNamesTheListingRatherThanTheBucket(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -210,6 +210,8 @@ type wireReads struct {
 	conn   *nats.Conn
 	leader *nats.Subscription
 	direct []*nats.Subscription
+	// values is how many of those counted so far asked for a value itself.
+	values int
 }
 
 // countWireReads starts counting on nc, which must be the connection the
@@ -260,8 +262,28 @@ func (w *wireReads) pending(t *testing.T, subs ...*nats.Subscription) int {
 // leaderReads is how many leader reads the stream was sent.
 func (w *wireReads) leaderReads(t *testing.T) int { t.Helper(); return w.pending(t, w.leader) }
 
-// directReads is how many direct gets the stream was sent.
-func (w *wireReads) directReads(t *testing.T) int { t.Helper(); return w.pending(t, w.direct...) }
+// directReads is how many direct gets the stream was sent whose answer a copy that is behind could
+// give. A question for what is NEWER than a message is none ([jsapi.Leader.Proven]): its answer says
+// how far the copy reaches.
+func (w *wireReads) directReads(t *testing.T) int {
+	t.Helper()
+	for left := w.pending(t, w.direct...); left > 0; left = w.pending(t, w.direct...) {
+		for _, s := range w.direct {
+			if n, _, _ := s.Pending(); n == 0 {
+				continue
+			}
+			msg, err := s.NextMsgWithContext(t.Context())
+			if err != nil {
+				t.Fatalf("count: %v", err)
+			}
+			var asked server.JSApiMsgGetRequest
+			if json.Unmarshal(msg.Data, &asked) != nil || len(asked.MultiLastFor) == 0 || asked.Seq == 0 {
+				w.values++
+			}
+		}
+	}
+	return w.values
+}
 
 // listScopes walks a budgets bucket and answers scope -> counter.
 func listScopes(ctx context.Context, f *FleetStore, kv jetstream.KeyValue) (map[string]int, error) {
@@ -301,7 +323,7 @@ func TestAKeyThePassNeverDeliveredIsReadBackIntoTheListing(t *testing.T) {
 	}
 
 	wire := countWireReads(t, nc, f.budgets)
-	got, err := listScopes(ctx, f, losing(f.budgets, encodeKey("seat-a")))
+	got, err := listScopes(ctx, f, rewritten(ctx, t, f.budgets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
@@ -328,6 +350,11 @@ func TestAKeyThePassNeverDeliveredIsReadBackIntoTheListing(t *testing.T) {
 // The index names a key whose newest message is a delete marker too; the
 // certifying read finding nothing is an answer (the key is gone), not an
 // unreachable store. Raising it would fail every listing that raced a delete.
+// One that leaves no marker, a lease past its bucket's age among them, goes the
+// same way: in the one pass, whose copy no other could know better.
+//
+// Mutation: in certify take a key that holds nothing for unproven, and the
+// listing makes passes until it is unavailable.
 func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.T) {
 	t.Parallel()
 	for _, gone := range []struct {
@@ -340,6 +367,7 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 		{"purged", func(ctx context.Context, kv jetstream.KeyValue, key string) error {
 			return kv.Purge(ctx, key)
 		}},
+		{"aged", nil},
 	} {
 		t.Run(gone.name, func(t *testing.T) {
 			t.Parallel()
@@ -348,12 +376,16 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 			f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 			putBudget(ctx, t, f.budgets, "org", 1)
 			putBudget(ctx, t, f.budgets, "seat-a", 2)
-			if err := gone.remove(ctx, f.budgets, encodeKey("seat-a")); err != nil {
-				t.Fatalf("remove: %v", err)
+			kv := aging(ctx, t, f, "seat-a")
+			if gone.remove != nil {
+				if err := gone.remove(ctx, f.budgets, encodeKey("seat-a")); err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+				kv = rewritten(ctx, t, f.budgets, encodeKey("seat-a"))
 			}
 
 			wire := countWireReads(t, nc, f.budgets)
-			got, err := listScopes(ctx, f, losing(f.budgets, encodeKey("seat-a")))
+			got, err := listScopes(ctx, f, kv)
 			if err != nil {
 				t.Fatalf("a listing whose lost key had been %s failed: %v", gone.name, err)
 			}
@@ -361,11 +393,100 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 				t.Fatalf("listed %v, want %v: the leader holds only a marker for "+
 					"the lost key, and a marker is not a record", got, want)
 			}
-			if n := wire.leaderReads(t); n != 1 {
+			// ONE THAT LEFT NOTHING may be told gone by the index alone, before or after a leader was asked for it.
+			if n := wire.leaderReads(t); n != 1 && gone.remove != nil {
 				t.Fatalf("made %d certifying reads, want 1: this case proves "+
 					"nothing unless the removed key reached the read it is about", n)
 			}
+			if n := kv.passes.Load(); n != 1 {
+				t.Errorf("the listing made %d passes, want the 1: the key is gone, whoever passes over the rest", n)
+			}
 		})
+	}
+}
+
+// A BUCKET WHOSE KEYS AGE ALL THE TIME IS LISTED all the same: where each pass finds another key
+// gone that its index named, no listing waits for one that finds none.
+//
+// Mutation: as above, and it is unavailable.
+func TestABucketWhoseKeysAgeAllTheTimeIsListed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	putBudget(ctx, t, f.budgets, "stays", 1)
+	var scopes []string
+	for i := range 40 {
+		scopes = append(scopes, fmt.Sprintf("ages-%02d", i))
+		putBudget(ctx, t, f.budgets, scopes[i], 1)
+	}
+	kv := aging(ctx, t, f, scopes...)
+	const listings = 5
+	for range listings {
+		got, err := listScopes(ctx, f, kv)
+		if err != nil {
+			t.Fatalf("a listing of a bucket whose keys age: %v", err)
+		}
+		// Each pass so far took one key, and its own is in no answer.
+		if made := int(kv.passes.Load()); got["stays"] != 1 || len(got) != 1+len(scopes)-made {
+			t.Errorf("listed %d keys after %d passes, want the one that stays and the %d that have not aged",
+				len(got), made, len(scopes)-made)
+		}
+	}
+	if n := kv.passes.Load(); n != listings {
+		t.Errorf("%d listings made %d passes, want one each", listings, n)
+	}
+}
+
+// A MISSED KEY IS GONE, OR AS IT IS, BY A COPY THAT REACHES ITS PASS, and by no other. A leader that was
+// replaced holds nothing on a key written since, or its old value, and says either as this one
+// would: the key would be missing from the listing, or old in it.
+//
+// Mutation: in [jsapi.Leader.Proven] take an index that ends before the pass did, or a message on a
+// copy that does.
+func TestAMissedKeyIsReadFromACopyThatReachesItsPass(t *testing.T) {
+	t.Parallel()
+	nc := embeddedNATS(t)
+	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	// The copy an older leader goes on with: it ends before this one's keys were written.
+	before := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	putBudget(t.Context(), t, before.budgets, "old", 1)
+	for _, scope := range []string{"other", "old", "new"} {
+		putBudget(t.Context(), t, f.budgets, scope, 2)
+	}
+	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putBudget(t.Context(), t, f.budgets, "since", 3)
+	for _, tc := range []struct {
+		name, scope string
+		kv          jetstream.KeyValue
+		short       bool // its copy never reaches the pass, so the read ends with its caller
+		found       bool
+	}{
+		{"written since", "since", f.budgets, false, true},
+		{"gone", "nobody", f.budgets, false, false},
+		{"not written since", "new", f.budgets, false, true},
+		{"held by nobody as the older leader has it", "new", before.budgets, true, false},
+		{"an older leader's value", "old", before.budgets, true, false},
+	} {
+		read, err := newLeaderReader(f.js, tc.kv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := t.Context(), func() {}
+		if tc.short {
+			ctx, cancel = context.WithTimeout(ctx, time.Second)
+		}
+		latest := map[string]jetstream.KeyValueEntry{}
+		err = certify(ctx, read, "the budgets", latest, []string{encodeKey(tc.scope)}, index.Last)
+		cancel()
+		if errors.Is(err, coord.ErrUnavailable) != tc.short || !tc.short && err != nil {
+			t.Errorf("%s: certifying it = %v, want it unavailable %t", tc.name, err, tc.short)
+		}
+		if _, found := latest[encodeKey(tc.scope)]; found != tc.found {
+			t.Errorf("%s: it is in the listing %t, want %t", tc.name, found, tc.found)
+		}
 	}
 }
 
@@ -578,7 +699,7 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 			t.Fatalf("reader: %v", err)
 		}
 		var visited int
-		err = listUnder(t.Context(), f.js, read, losing(f.budgets, encodeKey("seat-a")),
+		err = listUnder(t.Context(), f.js, read, rewritten(t.Context(), t, f.budgets, encodeKey("seat-a")),
 			[]string{jetstream.AllKeys}, "the budgets", false,
 			func(jetstream.KeyValueEntry) error { visited++; return nil })
 		if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, nats.ErrNoResponders) {
@@ -754,7 +875,7 @@ func TestAPositionsListingNeverMissesOrRepeatsARowBeingHeartbeated(t *testing.T)
 	stop := churnFor(t, []string{"n0", "n2", "n4"}, heartbeat)
 	var wrong []string
 	for range churnListings {
-		rows, err := reader.Positions(ctx)
+		rows, _, err := reader.ReadablePositions(ctx)
 		if err != nil {
 			_, _ = stop()
 			t.Fatalf("Positions: %v", err)
@@ -943,7 +1064,7 @@ func TestAKeyThePassLostIsReadBackOnTheEmbeddedFleetsDomain(t *testing.T) {
 	putBudget(ctx, t, store.budgets, "org", 1)
 	putBudget(ctx, t, store.budgets, "seat-a", 2)
 
-	got, err := listScopes(ctx, store, losing(store.budgets, encodeKey("seat-a")))
+	got, err := listScopes(ctx, store, rewritten(ctx, t, store.budgets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("a listing on the fleet's domain whose pass lost a key: %v", err)
 	}

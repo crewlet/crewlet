@@ -5,11 +5,10 @@
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
+import PUBLISHED from "../../../../../../internal/module/testdata/browserpatterns.json";
 import {
-  CONFLUENCE_LANE,
   PAGER_LANE,
-  GOOGLE_CLOUD_LANE,
-  JIRA_LANE,
+  SSH_LANE,
   HARBOR_LANE,
   NEUTRAL_LANE,
   CLOUD_LANE,
@@ -26,17 +25,14 @@ import {
   accessWords,
   availableActions,
   emptyScopeHint,
-  joinLevels,
-  levelName,
   boxSettings,
-  boxSettingsFact,
   ceilingNote,
   changeSummary,
   clockValue,
   credentialNote,
-  noToolRemedy,
+  goneWords,
   onlyScope,
-  productOnly,
+  openChoice,
   refusedLevel,
   refusedScope,
   reviewWords,
@@ -45,6 +41,7 @@ import {
   sameDesired,
   scopeChoices,
   scopeUnavailable,
+  levelsUnread,
   scopeWords,
   statusOf,
   takesAccessAway,
@@ -56,6 +53,7 @@ import {
   withLevel,
   withoutGrant,
   type Lane,
+  takesTyped,
 } from "./logic.ts";
 import type { AccessLaneStatus, AccessSeatLane, AccessStep } from "~/contract/access.ts";
 import { laneWords } from "./words.ts";
@@ -77,12 +75,15 @@ describe("a row's status", () => {
     const cases: [AccessLaneStatus, string, string][] = [
       ["syncing", "Syncing", "info"],
       ["refused", "Refused", "danger"],
+      ["trying_again", "Trying again", "info"],
       ["changed_at_vendor", "Changed at Pager", "warning"],
       ["needs_you", "Needs you", "warning"],
       ["next_sync", "Next sync", "info"],
       ["in_sync", "In sync", "success"],
       ["off_account_kept", "Off, account kept", "neutral"],
       ["off", "Off", "neutral"],
+      ["unconnected", "Waiting for Pager to be connected", "neutral"],
+      ["turning_off", "Turning off", "info"],
       ["departed", "Agent left", "warning"],
     ];
     for (const [status, label, tone] of cases) {
@@ -125,6 +126,19 @@ describe("a row's clocks", () => {
     expect(clockValue(lane, now)).toBe("Checked 1 minute ago, last applied 10 minutes ago");
     const refused = { ...lane, sync: { ...lane.sync, outcome: "failed" as const } };
     expect(clockValue(refused, now)).toBe("Checked 1 minute ago, refused 10 minutes ago");
+    const error = {
+      said: "",
+      remedy: "",
+      actor: "crewlet" as const,
+      unasked: false,
+      step: "observe" as const,
+    };
+    const ours = { ...refused, sync: { ...refused.sync, error } };
+    expect(clockValue(ours, now)).toBe("Checked 1 minute ago, not finished 10 minutes ago");
+    const held = { ...ours.sync, error: { ...error, actor: "you" as const, unasked: true } };
+    expect(clockValue({ ...refused, sync: held }, now)).toBe(
+      "Checked 1 minute ago, waiting on a person since 10 minutes ago",
+    );
     const waiting = { ...lane, sync: { ...lane.sync, outcome: "waiting" as const } };
     expect(clockValue(waiting, now)).toBe(
       "Checked 1 minute ago, waiting on a person since 10 minutes ago",
@@ -194,22 +208,25 @@ describe("what the app holds past the grant", () => {
 
 describe("the actions a seat can take", () => {
   test("an on seat with a key can rotate it, and cannot be removed", () => {
-    expect(availableActions(PAGER_LANE, sre(), false, false)).toEqual(["rotate"]);
+    expect(availableActions(PAGER_LANE, sre(), false, false, false)).toEqual(["rotate"]);
   });
 
   test("an off seat whose account is kept can be removed", () => {
     const kept = { ...offLane(), observed: { exists: true, enabled: false } };
-    expect(availableActions(PAGER_LANE, kept, false, false)).toEqual(["remove"]);
+    expect(availableActions(PAGER_LANE, kept, false, false, false)).toEqual(["remove"]);
+    expect(availableActions(PAGER_LANE, kept, false, false, true)).toEqual(["remove"]);
   });
 
   test("nothing is offered to a reader who may not change it, or while a sync runs", () => {
-    expect(availableActions(PAGER_LANE, sre(), true, false)).toEqual([]);
-    expect(availableActions(PAGER_LANE, sre(), false, true)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), true, false, false)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), false, true, false)).toEqual([]);
+    // WHILE IT IS BEING DISCONNECTED, only what takes an account away.
+    expect(availableActions(PAGER_LANE, sre(), false, false, true)).toEqual([]);
   });
 
   test("a vendor whose tokens are minted per use offers no rotation", () => {
     const harbor = onLane({ variable: "HARBOR_KEY_QA" });
-    expect(availableActions(HARBOR_LANE, harbor, false, false)).toEqual([]);
+    expect(availableActions(HARBOR_LANE, harbor, false, false, false)).toEqual([]);
   });
 });
 
@@ -222,12 +239,11 @@ test("an off seat reads as one sentence about what turning it on does", () => {
 });
 
 test("the tool reads as one value", () => {
-  expect(toolWords(PAGER_LANE, sre())).toBe("Live, Called by Crewlet itself");
-  expect(toolWords(PAGER_LANE, { ...sre(), tool: "no_server" })).toBe(
-    "Not set up: no pager tool server is declared",
-  );
-  expect(toolWords(PAGER_LANE, { ...sre(), tool: "server_off" })).toBe(
-    "Not running: the pager tool server is turned off",
+  expect(toolWords(PAGER_LANE, sre())).toBe("Called by Crewlet itself");
+  const off = { ...sre(), tool: "off" as const };
+  expect(toolWords(PAGER_LANE, off)).toBe("None while off");
+  expect(toolWords(PAGER_LANE, { ...off, status: "unconnected" })).toBe(
+    "None until Pager is connected",
   );
 });
 
@@ -255,16 +271,6 @@ test("two desired states are the same whatever order their scope is in", () => {
   ).toBe(false);
 });
 
-test("a credential provided externally is never rotated by Crewlet", () => {
-  const external = sre();
-  external.observed.credential = {
-    variable: "V",
-    minted_at: new Date().toISOString(),
-    source: "external",
-  };
-  expect(availableActions(PAGER_LANE, external, false, false)).toEqual([]);
-});
-
 test("an agent that left the company reads as such, whatever its sync", () => {
   expect(statusOf(PAGER_LANE, { ...sre(), status: "departed" }, true)).toMatchObject({
     label: "Agent left",
@@ -282,79 +288,20 @@ test("an operator-written document holds only a reader who is not an admin; any 
   expect(accessHold(null, true, undefined)).toBeUndefined();
 });
 
-describe("a lane of sets (Confluence by operation)", () => {
-  test("stores the chosen ids sorted, once each, and the empty level as nothing", () => {
-    expect(joinLevels(CONFLUENCE_LANE, ["read:space", "create:page", "read:space"])).toBe(
-      "create:page read:space",
-    );
-    expect(joinLevels(CONFLUENCE_LANE, [""])).toBe("");
-    expect(joinLevels(CONFLUENCE_LANE, [])).toBe("");
-  });
-
-  test("any choice brings the level the engine requires, and none brings nothing", () => {
-    expect(joinLevels(CONFLUENCE_LANE, ["create:page"])).toBe("create:page read:space");
-    // A LANE THE ENGINE REQUIRES NOTHING OF stores what was chosen.
-    expect(joinLevels({ ...CONFLUENCE_LANE, required_level: undefined }, ["create:page"])).toBe(
-      "create:page",
-    );
-  });
-
-  test("a set without the required level is held, in the engine's words", () => {
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "create:page" })).toBe(
-      "Confluence grants nothing else without View. Add it to the set.",
-    );
-    expect(
-      refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "create:page read:space" }),
-    ).toBeNull();
-  });
-
-  test("names the set in the vendor's order, and the empty set as product access only", () => {
-    expect(levelName(CONFLUENCE_LANE, "create:page read:space")).toBe("View, Add pages");
-    expect(levelName(CONFLUENCE_LANE, "")).toBe("Product access only");
-  });
-
-  test("the same set in another order is no change", () => {
-    expect(
-      sameDesired(
-        CONFLUENCE_LANE,
-        { enabled: true, level: "read:space create:page" },
-        { enabled: true, level: "create:page read:space" },
-      ),
-    ).toBe(true);
-  });
-
-  test("product access only is valid, and refused only together with a space list", () => {
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "" })).toBeNull();
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "", scope: ["ENG"] })).toMatch(
-      /takes no spaces/,
-    );
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: false })).toBeNull();
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "read:space" })).toBeNull();
-  });
-});
-
-test("Jira's empty level is product access only, which has no scope", () => {
-  expect(productOnly(JIRA_LANE, "")).toBe("Product access only");
-  expect(productOnly(JIRA_LANE, undefined)).toBe("Product access only");
-  expect(productOnly(JIRA_LANE, "10003")).toBeNull();
-  expect(productOnly(PAGER_LANE, "")).toBeNull();
-  expect(productOnly(CONFLUENCE_LANE, "")).toBe("Product access only");
-  expect(levelName(JIRA_LANE, "")).toBe("Product access only");
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "" })).toBe(false);
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "10003" })).toBe(true);
-  // A LIST HELD WITH IT is offered, so it can be cleared.
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "", scope: ["ENG"] })).toBe(true);
-});
-
-test("a lane with roles and no empty level refuses an agent that is on with none", () => {
+test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: true })).toBe(
-    "Choose a role at Pager for every agent that is on.",
+    "Choose the access at Pager for every agent that is on.",
   );
   expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
-  // Harbor has permissions rather than levels, and Jira an empty level of its own.
+  // Harbor has permissions rather than levels.
   expect(refusedLevel(HARBOR_LANE, { enabled: true })).toBeNull();
-  expect(refusedLevel(JIRA_LANE, { enabled: true, level: "" })).toBeNull();
+  // ROLES THAT AREN'T READ are still to be chosen from, and the reason says where they are.
+  const unread = { ...PAGER_LANE, levelled: true, levels: [] };
+  expect(refusedLevel({ ...unread, reading: true }, { enabled: true })).toBe(
+    "Reading what Pager offers…",
+  );
+  expect(refusedLevel(unread, { enabled: true })).toBe("Crewlet could not read what Pager offers.");
 });
 
 test("an agent that left the company reads as such when its details open, not as off", () => {
@@ -372,8 +319,9 @@ test("an agent that left the company reads as such when its details open, not as
 // beneath, and every sentence names it. One the seat holds and the connection
 // no longer reaches is still offered, by its ID, so a person can clear it.
 describe("a scope entry's name", () => {
+  const plain: Lane = { ...CLOUD_LANE, scope: ["ENG", "OPS"], scope_names: undefined };
   const named: Lane = {
-    ...JIRA_LANE,
+    ...plain,
     scope_names: { ENG: "Engineering", OPS: "Operations" },
   };
 
@@ -382,7 +330,7 @@ describe("a scope entry's name", () => {
       { value: "ENG", label: "Engineering", description: "ENG" },
       { value: "OPS", label: "Operations", description: "OPS" },
     ]);
-    expect(scopeChoices(JIRA_LANE, [])).toEqual([
+    expect(scopeChoices(plain, [])).toEqual([
       { value: "ENG", label: "ENG" },
       { value: "OPS", label: "OPS" },
     ]);
@@ -390,7 +338,7 @@ describe("a scope entry's name", () => {
 
   test("adds the vendor's second identifier to the quiet line, as an app's bundle ID", () => {
     const apps: Lane = {
-      ...JIRA_LANE,
+      ...plain,
       scope: ["111", "222", "333"],
       scope_names: { "111": "Notes", "222": "Maps" },
       scope_details: { "111": "com.example.notes", "333": "com.example.bare" },
@@ -403,23 +351,68 @@ describe("a scope entry's name", () => {
   });
 
   test("keeps an entry the connection no longer reaches, by its identifier", () => {
-    expect(scopeChoices(named, ["ENG", "GONE"]).at(-1)).toEqual({ value: "GONE", label: "GONE" });
+    expect(scopeChoices({ ...named, scope_live: false }, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+    });
+  });
+
+  // SAID ONLY WHERE THE LIST WAS READ, and held against an agent only while it is on.
+  // Mutation: judge a list nobody read, or one that is off.
+  test("says that an entry is gone, and holds an agent that is on to it", () => {
+    const read: Lane = { ...named, scope_live: true, scope_open: false };
+    expect(scopeChoices(read, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+      description: "No longer there",
+    });
+    expect(goneWords(read, ["ENG", "GONE", "LOST"])).toBe("GONE and LOST are no longer there");
+    const want = { level: read.levels[0]?.id, scope: ["ENG", "GONE"] };
+    expect(openChoice(read, { ...want, enabled: true }, "SRE")).toEqual({
+      field: "scope",
+      words: "GONE is no longer there. Edit SRE's projects to go on.",
+    });
+    expect(openChoice(read, { ...want, enabled: false }, "SRE")).toBeNull();
+    expect(openChoice(read, { ...want, enabled: true, scope: ["ENG"] }, "SRE")).toBeNull();
+    for (const unread of [
+      { ...read, scope_live: false },
+      { ...read, scope_open: true },
+    ]) {
+      expect(goneWords(unread, ["GONE"])).toBeNull();
+      expect(openChoice(unread, { ...want, enabled: true }, "SRE")).toBeNull();
+    }
   });
 
   test("names the entries in every sentence", () => {
     expect(scopeWords(named, ["OPS", "ENG"])).toBe("Operations and Engineering");
     expect(scopeWords(named, ["ENG", "OPS", "GONE"])).toBe("Engineering, Operations and GONE");
-    expect(scopeWords(JIRA_LANE, ["ENG"])).toBe("ENG");
+    expect(scopeWords(plain, ["ENG"])).toBe("ENG");
   });
+});
+
+// AN ENTRY TYPED BY HAND is held to the pattern as the engine writes one for a browser, from
+// the file that the engine's own suite writes them from. Mutation: read Go's `\A(?:…)\z`,
+// and no entry is ever taken: a first agent could be given nothing.
+test.each(PUBLISHED)("a typed entry is held to $pattern", ({ browser, fits, wrong }) => {
+  const lane: Lane = { ...HARBOR_LANE, scope_open: true, scope_typed: browser };
+  expect(takesTyped(lane, ` ${fits} `)).toBe(true);
+  expect(takesTyped(lane, wrong)).toBe(false);
+});
+
+test("an entry the page has no pattern for is the save's to judge", () => {
+  const lane: Lane = { ...HARBOR_LANE, scope_open: true, scope_typed: undefined };
+  expect(takesTyped(lane, "acme/web")).toBe(true);
+  expect(takesTyped(lane, "  ")).toBe(false);
+  expect(takesTyped({ ...lane, scope_open: false }, "acme/web")).toBe(false);
 });
 
 // A PICKER WITH NOTHING TO OFFER SAYS WHY: the list could not be read, which
 // says nothing about what exists, or it was read and holds nothing. An open
 // connection takes typed entries, so it always has something to offer.
 test("a scope picker with nothing to offer says whether the list was read", () => {
-  const empty: Lane = { ...HARBOR_LANE, scope: undefined };
+  const empty: Lane = { ...HARBOR_LANE, name: "Harbor", scope: undefined };
   expect(scopeUnavailable({ ...empty, scope_live: false }, [])).toEqual({
-    words: "Crewlet could not read your repositories",
+    words: "Crewlet could not read what Harbor offers",
   });
   expect(scopeUnavailable(empty, [])).toEqual({ words: "No repositories to choose from" });
   expect(scopeUnavailable({ ...empty, scope_open: true }, [])).toBeNull();
@@ -447,8 +440,8 @@ test("a lane whose empty scope reaches nothing refuses an agent that is on with 
 
 // A LANE THAT IS NOT SCOPED offers no scope, whatever an answer lists.
 test("a scope is offered only on a lane that narrows by scope", () => {
-  expect(scopeApplies(HARBOR_LANE, { enabled: true })).toBe(true);
-  expect(scopeApplies({ ...HARBOR_LANE, scoped: false }, { enabled: true })).toBe(false);
+  expect(scopeApplies(HARBOR_LANE)).toBe(true);
+  expect(scopeApplies({ ...HARBOR_LANE, scoped: false })).toBe(false);
 });
 
 // THE ONLY ENTRY THERE IS: on a lane where an empty scope reaches nothing, a
@@ -463,21 +456,6 @@ test("a seat turned on takes the only entry there is, and only then", () => {
   expect(onlyScope({ ...one, scope: ["a/b", "a/c"] }, { enabled: false })).toBeUndefined();
   expect(onlyScope(one, { enabled: true })).toBeUndefined();
   expect(onlyScope(one, { enabled: false, scope: ["acme/backend"] })).toBeUndefined();
-});
-
-// A SEAT WITH NO TOOL IS TOLD ONLY ABOUT A TOOL SERVER: what its box holds is
-// Crewlet's to set, so no remedy ever names a sandbox.env line.
-test("the no-tool remedy names the tool server alone", () => {
-  const boxed = { ...sre(), tool: "no_server" as const };
-  expect(toolWords(PAGER_LANE, boxed)).toBe("Not set up: no pager tool server is declared");
-  expect(noToolRemedy(PAGER_LANE)).toBe(
-    "the company declares no pager tool server. Add it under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
-  );
-  // A LANE THAT NAMES NO SERVER is told to add one, and never a sandbox.env line.
-  expect(toolWords(NEUTRAL_LANE, boxed)).toBe("Not set up: no tool server is declared");
-  expect(noToolRemedy(NEUTRAL_LANE)).toBe(
-    "the company declares no tool server for it. Add one under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
-  );
 });
 
 // WHAT CREWLET PUTS IN THE BOX FOR A CLI names its files too, after its
@@ -500,32 +478,10 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
   );
 });
 
-// A LANE WHOSE CLI MUST COME WITH THE BOX IMAGE says so beside what Crewlet
-// sets there, and a lane with nothing set says nothing at all.
-test("the settings Crewlet sets carry the lane's note on them, and nothing without settings", () => {
-  const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
-  const words = laneWords(NEUTRAL_LANE);
-  expect(boxSettingsFact(NEUTRAL_LANE, sre)).toEqual({
-    settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
-  });
-  expect(
-    boxSettingsFact(NEUTRAL_LANE, sre, { ...words, boxNote: "the CLI must be in the box image" }),
-  ).toEqual({
-    settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
-    note: "the CLI must be in the box image",
-  });
-  expect(
-    boxSettingsFact(NEUTRAL_LANE, offLane(), {
-      ...words,
-      boxNote: "the CLI must be in the box image",
-    }),
-  ).toBeNull();
-});
-
 // A CREDENTIAL CREWLET ISSUES AT USE has no time any node shares, so it reads
 // as how it is issued, for as long as its lane says one lasts; a minted one
-// keeps its time, and one provided from outside says so.
-test("a credential reads as issued at use, minted when, or provided externally", () => {
+// keeps its time.
+test("a credential reads as issued at use, or minted when", () => {
   // A fixed instant: a day back reads "yesterday" on the reader's calendar.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
@@ -541,13 +497,6 @@ test("a credential reads as issued at use, minted when, or provided externally",
     credential: onLane({ variable: "VENDOR_TOKEN_SRE" }).observed.credential!,
   };
   expect(credentialNote(NEUTRAL_LANE, minted, now)).toBe(", minted yesterday");
-  expect(
-    credentialNote(
-      NEUTRAL_LANE,
-      { ...minted, credential: { ...minted.credential, source: "external" } },
-      now,
-    ),
-  ).toBe(", provided externally");
 });
 
 // A WAIT THE ENGINE CAN NAME says whose it is, so a vendor still applying a
@@ -564,28 +513,47 @@ test("a tool waiting with the engine's reason says the reason", () => {
   expect(statusOf(NEUTRAL_LANE, waiting, false).label).toBe("In sync");
 });
 
-// A LANE WHOSE ENTRIES A PERSON PREPARES AT THE VENDOR points an empty list at
+// A LANE WHOSE ENTRIES A PERSON PREPARES points an empty list at
 // the docs section that says how, and only where the list was read: a list
 // that could not be read says nothing about what exists.
-test("an empty project list links to preparing one, only once the list was read", () => {
-  const none: Lane = { ...GOOGLE_CLOUD_LANE, scope: [], scope_names: {} };
+test("an empty server list links to adding one, only once the list was read", () => {
+  const none: Lane = { ...SSH_LANE, name: "SSH", scope: [], scope_names: {} };
   expect(scopeUnavailable(none, [])).toEqual({
-    words: "No projects are set up for Crewlet yet",
+    words: "No servers are added yet",
     link: {
-      label: "Prepare a project",
-      href: "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      label: "Add a server",
+      href: "https://docs.crewlet.com/engine/latest/integrations/ssh/#add-a-server",
     },
   });
   expect(scopeUnavailable({ ...none, scope_live: false }, [])).toEqual({
-    words: "Crewlet could not read your projects",
+    words: "Crewlet could not read what SSH offers",
   });
-  expect(scopeUnavailable(GOOGLE_CLOUD_LANE, [])).toBeNull();
+  expect(scopeUnavailable({ ...none, scope_live: false, reading: true }, [])).toEqual({
+    words: "Reading what SSH offers",
+  });
+  expect(scopeUnavailable(SSH_LANE, [])).toBeNull();
+});
+
+// LEVELS THE APP HOLDS AND HAS NOT SAID are said to be read, or unread, never left out.
+test("a lane whose levels are not read says so", () => {
+  const unread: Lane = {
+    ...SSH_LANE,
+    name: "Desk",
+    levelled: true,
+    levels: [],
+    permissions: undefined,
+  };
+  expect(levelsUnread({ ...unread, reading: true })).toBe("Reading what Desk offers");
+  expect(levelsUnread(unread)).toBe("Crewlet could not read what Desk offers");
+  expect(levelsUnread({ ...unread, levelled: false })).toBeNull();
+  expect(levelsUnread(SSH_LANE)).toBeNull();
 });
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader
 // scanning several agents looks for first. One part that moved is named by
-// the lane's own noun; two at once are "Access changed", and the card's rows
-// say which. Mutation: name the level for every edit and the projects and
+// the lane's own noun, a level by its column's, Access; two at once are "Access
+// changed" too, and the card's rows say which. Mutation: name the level for every
+// edit and the projects and
 // Harbor's permissions are miscalled.
 describe("a review card's change in a word", () => {
   const [prod, staging] = CLOUD_LANE.scope!;
@@ -604,7 +572,7 @@ describe("a review card's change in a word", () => {
 
   test("one part that moved is named in the lane's words", () => {
     expect(changeSummary(CLOUD_LANE, on, { ...on, level: "administer" }).label).toBe(
-      "Level changed",
+      "Access changed",
     );
     expect(changeSummary(CLOUD_LANE, on, { ...on, scope: [prod!, staging!] }).label).toBe(
       "Projects changed",
@@ -619,7 +587,10 @@ describe("a review card's change in a word", () => {
   });
 
   test("two parts at once are a change of access", () => {
-    expect(changeSummary(CLOUD_LANE, on, { ...on, level: "operate", scope: [staging!] })).toEqual({
+    // Neither of them its level, which alone is said the same way.
+    const grants = robotsGrantsAnswer().seats.find((s) => s.handle === "sre")!.lanes.robots!.desired
+      .grants;
+    expect(changeSummary(CLOUD_LANE, on, { ...on, grants, scope: [staging!] })).toEqual({
       label: "Access changed",
       tone: "info",
     });
@@ -701,9 +672,9 @@ test("an agent off at a module is forgotten, never an account to remove", () => 
   const person = { ...NEUTRAL_LANE, signed_in: true };
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
   const off = { ...sre, desired: { enabled: false } };
-  expect(availableActions(person, off, false, false)).toEqual([]);
+  expect(availableActions(person, off, false, false, false)).toEqual([]);
   // Where the module makes the accounts, one of an agent that is off is there to remove.
-  expect(availableActions(NEUTRAL_LANE, off, false, false)).toContain("remove");
+  expect(availableActions(NEUTRAL_LANE, off, false, false, false)).toContain("remove");
   expect(offSentence(person, off)).toBe("Off. The next sync forgets what it signed in with.");
   expect(offSentence(person, off, true)).toBe(
     "This agent left the company. The next sync forgets what it signed in with.",

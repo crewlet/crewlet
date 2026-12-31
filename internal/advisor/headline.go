@@ -261,6 +261,7 @@ func headlines() map[Class]headlineFunc {
 		ClassSandboxUnstartable: paused,
 		ClassSignInAddress:      paused,
 		ClassModelsCredential:   paused,
+		ClassReachesPort25:      paused,
 		ClassAtlasOwnerGone:     atlasCounted,
 		ClassAtlasUnmonitored:   atlasCounted,
 		ClassAtlasUnowned:       atlasCounted,

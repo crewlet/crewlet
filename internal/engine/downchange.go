@@ -66,7 +66,7 @@ func (n *DownNode) changeSettings(ctx context.Context, c SettingsChange, from st
 	if c.Check {
 		return out, nil
 	}
-	says, err := n.changes(ctx, judged, c.By)
+	says, err := n.changes(judged, c.By)
 	if err != nil {
 		return none, err
 	}
@@ -91,7 +91,7 @@ func (n *DownNode) triesBy() (SettingsTriedBy, error) {
 
 // changes has the file hold what was judged, and answers what this node says of itself then. ONE THAT IS TO BE STARTED WITH IT
 // IS TOLD SO IN THE SAME STEP: no order comes between, that has it stay down say, and no other start.
-func (n *DownNode) changes(ctx context.Context, judged settingsJudged, by iam.Actor) (coord.NodeAway, error) {
+func (n *DownNode) changes(judged settingsJudged, by iam.Actor) (coord.NodeAway, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.refuses != nil {
@@ -103,7 +103,7 @@ func (n *DownNode) changes(ctx context.Context, judged settingsJudged, by iam.Ac
 	if n.stays() {
 		return n.told, nil
 	}
-	return n.does(ctx, NodeOrder{Op: NodeStart, By: by})
+	return n.does(NodeOrder{Op: NodeStart, By: by})
 }
 
 // whereAll is where every node is, as [Engine.whereAll] has it, over the way to the fleet that the loop has made. IT MAKES NONE

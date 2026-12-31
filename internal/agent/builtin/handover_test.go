@@ -98,6 +98,7 @@ var handsOverWords = map[string]string{
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
+	builtin.ListEmailsTool:           "TestTheListOfConversationsSaysWhoseWordsItHolds",
 	builtin.SignUpEmailTool:          "TestWhatASiteSentIsNobodysOrder",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
@@ -193,6 +194,7 @@ func TestEveryToolThatHandsOverSomebodysWordsIsFenced(t *testing.T) {
 						a.Seat)
 				}
 			}
+			sweepHeld(t, got.Output)
 			if sweepDefused(t, got.Output) {
 				mu.Lock()
 				found[c.tool] = append(found[c.tool], c.name())
@@ -242,8 +244,8 @@ func (c sweepCall) name() string {
 // sweepVariants are the answers a tool gives besides its ordinary one that
 // hand words over: a thread rather than a room, a stale publish's live
 // version, each part of a change past its summary, a page of a check's kept
-// log, and a revert's and a pick's conflict, whose marked text is the
-// repository's.
+// log, a revert's and a pick's conflict, whose marked text is the
+// repository's, and a colleague's sessions rather than the runs around.
 func sweepVariants(r *sweepRig) []sweepCall {
 	changePart := func(part string) sweepCall {
 		args, _ := holdingCall(builtin.CodeGetChangeTool)
@@ -271,6 +273,7 @@ func sweepVariants(r *sweepRig) []sweepCall {
 		changePart("findings"), changePart("reviews"), changePart("comments"), changePart("diff"),
 		changePart("checks"), checkLog(),
 		conflict(builtin.CodeRevertTool), conflict(builtin.CodeCherryPickTool),
+		{tool: builtin.ListRunsTool, variant: "sessions", args: map[string]any{"handle": "agent-ceo"}},
 	}
 }
 
@@ -479,11 +482,13 @@ func newSweepRig(t *testing.T) *sweepRig {
 	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+	mailed.WorkingFor = types.OutsiderOf(came.Thread)
 
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		Email:      emailDepsOver(emails),
+		Emails:     emailPastOver(&heldRows{}),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),
@@ -855,6 +860,26 @@ func (sweepToolSkills) Load(key string) (skills.Loaded, bool) {
 }
 
 func (sweepToolSkills) Keys() []string { return []string{"deploys"} }
+
+// sweepHeld holds what a run is told of output where the call waited for a person's
+// yes ([sandbox.HeldResult]): one fence of the prompt's own token round all of it, no
+// remains of the reader's, and the words still there. HELD TO EVERY TOOL, not only the
+// few that ask today: which one asks is a line in its definition.
+func sweepHeld(t *testing.T, output string) {
+	t.Helper()
+	b := provenance.NewBoundary()
+	result := sandbox.NewHeldResult(tokenIn(output), output, false)
+	told := result.Told(b)
+	if fences := provenance.Fences(told, b); len(fences) != 1 || fences[0] != told {
+		t.Errorf("after a yes the answer is told outside one fence:\n%s", told)
+	}
+	if proseFencesIn(t, b, told); strings.Contains(told, provenance.NewEnvelope(provenance.TrustExternal, nil).Note) {
+		t.Errorf("after a yes the answer still explains the fence it was read in:\n%s", told)
+	}
+	if len(output) < sandbox.MaxHeldResultBytes && strings.Contains(output, sweepWords) != strings.Contains(told, sweepWords) {
+		t.Errorf("after a yes the answer lost its words:\n%s", told)
+	}
+}
 
 // sweepDefused holds output to the fence's property, whatever token it
 // carries, and reports whether it carries the sweep's words: a JSON answer

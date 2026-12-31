@@ -199,6 +199,42 @@ func TestAnAnsweredPromptIsToldAsOne(t *testing.T) {
 	}
 }
 
+// WHAT SOMEBODY CHOOSES OF AN APPROVAL STANDS APART FROM WHAT THEY SAY, for a held call as for a step or a plan of
+// a run's harness: a click decides what was put to them and is no word of theirs. Of a question the run asked
+// itself, with a tool of ours or its harness's own, the choice is what they answered.
+//
+// Mutation: join the two of an approval, take an answer in words alone for a choice, or keep the choice apart in
+// a question of the run's own.
+func TestAChoiceOfAnApprovalStandsApartFromWhatTheySay(t *testing.T) {
+	t.Parallel()
+	const note = "But not on a Friday."
+	asks := func(d *decision.Decision, held *HeldCall, prompt *HarnessPrompt) PendingRun {
+		return PendingRun{TurnID: "t1", Question: d.Question, Decision: d, HeldCall: held, HarnessPrompt: prompt}
+	}
+	step, plan := steppedOn(StepID("Bash", nil)), asks(PromptDecision(PromptPlan, "Is this the plan?", nil), nil, &HarnessPrompt{Kind: PromptPlan})
+	held := asks(HeldDecision("May swe call vendor_post?", nil), &HeldCall{ID: "held-1", Tool: "vendor_post"}, nil)
+	own := &decision.Decision{Question: "Which one?", Options: []decision.Option{{ID: "red", Label: "The red one"}, {ID: "blue", Label: "The blue one"}}}
+	for name, c := range map[string]struct {
+		run         PendingRun
+		words       AnswerWords
+		chosen, own string
+	}{
+		"a held call denied":              {held, AnswerWords{Choice: HeldDeny}, "Chosen option: Deny (`deny`).", ""},
+		"allowed":                         {held, AnswerWords{Choice: HeldOnce}, "Chosen option: Allow once (`once`).", ""},
+		"allowed for good, with a note":   {held, AnswerWords{Choice: HeldAlways, Text: " " + note}, "Chosen option: Always allow (`always`).", note},
+		"a step allowed":                  {step, AnswerWords{Choice: PromptOnce}, "Chosen option: Allow once (`once`).", ""},
+		"a step denied, with a note":      {step, AnswerWords{Choice: PromptDeny, Text: note}, "Chosen option: Deny (`deny`).", note},
+		"a step answered in words alone":  {step, AnswerWords{Text: note}, "", note},
+		"a plan approved":                 {plan, AnswerWords{Choice: PromptApprove}, "Chosen option: Approve the plan (`approve`).", ""},
+		"a question of the run's own":     {asks(own, nil, nil), AnswerWords{Choice: "red"}, "", "Chosen option: The red one (`red`)."},
+		"one its harness asks, and words": {asks(own, nil, &HarnessPrompt{Kind: PromptQuestions}), AnswerWords{Choice: "red", Text: note}, "", "Chosen option: The red one\n\n" + note},
+	} {
+		if asked := askedRun(c.run, c.words); asked.Chosen != c.chosen || asked.Answer != c.own {
+			t.Errorf("%s: the run is told the choice %q and the words %q, want %q and %q", name, asked.Chosen, asked.Answer, c.chosen, c.own)
+		}
+	}
+}
+
 // A STEP IS NAMED BY ITS TOOL AND ITS INPUT, each kept apart from the other: two that
 // differ in either are two steps, however their words run together.
 //

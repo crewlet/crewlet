@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -84,20 +85,21 @@ func (s Sources) turn(ctx context.Context, p Params) (any, error) {
 	// came for, and a follow-up that could not be read costs the attempt
 	// count rather than the screen.
 	key, siblings := s.attemptsOf(ctx, id, records, detail.FloorAt, detail.At)
-	return map[string]any{
+	words := s.emailWords()
+	return words.noted(map[string]any{
 		"turn_id": id,
 		// The unit of work this run was an attempt at, and every run of it
 		// the fleet holds, oldest first. One element — this turn — is the
 		// ordinary case; empty means the turn carries no work key at all,
 		// which is a trigger with nothing to collapse on.
 		"work_key": key,
-		"attempts": siblings,
+		"attempts": words.turns(ctx, siblings),
 		// WHAT STARTED IT: the origin the earliest of its rows names (a
 		// chat message and the reason it reached the seat, a work item, a
 		// schedule), as the turns list files it. Null for a trigger that
 		// names none.
 		"origin": originOfRows(records),
-		"events": records,
+		"events": words.rows(ctx, records),
 		// SAYS WHAT IS MISSING, exactly as `trace` does, so a client can say
 		// the gap is the middle rather than warning that the page cannot
 		// answer its own headline question.
@@ -112,7 +114,7 @@ func (s Sources) turn(ctx context.Context, p Params) (any, error) {
 		// turns it never ran. Never null, so "ran nowhere this read could
 		// see" is an empty list rather than a missing key.
 		"nodes": nonNil(detail.Nodes),
-	}, nil
+	}), nil
 }
 
 // originOfRows is the origin the earliest record naming one names, or nil. The
@@ -167,7 +169,7 @@ func (s Sources) attemptsOf(ctx context.Context, id string,
 		At:        at,
 	})
 	if err != nil {
-		log.WarnContext(ctx, "turn_attempts_unavailable", "turn", id,
+		log.Log(ctx, logging.UnreadLevel(ctx), "turn_attempts_unavailable", "turn", id,
 			"work_key", key, "error", err)
 		return key, []store.Turn{}
 	}
@@ -219,9 +221,10 @@ func (s Sources) phases(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	// THE BODY WAS DECIDED ABOVE, and only the tracker's half is left to
-	// withhold: a lead reads their agents' prompts whether or not they use
-	// the tracker.
-	records := maskHistory(listing.Rows, livestate.Reach{Body: true,
+	// withhold, and the words of turns that held emails: a lead reads their
+	// agents' prompts whether or not they use the tracker.
+	words := s.emailWords()
+	records := maskHistory(words.rows(ctx, listing.Rows), livestate.Reach{Body: true,
 		Tracker: authz.Shows(principal, authz.KindTask)})
 	// The cursor is the LAST row's key, echoed rather than left for a client
 	// to assemble: (time, id) is the table's key, and a client rebuilding it
@@ -239,12 +242,12 @@ func (s Sources) phases(ctx context.Context, p Params) (any, error) {
 			"before_id":   last.ID,
 		}
 	}
-	return map[string]any{
+	return words.noted(map[string]any{
 		"phases":    records,
 		"next":      next,
 		"exhausted": len(next) == 0,
 		"coverage":  coverage,
-	}, nil
+	}), nil
 }
 
 // DefaultPhasePage is one screenful of phase records.
@@ -400,7 +403,7 @@ func covered(c knowledge.Coverage) knowledge.Coverage {
 // person and is free to be reworded; a UI deciding which remedy to offer must
 // not be string-matching it, and inferring the state from the other fields is
 // the same mistake wearing a different hat — an empty `backend` means "no
-// backend" and "no company at all" alike, and offering to configure Confluence
+// backend" and "no company at all" alike, and offering to connect a wiki
 // to somebody who has configured no company is advice for the wrong problem.
 type KnowledgeReason string
 

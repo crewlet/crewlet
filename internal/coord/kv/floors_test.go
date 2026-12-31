@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// A FLOOR READ IS ONE REQUEST TO THE STREAM'S LEADER, two where no floor is stored
-// (its index must agree that none is), AND CREATES NO CONSUMER.
+// A FLOOR READ IS TWO OR THREE SMALL REQUESTS (the leader's message, its index, a member's word
+// that there is nothing newer) AND CREATES NO CONSUMER.
 //
 // That is why [FleetStore.Floor] exists: the state-log write fence reads a
 // floor on every write at an expectation of zero, and a listing is an index, a
@@ -48,10 +48,11 @@ func TestAFloorReadCreatesNoConsumer(t *testing.T) {
 	read := requests()
 	// HOW MANY is a matter of when the leader last gave its word ([jsapi.Proof]).
 	if len(read) == 0 || slices.ContainsFunc(read, func(subject string) bool {
-		return !strings.HasPrefix(subject, "$JS.API.STREAM.MSG.GET.") && !strings.HasPrefix(subject, "$JS.API.STREAM.INFO.")
+		return !strings.HasPrefix(subject, "$JS.API.STREAM.MSG.GET.") && !strings.HasPrefix(subject, "$JS.API.STREAM.INFO.") &&
+			!strings.HasPrefix(subject, "$JS.API.DIRECT.GET.")
 	}) {
-		t.Fatalf("a read of a floor and one of none sent %v, want the leader's message get "+
-			"and its index alone — anything else is a consumer or a listing the write "+
+		t.Fatalf("a read of a floor and one of none sent %v, want the leader's message get, "+
+			"its index and a direct get alone — anything else is a consumer or a listing the write "+
 			"fence would wait on", read)
 	}
 

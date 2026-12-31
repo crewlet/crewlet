@@ -46,6 +46,15 @@ func (moduleGrants) title(e *Engine, name string) string {
 	return name
 }
 
+func (moduleGrants) badClient(e *Engine, name string) (what, where, at string) {
+	if c, err := e.connection(name); err == nil {
+		if label, of := c.SignInSecret(); of != nil {
+			return label, "on " + moduleGrants{}.title(e, of.Name) + "'s page", of.Name
+		}
+	}
+	return "app it was signed in as", "on its page", name
+}
+
 func (moduleGrants) vendor(e *Engine, name string) signInVendor {
 	c, err := e.connection(name)
 	if err != nil {
@@ -96,7 +105,7 @@ func (moduleGrants) usable(e *Engine, name string, g coord.OAuthGrant) *signInNe
 	switch {
 	case err != nil:
 		needed.unconfigured = "the setup of " + c.Module.Title + " is not finished"
-		needed.what = cmp.Or(c.BeforeSignIn(err), "Finish it") + ", then sign in"
+		needed.what = cmp.Or(c.BeforeSignIn(e.LookupSecret, err), "Finish it") + ", then sign in"
 		return needed
 	case in == nil:
 		needed.unconfigured, needed.what = c.Module.Title+" has nobody sign in any more", "Nothing to do"
@@ -173,7 +182,7 @@ func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Ki
 		return SignInStarted{}, err
 	}
 	in, err := c.SignIn(e.LookupSecret)
-	if before := c.BeforeSignIn(err); before != "" {
+	if before := c.BeforeSignIn(e.LookupSecret, err); before != "" {
 		return SignInStarted{}, &SignInRefusal{Status: http.StatusConflict,
 			Reason: "the setup of " + c.Module.Title + " is not finished", Remedy: before + ", then sign in"}
 	}

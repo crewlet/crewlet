@@ -166,11 +166,11 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 			"every log must hold it, and a node the fleet re-anchored past refused "+
 			"it as it refuses every other write", res, err)
 	}
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
-	fleet := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
+	fleet := s.fleetGenerations(t.Context(), registerRows{read: rows}, s.readFloors(t.Context()),
 		s.openLogs(), s.statsNow(), map[string]uint32{name: own.Generation})[name]
 	if fleet.err != nil {
 		t.Fatalf("fleetGenerations: %v", fleet.err)

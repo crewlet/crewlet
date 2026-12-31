@@ -52,19 +52,20 @@ func TestTheNotesQwenCodeStillRewritesAreItsOwnWord(t *testing.T) {
 // WILL READ. With local memory on that is the state in the workspace, whichever
 // day the project's own says; and with structured recall on none is handed while
 // one of the notes its dream covers waits to be rewritten: the project's and the
-// ones local memory left, or with local memory on those alone. An index, a note
-// kept from rewriting, the person's notes, team memory's and the recall off hold
-// nothing back. How many wait is said first: one that stays is never rewritten.
+// ones local memory left, or with local memory on those alone. An index, a note kept
+// from rewriting, the person's notes, team memory's and the recall off hold nothing back;
+// one is read as the box holds it. How many wait is said first: one stays unrewritten.
 //
-// Mutations, each red: read the project's state with local memory on; ask the
-// notes whatever the recall is; leave local memory's notes out, or the project's
-// in with it on; count an index, a pinned note or the person's; take any value
-// for "1"; say when the dream last ran before the notes.
+// Mutations, each red: read the project's state with local memory on; ask the notes
+// whatever the recall is; leave local memory's notes out, or the project's in with it on;
+// count an index, a pinned note or the person's; take any value for "1"; say when the dream
+// last ran before the notes; read a note as it is kept.
 func TestAQwenLaunchReadsTheStateAndNotesItsDreamWill(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	const (
 		bare    = "---\nname: a\ndescription: b\ntype: project\n---\n\nc\n"
+		named   = "---\nname: a\ndescription: b\ntype: project\nkeywords: [a, ${BOX_HOME}/b]\n---\n\nc\n"
 		whole   = "---\nname: a\ndescription: b\ntype: project\ncategory: task_summary\nkeywords: [a, b]\nusage_scenarios: [c]\n---\n\nc\n"
 		today   = `{"lastDreamAt":"2026-12-22T07:00:00.000Z"}`
 		earlier = `{"lastDreamAt":"2026-12-20T07:00:00.000Z"}`
@@ -87,6 +88,7 @@ func TestAQwenLaunchReadsTheStateAndNotesItsDreamWill(t *testing.T) {
 		"a bare note, the recall at 0":                    {map[string]string{project: bare}, map[string]string{recall: "0"}, ""},
 		"a bare note, the recall at true":                 {map[string]string{project: bare}, map[string]string{recall: "true"}, ""},
 		"a bare note, the recall on":                      {map[string]string{project: bare}, map[string]string{recall: "1"}, waits},
+		"one that names its box's home":                   {map[string]string{project: named}, map[string]string{recall: "1"}, waits},
 		"two bare notes, the dream today":                 {map[string]string{project: bare, left: bare, qwenProjectMeta: today}, map[string]string{recall: "1"}, "still to rewrite 2 of"},
 		"a whole note, the recall on":                     {map[string]string{project: whole}, map[string]string{recall: "1"}, ""},
 		"no note, the recall on":                          {nil, map[string]string{recall: "1"}, ""},
@@ -111,26 +113,35 @@ func TestAQwenLaunchReadsTheStateAndNotesItsDreamWill(t *testing.T) {
 // the user's apart, as Qwen Code rewrites so many of each a turn: the notes a
 // dream waits for and the person's own, and none a rewrite passes over.
 //
+// A keyword is one or none by its length, the box's own home in it.
+//
 // Mutations, each red: leave out the user's; put them with the project's; hand
-// the notes with the recall off, or of a memory not read.
+// the notes with the recall off, or of a memory not read; read a note as in any box.
 func TestAQwenRunIsHandedTheNotesItsRecallRewrites(t *testing.T) {
 	t.Parallel()
 	const bare = "A note.\n"
+	const named = "---\nname: a\ndescription: b\ntype: project\ncategory: task_summary\nkeywords: [a, ${BOX_HOME}/b]\n" +
+		"usage_scenarios: [c]\n---\n\nc\n"
+	far := "/srv/" + strings.Repeat("h", qwenFieldMax)
 	user, project := qwenUserNotes+"/user/n.md", qwenProjectNotes+"/project/n.md"
 	memory := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: user, Content: bare}, {Path: project, Content: bare},
 		{Path: qwenUserNotes + "/MEMORY.md", Content: bare}, {Path: qwenTeamNotes + "/project/n.md", Content: bare}}}
 	on := map[string]string{"QWEN_CODE_MEMORY_STRUCTURED_RECALL": "1"}
-	paths := Paths{}
+	homes := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: project, Content: named}}}
 	for name, tc := range map[string]struct {
 		memory *sandbox.HarnessMemory
 		env    map[string]string
+		home   string
 		want   qwenWaiting
 	}{
-		"the recall on":  {memory, on, qwenWaiting{Project: []string{project}, User: []string{user}}},
-		"the recall off": {memory, nil, qwenWaiting{}},
-		"no memory read": {nil, on, qwenWaiting{}},
+		"the recall on":                {memory, on, "", qwenWaiting{Project: []string{project}, User: []string{user}}},
+		"the recall off":               {memory, nil, "", qwenWaiting{}},
+		"no memory read":               {nil, on, "", qwenWaiting{}},
+		"a keyword below a short home": {homes, on, sandbox.DefaultHome, qwenWaiting{}},
+		"the same below a long one":    {homes, on, far, qwenWaiting{Project: []string{project}}},
 	} {
-		if got := qwenHelperConfigOf(sandbox.RunRequest{Memory: tc.memory, Env: tc.env}, paths).Rewriting; !reflect.DeepEqual(got, tc.want) {
+		req := sandbox.RunRequest{Memory: tc.memory, Env: tc.env}
+		if got := qwenHelperConfigOf(req, Paths{Home: tc.home}).Rewriting; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the helper is handed %+v, want %+v", name, got, tc.want)
 		}
 	}

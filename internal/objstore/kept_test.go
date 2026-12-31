@@ -7,49 +7,98 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 )
 
-// told is where a store's objects are, as a test says it. late is what it answers of an object that landed in one of them,
-// and asked each of those it was asked about, with what it held by then.
+// told is where a store's objects are, as a test says it, each backend under the number it was first said at. late is what it answers of
+// an object that landed in one of them, and asked each of those it was asked about, with what it held by then and how many puts were under
+// way there. signed is each address that it was told of, with the same number. moved is asked of what none of them has, which nil says was
+// moved nowhere, and missed is how often that was.
 type told struct {
-	kept  objstore.Kept
-	late  func(at objstore.Backend) error
-	asked []landing
+	kept   objstore.Kept
+	called []objstore.Backend
+	late   func(at objstore.Backend) error
+	asked  []landing
+	puts   map[string]int
+	signed []address
+	moved  func() (bool, error)
+	missed int
+}
+
+type address struct {
+	at    string
+	until time.Time
+	doing int
 }
 
 type landing struct {
-	at   objstore.Backend
-	held []string
+	at    objstore.Backend
+	held  []string
+	doing int
 }
 
 func (h *told) Kept() objstore.Kept { return h.kept }
 
-func (h *told) Landed(ctx context.Context, at objstore.Backend) error {
-	l := landing{at: at}
-	if err := at.List(ctx, func(info objstore.Info) error { l.held = append(l.held, info.Name); return nil }); err != nil {
+func (h *told) Putting() (objstore.Place, func()) {
+	into := h.kept.In
+	h.puts[into.Name]++
+	return into, func() { h.puts[into.Name]-- }
+}
+
+func (h *told) Signed(at string, until time.Time) {
+	h.signed = append(h.signed, address{at, until, h.puts[at]})
+}
+
+func (h *told) Landed(ctx context.Context, called string) error {
+	n, err := strconv.Atoi(called)
+	if err != nil {
+		return err
+	}
+	l := landing{at: h.called[n], doing: h.puts[called]}
+	if err = l.at.List(ctx, func(info objstore.Info) error { l.held = append(l.held, info.Name); return nil }); err != nil {
 		return err
 	}
 	h.asked = append(h.asked, l)
 	if h.late == nil {
 		return nil
 	}
-	return h.late(at)
+	return h.late(l.at)
+}
+
+func (h *told) Moved(_ context.Context, kept objstore.Kept) (bool, error) {
+	h.missed++
+	if h.moved == nil || kept.Version != h.kept.Version {
+		return kept.Version != h.kept.Version, nil
+	}
+	return h.moved()
 }
 
 func (h *told) say(in objstore.Backend, also ...objstore.Backend) {
-	h.kept = objstore.Kept{In: in, Also: also}
+	at := func(b objstore.Backend) objstore.Place {
+		n := slices.Index(h.called, b)
+		if n < 0 {
+			n, h.called = len(h.called), append(h.called, b)
+		}
+		return objstore.Place{Name: strconv.Itoa(n), Backend: b}
+	}
+	h.kept = objstore.Kept{In: at(in), Version: h.kept.Version + 1}
+	for _, b := range also {
+		h.kept.Also = append(h.kept.Also, at(b))
+	}
 }
 
 // keptIn is a store whose objects are in the backend in, and maybe in those of also.
 func keptIn(t *testing.T, in objstore.Backend, also ...objstore.Backend) (*objstore.Store, *told) {
 	t.Helper()
-	h := &told{}
+	h := &told{puts: map[string]int{}}
 	h.say(in, also...)
 	s, err := objstore.NewStoreKept(h, time.Now)
 	if err != nil {
@@ -122,6 +171,196 @@ func TestAnObjectIsReadFromWhereverItIs(t *testing.T) {
 	fails("of one that the new one doesn't have while the old one can't answer", errUnreachable, objstore.ErrNotFound)
 }
 
+// NOBODY IS TOLD THAT AN OBJECT IS NOWHERE BEFORE IT IS SURE THAT THEY WERE NOT MOVED: a node that lost the others hears of no move, and
+// would take each file for lost that is in the new backend alone. Where they were, that one is asked too, and where nobody can say, the
+// answer is that nobody can.
+//
+// Mutation: answer by what the node heard; ask of the same backends once more; take what nobody can say for no.
+func TestWhatIsNowhereIsAskedForWhereItWasMoved(t *testing.T) {
+	t.Parallel()
+	old, next, body := memobj.New(), memobj.New(), []byte("what somebody put after the move")
+	o := put(t, newStore(t, next), body)
+	s, h := keptIn(t, old)
+	if _, err := s.Stat(t.Context(), o.Key); !errors.Is(err, objstore.ErrNotFound) || h.missed != 1 {
+		t.Errorf("where they were not moved: %v after asking %d times", err, h.missed)
+	}
+	h.moved = func() (bool, error) { return false, errUnreachable }
+	if _, err := s.Stat(t.Context(), o.Key); !errors.Is(err, errUnreachable) || errors.Is(err, objstore.ErrNotFound) {
+		t.Errorf("where nobody can say: %v", err)
+	}
+	h.moved = func() (bool, error) { h.say(next, old); return true, nil }
+	if got, err := readAll(t, s, o); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("where they were moved: %q, %v", got, err)
+	}
+	h.missed = 0
+	if _, err := s.Stat(t.Context(), o.Key); err != nil || h.missed != 0 {
+		t.Errorf("one that is there: %v after asking %d times whether they were moved", err, h.missed)
+	}
+}
+
+// lagging is a backend that answers what it is asked of an object that much later, or not at all where nobody waits for it by then.
+type lagging struct {
+	objstore.Backend
+	by      time.Duration
+	insists bool // it answers whoever waits
+	given   atomic.Int32
+	ended   atomic.Int32 // the questions that nobody waited for any more
+	closed  atomic.Int32 // the bodies that it gave
+}
+
+func (b *lagging) lags(ctx context.Context) error {
+	if b.insists {
+		ctx = context.WithoutCancel(ctx)
+	}
+	select {
+	case <-time.After(b.by): //fixedwait:simulated a backend that takes that long to answer
+		return nil
+	case <-ctx.Done():
+		b.ended.Add(1)
+		return ctx.Err()
+	}
+}
+
+func (b *lagging) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	if err := b.lags(ctx); err != nil {
+		return nil, err
+	}
+	body, err := b.Backend.Get(ctx, name, off, n)
+	if err != nil {
+		return nil, err
+	}
+	b.given.Add(1)
+	return lent{body, &b.closed}, nil
+}
+
+func (b *lagging) Stat(ctx context.Context, name string) (objstore.Info, error) {
+	if err := b.lags(ctx); err != nil {
+		return objstore.Info{}, err
+	}
+	return b.Backend.Stat(ctx, name)
+}
+
+// lent is a body that counts once it is closed.
+type lent struct {
+	io.ReadCloser
+	closed *atomic.Int32
+}
+
+func (b lent) Close() error { b.closed.Add(1); return b.ReadCloser.Close() }
+
+// A BACKEND THAT DOESN'T ANSWER HOLDS UP NO OTHER. The next one is asked beside it two seconds later, whichever way an object is read, and once
+// that one answers the first is asked no longer. The object is read for as long as its reader takes.
+//
+// Mutations: ask the next one once the first gave up; leave the first asked; end the read with the question.
+func TestASilentBackendHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old, next := &watching{Backend: memobj.New()}, &lagging{Backend: memobj.New(), by: time.Hour}
+		body := []byte("what somebody put before the move")
+		o := put(t, newStore(t, old.Backend), body)
+		s, _ := keptIn(t, next, old)
+		for way, read := range map[string]func() error{
+			"Open": func() error {
+				ended := next.ended.Load()
+				r, err := s.Open(t.Context(), o)
+				if err != nil {
+					return err
+				}
+				synctest.Wait()
+				if err = old.asked().Err(); err != nil || next.ended.Load() != ended+1 {
+					t.Errorf("before anybody read the object, its read: %v, and %d of one question to the silent one ended", err, next.ended.Load()-ended)
+				}
+				got, err := io.ReadAll(r)
+				if !bytes.Equal(got, body) {
+					t.Errorf("read %q, want %q", got, body)
+				}
+				return errors.Join(err, r.Close())
+			},
+			"ReadAt": func() error { _, err := s.ReadAt(t.Context(), o, 0, o.Size); return err },
+			"Stat":   func() error { _, err := s.Stat(t.Context(), o.Key); return err },
+			"Landed": func() error { return s.Landed(t.Context(), o) },
+		} {
+			began, ended := time.Now(), next.ended.Load()
+			err := read()
+			took := time.Since(began)
+			if synctest.Wait(); err != nil || took != 2*time.Second || next.ended.Load() != ended+1 {
+				t.Errorf("%s: %v after %s, with %d of one question to the silent one ended", way, err, took, next.ended.Load()-ended)
+			}
+		}
+	})
+}
+
+// WHAT A SLOW BACKEND HAS IS FOUND ALL THE SAME, once it answers, and nobody is told that an object is nowhere before that. One that answers in time
+// is asked alone, and where it has none nobody waits for the next to be asked.
+//
+// Mutations: go by the first that answers, whatever it says; ask both at once; wait two seconds after an answer too.
+func TestWhatASlowBackendHasIsFound(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old, next := &counting{Backend: memobj.New()}, &lagging{Backend: memobj.New(), by: 5 * time.Second}
+		body := []byte("what somebody put after the move")
+		o := put(t, newStore(t, next.Backend), body)
+		s, _ := keptIn(t, next, old)
+		took := func(by time.Duration, what string, ask func() error, want error) {
+			t.Helper()
+			began := time.Now()
+			if err := ask(); !errors.Is(err, want) || time.Since(began) != by {
+				t.Errorf("%s: %v after %s, want %v after %s", what, err, time.Since(began), want, by)
+			}
+		}
+		read := func() error {
+			got, err := s.ReadAt(t.Context(), o, 0, o.Size)
+			if err == nil && !bytes.Equal(got, body) {
+				t.Errorf("read %q, want %q", got, body)
+			}
+			return err
+		}
+		none := func(within time.Duration) func() error {
+			return func() error {
+				ctx, done := context.WithTimeout(t.Context(), within)
+				defer done()
+				_, err := s.Stat(ctx, s.Mint())
+				return err
+			}
+		}
+		took(5*time.Second, "one that it has", read, nil)
+		took(5*time.Second, "one that neither has", none(time.Minute), objstore.ErrNotFound)
+		took(4*time.Second, "one of which it can't be asked long enough", none(4*time.Second), context.DeadlineExceeded)
+		next.by = time.Second
+		asked := old.gets.Load()
+		took(time.Second, "one that it has, in time", read, nil)
+		if n := old.gets.Load() - asked; n != 0 {
+			t.Errorf("the other was asked %d times for what the first gave in time", n)
+		}
+		next.by = 0
+		other := put(t, newStore(t, old.Backend), body)
+		took(0, "one that it says at once that it hasn't", func() error { _, err := s.Stat(t.Context(), other.Key); return err }, nil)
+	})
+}
+
+// A BODY THAT COMES TOO LATE IS CLOSED, for it may hold a connection that nobody would give back.
+//
+// Mutation: leave it.
+func TestABodyThatComesTooLateIsClosed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old, next := memobj.New(), &lagging{Backend: memobj.New(), by: 3 * time.Second, insists: true}
+		o := put(t, newStore(t, old), []byte("in both"))
+		if err := next.Backend.Put(t.Context(), o.Key.Name(), strings.NewReader("in both"), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := keptIn(t, next, old)
+		if got, err := readAll(t, s, o); err != nil || string(got) != "in both" || next.given.Load() != 0 {
+			t.Fatalf("read %q, %v, with %d given by the late one", got, err, next.given.Load())
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if given, closed := next.given.Load(), next.closed.Load(); given != 1 || closed != 1 {
+			t.Errorf("%d bodies came too late, and %d were closed", given, closed)
+		}
+	})
+}
+
 var errUnreachable = errors.New("the bucket can't be reached")
 
 // unreachable is a backend that answers nothing.
@@ -157,7 +396,9 @@ func (b *turning) Read(p []byte) (int, error) {
 // the company's may have turned to another backend since. So it asks once the object is there, of the one that it is in, whatever its
 // node has heard by then: asked before, the last look into that one could come between.
 //
-// Mutation: ask nobody; ask before the object is stored; ask of where new objects go by then.
+// It counts as under way until that is answered.
+//
+// Mutation: ask nobody; ask before the object is stored; ask of where new objects go by then; have it end before it asked, or never.
 func TestAPutAsksWhetherItsObjectIsFound(t *testing.T) {
 	t.Parallel()
 	old, next := memobj.New(), memobj.New()
@@ -166,8 +407,14 @@ func TestAPutAsksWhetherItsObjectIsFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.asked) != 1 || h.asked[0].at != objstore.Backend(old) || !slices.Equal(h.asked[0].held, []string{o.Key.Name()}) {
-		t.Errorf("asked %+v, want once, of the old one, which has it", h.asked)
+	if len(h.asked) != 1 || h.asked[0].at != objstore.Backend(old) || !slices.Equal(h.asked[0].held, []string{o.Key.Name()}) ||
+		h.asked[0].doing != 1 {
+		t.Errorf("asked %+v, want once, of the old one, which has it, with this put under way there", h.asked)
+	}
+	for at, doing := range h.puts {
+		if doing != 0 {
+			t.Errorf("%d puts are under way into %s once it is over", doing, at)
+		}
 	}
 }
 
@@ -191,10 +438,35 @@ func TestAPutThatIsNotFoundIsRefused(t *testing.T) {
 	}
 }
 
-// WHAT A CLIENT PUT ITSELF IS ASKED OF AS WELL, of the backend that has it: the address it was given names the one that new objects went
-// into then. One that nobody has, or of which nobody can say, isn't found.
+// A STORE IS FULL FOR WHOEVER PUTS AN OBJECT ONLY WHILE THEY GO THERE. Of one that they have left since, or of which nobody can say, it is to be put again,
+// as of one that took it: nobody has room to make there. One that is refused for anything else is put again anyway.
 //
-// Mutation: ask of where new objects go; answer for one that nobody has.
+// Mutations: ask nobody of one that is refused for want of room; tell a full store as one that didn't answer; ask of each that is refused.
+func TestAStoreThatObjectsHaveLeftIsNotSaidToBeFull(t *testing.T) {
+	t.Parallel()
+	full := fmt.Errorf("natsobj: put files/x: %w", objstore.ErrFull)
+	for name, tc := range map[string]struct {
+		refused, late error
+		is, isNot     error
+		asked         int
+	}{
+		"they go there":            {refused: full, is: objstore.ErrFull, isNot: objstore.ErrUnanswered, asked: 1},
+		"they have left it":        {refused: full, late: errUnreachable, is: objstore.ErrUnanswered, isNot: objstore.ErrFull, asked: 1},
+		"it is refused as it hung": {refused: errUnreachable, is: objstore.ErrUnanswered, isNot: objstore.ErrFull},
+	} {
+		s, h := keptIn(t, &refusing{memobj.New(), tc.refused, nil})
+		h.late = func(objstore.Backend) error { return tc.late }
+		_, err := s.Put(t.Context(), strings.NewReader("twelve bytes"), 100, objstore.PutMeta{})
+		if !errors.Is(err, tc.is) || errors.Is(err, tc.isNot) || len(h.asked) != tc.asked {
+			t.Errorf("%s: answered %v after asking %d times, want %v and not %v, after %d", name, err, len(h.asked), tc.is, tc.isNot, tc.asked)
+		}
+	}
+}
+
+// WHAT A CLIENT PUT ITSELF IS ASKED OF AS WELL, of the backend that has it: the address it was given names the one that new objects went
+// into then, where nobody may look any more. One that nobody has, or of which nobody can say, isn't found.
+//
+// Mutation: ask of where new objects go; take it to be in the only one that is left; answer for one that nobody has.
 func TestAClientsOwnUploadIsAskedOfWhereItIs(t *testing.T) {
 	t.Parallel()
 	old, next := memobj.New(), memobj.New()
@@ -207,6 +479,11 @@ func TestAClientsOwnUploadIsAskedOfWhereItIs(t *testing.T) {
 	if err := s.Landed(t.Context(), o); err != nil || len(h.asked) != 2 || h.asked[1].at != objstore.Backend(old) {
 		t.Errorf("one while nobody moves them: %v after asking %+v", err, h.asked)
 	}
+	h.say(next)
+	if err := s.Landed(t.Context(), o); !errors.Is(err, objstore.ErrNotFound) || len(h.asked) != 2 {
+		t.Errorf("one that was put where they were before: %v after asking %+v", err, h.asked)
+	}
+	h.say(old)
 	h.late = func(objstore.Backend) error { return errUnreachable }
 	if err := s.Landed(t.Context(), o); !errors.Is(err, objstore.ErrUnanswered) {
 		t.Errorf("one of which nobody can say: %v", err)
@@ -266,9 +543,10 @@ func TestObjectsInSeveralAreListedAndDeletedByName(t *testing.T) {
 	}
 }
 
-// A CLIENT PUTS WHERE NEW OBJECTS GO, so a signed address is that backend's alone, and there is none where it offers none.
+// A CLIENT PUTS WHERE NEW OBJECTS GO, so a signed address is that backend's alone, and there is none where it offers none. Whoever moves
+// the objects may wait for what comes in that way: it is told of each address, and until when that is good, before the signing is done.
 //
-// Mutation: have the first that offers one sign it.
+// Mutations: have the first that offers one sign it; tell nobody of it, or of one that wasn't signed.
 func TestADirectUploadGoesWhereNewObjectsGo(t *testing.T) {
 	t.Parallel()
 	bucket := &signer{Backend: memobj.New(), available: true}
@@ -283,7 +561,35 @@ func TestADirectUploadGoesWhereNewObjectsGo(t *testing.T) {
 	if offered, _ := s.DirectUpload(); !offered {
 		t.Error("offered none while new objects go to a backend that signs them")
 	}
-	if _, err := s.PresignPut(t.Context(), s.Mint(), validRequest()); err != nil || len(bucket.asked) != 1 {
+	bucket.fails = errUnreachable
+	if _, err := s.PresignPut(t.Context(), s.Mint(), validRequest()); !errors.Is(err, errUnreachable) || len(h.signed) != 0 {
+		t.Errorf("one that it can't sign: %v, told of %v", err, h.signed)
+	}
+	bucket.fails = nil
+	signed, err := s.PresignPut(t.Context(), s.Mint(), validRequest())
+	if err != nil || len(bucket.asked) != 2 {
+		t.Errorf("answered %v after %d were signed", err, len(bucket.asked))
+	}
+	if want := []address{{h.kept.In.Name, signed.Expires, 1}}; !slices.Equal(h.signed, want) || h.puts[h.kept.In.Name] != 0 {
+		t.Errorf("told of %v, want %v, and %d are under way still", h.signed, want, h.puts[h.kept.In.Name])
+	}
+}
+
+// WHETHER A BACKEND OFFERS ONE CAN'T BE SAID WHILE THIS NODE DOESN'T REACH IT, so that whoever asks for an address is to try again, where one that signs
+// none is a reason to send the bytes through the engine. Health says so in words of the engine's own, for anybody reads that: why it is out of
+// reach may name the bucket and quote its provider.
+//
+// Mutations: take it for one that offers none; have it sign; say why in health.
+func TestADirectUploadWaitsForABackendOutOfReach(t *testing.T) {
+	t.Parallel()
+	bucket := &signer{Backend: memobj.New(), available: true}
+	s, h := keptIn(t, bucket)
+	h.kept.In.Shut = fmt.Errorf("bucket acme-files: %w", errUnreachable)
+	if offered, why := s.DirectUpload(); offered || strings.Contains(why, "acme-files") || !strings.Contains(why, "does not reach") {
+		t.Errorf("offered %v, %q", offered, why)
+	}
+	_, err := s.PresignPut(t.Context(), s.Mint(), validRequest())
+	if !errors.Is(err, objstore.ErrUnanswered) || !errors.Is(err, errUnreachable) || errors.Is(err, objstore.ErrDirectUnavailable) || len(bucket.asked) != 0 {
 		t.Errorf("answered %v after %d were signed", err, len(bucket.asked))
 	}
 }

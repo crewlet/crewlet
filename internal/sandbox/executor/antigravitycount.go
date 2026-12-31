@@ -8,24 +8,24 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// firingsBeside is a harness whose stream shows a main-loop request only once
-// later steps are written, and whose capped run records each as it is sent in
-// a file of its box, one byte a request ([Paths.AgyFired]).
+// firingsBeside is a harness whose stream shows a request of the run's agent
+// only once later steps are written, and none of a sub-agent's while the run
+// goes on, and whose box records each, any agent's, as it is sent, in a file of
+// one byte a request ([Paths.AgyFired]).
 type firingsBeside interface {
 	firingsFile(paths Paths) string
 }
 
-// firingsFile implements [firingsBeside]: while a background command runs,
-// agy writes its stream nothing past that command's start until it ends, so a
-// count off the stream alone misses every response since (measured on 1.5.30).
+// firingsFile implements [firingsBeside]: while a background command or a
+// timer runs, agy writes its stream nothing past that one's start until it
+// ends, so a count off the stream alone misses every response since; and a
+// sub-agent's own steps are nowhere in it (measured on 1.5.30 and 1.6.4).
 func (AntigravityCLI) firingsFile(paths Paths) string { return paths.AgyFired() }
 
-// agyFiredCount is the live count of a capped [firingsBeside] run: the larger
-// of the stream's count and the requests its box recorded as sent, every step
-// the stream counts being one a firing records. Its collection counts the same
-// way, off the stream whole once the harness is over ([collectedFirings]). An
-// uncapped run records none, and is counted off the stream, as no watch holds
-// it to a cap.
+// agyFiredCount is the live count of a [firingsBeside] run: the larger of the
+// stream's count and the requests its box recorded as sent, every step the
+// stream counts being one a firing records. Its collection counts the same way,
+// off the stream whole once the harness is over ([collectedFirings]).
 type agyFiredCount struct {
 	harness firingsBeside
 	fired   int
@@ -51,7 +51,7 @@ func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	return reachOf(stream, sandbox.RequestCount{Requests: c.fired, InFlight: stream.InFlight}), err
 }
 
-// collectedFirings is a capped [firingsBeside] run's count at its collection,
+// collectedFirings is a [firingsBeside] run's count at its collection,
 // counted off streamed, the stream's whole count, as its live count counts it
 // ([agyFiredCount]): a request agy's server answers with a 500 ends the turn
 // unretried and writes no step, so the stream alone misses it, though its

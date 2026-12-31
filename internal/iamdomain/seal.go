@@ -95,9 +95,9 @@ func (s *Sealer) Seal(personID string, field Field, plaintext string) (string, e
 }
 
 // Open decrypts one of a person's own values. Empty opens to empty (never
-// given, or erased). A value this keyring cannot open (a dropped key, a restore
-// under another keyring, a moved ciphertext) wraps [secrets.ErrDecrypt] without
-// saying which, for internal/secrets' reason.
+// given, or erased). A value this keyring cannot open (a key that this node
+// hasn't, a moved ciphertext) wraps [secrets.ErrDecrypt] without saying which,
+// for internal/secrets' reason.
 func (s *Sealer) Open(personID string, field Field, sealed string) (string, error) {
 	if sealed == "" {
 		return "", nil

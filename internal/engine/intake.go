@@ -75,11 +75,11 @@ func (d intakeDecision) rule() routeRule {
 	return ruleIntakeFailed
 }
 
-// intakeVerdict is one decision with its reason, and the turn of the run
-// [intakeSameWork] names, "" for any other.
+// intakeVerdict is one decision, the turn of the run [intakeSameWork] names, ""
+// for any other, and why, in the model's own words.
 type intakeVerdict struct {
-	decision    intakeDecision
-	run, reason string
+	decision   intakeDecision
+	run, words string
 }
 
 // maxIntakeWork is how many of a delivery's messages the decision is shown, the
@@ -357,7 +357,7 @@ func intakeAnswers(in prompts.Intake) []string {
 	return out
 }
 
-// intakeForm is how a seat submits what it decides. Its reason reaches a log line alone, so
+// intakeForm is how a seat submits what it decides. Its reason reaches a debug line alone, so
 // a sentence is enough of it.
 var intakeForm = decisionForm{tool: prompts.IntakeTool, says: "Submit what the seat decides.",
 	answer: "decision", words: "reason", hint: "one sentence", most: 300}
@@ -384,9 +384,9 @@ func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake
 		return intakeVerdict{}, fmt.Errorf("engine: the seat's intake: %w", err)
 	}
 	if i := slices.IndexFunc(in.Runs, func(r prompts.IntakeRun) bool { return r.Name == got.answer }); i >= 0 {
-		return intakeVerdict{decision: intakeSameWork, run: runs[i].TurnID, reason: got.words}, nil
+		return intakeVerdict{decision: intakeSameWork, run: runs[i].TurnID, words: got.words}, nil
 	}
-	return intakeVerdict{decision: intakeDecision(got.answer), reason: got.words}, nil
+	return intakeVerdict{decision: intakeDecision(got.answer), words: got.words}, nil
 }
 
 // intakeOf is what every decision of a working seat of company is made from,
@@ -556,7 +556,8 @@ func spokenLeft(ends, now time.Time) string {
 }
 
 // noteIntake says one decision of what was put to the seat
-// (seat_intake_decided), at WARN for one nobody made ([undecidedFits]).
+// (seat_intake_decided), at WARN for one nobody made ([undecidedFits]), and at
+// debug why (seat_intake_reason), which is a model's sentence.
 func (e *Engine) noteIntake(ctx context.Context, handle string, what slog.Attr, working []string,
 	verdict intakeVerdict, err error) {
 
@@ -567,7 +568,8 @@ func (e *Engine) noteIntake(ctx context.Context, handle string, what slog.Attr, 
 		return
 	}
 	log.InfoContext(ctx, "seat_intake_decided", "seat", handle, what, "working", working,
-		"decision", string(verdict.decision), "run", verdict.run, "reason", verdict.reason)
+		"decision", string(verdict.decision), "run", verdict.run)
+	log.DebugContext(ctx, "seat_intake_reason", "seat", handle, what, "reason", verdict.words)
 }
 
 // handBackIntakes hands back the mail that waits by the choice of handle's

@@ -14,7 +14,7 @@ The engine ships **no 1:1 code**. An operator provides a schedule and a [playboo
 
 ## Why no dedicated tool
 
-A 1:1 is a live conversation between two agents, which a [meet](meets.md) already is: `call_meet` starts a run on the other seat, both talk in their own sessions without ending a turn, and the meet ends with one outcome. A 1:1 tool wrapping it would be a thin alias, like the engine-side `jira_comment` wrapper the project avoids over third-party MCP tools.
+A 1:1 is a live conversation between two agents, which a [meet](meets.md) already is: `call_meet` starts a run on the other seat, both talk in their own sessions without ending a turn, and the meet ends with one outcome. A 1:1 tool wrapping it would be a thin alias.
 
 **The conversation stays in the meet; its outcome goes on the work.** Whoever put the outcome posts it where the work lives ([Ending a meet](meets.md#ending-a-meet)).
 
@@ -92,12 +92,12 @@ The meet keeps no transcript beside the sessions and its event rows, and closes 
 
 ## The 1:1 playbook
 
-The *behavioral contract* (how the report prepares, how the manager gives feedback, the round budget, what to capture) lives as a **knowledge-base page** ([Confluence](../integrations/confluence.md)), the standard home for shared procedures. Both parties reach it through `search_knowledge` and the backend's page-search tools. It is **not** a [Tool Skill](tool-skills.md): tool skills trigger on a tool / MCP-server name and are enforced load-before-use, so a skill keyed on `call_meet` would block *every* meet.
+The *behavioral contract* (how the report prepares, how the manager gives feedback, the round budget, what to capture) lives as a **[knowledge-base](knowledge-system.md) page**, the standard home for shared procedures. Both parties reach it through `search_knowledge` and the backend's page-search tools. It is **not** a [Tool Skill](tool-skills.md): tool skills trigger on a tool / MCP-server name and are enforced load-before-use, so a skill keyed on `call_meet` would block *every* meet.
 
 A ready-to-publish playbook ships at
 [`examples/nimbus-docs/LEAD/Manager 1-1.md`](https://github.com/crewlet/crewlet/blob/main/examples/nimbus-docs/LEAD/Manager%201-1.md): its `LEAD/` parent directory routes it to the org-wide `LEAD` space every agent can read, and its `# Manager 1:1` H1 becomes the page title. The example runs Doclet, so publish it through your own assistant on
 [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant)
-(see [publishing knowledge docs](knowledge-system.md#publishing-knowledge-docs)). On a company that moved its wiki to Confluence,
+(see [publishing knowledge docs](knowledge-system.md#publishing-knowledge-docs)). On a company whose wiki is a module's app,
 `crewlet knowledge import examples/nimbus-docs/` does the same (no `trigger:`, so it imports as a knowledge doc). Edit it in the page editor thereafter, no redeploy.
 
 **A 1:1 does not need the page.** The schedule and `call_meet` are the whole mechanism. A company with no knowledge backend runs the same `weekly-1on1` schedule, with the task text carrying the shape of the conversation.

@@ -3,11 +3,11 @@ package provenance
 import (
 	"crypto/rand"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // Trust is how far a reader may rely on fenced text, decided by who wrote it.
@@ -191,6 +191,11 @@ const (
 	// is read at [TrustExternal], naming the requesting seat.
 	SourceDelegatedRequest Source = "delegated_request"
 
+	// SourceDelegatedAnswer is why delegates denied a request (ADR-0125), as the
+	// run that asked is told it: agents' words, read as colleagues', since each
+	// read a request that an outsider's words may stand in.
+	SourceDelegatedAnswer Source = "delegated_answer"
+
 	// SourceTurnEnding is how an earlier turn of a conversation ended, as the
 	// engine recorded it on the executor log and tells the conversation's
 	// next turn: what that turn was asked, what its reviewer said landed,
@@ -248,7 +253,7 @@ var Sources = []Source{
 	SourcePageContext,
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
-	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
+	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceDelegatedAnswer, SourceAtlas, SourceWebPage,
 	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
 	SourceEmail, SourceEmailDraft,
 }
@@ -570,21 +575,22 @@ const MaxPlaceRunes = 256
 // OneLine is value, a name, a title or a path somebody else chose, as the engine
 // may write it in a line of its own outside every fence: on one line, at most
 // limit characters of it, defused under b, and "" where nothing is left to show. A
-// line break could otherwise end the engine's line and open another, and a rune
-// with no glyph (a format or private-use one) shows as U+FFFD: it hides what a
-// reader sees, and quoting would spell it as up to ten.
+// line break could otherwise end the engine's line and open another. A rune that
+// shows nothing hides something from a reader, so U+FFFD shows in its place, but for
+// one that the letters or the pictures beside it need or that people write there all
+// the same ([unseen.Exposed]).
 func OneLine(b Boundary, value string, limit int) string {
 	value = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
 			return ' '
-		case !unicode.IsGraphic(r):
+		case !unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r): // each of those that is left shows, or is needed
 			return unicode.ReplacementChar
 		}
 		return r
-	}, value))
+	}, unseen.Exposed(value)))
 	if runes := []rune(value); len(runes) > limit {
-		value = string(runes[:limit])
+		value = unseen.WithoutNeedless(string(runes[:limit])) // a joiner at the cut joins nothing
 	}
 	if value == "" {
 		return ""
@@ -592,15 +598,22 @@ func OneLine(b Boundary, value string, limit int) string {
 	return Neutralise(b, value)
 }
 
-// Quoted is [OneLine] in quotes, which say where a value ends that could read as
-// the engine's own words, "" for nothing to show.
+// Quoted is [OneLine] in quotes ([InQuotes]), which say where a value ends that could
+// read as the engine's own words, "" for nothing to show.
 func Quoted(b Boundary, value string, limit int) string {
 	shown := OneLine(b, value, limit)
 	if shown == "" {
 		return ""
 	}
-	return strconv.QuoteToGraphic(shown)
+	return InQuotes(shown)
 }
+
+// InQuotes is text in quotes that nothing in it ends: a quote and a backslash are
+// escaped, and nothing else is. strconv would spell out a joiner too, in the middle of
+// a word that is written with it. What no line may hold is [OneLine]'s to take out.
+func InQuotes(text string) string { return `"` + escaped.Replace(text) + `"` }
+
+var escaped = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // Place is on, the part of an item a comment was written on, as [Quoted] shows it.
 func Place(b Boundary, on string) string {
@@ -826,8 +839,8 @@ func TrustForPartial(self string, named []Author) Trust {
 // nobody named, because the SURFACE vouches: every write is authenticated as
 // a seat, a person, an operator credential or the engine. A named writer who
 // is no company principal (neither handle nor kind) is one the record could
-// not name, not an outsider: it is dropped. A VENDOR's surface (Confluence,
-// Jira, a module's) takes [TrustFor], where nobody named is `external`.
+// not name, not an outsider: it is dropped. A VENDOR's surface (a
+// connection's) takes [TrustFor], where nobody named is `external`.
 func TrustForHosted(self string, named []Author, complete bool) Trust {
 	known, unnamed := hostedWriters(named)
 	if !complete || unnamed || len(known) == 0 {
@@ -1047,6 +1060,16 @@ func DelegatedRequest(requester string) Label {
 		writers = []Author{{Kind: iam.ActorAgent, Seat: requester}}
 	}
 	return Label{Source: SourceDelegatedRequest, Trust: TrustExternal, Authors: writers}
+}
+
+// DelegatedAnswer is the label of why delegates denied a request (ADR-0125), as the
+// run that asked reads it: a COLLEAGUE's, naming each.
+func DelegatedAnswer(delegates ...string) Label {
+	writers := make([]Author, len(delegates))
+	for i, seat := range delegates {
+		writers[i] = Author{Kind: iam.ActorAgent, Seat: seat}
+	}
+	return LabelForHosted("", SourceDelegatedAnswer, writers, true)
 }
 
 // Executor is the label of what a seat's executor puts to a person (its

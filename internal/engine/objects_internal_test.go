@@ -48,7 +48,7 @@ func TestTheCollectorReadsEveryDeclaredTable(t *testing.T) {
 // the company's backends. Its readers are zero values: only the estates' names
 // are read here.
 func objectsRuntime() *native {
-	return &native{trackerFiles: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
+	return &native{trackerReader: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
 }
 
 // collectorEstates is every estate the collector reads on a data node, as
@@ -144,43 +144,27 @@ roles:
 // The register runs every domain's log or none, so a company with its work in
 // Jira, or nowhere, still holds every `tracker_files` row its log wrote, and
 // [collect.Sources] refuses a declared table whose domain has no estate. An
-// estate built only where the tracker's TOOLS are served leaves such a node
+// estate offered only where the company USES the service leaves such a node
 // with no collector, and nothing saying so.
-//
-// EACH ARM ASSERTS ITS PREMISE: the native tracker's reads the estate through
-// the tools' reader, the others build it for the object store alone. Gitlet's
-// estate is offered on every arm, since its log runs in every register.
 func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 	t.Parallel()
 	declared := map[string]bool{}
 	for _, ref := range references.All {
 		declared[ref.Domain] = true
 	}
-	for name, arm := range map[string]struct {
-		doc string
-		// toolReader is whether this node serves the company's tracker
-		// TOOLS, which decides the branch its estate is built on.
-		toolReader bool
-	}{
-		"Worklet":               {doc: companyWithoutSandboxDoc, toolReader: true},
-		"no tracker, on Doclet": {doc: noTrackerDoc, toolReader: false},
-		// THE STATE LOG ON GITLET ALONE: only code.backend: gitlet starts
-		// the register, and every declaring domain's estate is still offered.
-		"Gitlet alone": {doc: gitletHostAlone, toolReader: false},
+	for name, doc := range map[string]string{
+		"Worklet":               companyWithoutSandboxDoc,
+		"no tracker, on Doclet": noTrackerDoc,
+		"Gitlet alone":          gitletHostAlone,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
-			e := newSandboxNodeWith(t, parseCompany(t, arm.doc),
+			e := newSandboxNodeWith(t, parseCompany(t, doc),
 				func(o *Options) { o.collectorWait = turns.wait })
 			n := e.native.Load()
 			if n == nil || e.core.Load() == nil {
 				t.Fatal("the premise: the company runs a state log, and this node runs none")
-			}
-			if (n.trackerReader != nil) != arm.toolReader {
-				t.Fatalf("the premise: this arm covers the estate built where the "+
-					"tracker's tools are served = %v, and this node serves them = %v",
-					arm.toolReader, n.trackerReader != nil)
 			}
 			// The estates as [Engine.startCollectorOver] builds them.
 			estates := objectEstatesFor(n, e.ArtifactsReader(), e.AssistantReader(),
@@ -276,12 +260,11 @@ func TestANodeMissingADeclaredTablesEstateBuildsNoReferences(t *testing.T) {
 // tracker's log is the core's, applied on every data node whatever
 // `tracker.backend` says, so its rows still name project files, and the
 // collector starts only with every declared table's estate. Without the
-// tracker's, nothing is collected or audited and `crewlet objects migrate`
-// refuses.
+// tracker's, nothing is collected or audited, and nobody moves the files.
 //
 // Mutation: build the tracker's file reader only where the company runs
 // Worklet (inside `runTracker` in [Engine.startNative]), and the first case
-// starts no collector and builds no references.
+// starts no collector and nothing that moves files.
 func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 	t.Parallel()
 	for name, doc := range map[string]string{
@@ -290,7 +273,7 @@ func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, _ := aNodeOf(t, doc, statelog.ModeNormal)
+			e, _ := aRunningNodeOf(t, doc)
 			if e.native.Load() == nil || e.objects == nil {
 				t.Fatal("the premise: a data node that met its company at boot " +
 					"runs its native half and an object store")
@@ -300,9 +283,8 @@ func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 					"artifacts' and Ask Crewlet's objects, and the files its " +
 					"tracker once held, are never collected or audited")
 			}
-			if _, err := e.migrationReferences(); err != nil {
-				t.Errorf("an object migration cannot read this company's "+
-					"references: %v", err)
+			if e.objects.mover == nil {
+				t.Error("nothing moves this company's files to another store once somebody asks for it")
 			}
 		})
 	}
@@ -324,11 +306,20 @@ func (*namedNothing) Referenced(context.Context, []objstore.Key,
 	return map[objstore.Key]struct{}{}, true, nil
 }
 
+func (*namedNothing) Named(context.Context, []objstore.Key,
+	statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, true, nil
+}
+
+func (*namedNothing) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, nil
+}
+
 func (*namedNothing) Required(statelog.Position) []objstore.Walk { return nil }
 
-func (*namedNothing) Moved(statelog.Position) []objstore.Walk { return nil }
-
-func (*namedNothing) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+func (*namedNothing) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // A NODE NAMING ANOTHER OBJECT STORE IS REFUSED, NAMING BOTH: a node whose
 // store.objects differs from the one the fleet recorded would split the
@@ -340,8 +331,10 @@ func (*namedNothing) StoredBytes(context.Context) (int64, bool, error) { return 
 func TestANodeNamingAnotherObjectStoreIsRefusedNamingBoth(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
+	old := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
+		Endpoint: "http://old.example.com", Region: "us-east-1", Bucket: "gitlet", Prefix: "nimbus/"}}
 	const recorded = "s3:http://old.example.com/gitlet/nimbus/"
-	if _, err := fleet.AgreeObjectBackend(t.Context(), recorded); err != nil {
+	if _, err := agreeObjects(t.Context(), fleet, old); err != nil {
 		t.Fatal(err)
 	}
 	boot := config.DefaultBootstrap()
@@ -365,9 +358,8 @@ func TestANodeNamingAnotherObjectStoreIsRefusedNamingBoth(t *testing.T) {
 			t.Errorf("the refusal %q does not name %q", err, named)
 		}
 	}
-	if out.Objects != nil || out.objectsIdentity != "" {
-		t.Errorf("a refused node opened its object store anyway (%T, %q)", out.Objects,
-			out.objectsIdentity)
+	if out.Objects != nil {
+		t.Errorf("a refused node goes by %+v anyway", out.Objects.Kept())
 	}
 }
 
@@ -472,12 +464,15 @@ func agedPuts(t *testing.T, then time.Time) (objstore.Backend, func(key objstore
 	}
 }
 
-// collectorNodeOn is [collectorNode] over the backend given.
+// collectorNodeOn is [collectorNode] over the backend given, which the fleet's
+// record calls "nats". The node opens one more, for new files to go into
+// ([filesMoveTo]): the bucket called next.
 func collectorNodeOn(t *testing.T, source collect.Source,
 	backend objstore.Backend) (*Engine, *collectorDuty, *coordmemory.Fleet) {
 	t.Helper()
 	fleet := coordmemory.NewFleet()
-	store, err := objstore.NewStore(backend)
+	stores := filesIn(t, fleet, aStore{Backend: backend}, aStore{bucketNamed("next"), memobj.New()})
+	store, err := objstore.NewStoreKept(stores, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,8 +482,9 @@ func collectorNodeOn(t *testing.T, source collect.Source,
 		t.Fatal(err)
 	}
 	e := &Engine{id: "data-a",
-		backends: &Backends{Fleet: fleet, objectsIdentity: "nats"},
-		objects:  &objectStore{store: store}}
+		backends: &Backends{Fleet: fleet, Objects: stores},
+		objects:  &objectStore{store: store, follows: startRunning(t.Context(), func(ctx context.Context) { stores.Run(ctx, func() {}) })}}
+	t.Cleanup(e.stopFollowingObjects)
 	duty := newCollectorDuty(c, copiesNamedBy(refs), nil)
 	e.objects.duty.Store(duty)
 	return e, duty, fleet
@@ -903,6 +899,84 @@ func TestATakenDutyResumesNothingFromAnotherStoresReport(t *testing.T) {
 	e.collectorTurn(t.Context(), mine, duty)
 	if r, _ = collectionRecorded(t, fleet); r.Status.Audit.At.Before(now) || !r.Status.Audit.Completed {
 		t.Fatalf("the second turn recorded audit %+v, want the new store audited at once", r.Status.Audit)
+	}
+}
+
+// interrupted is a source naming one object, that the store never held, which has
+// something happen in the middle of a pass: as this one pins its estate.
+type interrupted struct {
+	namedObject
+	by func()
+}
+
+func (s *interrupted) Barrier(ctx context.Context) (statelog.Position, error) {
+	if s.by != nil {
+		s.by()
+	}
+	return s.namedObject.Barrier(ctx)
+}
+
+// WHAT THE COLLECTOR FOUND IN ONE OBJECT STORE IS SAID OF NO OTHER. Once new
+// files go into another one, a pass that began in the one before is recorded as
+// neither's, the file that was lost there raises no alarm any more, and both passes
+// of the new one are due at once.
+//
+// Mutations: record a pass as the store's that new files go into as it ends; keep
+// the schedule of the one before; keep its findings.
+func TestTheCollectorBeginsAnewInAnotherStore(t *testing.T) {
+	t.Parallel()
+	source := &interrupted{namedObject: namedObject{k: objstore.KeyAt(time.Now())}}
+	backend, upload := agedUploads(t)
+	e, duty, fleet := collectorNodeOn(t, source, backend)
+	missing := func() int {
+		var r statelog.Reading
+		e.objectsReading(time.Now(), &r)
+		return r.ObjectsMissing
+	}
+	e.collectorTurn(t.Context(), nil, duty) // collect
+	e.collectorTurn(t.Context(), nil, duty) // audit
+	was, found := collectionRecorded(t, fleet)
+	if !found || missing() != 1 {
+		t.Fatalf("the premise: the store's passes are recorded (%v) and miss %d files, want the one", found, missing())
+	}
+
+	// SOMETHING FOR THE NEXT COLLECTION TO JUDGE, so that it takes the barrier.
+	upload()
+	duty.mu.Lock()
+	duty.collected = time.Time{}
+	duty.mu.Unlock()
+	next := bucketNamed("next")
+	source.by = func() { filesMoveTo(t, e, fleet, next) }
+	e.collectorTurn(t.Context(), nil, duty)
+	source.by = nil
+	if e.backends.objectsIn() != next.Identity() {
+		t.Fatal("the premise: the files moved while the collection ran")
+	}
+	if r, _ := collectionRecorded(t, fleet); !r.Status.Collect.At.Equal(was.Status.Collect.At) {
+		t.Errorf("a collection that the files moved under was recorded as the old store's: %+v", r.Status.Collect)
+	}
+	recorded := func() (CollectionReport, bool) {
+		t.Helper()
+		r, found, err := ObjectCollection(t.Context(), fleet, next.Identity())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, found
+	}
+	if r, found := recorded(); found {
+		t.Errorf("a collection that the files moved under was recorded as the new store's: %+v", r.Status)
+	}
+	if n := missing(); n != 0 {
+		t.Errorf("the new store is said to miss %d files, the old one's findings", n)
+	}
+
+	e.collectorTurn(t.Context(), nil, duty)
+	if r, found := recorded(); !found || r.Status.Collect.At.IsZero() || !r.Status.Audit.At.IsZero() {
+		t.Fatalf("the next turn recorded %+v (%v) of the new store, want its collection and no audit yet", r.Status, found)
+	}
+	e.collectorTurn(t.Context(), nil, duty)
+	if r, _ := recorded(); r.Status.Audit.At.IsZero() || missing() != 1 {
+		t.Errorf("the turn after recorded the audit %+v, missing %d; want the new store audited at once", r.Status.Audit, missing())
 	}
 }
 
@@ -1466,6 +1540,53 @@ func TestTheBucketUsageIsReportedOnlyByTheDutyHolder(t *testing.T) {
 	e.objectsReading(time.Now(), &r)
 	if r.ObjectsBucketMaxBytes != 0 {
 		t.Errorf("a node that gave the duty up still reports a reservation of %d", r.ObjectsBucketMaxBytes)
+	}
+}
+
+// THE BUCKET'S USAGE GOES WITH THE FILES: it is read as long as some of them may be
+// in it, and once they are all in a store that has no reservation, the bucket they
+// left raises no alarm by its last reading.
+//
+// Mutations: leave the last reading standing as the last of them left; leave the gauges.
+func TestABucketThatTheFilesLeftIsNearNoCeiling(t *testing.T) {
+	t.Parallel()
+	e, duty, fleet := collectorNodeOn(t, &namedNothing{}, &reservedBackend{Backend: memobj.New(),
+		usage: objstore.Usage{Bytes: 9 << 30, MaxBytes: 10 << 30}})
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.metrics = rec
+	says := func() (bytes int64, exported int) {
+		var r statelog.Reading
+		e.objectsReading(time.Now(), &r)
+		for _, s := range rec.Read() {
+			if s.Name == metrics.ObjectsBucketBytes || s.Name == metrics.ObjectsBucketMaxBytes {
+				exported++
+			}
+		}
+		return r.ObjectsBucketBytes, exported
+	}
+	broker, next := config.StoreObjects{}, bucketNamed("next")
+	for _, step := range []struct {
+		name   string
+		to     config.StoreObjects
+		also   []config.StoreObjects
+		bytes  int64
+		gauges int
+	}{
+		{"with every file in the bucket", broker, nil, 9 << 30, 2},
+		{"with some of them in it still", next, []config.StoreObjects{broker}, 9 << 30, 2},
+		{"once the last of them left it", next, nil, 0, 0},
+		{"once they are back", broker, nil, 9 << 30, 2},
+		{"once they all left it at once", next, nil, 0, 0},
+	} {
+		filesMoveTo(t, e, fleet, step.to, step.also...)
+		e.collectorTurn(t.Context(), nil, duty)
+		if bytes, exported := says(); bytes != step.bytes || exported != step.gauges {
+			t.Errorf("%s the holder reads %d bytes in it and exports %d of its gauges, want %d and %d",
+				step.name, bytes, exported, step.bytes, step.gauges)
+		}
 	}
 }
 

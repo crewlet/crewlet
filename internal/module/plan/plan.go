@@ -143,10 +143,54 @@ func Of(d *module.Definition, connection string, t *module.Tool, to call.For) *P
 	return p
 }
 
+// OfFile has p send the one request that t's file writes down, as it was drawn. now sends it.
+func (p *Plan) OfFile(drawn call.Drawn, t *module.Tool, now func(context.Context, map[string]string) (*call.Answer, error)) {
+	p.Sends = []Send{{Drawn: drawn, Reads: t.Answer, Whole: len(t.Answer) == 0, Now: now}}
+}
+
 // Take has p be what the program says of it.
 func (p *Plan) Take(said *ask.Plan) {
 	p.Plan, p.planned = *said, true
 	p.To = redact.Secrets(p.To)
+}
+
+// Maker shows and makes the requests that a program planned: a [call.Caller], or what answers
+// from a recording.
+type Maker interface {
+	Show(ctx context.Context, r call.Passed) (*call.Drawn, error)
+	Make(ctx context.Context, r call.Passed) (*call.Answer, error)
+}
+
+// Through has p send the requests that the program said, once [Plan.Take] has them, by through.
+func (p *Plan) Through(ctx context.Context, through Maker) error {
+	sends := make([]Send, len(p.Writes))
+	for i := range p.Writes {
+		var err error
+		if sends[i], err = by(ctx, through, &p.Writes[i]); err != nil {
+			return err
+		}
+	}
+	p.Sends = sends
+	if p.Undo != nil {
+		undoes, err := by(ctx, through, p.Undo)
+		if err != nil {
+			return err
+		}
+		p.Undoes = &undoes
+	}
+	return nil
+}
+
+// by is a request that a program planned, as it is shown and once it is made.
+func by(ctx context.Context, through Maker, w *ask.PlanWrite) (Send, error) {
+	drawn, err := through.Show(ctx, w.Sends)
+	if err != nil {
+		return Send{}, err
+	}
+	return Send{Drawn: *drawn, Does: w.To, Name: w.Name, Wants: w.Sends.Wants(), Reads: w.Reads,
+		Now: func(ctx context.Context, ids map[string]string) (*call.Answer, error) {
+			return through.Make(ctx, w.Sends.Filled(func(of string) string { return ids[of] }))
+		}}, nil
 }
 
 // Binding is what somebody allows, which [Plan.Holds] compares: the digest of all that has to

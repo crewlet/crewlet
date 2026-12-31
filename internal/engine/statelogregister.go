@@ -680,9 +680,9 @@ func checkIdentityEntry(entry registration) error {
 // checkFeedEntry is [checkRegister]'s check that an entry runs a wake feed
 // exactly when its domain declares one, under the declared group
 // ([checkFeed]). At boot on every data node, because [Engine.feedFor] checks
-// only where a feed starts, which a node in maintenance or before its first
-// company never reaches. A zero engine and empty log suffice: the group is the
-// translator's own constant, and nothing is started or read.
+// only where a feed starts, which a node before its first company never reaches.
+// A zero engine and empty log suffice: the group is the translator's own
+// constant, and nothing is started or read.
 func checkFeedEntry(entry registration) error {
 	var translator changefeed.Translator
 	if entry.Feed != nil {
@@ -842,38 +842,3 @@ func (s *stateLog) signerFor(domain statelog.Domain) (*recordseal.Signer, error)
 func (s *stateLog) verifierFor(domain statelog.Domain) (*recordseal.Verifier, error) {
 	return recordseal.NewVerifier(domain.Name(), s.ring)
 }
-
-// recordKeyring is the Tier A keyring as the record seal reads it
-// ([recordseal.Keyring]): every state-log record and signed channel (estate
-// envelopes, broker asks, steers, presence, the relay, box reads, parked-run
-// answers) derives its keys from it, each in its own key domain. The same
-// material as the per-run tokens, deliberately: one keyring is one thing to
-// rotate, and each derivation binds its own label, so a record MAC and a
-// token MAC never match. It is read through [config.Secrets.TokenMaterial]:
-// resolved from the environment before decoding, so `${K}` and the literal
-// derive one record key, and refused while still wrapped in Vault. The
-// embedded broker's credentials derive the same way (ADR-0094).
-func recordKeyring(boot *config.Bootstrap) (recordseal.Keyring, error) {
-	if boot == nil {
-		return recordseal.Keyring{}, nil
-	}
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return recordseal.Keyring{}, err
-	}
-	ring := recordseal.Keyring{
-		ActiveID: material.ActiveID,
-		Keys:     make([]recordseal.Key, 0, len(material.Keys)),
-	}
-	for _, key := range material.Keys {
-		ring.Keys = append(ring.Keys, recordseal.Key{ID: key.ID, Material: key.Material})
-	}
-	return ring, nil
-}
-
-// RecordKeyring is the keyring this node's state-log records are signed and
-// verified under ([recordKeyring] over its Tier A), for the backup, the one
-// reader outside the engine that opens a log's frames: it reads the records a
-// restore replays for the files they name (internal/backup, ADR-0082). Handed
-// over rather than re-read, so the backup and the appliers share one keyring.
-func (e *Engine) RecordKeyring() (recordseal.Keyring, error) { return recordKeyring(e.boot) }

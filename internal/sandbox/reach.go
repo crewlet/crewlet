@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -25,6 +26,10 @@ const (
 	// no way leads there.
 	Unanswered Reach = "unanswered"
 )
+
+// ErrNoGit is that nothing can be tried from a box for good, since its image has no git, which
+// docs/concepts/code-sandbox.md asks for.
+var ErrNoGit = errors.New("sandbox: the image of the boxes has no git to try an address with")
 
 const (
 	// tryPrefix names the box of a try, apart from the agents' boxes, which a sweep finds by
@@ -55,8 +60,8 @@ var tryEnv = []string{"GIT_TRACE_PACKET=1", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
 // it has a connection and says its request on it. Whoever is at the other end hears that one
 // line. A box that gets so far reaches the address, whatever it is answered.
 //
-// An error is that nothing was tried, [ErrImageAbsent] among them: the image isn't fetched
-// here.
+// An error is that nothing was tried: [ErrImageAbsent], where the image isn't fetched here,
+// [ErrNoGit], or another.
 func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.Duration) (Reach, error) {
 	if l.opts.Placement != Container {
 		return "", localErrorf("an address is tried from a container, and these boxes are %q", l.opts.Placement)
@@ -116,6 +121,9 @@ const (
 
 	// notConnected is how git says it. A runtime has words like these for its own daemon.
 	notConnected = "fatal: unable to connect to "
+
+	// notFound is what a shell says of a command that isn't there (POSIX, "Exit Status for Commands").
+	notFound = 127
 )
 
 // reachOf is what a try came to, by what git said of it.
@@ -128,6 +136,8 @@ func reachOf(res ExecResult) (Reach, error) {
 		return TurnedAway, nil
 	case strings.Contains(said, notConnected), res.ExitCode == killedByTry:
 		return Unanswered, nil
+	case res.ExitCode == notFound:
+		return "", ErrNoGit
 	}
 	return "", tryFailed(res)
 }

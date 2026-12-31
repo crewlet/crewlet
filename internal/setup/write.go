@@ -14,15 +14,16 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// Writing a submission: the secret, then the pointer, then the epoch; any
-// other order has a breaking window:
+// Writing a submission: the document it leads to is checked, then the secret,
+// then the pointer, then the epoch; any other order has a breaking window:
+//   - SEALING UNCHECKED leaves a refused save's credential in the store.
 //   - POINTER FIRST leaves the config naming a secret with nothing behind it:
 //     the route answers 503 to every delivery, looking exactly like an attack.
 //   - VALUE ONLY does nothing in a running process: a ${VAR} resolves from a
 //     snapshot taken when the epoch was applied, so a later value is invisible
 //     until something activates.
 //
-// So: value, pointer, publish. When the pointer needed no change (a rotation)
+// So: check, value, pointer, publish. When the pointer needed no change (a rotation)
 // the publish still happens, as a reload of the revision the submission read,
 // or the new value never reaches the seats.
 
@@ -38,9 +39,9 @@ type Secrets interface {
 
 // Config is the company document this package patches.
 //
-// One method, and it is the exported core of PATCH /config, so a setup write
-// merges, validates, seals and activates through exactly the code an operator
-// driving that route by hand goes through.
+// It is the exported core of PATCH /config and of PUT /config/roles/{handle}, so a
+// setup write merges, validates, seals and activates through exactly the code an
+// operator driving those routes by hand goes through.
 //
 // BY IS WHO THE WRITE IS ATTRIBUTED TO, whole — [iam.ActorFor]'s author, kind
 // and credential — because every revision and every seat record it produces
@@ -78,18 +79,16 @@ type Config interface {
 	SetSeat(ctx context.Context, handle string, body []byte, summary string,
 		by iam.Actor, expect string) (revisionID string, epoch int64, err error)
 
-	// Authorize reports whether by may CHANGE the document — nil, or the
-	// refusal to answer with — for a deployment whose document another
-	// system manages (ADR-0030). The CREDENTIAL is what it judges
-	// ([iam.Actor.OperatorID]), because the managed document names the Tier A
-	// tokens that may write it rather than any person.
+	// Check and CheckSeat are the refusal that Apply and SetSeat would answer
+	// the same write with, storing nothing: nil for one they would take. That is
+	// who writes, where another system manages the document (ADR-0030), and what
+	// is written, where it leaves the company invalid.
 	//
-	// Asked BEFORE anything is sealed, for the reason [Config.StillStands] is:
-	// Apply and SetSeat refuse the same writer, but by then the credential
-	// is in the store under a name nothing points at. A submission that
-	// changes no pointer — a rotation — does not ask, because it changes
-	// nothing in the document and ends in a Reload.
-	Authorize(by iam.Actor) error
+	// Asked BEFORE anything is sealed, for the reason [Config.StillStands] is.
+	// A submission that changes no pointer — a rotation — does not ask, because
+	// it changes nothing in the document and ends in a Reload.
+	Check(ctx context.Context, patch []byte, by iam.Actor, expect string) error
+	CheckSeat(ctx context.Context, handle string, body []byte, by iam.Actor, expect string) error
 }
 
 // authorOf is a write's attribution as the secret store records an author.
@@ -124,6 +123,18 @@ type Submission struct {
 
 	// Expect is the revision the requirement list was computed against.
 	Expect string
+
+	// Before runs once nothing refuses the submission any more, and before its
+	// first value is sealed: what has to be kept of what the values replace. Its
+	// error is the submission's, with nothing written. Nil for none.
+	Before func(ctx context.Context) error
+}
+
+func (in Submission) before(ctx context.Context) error {
+	if in.Before == nil {
+		return nil
+	}
+	return in.Before(ctx)
 }
 
 // Result is what a submission produced.
@@ -169,14 +180,17 @@ type Writer struct {
 	Now     func() time.Time
 }
 
-// Write applies a submission: secrets first, then the config, then publish.
+// Write applies a submission: the document it leads to is checked, then come the
+// secrets, then the config, then publish.
 //
-// The requirements carry what the document holds today, in [Requirement.Stored],
-// which is how a secret requirement decides between minting a new pointer,
-// writing through an existing one, and refusing a literal. So [Submission.Expect]
-// — the revision they were read from — holds every write the submission makes
-// to the document, the patch and the reload alike, and a failure after the
-// first seal still carries the names sealed ([Result]).
+// A WRITE OF SOMEBODY ELSE'S BETWEEN THE CHECK AND OURS still refuses it with the
+// secrets sealed, and so does a store that stops answering there. They stay, and
+// [Result.Secrets] names them.
+//
+// The requirements carry what the document holds today ([Requirement.Stored]), by
+// which a secret one mints a new pointer, writes through the one there or refuses a
+// literal. So [Submission.Expect], the revision they were read from, holds every
+// write to the document, the patch and the reload alike.
 func (w Writer) Write(ctx context.Context, reqs []Requirement, in Submission) (Result, error) {
 	if w.Config == nil {
 		return Result{}, fmt.Errorf("setup: Writer.Config is nil, so there is no " +
@@ -298,12 +312,14 @@ func (w Writer) Write(ctx context.Context, reqs []Requirement, in Submission) (R
 		if body, err = json.Marshal(patch); err != nil {
 			return Result{}, fmt.Errorf("setup: encode the patch: %w", err)
 		}
-		// A CHANGE TO THE DOCUMENT IS AUTHORIZED BEFORE ANY VALUE IS SEALED.
-		// A rotation (no pointer to write) changes nothing in it and is not
-		// asked.
-		if err = w.Config.Authorize(in.By); err != nil {
+		// A CHANGE TO THE DOCUMENT IS CHECKED BEFORE ANY VALUE IS SEALED. A
+		// rotation (no pointer to write) changes nothing in it and is not asked.
+		if err = w.Config.Check(ctx, body, in.By, in.Expect); err != nil {
 			return Result{}, err
 		}
+	}
+	if err := in.before(ctx); err != nil {
+		return Result{}, err
 	}
 
 	// VALUE FIRST. See the note at the top of this file: the other order
@@ -440,16 +456,19 @@ func (w Writer) writeSeat(ctx context.Context, reqs []Requirement, in Submission
 		turnOn(seat, reqs, in.Values)
 	}
 
-	// ENCODED AND AUTHORIZED BEFORE ANY VALUE IS SEALED, as the company-wide
-	// half is, and for its reasons.
+	// ENCODED AND CHECKED BEFORE ANY VALUE IS SEALED, as the company-wide half
+	// is, and for its reasons.
 	var body []byte
 	if changed {
 		if body, err = json.Marshal(seat); err != nil {
 			return Result{}, fmt.Errorf("setup: encode seat %s: %w", in.Seat, err)
 		}
-		if refused := w.Config.Authorize(in.By); refused != nil {
+		if refused := w.Config.CheckSeat(ctx, in.Seat, body, in.By, in.Expect); refused != nil {
 			return Result{}, refused
 		}
+	}
+	if err = in.before(ctx); err != nil {
+		return Result{}, err
 	}
 
 	now := w.now()
@@ -627,8 +646,8 @@ func stateBlock(patch map[string]any, kind integration.Kind) {
 
 // setPath writes a value into a nested map from a dotted config path.
 //
-// Merge-patch shaped: `integrations.jira.url` becomes
-// {"integrations":{"jira":{"url":"..."}}}, so two fields of one
+// Merge-patch shaped: `integrations.desk.triage` becomes
+// {"integrations":{"desk":{"triage":"..."}}}, so two fields of one
 // third-party app merge into one object rather than the second replacing the
 // first.
 //

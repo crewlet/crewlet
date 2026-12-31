@@ -57,6 +57,9 @@ type MCPFix struct {
 	// instance it acts on, by handle; "" acts on every instance.
 	Server string `json:"server"`
 	Seat   string `json:"seat"`
+	// Integration is the connection [MCPFixIntegration] opens, "" where none
+	// issues what the agent's instance reads, and on every other gesture.
+	Integration string `json:"integration"`
 }
 
 // MCPFixKind is a gesture an MCP alarm is fixed by.
@@ -67,9 +70,9 @@ const (
 	// restart schedule (`POST /mcp-servers/{name}/retry`), and leaves alone
 	// those that serve.
 	MCPFixRetry MCPFixKind = "retry"
-	// MCPFixIntegration opens the integration that mints the named agent's
-	// credential for the server, which the server's binding names
-	// (`GET /mcp-servers/{name}`'s `resolved.binding`).
+	// MCPFixIntegration opens the connection that issues the named agent's
+	// credential for the server ([MCPFix.Integration]), or every integration
+	// where none is known to.
 	MCPFixIntegration MCPFixKind = "integration"
 	// MCPFixEdit opens the server's configuration: a tool name is refused by
 	// the server's `tool_prefix` or the server's own naming, never by
@@ -137,6 +140,7 @@ func (s Sources) latestAlarms() []statelog.Alarm {
 // log), as `llm_entries` answers its alarms.
 func (s Sources) mcpAlarms() []MCPAlarm {
 	out := []MCPAlarm{}
+	company, _ := s.Company()
 	for _, a := range s.latestAlarms() {
 		fix, ok := mcpFixes[a.Kind]
 		if !ok {
@@ -149,6 +153,9 @@ func (s Sources) mcpAlarms() []MCPAlarm {
 				Fix: MCPFix{Kind: fix.kind, Server: e.Key}}
 			if fix.oneSeat {
 				entry.Fix.Seat = e.Seat
+			}
+			if fix.kind == MCPFixIntegration && company != nil {
+				entry.Fix.Integration = company.MCPCredentialIssuer(e.Key, e.Seat)
 			}
 			alarm.Entries = append(alarm.Entries, entry)
 		}

@@ -238,8 +238,11 @@ func budgetsShow(environ config.Source, args []string, stdout, stderr io.Writer)
 			Windows []budgetWindow `json:"windows"`
 		} `json:"seats"`
 		EmailChecks struct {
-			Windows    []budgetWindow `json:"windows"`
-			NewWriters []budgetWindow `json:"new_writers"`
+			Windows []budgetWindow `json:"windows"`
+			Shares  []struct {
+				Of      string         `json:"of"`
+				Windows []budgetWindow `json:"windows"`
+			} `json:"shares"`
 		} `json:"email_checks"`
 	}
 	if err := client.get(context.Background(), "/query/budgets", &answer); err != nil {
@@ -281,10 +284,12 @@ func budgetsShow(environ config.Source, args []string, stdout, stderr io.Writer)
 		rows(seat.Handle, seat.Windows)
 	}
 	if checks := answer.EmailChecks; worthPrinting(checks.Windows) {
-		// The checks of agents' email, and what writers nobody has answered yet
-		// have had of it, who may have half.
+		// The checks of agents' email, and what of it each of those had who
+		// may have only a part: outsiders, and new writers.
 		rows("email_checks", checks.Windows)
-		rows("email_checks_new", checks.NewWriters)
+		for _, share := range checks.Shares {
+			rows("email_checks_"+share.Of, share.Windows)
+		}
 	}
 	return w.Flush()
 }

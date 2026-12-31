@@ -4,17 +4,16 @@
 - **Authority:** `internal/objstore/references`
 - **Enforced-by:**
   - `internal/objstore.TestADeclarationStatesItsStanding`
-  - `internal/objstore.TestAWalkReadsOnlyTheStandingsItsPassIsOwed`
+  - `internal/objstore.TestAWalkReadsRequiredTablesAlone`
   - `internal/objstore/references.TestEveryTableThatNamesAnObjectIsDeclared`
   - `internal/objstore/references.TestEveryDeclarationStatesItsStanding`
   - `internal/objstore/references.TestARetiredTableIsSweptAndOutlivesItsLongestRead`
   - `internal/objstore/collect.TestARetiredReferenceKeepsItsObjectFromCollection`
   - `internal/objstore/collect.TestTheAuditAsksOnlyAfterRequiredReferences`
   - `internal/objstore/collect.TestADerivedReferenceIsKeptAndNeverAudited`
-  - `internal/objstore/collect.TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone`
   - `internal/objstore/collect.TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands`
-  - `internal/objstore/migrate.TestAStoreMoveCopiesADerivedObjectVerified`
-  - `internal/objstore/migrate.TestADerivedObjectTheSourceCannotGiveBackHoldsNothingUp`
+  - `internal/objstore/move.TestAPassCopiesWhateverIsListed`
+  - `internal/objstore/move.TestWhatNoStoreGivesBackWhole`
   - `internal/backup.TestABackupCarriesNoRetiredReference`
   - `internal/backup.TestABackupCarriesNoDerivedObject`
   - `internal/backup.TestABackupCarriesNoExpendableObject`
@@ -30,37 +29,31 @@ Every table declared in `internal/objstore/references` states a **standing**
 - **`Required`** — a live reference. It keeps its object from collection, the
   collector's daily audit asks the store for it (`objects_missing`), a backup
   carries it — copied into `objects/` on `s3`, asked after once the bucket's
-  stream snapshot is taken on `nats` — and a store move
-  (`crewlet objects migrate`) copies it into the store the fleet moves to.
+  stream snapshot is taken on `nats` — and a move of the files to another store
+  waits for it.
 - **`Retired`** — keeps its object from collection and does nothing else. The
   audit never asks after it, and a backup neither copies it, asks after it nor
   records it lost; on `nats` its bytes ride the bucket's snapshot like every
-  other object the bucket holds, uncounted. A store move leaves it behind: the
-  move ends with every node restarted onto the new store, so no reader is left
-  that has not caught up with what replaced it.
+  other object the bucket holds, uncounted.
 - **`Derived`** — names an object the engine can build again from what
   `Required` rows name, so losing one costs a rebuild and no data. It keeps its
   object from collection while a row names it, exactly as a `Required` row
-  does, and a store move copies it as it copies a `Required` one; it does
-  nothing else: the audit never asks after it, since `objects_missing` is the
-  alarm for lost data and would page somebody about a loss nobody has to
-  repair, and a backup never copies, counts or asks after it — on `nats` its
-  bytes ride the bucket's snapshot uncounted, as a retired object's do — since
-  a restore can do without it. A store move that cannot read one back whole
-  counts it apart and leaves it behind, naming no file and holding nothing up.
+  does, and does nothing else: the audit never asks after it, since
+  `objects_missing` is the alarm for lost data and would page somebody about a
+  loss nobody has to repair, and a backup never copies, counts or asks after it
+  — on `nats` its bytes ride the bucket's snapshot uncounted, as a retired
+  object's do — since a restore can do without it.
 
 The zero value is refused by `ReferenceTable.Validate`, so a declaration that
 says none of the three fails the references gate, every statement built from
 it, the collector's construction at boot and every backup handed it, and the
 gate holds each declaration's standing to a reviewed row naming why it has
-that one. Each of the three passes that walk the declared tables builds its
-walk for itself (`objstore.Pass`, whose `Reads` is the table of obligations'
-walk columns): the audit's and a backup's read `Required` tables alone and
-refuse the other two, and a store move's reads `Required` and `Derived` tables
-and refuses a retired one — so a consumer that forgets to leave a table out
-fails on its first pass rather than carrying it.
+that one. The audit and a backup walk the declared tables by
+`ReferenceTable.WalkOf`, which reads a `Required` one and refuses any other —
+so a consumer that forgets to leave a table out fails on its first pass rather
+than carrying it.
 
-A backup and a store move part over a derived object for what each costs. A
+A backup and a move part over a derived object for what each costs. A
 backup is taken again and again and restored rarely, so carrying an object the
 engine can build again would cost its bytes at every backup to spare a rebuild
 after a restore. A move is made once, and a derived object it left behind would
@@ -92,12 +85,10 @@ pass deletes the object, and a derived declaration needs no reviewed entry. A
 restore on `s3` brings derived rows back without their objects, and the engine
 builds them again.
 
-Four packages carry it besides the list: `objstore` (the type, the refusal,
-each pass's walk), `objstore/collect` (every table shields, Required tables are
-audited, and a store move walks Required and Derived ones), `objstore/migrate`
-(a store move copies both, and a derived object the source cannot give back
-never holds it up, as it never pages anybody) and `backup` (every declaration
-is validated, and Required tables are read from the copy).
+Three packages carry it besides the list: `objstore` (the type, the refusal,
+the walk), `objstore/collect` (every table shields, and Required tables are
+audited and asked for what a move still has to bring) and `backup` (every
+declaration is validated, and Required tables are read from the copy).
 
 ## Why the obvious alternatives are wrong
 
@@ -162,14 +153,23 @@ conversation's box to the object store when its next turn lands on another
 node, or when the node needs the room, and names it by a row of
 `executor_box_archives`. Neither existing standing fits it. Losing one loses
 no data and nothing builds it again: the next turn starts in a new box, told
-why. It is also up to 1,280 MiB a box, so a store move copying it as a
-`Derived` object would cost gigabytes for conversations that may never
-resume. And `Retired` owes a sweep and a grace its rows do not need, since
+why. It is also up to 1,280 MiB a box, which the broker's own bucket
+would have to take in a move there if it were `Derived`: gigabytes that nothing
+is restored from. And `Retired` owes a sweep and a grace its rows do not need, since
 the executor log releases each row itself.
 
 So **`Expendable`** keeps its object from collection while a row names it, and
-does nothing else: the audit never asks after it, a backup never copies,
-counts or asks after it, and a store move leaves it behind. Like a derived
+does nothing else: the audit never asks after it, and a backup never copies,
+counts or asks after it. Like a derived
 row it owes no grace and its declaration no reviewed entry, because its
 reader goes on without it. The standings are the list `objstore.Standings`,
-and every refusal and every pass's walk names all four.
+and every refusal names all four.
+
+## Amendment: a move copies what the stores list, whatever the standing
+
+[ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md)
+moves the files while the company works, by what the stores list. So a **retired** object comes along,
+since a reader that hasn't caught up may still be after it, and a **derived** one, which every node would
+build again otherwise. A sealed box, which is **expendable**, comes along from one bucket to another,
+since its conversation goes on meanwhile, and never into the broker's own. Only what a `Required` row
+names holds a move up where no store gives it back whole.

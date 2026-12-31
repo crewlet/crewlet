@@ -181,43 +181,6 @@
         "null"
       ]
     },
-    "Atlassian": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "Unscoped organization API key. A scoped key is refused by the account-management API.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "deployment": {
-          "description": "Which Atlassian this company runs: cloud or data_center. The form opens on cloud; a value written here also decides a Jira or Confluence url whose host is not Atlassian's own.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_id": {
-          "description": "Atlassian organization id, from admin.atlassian.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "BoxSize": {
       "additionalProperties": false,
       "properties": {
@@ -247,13 +210,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other.",
-          "enum": [
-            "chatlet",
-            "vendor",
-            "none",
-            "",
-            null
+          "description": "Which chat: chatlet, none, or the name of a connection to an app that people talk on. Empty is chatlet.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         },
         "chatlet": {
@@ -264,7 +226,7 @@
           "description": "What the working indicator says in each phase, in place of the built-in lines."
         },
         "typing_status": {
-          "description": "When an agent shows that it is working on a message, on whichever chat the company runs (default always).",
+          "description": "When an agent shows that it is working on a message, on every chat it is written to on (default always).",
           "enum": [
             "always",
             "addressed",
@@ -409,7 +371,7 @@
           ]
         },
         "max_timeout_seconds": {
-          "description": "How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600 — an hour, GitLab CI's and Azure Pipelines' default job timeout, and the longest a hung check holds one of its Gitlet node's check slots.",
+          "description": "How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600, an hour, and the longest a hung check holds one of its Gitlet node's check slots.",
           "maximum": 21600,
           "minimum": 60,
           "type": [
@@ -872,7 +834,7 @@
       "additionalProperties": false,
       "properties": {
         "hosts": {
-          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
+          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (git.example.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
           "items": {
             "type": [
               "string",
@@ -1050,84 +1012,6 @@
           ]
         }
       },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Confluence": {
-      "additionalProperties": false,
-      "properties": {
-        "cloud_id": {
-          "description": "Atlassian Cloud id. Give this or url, not both.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "email": {
-          "description": "Set for Cloud Basic auth; omit for bearer-token auth.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "site_url": {
-          "description": "Human-readable base for shareable links; needed with cloud_id.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "token": {
-          "description": "Admin API token or PAT; ${VAR} supported.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Instance URL. Give this or cloud_id, not both.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "HMAC secret for Data Center webhooks.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "webhook_token": {
-          "description": "Shared token for Confluence Cloud webhooks, carried in the registered URL; minted by crewlet confluence provision.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "required": [
-        "token"
-      ],
       "type": [
         "object",
         "null"
@@ -1316,7 +1200,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them. At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1467,10 +1351,10 @@
         },
         "checks": {
           "$ref": "#/$defs/EmailChecks",
-          "description": "The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."
+          "description": "The models that check emails, in and out, before they go any further: which ones, what they may spend, and what must never leave the company."
         },
         "contact": {
-          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
+          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. A refusal names it, but for an email over 25 MB or one that no mail server could read. At most 254 characters.",
           "maxLength": 254,
           "type": [
             "string",
@@ -1508,6 +1392,16 @@
             "null"
           ]
         },
+        "outgoing_name": {
+          "description": "The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "postmaster": {
           "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
           "type": [
@@ -1516,6 +1410,10 @@
             "boolean",
             "null"
           ]
+        },
+        "relay": {
+          "$ref": "#/$defs/EmailRelay",
+          "description": "A mail server of somebody else's that takes what agents write and hands it on, for a host that keeps port 25 shut. Absent: a server of yours takes each email to the receiver's mail server itself."
         },
         "seat_budget": {
           "$ref": "#/$defs/EmailBudget",
@@ -1583,7 +1481,7 @@
       "additionalProperties": false,
       "properties": {
         "model": {
-          "description": "The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
+          "description": "The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
           "type": [
             "string",
             "number",
@@ -1592,7 +1490,7 @@
           ]
         },
         "never_send": {
-          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes to somebody outside the company reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
           "maxLength": 4000,
           "type": [
             "string",
@@ -1615,6 +1513,58 @@
           "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailRelay": {
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "description": "The relay's name, such as smtp.example.net, which its certificate has to be for. A server on your own network may be one.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "password": {
+          "description": "The password of that account; ${VAR} supported. Some relays call it an SMTP password, an app password or an API key. The engine logs in with it, and none of the processes that open emails ever has it.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "port": {
+          "description": "The port where the relay takes email from its customers. Absent or 0 is 587. At 465 the connection is encrypted from its first byte, and at every other port once the relay has said hello (STARTTLS).",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "username": {
+          "description": "The user name of your account at the relay; ${VAR} supported.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "username",
+        "password"
+      ],
       "type": [
         "object",
         "null"
@@ -1731,74 +1681,6 @@
           "minimum": 1,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleCloud": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GoogleCloudProvisioning",
-          "description": "The provisioner service account, the Workload Identity Federation provider and the engine's federation key the agents' service accounts are made with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleCloudProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas_read": {
-          "description": "Let the atlas list what each project the provisioner reads runs (instances, databases, Cloud Run services, functions, buckets and topics) through Cloud Asset Inventory, as the service account crewlet-atlas in the identity project, which may only search resources by name and type. Off by default. Turning it on changes the Cloud Shell block: run it again.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "federation_key": {
-          "description": "The engine's ES256 private key (PKCS#8 PEM) whose public half the federation provider holds. Minted by the connect form and never shown; it can act as the provisioner, which can create service accounts in the identity project and grant the agent levels.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "identity_project": {
-          "description": "ID of the Google Cloud project kept for Crewlet's own service accounts: the provisioner crewlet-provisioner@<identity_project>.iam.gserviceaccount.com and every agent's account are made in it. A new, empty project; the Cloud Shell block creates it if it does not exist.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "provider": {
-          "description": "Full resource name of the Workload Identity Federation provider holding the engine's public key: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>. Until it is set, no agent's account can be made.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -1939,14 +1821,6 @@
             "object",
             "null"
           ]
-        },
-        "atlassian_account_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
         }
       },
       "type": [
@@ -2018,37 +1892,12 @@
         "$ref": "#/$defs/Connection"
       },
       "properties": {
-        "atlassian": {
-          "$ref": "#/$defs/Atlassian",
-          "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
-        },
         "check_interval_seconds": {
           "description": "How often a converged integration is read back, in seconds. 0 takes the default of 600; the floor is 60.",
           "type": [
             "integer",
             "null"
           ]
-        },
-        "confluence": {
-          "$ref": "#/$defs/Confluence",
-          "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "forge_app_id": {
-          "description": "Forge app id, verified against a relayed Cloud event's invocation token. Required for Jira or Confluence Cloud.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "google_cloud": {
-          "$ref": "#/$defs/GoogleCloud",
-          "description": "Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."
-        },
-        "jira": {
-          "$ref": "#/$defs/Jira",
-          "description": "Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -2078,88 +1927,11 @@
         "null"
       ]
     },
-    "Jira": {
-      "additionalProperties": false,
-      "properties": {
-        "cloud_id": {
-          "description": "Atlassian Cloud id. Give this or url, not both.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "email": {
-          "description": "Set for Cloud Basic auth; omit for bearer-token auth.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "site_url": {
-          "description": "Human-readable base for shareable links; needed with cloud_id.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "token": {
-          "description": "Admin API token or PAT; ${VAR} supported.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Instance URL. Give this or cloud_id, not both.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name the engine's own Jira webhook is registered under; give two deployments watching one instance two names (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "HMAC secret for inbound webhooks.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "required": [
-        "token"
-      ],
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Knowledge": {
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which knowledge base: doclet, confluence, none, or the name of a connection to an app that keeps pages. Empty derives from integrations.confluence.",
+          "description": "Which knowledge base: doclet (the default), none, or the name of a connection to an app that keeps pages.",
           "type": [
             "string",
             "number",
@@ -2804,7 +2576,7 @@
       "properties": {
         "access": {
           "$ref": "#/$defs/MCPAccess",
-          "description": "Which agent seats get this server: units (every agent seat beneath each), seats, and except. Absent = every agent seat. Not for a server bound to a vendor's per-seat credential, which the integration grants."
+          "description": "Which agent seats get this server: units (every agent seat beneath each), seats, and except. Absent = every agent seat."
         },
         "args": {
           "description": "Arguments for the executable (stdio).",
@@ -2923,16 +2695,6 @@
           "minimum": 0,
           "type": [
             "number",
-            "null"
-          ]
-        },
-        "seat_credentials": {
-          "description": "Per-seat credentials this server reads: integration, field, and the variable or header it reads each under. Absent for a server the engine recognises.",
-          "items": {
-            "$ref": "#/$defs/SeatCredential"
-          },
-          "type": [
-            "array",
             "null"
           ]
         },
@@ -3265,7 +3027,7 @@
           "description": "Human seats: external account ids per surface."
         },
         "email": {
-          "description": "Seat email; plus-addressing derives from the handle.",
+          "description": "The address the seat's commits name as their author, and an agent's CREWLET_AGENT_EMAIL. Several seats may share one. Unset, or a ${VAR} reference, a commit names the seat's handle at code.identity_domain.",
           "type": [
             "string",
             "number",
@@ -3688,63 +3450,6 @@
         "null"
       ]
     },
-    "RoleConfluence": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has Confluence access. Off removes its space access and its token's Confluence scopes, and keeps the account.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "operations": {
-          "description": "Confluence space permissions as operation:target, where the site has no space roles.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "space_role": {
-          "description": "Confluence space role id, where the site has role-based access; with operations also empty, product access only.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "spaces": {
-          "description": "Confluence space keys this agent holds the role in.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleConnection": {
       "additionalProperties": false,
       "properties": {
@@ -3830,121 +3535,14 @@
         "null"
       ]
     },
-    "RoleGoogleCloud": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Google Cloud service account. Off disables it and removes its roles; the account and its audit history stay.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Google Cloud roles this agent's account holds beside its level, each on some projects (its own projects where it names none) whose grants list names the role, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "viewer (the default): read the project, Compute, GKE, Cloud Run, Cloud SQL, DNS, buckets, metrics and logs, and call Google's MCP tools. operator: viewer plus restarting and scaling VMs, pods and Cloud SQL, running Cloud Run jobs, editing alerting and reading and writing Cloud Storage objects. administer: operator plus managing VMs, networks, firewalls, clusters, Cloud SQL, DNS and buckets, which can leave access behind; granting it needs a fresh sign-in.",
-          "enum": [
-            "viewer",
-            "operator",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Google Cloud project IDs this agent's level is granted on, each prepared for Crewlet. Required when enabled: an agent in no project can reach nothing.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleIntegrations": {
       "additionalProperties": {
         "$ref": "#/$defs/RoleConnection"
       },
       "properties": {
-        "confluence": {
-          "$ref": "#/$defs/RoleConfluence",
-          "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "google_cloud": {
-          "$ref": "#/$defs/RoleGoogleCloud",
-          "description": "This seat's own Google Cloud service account: whether it is on, its level and its projects."
-        },
-        "jira": {
-          "$ref": "#/$defs/RoleJira",
-          "description": "This seat's Jira access: whether it is on, its project role and its projects."
-        },
         "ssh": {
           "$ref": "#/$defs/RoleSSH",
           "description": "This seat's SSH access: whether it is on, its level and its servers."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleJira": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has Jira access. Off removes its project roles and its token's Jira scopes, and keeps the account.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "project_role": {
-          "description": "Jira project role id (GET /rest/api/3/role); empty is product access only.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "projects": {
-          "description": "Jira project keys this agent holds the role in.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
         }
       },
       "type": [
@@ -4749,64 +4347,6 @@
         "null"
       ]
     },
-    "SeatCredential": {
-      "additionalProperties": false,
-      "properties": {
-        "as": {
-          "description": "env (stdio) or header (http); defaults to the transport's.",
-          "enum": [
-            "env",
-            "header",
-            "",
-            null
-          ]
-        },
-        "field": {
-          "description": "Which seat credential (Atlassian: TOKEN or EMAIL). Empty means the integration's credential.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "key": {
-          "description": "Environment variable (stdio) or header (http) the server reads it under.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "kind": {
-          "description": "Integration whose per-seat credential this server reads.",
-          "enum": [
-            "atlassian",
-            "google_cloud",
-            "",
-            null
-          ]
-        },
-        "prefix": {
-          "description": "Text before the value, e.g. \"Bearer \".",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "kind",
-        "key"
-      ],
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "SeatGrant": {
       "additionalProperties": false,
       "properties": {
@@ -5086,7 +4626,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira.",
+          "description": "Which work tracker: worklet (the default), none, or the name of a connection to an app that keeps work.",
           "type": [
             "string",
             "number",

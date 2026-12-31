@@ -30,14 +30,13 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 		added map[string]bool
 	}{
 		{"SetupStep", reflect.TypeFor[setup.Step](), nil},
-		{"SetupTrouble", reflect.TypeFor[setup.Trouble](), nil},
 		{"VendorTextPart", reflect.TypeFor[vendortext.Part](), nil},
-		{"SetupCaution", reflect.TypeFor[setup.Caution](), nil},
 		{"SetupRequirement", reflect.TypeFor[setup.Requirement](), map[string]bool{"value": true, "multiline": true, "accept": true}},
 		{"SetupToolState", reflect.TypeFor[setupapi.ToolState](), nil},
 		{"SetupModule", reflect.TypeFor[setupapi.ModuleState](), nil},
 		{"SetupKept", reflect.TypeFor[connection.Kept](), nil},
 		{"SetupSeatModule", reflect.TypeFor[setupapi.AgentState](), nil},
+		{"SetupTurnsOn", reflect.TypeFor[connection.TurnsOn](), nil},
 		{"SetupSeatState", reflect.TypeFor[setupapi.SeatState](), nil},
 		{"SetupSSHServers", reflect.TypeFor[setupapi.SSHServers](), nil},
 		{"SetupSSHServer", reflect.TypeFor[setupapi.SSHServer](), nil},
@@ -46,6 +45,7 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 		{"SetupVerdict", reflect.TypeFor[setup.Verdict](), nil},
 		{"SetupVerdictFact", reflect.TypeFor[setup.Fact](), nil},
 		{"SetupVerdictWarning", reflect.TypeFor[setup.Warning](), nil},
+		{"SetupCheckAsked", reflect.TypeFor[setupapi.CheckAsked](), nil},
 		{"SetupConsentSignIn", reflect.TypeFor[setupapi.ConsentSignIn](), nil},
 		{"SetupConsentRevocation", reflect.TypeFor[configapi.ConsentRevocation](), nil},
 		{"SetupRedirectStep", reflect.TypeFor[setup.RedirectStep](), nil},

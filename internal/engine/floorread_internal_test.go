@@ -108,13 +108,6 @@ func (f *listingsHeld) Floor(ctx context.Context, domain string) (coord.TrimFloo
 	return f.wrappedFleet.Floor(ctx, domain)
 }
 
-func (f *listingsHeld) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if err := f.hold(ctx); err != nil {
-		return nil, err
-	}
-	return f.wrappedFleet.Positions(ctx)
-}
-
 func (f *listingsHeld) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, nil, err
@@ -155,13 +148,6 @@ func (f *listingsHeld) NodeRecords(ctx context.Context, read coord.NodeRecordsRe
 		return coord.NodeRecords{}, err
 	}
 	return f.wrappedFleet.NodeRecords(ctx, read)
-}
-
-func (f *listingsHeld) Admissions(ctx context.Context) ([]coord.Admission, error) {
-	if err := f.hold(ctx); err != nil {
-		return nil, err
-	}
-	return f.wrappedFleet.Admissions(ctx)
 }
 
 func (f *listingsHeld) AccessReviewRevisions(ctx context.Context) (map[string]uint64, error) {
@@ -417,7 +403,7 @@ func TestListingsHeldHoldsEveryListingOfTheRegister(t *testing.T) {
 	fleet := reflect.TypeFor[coord.Fleet]()
 	// THE CONTROL: a reading of the backend that found none of the
 	// listings it plainly has would pass any wrapper.
-	for _, known := range []string{"Positions", "Holds", "ListSeatPauses", "WatchSeatPauses"} {
+	for _, known := range []string{"ReadablePositions", "Holds", "ListSeatPauses", "WatchSeatPauses"} {
 		if !slices.Contains(listing, known) {
 			t.Fatalf("the KV backend's listings of the register read as %v, which "+
 				"misses %s — the reading of the source is broken", listing, known)

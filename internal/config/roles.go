@@ -39,8 +39,8 @@ type Role struct {
 
 	// Kind is agent (the default, a spawned runtime seat) or human (an
 	// addressable-only seat that is never spawned; its contact identities
-	// are optional, and [Company.Warnings] names one that has none on the
-	// vendor chat surface the company talks on).
+	// are optional, and [Company.Warnings] names one that has none on
+	// the connected chat the company talks on).
 	Kind org.RoleKind `yaml:"kind,omitempty" json:"kind,omitempty" js:"enum=agent|human" desc:"agent (default) or human."`
 
 	// Contact is a HUMAN seat's external identities — how agents mention
@@ -70,7 +70,7 @@ type Role struct {
 	// under the old seat's id stays with the old handle.
 	Handle string `yaml:"handle,omitempty" json:"handle,omitempty" js:"pattern=^[a-z0-9][a-z0-9-]*$" desc:"Canonical slug, and how lead and manages name this seat. Never auto-join, org-chart or sessions, the names the engine writes its own lines in a room under. Immutable: it derives the seat's durable id, so changing it removes the seat and creates another."`
 
-	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"Seat email; plus-addressing derives from the handle."`
+	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"The address the seat's commits name as their author, and an agent's CREWLET_AGENT_EMAIL. Several seats may share one. Unset, or a ${VAR} reference, a commit names the seat's handle at code.identity_domain."`
 
 	// Unit is a home-unit reference for a ROOT-level seat, BY THE UNIT'S
 	// KEY (its `id`), resolved into that unit's members before anything else
@@ -466,10 +466,7 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 // the server that consumes them. Nothing in this block scopes knowledge
 // reads either; read scope is the org-wide knowledge block only.
 type RoleIntegrations struct {
-	Jira        *RoleJira        `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
-	Confluence  *RoleConfluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
-	GoogleCloud *RoleGoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
-	SSH         *RoleSSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
+	SSH *RoleSSH `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 
 	// Connections are this seat's parts in the modules the company connected,
 	// by the connection's name. See [RoleConnection].
@@ -478,8 +475,7 @@ type RoleIntegrations struct {
 
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
-	return r.Jira == nil && r.Confluence == nil &&
-		r.GoogleCloud == nil && r.SSH == nil && len(r.Connections) == 0
+	return r.SSH == nil && len(r.Connections) == 0
 }
 
 // RoleCode is a seat's code access on Gitlet (`code.backend: gitlet`): the

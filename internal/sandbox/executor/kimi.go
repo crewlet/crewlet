@@ -161,13 +161,15 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	watched, unwatched := threadsWatch()
 	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
-	b.WriteString(launchedStands(paths.KimiMCPConfig(), paths.KimiHomeMCPConfig(), paths))
+	b.WriteString(launchedStands(paths.kimiSettings(), paths))
+	b.WriteString(serversReady(paths, paths.KimiNoteHelper(), req.MCPServers))
 	line(`ownhome`)
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	b.WriteString(kimiSessionOf(paths))
 	b.WriteString(kimiUsage(paths))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	b.WriteString(kimiCapture(paths))
 	line(`exit "$code"`)
 	return b.String()
@@ -197,8 +199,9 @@ const (
 )
 
 // kimiRecordLines is the awk program that takes a wire.jsonl's lines past the
-// first n as [kimiUsage] adds them: those the engine reads whole, and, of the
-// calls, the ones that started a sub-agent or name a task, by their ids alone.
+// first n as [kimiUsage] adds them: those the engine reads whole, and, by their ids
+// alone, each turn's prompt ([kimiTurnPrompt]) and the calls that started a sub-agent
+// or name a task.
 // A quote inside a string is escaped, so a needle with bare ones is a key's.
 const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); if (!i) return ""
   s = substr(s, i + length(k) + 4); return substr(s, 1, index(s, "\"") - 1) }
@@ -207,6 +210,7 @@ NR <= n { next }
 opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
 opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") ||
   opens("cron.add\"") || opens("cron.delete\"") { print; next }
+opens("turn.prompt\"") { printf "{\"type\":\"` + kimiTurnPrompt + `\",\"agentId\":\"%s\",\"prompt_id\":\"%s\"}\n", val($0, "agentId"), val($0, "promptId"); next }
 !opens("context.append_loop_event\"") { next }
 index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
 index($0, "\"event\":{\"type\":\"tool.call\"") {
@@ -222,8 +226,8 @@ index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId"))
 
 // kimiUsage is the part of a run's script that adds to its stream the run's own
 // record of its spend, its requests and its turns' ends, once its driver has
-// exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
-// step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
+// exited: the mark ([kimiUsageMark]), then every `usage.record`, turn's prompt and
+// end, step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
 // and cron job's add or delete ([kimiRecordLines]) of every agent's wire.jsonl in the
 // run's session ([kimiSessionOf]) past the lines it held before the run
 // ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
@@ -248,9 +252,10 @@ func kimiUsage(paths Paths) string {
         crrecords "$w" && crrecord "$w/wire.jsonl" || continue
         w=$w/wire.jsonl
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
-		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
-        awk -v n="${before:-0}" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
-        crpast "${before:-0}" "$w" 2> /dev/null | ` + kimiUnanswered + `
+		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }; before=${before:-0}
+        awk -v n="$before" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
+        crpast "$before" "$w" 2> /dev/null | ` + kimiUnanswered + `
+        [ ! -d ` + q(paths.MCPServers()) + ` ] || ` + linesPast("before", `"$w"`) + ` 2> /dev/null | awk ` + q(kimiServerFailed) + ` >> ` + q(paths.mcpMissing()) + `
       done
     done; fi
   fi
@@ -259,6 +264,14 @@ func kimiUsage(paths Paths) string {
 fi
 `
 }
+
+// kimiServerFailed is the awk that names each server Kimi Code started the run
+// without, of an agent's wire records from the run's first on: a failure the main
+// agent recorded BEFORE THE RUN'S FIRST STEP, which waits for every server's start.
+// One after it is a server the run had and lost, recorded alike (measured on
+// 2.11.1). Never its `error`, which quotes what the server printed.
+const kimiServerFailed = `/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.begin"/ { exit }
+/^[{]"type":"mcp.server_failed"/ && /[,{]"agentId":"main"[,}]/ && match($0, /[,{]"serverName":"[^"\\]*"/) { print substr($0, RSTART + 15, RLENGTH - 16) }`
 
 // kimiUnanswered reads one agent's wire records for a request with no answer when
 // they end ([unansweredMark]): a step or a compaction begun, with neither its
@@ -505,11 +518,22 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
-	// THE HOME'S OWN mcp.json HELD FIRST, before any other write, and the
+	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
+	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
+	// box with none starts without them, its gate saying so, unless the run
+	// asks how it ends, which it asks through the helper. BEFORE THE HOLD, which may give
+	// a dead run's back by it ([homeSettings.settle]).
+	helperErr := writeNoteHelper(ctx, box, paths.KimiNoteHelper())
+	if errors.Is(helperErr, errNoHelperBuild) && kimiHeld(req) {
+		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", helperErr)
+	} else if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
+		return "", helperErr
+	}
+	// THE HOME'S OWN mcp.json HELD FIRST, before any other write to the home, and the
 	// run's servers merged into the held bytes, the person's own however
 	// another run holding the file left it ([holdHomeAt]); the launch puts it
 	// back where the run does not start ([Runner.putBackUnstarted]).
-	held, err := holdHomeBytes(ctx, box, paths.KimiMCPConfig(), paths.KimiHomeMCPConfig())
+	held, err := holdHomeBytes(ctx, box, paths.kimiSettings())
 	if err != nil {
 		return "", err
 	}
@@ -540,14 +564,15 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	merged, err := kimiMCPOver(home, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.KimiNoteHelper(), helperErr, false, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.KimiMCPConfig(), merged); err != nil {
-		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
+	merged, err := kimiMCPOver(home, served)
+	if err != nil {
+		return "", err
 	}
-	if err = recordLaunched(ctx, box, paths, merged); err != nil {
+	if err = installLaunched(ctx, box, paths.kimiSettings(), paths, merged); err != nil {
 		return "", err
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
@@ -561,17 +586,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), DisabledTools: denied,
 		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
-	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
-	// box with none starts without them, its gate saying so, unless the run
-	// asks how it ends, which it asks through the helper.
-	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
-	case err == nil:
+	if helperErr == nil {
 		settings.Checkouts = kimiNested(paths)
-	case errors.Is(err, errNoHelperBuild) && kimiHeld(req):
-		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", err)
-	case !errors.Is(err, errNoHelperBuild):
-		return "", err
 	}
 	launch := k.checkoutHome(paths).launchConfig(paths, kimiCheckouts(paths), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.KimiCheckoutLaunch(), launch); err != nil {
@@ -588,7 +604,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
 	if f := req.FreshWiring; f != nil {
-		fresh, err := kimiMCPOver(home, f.MCPServers)
+		fresh, err := kimiMCPOver(home, freshServers(f.MCPServers, served))
 		if err != nil {
 			return "", err
 		}
@@ -614,7 +630,7 @@ var _ homeLeaver = Kimi{}
 // run's once Kimi has stopped, by its script or the next run's clear
 // ([putBackHome]).
 func kimiPutBackMCP(p Paths) string {
-	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.Box)
+	return p.kimiSettings().putBack()
 }
 
 // homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.

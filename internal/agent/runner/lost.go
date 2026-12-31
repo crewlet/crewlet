@@ -97,11 +97,11 @@ type carried interface {
 	// tellsCalled is every call the continuation's lead tells its run parked
 	// on ([Asked.Called]), each left out of the lists as the held call is.
 	tellsCalled() []types.CallReturned
-	// lead is kept beside the run's record so a later brief to a session that
-	// lacks it can tell it again (leads.go); nil where the engine's own words
-	// carry the round on (a loss, a replaced sign-in, which every later brief's
-	// cut-off section repeats) or the run did no work ([Refused]).
-	lead() *sandbox.Lead
+	// leads is kept beside the run's record so a later brief to a session that
+	// lacks them can tell them again (leads.go); none where the engine's own
+	// words carry the round on (a loss, a replaced sign-in, which every later
+	// brief's cut-off section repeats) or the run did no work ([Refused]).
+	leads() []*sandbox.Lead
 	// keeps says the round may continue the turn's kept session at all
 	// (continued.go); branch is the work-in-progress branch the previous run
 	// pushed, where known, for a replacement box.
@@ -137,9 +137,12 @@ func (a *Asked) tellsHeld() (id, tool string) {
 // whatever answered it ([Asked.calledToo]), a refused reply's included.
 func (a *Asked) tellsCalled() []types.CallReturned { return a.Called }
 
-// what names the carrying on, an answer's or a refused reply's.
+// what names the carrying on: a meet's, an answer's or a refused reply's.
 func (a *Asked) what() string {
-	if a.Refused != nil {
+	switch {
+	case a.byMeet():
+		return "carrying on the run with what came for it in a meet"
+	case a.Refused != nil:
 		return "carrying on the run told the reply to its question was too large to reach it"
 	}
 	return "carrying on the run with its answer"
@@ -156,7 +159,7 @@ func (l *Lost) continuation(provenance.Boundary) string { return l.Continuation(
 func (l *Lost) reseed(provenance.Boundary) string       { return l.Reseed() }
 func (l *Lost) tellsHeld() (id, tool string)            { return "", "" }
 func (l *Lost) tellsCalled() []types.CallReturned       { return nil }
-func (l *Lost) lead() *sandbox.Lead                     { return nil }
+func (l *Lost) leads() []*sandbox.Lead                  { return nil }
 func (l *Lost) keeps() bool                             { return sandbox.KeptAfterLoss(l.Losses) }
 func (l *Lost) branch() string                          { return "" }
 func (l *Lost) what() string                            { return "carrying on the round its host lost" }

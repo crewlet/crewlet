@@ -3,12 +3,15 @@
 package engine
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"maps"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"net/smtp"
 	"net/textproto"
@@ -24,10 +27,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -35,25 +42,35 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-// realMailServer is a whole node that is a mail server and nothing else, with its own stores, a real
-// port and real processes behind their walls. What stands in for the world is what a test can't have:
-// the DNS, the other mail servers and the machine's memory. All of it is as email needs it.
+// realMailServer is a whole node that is a mail server, with its own stores, a real port and real
+// processes behind their walls. What stands in for the world is what a test can't have: the DNS, the
+// other mail servers and the machine's memory. All of it is as email needs it.
 type realMailServer struct {
 	*Engine
-	at atomic.Pointer[net.TCPListener] // its port, as it was opened last
+	world *mailWorld
+	at    atomic.Pointer[net.TCPListener] // its port, as it was opened last
 }
 
-// aRealMailServer is one whose emails model checks, in both looks, and whose door is open.
-func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
+// aRealMailServer is one that does nothing else, whose emails model checks, in both looks, whose door is open and
+// whose node writes what comes. Whoever connects is the server at mailTwo, unless one of change names a load balancer
+// that has to say so.
+func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options)) *realMailServer {
+	t.Helper()
+	return aRealMailServerOf(t, emailDoc, model, change...)
+}
+
+// aRealMailServerOf is one of the company doc writes, booted with what change makes of its options.
+func aRealMailServerOf(t *testing.T, doc string, model llm.Provider, change ...func(*Options)) *realMailServer {
 	t.Helper()
 	config.RunEmailInTests()
-	s, o := &realMailServer{}, aWorld(mailOne)
+	o := aWorld(mailOne)
+	s := &realMailServer{world: o}
 	o.has["TXT client.example"] = []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
 	seen, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	company := parseCompany(t, emailDoc)
+	company := parseCompany(t, doc)
 	company.Providers.Sandbox = &config.SandboxProvider{Fake: true} // A machine without docker can run this, too.
 	s.Engine = newSandboxNodeWith(t, company, func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
@@ -62,7 +79,10 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 			e.Company().Checkers = map[string]llm.Provider{"big": model, "other": model}
 			world := o.asks(e).email.world
 			world.locks = walled.CanLock
-			world.client = func(*net.TCPConn) netip.Addr { return mailTwo }
+			world.client = clientOf
+			if len(opts.Bootstrap.Mail.TrustedProxies) == 0 {
+				world.client = func(*net.TCPConn) netip.Addr { return mailTwo }
+			}
 			world.listen = func(ctx context.Context, _ string) (*net.TCPListener, error) {
 				socket, err := listenAt(ctx, "127.0.0.1:0")
 				if err == nil {
@@ -81,6 +101,9 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 				o.enter(EmailEntry{Entry: entry})
 			}
 		}
+		for _, of := range change {
+			of(opts)
+		}
 	})
 	waitFor(t, "every test of the mail server to say yes", func() bool {
 		s.asksAgain()
@@ -91,6 +114,7 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 		defer s.email.entrance.mu.Unlock()
 		return s.email.entrance.at != nil
 	})
+	waitUntil(t, emailsWithin, "the node to write emails", func() bool { return s.core.Load().log.lostEmail.refusal() == nil })
 	return s
 }
 
@@ -112,15 +136,19 @@ func (s *realMailServer) isShut() bool {
 	return err != nil || raw.Control(func(uintptr) {}) != nil
 }
 
-// theLetter is what Ada writes to the agent Maya.
-const theLetter = "From: Ada <ada@client.example>\r\nTo: maya@agents.example.com\r\nSubject: The offer\r\n" +
-	"Message-ID: <1@client.example>\r\nDate: Mon, 28 Dec 2026 09:00:00 +0000\r\n\r\nIs the offer from last week still good?\r\n"
+// theLetter is what Ada writes to the agent Maya, now.
+var theLetter = "From: Ada <ada@client.example>\r\nTo: maya@agents.example.com\r\nSubject: The offer\r\n" +
+	"Message-ID: <1@client.example>\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\n\r\nIs the offer from last week still good?\r\n"
 
 // brings has Ada's mail server bring the letter, encrypted as the large ones do, and is what it hears of
-// it, nil for a yes: a [textproto.Error] of the letter alone, and none of what was said before it.
-func (s *realMailServer) brings(ctx context.Context) error {
+// it, nil for a yes: a [textproto.Error] of the letter alone, and none of what was said before it. first is
+// what a load balancer puts before the talk.
+func (s *realMailServer) brings(ctx context.Context, first string) error {
 	conn, err := new(net.Dialer).DialContext(ctx, "tcp", s.at.Load().Addr().String())
 	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(conn, first); err != nil {
 		return err
 	}
 	c, err := smtp.NewClient(conn, "mx.agents.example.com")
@@ -151,10 +179,12 @@ func (s *realMailServer) brings(ctx context.Context) error {
 // AN EMAIL COMES ALL THE WAY IN: from another mail server, over a real socket at this server's port, through
 // the processes behind their walls, past the door, the proof and both checks, and into the company's
 // log and its files, before the other server hears a yes. All tests of a mail server have said yes
-// first, by themselves. Once the node is gone its port is, too.
+// first, by themselves. The line that the server puts on top of the letter has its own name, and not the
+// mail domain. Once the node is gone its port is, too.
 //
 // Mutations, each red: say yes before the book has it; leave the port's worker out of
-// Engine.emailWorkers, or a test of the machine out of Engine.emailTests.
+// Engine.emailWorkers, or a test of the machine out of Engine.emailTests; have the server answer by
+// another name in Engine.emailProcessOptions.
 func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	t.Parallel()
 	s := aRealMailServer(t, &promptModel{word: "fine"})
@@ -162,11 +192,11 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	for _, test := range s.mailStatus().Tests {
 		asked = append(asked, test.Name)
 	}
-	if want := []string{"builds", "settings", "check_model", "check_second_model", "address", "dns", "reverse_name", "out_25",
-		"boxes_25", "other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
+	if want := []string{"builds", "settings", "check_model", "check_second_model", "dns_answers", "address", "dns", "reverse_name",
+		"out_25", "boxes_25", "other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
 		t.Fatalf("the door is open, and these said yes: %q, want %q", asked, want)
 	}
-	if err := s.brings(t.Context()); err != nil {
+	if err := s.brings(t.Context(), ""); err != nil {
 		t.Fatalf("Ada's server hears %v", err)
 	}
 	b := emailBook(t, s.Engine)
@@ -188,7 +218,8 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if kept, err := io.ReadAll(file); err != nil || !strings.HasSuffix(string(kept), theLetter) {
+	kept, err := io.ReadAll(file)
+	if top, whole := strings.CutSuffix(string(kept), theLetter); err != nil || !whole || !strings.Contains(top, "\r\n\tby mx.agents.example.com with ") {
 		t.Errorf("of what was sent the company keeps %q, %v", kept, err)
 	}
 	counted := map[string]uint64{}
@@ -203,6 +234,23 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	s.Stop(context.WithoutCancel(t.Context()))
 	if !s.isShut() {
 		t.Error("the node is gone, and its port is open")
+	}
+}
+
+// THROUGH A LOAD BALANCER IT COMES IN AS WELL, and is judged by the address in the PROXY line: the SPF entry of
+// Ada's domain lists that one, and not the load balancer's. The talk starts right behind the line, in the
+// process that was handed the connection.
+//
+// Mutations, each red: go by the address that connected; read a byte more than the line.
+func TestAnEmailComesInThroughALoadBalancer(t *testing.T) {
+	t.Parallel()
+	s := aRealMailServer(t, &promptModel{word: "fine"}, func(opts *Options) { opts.Bootstrap.Mail.TrustedProxies = []string{"127.0.0.1"} })
+	if err := s.brings(t.Context(), "PROXY TCP4 "+mailTwo.String()+" "+mailOne.String()+" 40000 25\r\n"); err != nil {
+		t.Fatalf("Ada's server hears %v", err)
+	}
+	listed, _, err := emailBook(t, s.Engine).List(t.Context(), email.Filter{})
+	if err != nil || len(listed) != 1 || listed[0].State != email.StateAccepted || !listed[0].SPF {
+		t.Errorf("the book has %+v, %v; want the one email, proven by SPF", listed, err)
 	}
 }
 
@@ -225,7 +273,7 @@ func (m *tardyModel) Complete(ctx context.Context, req llm.Request) (*llm.Comple
 func (s *realMailServer) halfway(t *testing.T, model *tardyModel) (heard <-chan error) {
 	t.Helper()
 	hears := make(chan error, 1)
-	go func() { hears <- s.brings(t.Context()) }()
+	go func() { hears <- s.brings(t.Context(), "") }()
 	select {
 	case <-model.asked:
 	case err := <-hears:
@@ -265,6 +313,80 @@ func TestSwitchingOffSaysNoYes(t *testing.T) {
 		if state == email.StateAccepted || id == uuid.Nil {
 			t.Errorf("after the switch the book has an email %s that stands %s", id, state)
 		}
+	}
+}
+
+// hearsOneEmail is the relay's side of one email at l, whoever logs in and whatever it is, and what it
+// heard.
+func hearsOneEmail(l net.Listener) string {
+	conn, err := l.Accept()
+	if err != nil {
+		return err.Error()
+	}
+	defer func() { _ = conn.Close() }()
+	var heard strings.Builder
+	in, letter, answer := bufio.NewReader(conn), false, "220 hello\r\n"
+	for {
+		if _, err := io.WriteString(conn, answer); err != nil {
+			return heard.String()
+		}
+		line, err := in.ReadString('\n')
+		if heard.WriteString(line); err != nil {
+			return heard.String()
+		}
+		switch word := strings.TrimSpace(line); {
+		case letter && word != ".":
+			answer = ""
+		case word == "DATA":
+			letter, answer = true, "354 go on\r\n"
+		case strings.HasPrefix(word, "EHLO "):
+			answer = "250-example.com\r\n250 AUTH PLAIN\r\n"
+		case strings.HasPrefix(word, "AUTH "):
+			answer = "235 welcome\r\n"
+		default:
+			letter, answer = false, "250 fine\r\n"
+		}
+	}
+}
+
+// AN EMAIL GOES ALL THE WAY TO THE RELAY by what a server makes for itself: its own way there, and a
+// process behind its walls that speaks with the relay in this server's name.
+//
+// Mutations, each red: make the relay without this server's processes, or without its way outside.
+func TestAnEmailGoesAllTheWayToTheRelay(t *testing.T) {
+	t.Parallel()
+	certified := httptest.NewTLSServer(nil) // with a certificate that is good for example.com
+	defer certified.Close()
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: certified.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	heard, asked := make(chan string, 1), ""
+	go func() { heard <- hearsOneEmail(l) }()
+
+	e := aWorld(mailOne).asks(emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, relayedDoc)))
+	t.Cleanup(e.closeEmailProcesses)
+	e.email.world.relay = func(ctx context.Context, address string) (net.Conn, error) {
+		asked = address
+		return new(net.Dialer).DialContext(ctx, "tcp", l.Addr().String())
+	}
+	knowsPassword(e, "correct horse")
+	hasEmail(e, func(m *config.Email) { m.Relay.Host, m.Relay.Port = "example.com", 465 })
+	a, _ := e.relayAccount(e.Company())
+	a.Roots = x509.NewCertPool()
+	a.Roots.AddCert(certified.Certificate())
+	from, err := mailtext.ParseAddress("maya@agents.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.emailRelay().Try(t.Context(), a, smtptalk.Delivery{Name: "mx.agents.example.com", From: from, To: from}, []byte(theLetter),
+		func(context.Context) error { return nil })
+	if err != nil || got.Outcome != smtptalk.Delivered || asked != "example.com:465" {
+		t.Fatalf("at %q the email comes to %+v, %v", asked, got, err)
+	}
+	if said := <-heard; strings.Count(said, "EHLO mx.agents.example.com\r\n") != 1 || !strings.Contains(said, "\r\nDATA\r\n"+theLetter+".\r\n") {
+		t.Errorf("the relay heard %q", said)
 	}
 }
 
@@ -314,6 +436,41 @@ func TestAPlaceAtTheDoorComesBack(t *testing.T) {
 	}
 }
 
+// WHOEVER SAYS NOTHING WHILE OTHERS FIND NO ROOM IS TOLD GOODBYE over the connection that he has, once the door
+// wants that: here as he takes the last one that strangers can have.
+//
+// Mutations, each red: tell the door nothing of how a talk ends; let the talk go on under what the port has.
+func TestASilentTalkEndsWhileOthersFindNoRoom(t *testing.T) {
+	t.Parallel()
+	r := newPortRig(t, "builds")
+	r.mu.Lock()
+	r.from = mailTwo
+	r.mu.Unlock()
+	entrance := &r.e.email.entrance
+	entrance.mu.Lock()
+	at := entrance.at.door
+	entrance.mu.Unlock()
+	for i := range 179 {
+		talk := at.Talk()
+		t.Cleanup(talk.End)
+		if said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, byte(i / 10), byte(i % 10)})); said.Code != 250 {
+			t.Fatalf("premise: stranger %d hears %d %s", i, said.Code, said.Text)
+		}
+	}
+	port, _ := r.last()
+	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", port.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Minute)) // so that silence fails the case and doesn't hang it
+	said, err := io.ReadAll(conn)
+	if lines := strings.SplitAfter(string(said), "\n"); err != nil || len(lines) != 3 ||
+		!strings.HasPrefix(lines[0], "220 ") || !strings.HasPrefix(lines[1], "421 4.3.2 ") {
+		t.Errorf("one who says nothing at a full port hears %q, and then %v", said, err)
+	}
+}
+
 // NO ROOM FOR AN EMAIL IS SAID AND SHUTS NOTHING, since each that doesn't fit hears "later" by itself: on this
 // server's disk, and among the company's files, of which the emails have a share. What can't be read is
 // no answer.
@@ -329,8 +486,9 @@ func TestNoRoomForAnEmailIsSaidAndShutsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken, err := rows.Space(t.Context())
-	if err != nil || taken.All == 0 {
-		t.Fatalf("the premise: one email takes %d bytes, %v", taken.All, err)
+	size := taken.Used[book.ShareAll]
+	if err != nil || size == 0 {
+		t.Fatalf("the premise: one email takes %d bytes, %v", size, err)
 	}
 	files := func(may int64) func() { return func() { may *= emailShare; holdStorageTo(t, e, &may) } }
 	disk := func(folder string) func() {
@@ -352,9 +510,9 @@ func TestNoRoomForAnEmailIsSaidAndShutsNothing(t *testing.T) {
 		answer coord.MailAnswer
 		says   string
 	}{
-		{"room for a byte more", files(taken.All + 1), coord.MailYes, "There is room"},
-		{"files that take all they may", files(taken.All), coord.MailNo, "take all of the"},
-		{"files with room again", files(taken.All + 1), coord.MailYes, "There is room"},
+		{"room for a byte more", files(size + 1), coord.MailYes, "There is room"},
+		{"files that take all they may", files(size), coord.MailNo, "take all of the"},
+		{"files with room again", files(size + 1), coord.MailYes, "There is room"},
 		{"a disk without room", disk("/proc"), coord.MailNo, "disk has no room"}, // which has none for anybody
 		{"a disk that can't be read", disk(filepath.Join(noFolder, "in it")), coord.MailCantTell, "can't be read"},
 	} {

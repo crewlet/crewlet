@@ -34,15 +34,15 @@
  * prefetched: a reader who opens Artifacts to look never needs an editor.
  * Gitlet is three, by address: its section pages, a repository's pages (a commit
  * and a comparison among them) and a change's page with its peek, so a first click
- * into one fetches neither other. Four Settings modules are chunks of their
+ * into one fetches neither other. Five Settings modules are chunks of their
  * own: the model wizard and the fleet flow, drawn only while one is open;
  * `routes/settings/Access.tsx` (People, Service accounts and API tokens, with
- * the person peek), which every workspace's person links open; and
- * `routes/settings/mcp-tools/index.ts` (MCP & tools, with the tool peek). No
- * other Settings screen draws either of the last two, and without them
- * Settings' chunk, the largest the page fetches later, would outgrow the
- * budget `internal/api`'s `TestTheDashboardFitsItsBudget` holds each such
- * chunk to.
+ * the person peek), which every workspace's person links open;
+ * `routes/settings/mcp-tools/index.ts` (MCP & tools, with the tool peek); and
+ * `routes/settings/integrations/index.ts` (Integrations, with the integration
+ * peek). No other Settings screen draws any of the last three, and without
+ * them Settings' chunk would outgrow the budget `internal/api`'s
+ * `TestTheDashboardFitsItsBudget` holds each chunk fetched later to.
  *
  * The command palette (`palette/Palette.tsx`) and the assistant's panel
  * (`assistant/chunk/`) are the frame's own chunks. Each is mounted only while
@@ -155,6 +155,7 @@ const LOADERS = {
   settings: () => import("~/routes/settings/index.ts"),
   access: () => import("~/routes/settings/Access.tsx"),
   "mcp-tools": () => import("~/routes/settings/mcp-tools/index.ts"),
+  integrations: () => import("~/routes/settings/integrations/index.ts"),
   advisor: () => import("~/routes/advisor/index.ts"),
   "model-wizard": () => import("~/routes/settings/models/wizard/ModelWizard.tsx"),
   "fleet-wizard": () => import("~/routes/settings/models/fleets/FleetWizard.tsx"),
@@ -179,7 +180,8 @@ const LOADERS = {
   | "model-wizard"
   | "fleet-wizard"
   | "access"
-  | "mcp-tools",
+  | "mcp-tools"
+  | "integrations",
   () => Promise<unknown>
 >;
 
@@ -212,7 +214,7 @@ type GitletChunk = "gitlet-repo" | "gitlet-change";
  */
 type NewArtifactChunk = `new-${MakeKind}`;
 
-/** A chunk: a workspace, the org editor, the sign-in screens, a create page, the palette, the assistant, a wizard, `Access.tsx`'s pages or MCP & tools'. */
+/** A chunk: a workspace, the org editor, the sign-in screens, a create page, the palette, the assistant, a wizard, `Access.tsx`'s pages, MCP & tools' or Integrations'. */
 export type Chunk = keyof typeof LOADERS;
 
 /** What a chunk's `index.ts` exports. */
@@ -242,7 +244,7 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   "structure-moved": "org",
   seat: "agents",
   schedules: "agents",
-  integrations: "settings",
+  integrations: "integrations",
   atlas: "atlas",
   "atlas-entry": "atlas",
   "atlas-changes": "atlas",
@@ -332,6 +334,7 @@ export const CHUNKS: readonly Chunk[] = [
   "me",
   "advisor",
   "settings",
+  "integrations",
   "model-wizard",
   "fleet-wizard",
   "mcp-tools",
@@ -367,7 +370,8 @@ const CHUNK_LABELS: Readonly<
     | "model-wizard"
     | "fleet-wizard"
     | "access"
-    | "mcp-tools",
+    | "mcp-tools"
+    | "integrations",
     string
   >
 > = {
@@ -399,6 +403,7 @@ const CHUNK_LABELS: Readonly<
   // Settings' chunk draws.
   access: "People, service accounts and API tokens",
   "mcp-tools": "MCP & tools",
+  integrations: "Integrations",
 };
 
 /** What a chunk is called in a sentence a reader sees. */

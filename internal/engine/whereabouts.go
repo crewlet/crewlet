@@ -59,13 +59,6 @@ func (w whereabouts) engine() (process string, runs bool) {
 	return "", false
 }
 
-// lives reports whether process, one of the node's, hasn't ended as far as either says. What one of
-// them says of it stands, whatever the other says of another.
-func (w whereabouts) lives(process string) bool {
-	return w.held != nil && w.held.Owner == process ||
-		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
-}
-
 // fails reports whether the node can't run its engine, however often that is tried: what keeps it from it is on its entry
 // until the engine runs.
 func (w whereabouts) fails() bool {
@@ -78,6 +71,18 @@ func (w whereabouts) fails() bool {
 func (w whereabouts) startsAgain() bool {
 	n := w.entry()
 	return n != nil && (n.Reason == coord.AwayRestart || n.Reason == coord.AwayStart)
+}
+
+// profile is what the node, called id, does as it takes work: by its presence, or by its entry where it is on its way down or back, which says its
+// roles and no labels. False where neither says it, and for one that can't run its engine, whose roles the company does without already.
+func (w whereabouts) profile(id string) (placement.NodeProfile, bool) {
+	switch {
+	case w.held != nil:
+		return placement.FromLease(*w.held)
+	case w.away != nil && w.away.Roles != "" && !w.fails():
+		return placement.NodeProfile{ID: id, Roles: placement.RolesOf(w.away.Roles)}, true
+	}
+	return placement.NodeProfile{}, false
 }
 
 // liveData reports whether the node holds its presence as a data node.

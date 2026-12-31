@@ -93,11 +93,9 @@ api:
                           #   artifacts, chatlet, gitlet, atlas. Admin runs the
                           #   company and includes every app.
 
-secrets:                  # REQUIRED. Every record on every state log — the
-                          #   tracker's, the knowledge base's — is signed
-                          #   under this keyring, because a record is
-                          #   whatever the next node applies and the broker
-                          #   vouches for a connection, never a record; a
+secrets:                  # REQUIRED. It opens the keys the company makes
+                          #   for itself, which sign every record it keeps
+                          #   and seal its configuration and secrets; a
                           #   fleet's broker admits only keys derived from
                           #   it. `crewlet secrets keygen` mints one and
                           #   prints the export line
@@ -196,9 +194,8 @@ units:
     # A unit's identity on the tracker and the knowledge base. Both default
     # to Worklet and Doclet, so these two keys are all it takes to
     # give the team somewhere to file work and write things down: no site,
-    # no project to create, no per-seat account. They name a Jira project and
-    # a Confluence space just as well if you switch the backend later, which
-    # is why they are not called `jira_project` / `confluence_space`.
+    # no project to create, no per-seat account. They name a project and a
+    # space of another app's just as well if you switch the backend later.
     project: PROD
     space: PROD
     roles:
@@ -272,7 +269,7 @@ crewlet llm login plan -from-host       # adopt the `claude` login this machine 
 crewlet llm login plan -capture-token   # or mint a headless token into the secret store
 ```
 
-An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed under the keyring [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
+An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed, which needs the key [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
 
 Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_intake` (what a busy seat takes on, where `sandbox.concurrency` is `auto`) at a fast, cheap entry: each call pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model.
 
@@ -363,9 +360,9 @@ Open the dashboard at <http://localhost:8000/>. **Opening it means signing in**:
 **Invite yourself onto your seat.** Every person holds exactly one human seat for as long as they exist, so you join on the human seat `company.yaml` declares for you, with the handle `founder`. Open **Company › Structure** and its **Table** tab: your seat is the row under the name you gave it, with `human · @founder` beneath. Press its name to open the seat's page, which says **This seat is open** and offers **Invite** and **Add person** (so do the seat's panel, opened from **Find a seat** in the page bar, and the **Person** section of its editor). Press **Invite** (the dialog is for that seat only) and fill in
 
 - **your email address**: what the invitation is held against;
-- **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet and Gitlet) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
+- **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet, Gitlet and Atlas) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
 
-The link it shows is the credential and is shown **once**: copy it now. The engine sends no mail; getting it to anybody else you invite is yours, unless the deployment runs a mail hook ([Platform Mail](../guides/platform-mail.md)). Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
+The link it shows is the credential and is shown **once**: copy it now. The engine doesn't email it; getting it to anybody else you invite is yours, unless the deployment runs a mail hook ([Platform Mail](../guides/platform-mail.md)). Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
 
 (**Add person** is the other way onto a vacant seat: it creates the person active at once and shows a one-time **password link** that sets their first password. For yourself the invitation is shorter, since redeeming it signs you in.)
 
@@ -392,7 +389,7 @@ applied at CREWLET_IAM_LOG@0:3 (op 0192f4c7-…)
 http://localhost:8000/dashboard#/invite/0192f4c8-….kR3…
 
 expires 2026-06-21 12:00
-This link is shown once. Send it to them yourself; Crewlet doesn't send email.
+This link is shown once. Send it to them yourself; Crewlet doesn't email this link.
 ```
 ## 5. Watch the first turn
 
@@ -402,9 +399,9 @@ in progress and finished, tokens spent), the decisions only you can make
 company has done. With no activity each card says so; a condition the engine
 raised takes over the sentence under the greeting.
 
-Sidebar, top to bottom: Home, Inbox, My work; Company (Principles, Brand,
-Structure, Schedules, Integrations, Budgets); Workspace (Worklet, Chatlet,
-Doclet, Artifacts, Live); Settings at the foot. A workspace's sections are tabs
+Sidebar, top to bottom: Home, Inbox, My work, Ask Crewlet, Advisor; Company
+(Principles, Brand, Structure, Schedules, Integrations, Atlas, Budgets);
+Workspace (Worklet, Chatlet, Doclet, Artifacts, Live); Settings at the foot. A workspace's sections are tabs
 in its page header, or Chatlet's rail beside its rooms. `g` then a letter jumps
 between them, and `?` lists every key. The control under the company's mark (or
 `⌘\`, `Ctrl+\` off a Mac) folds the sidebar to an icon rail (Company and Workspace
@@ -631,10 +628,9 @@ stream:
 coordination:
   type: embedded-kv
 secrets:                  # the same keyring as crewlet.yaml — REQUIRED on
-                          #   every node: this one decrypts the company
-                          #   document and the secret store itself, and
-                          #   its leaf link is admitted by a key derived
-                          #   from it
+                          #   every node: it opens the company's own keys,
+                          #   and this one's leaf link is admitted by a key
+                          #   derived from it
   active_key_id: "2026-01"
   keys:
     - id: "2026-01"
@@ -673,8 +669,7 @@ through it. See [Running One Agent Somewhere Else](../guides/satellite-nodes.md)
 for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
-(`/webhooks/jira`, `/webhooks/confluence`, `/webhooks/forge`, and an
-installed module's), and the `/config/*` CRUD surface (see
+of the installed modules (`/webhooks/<connection>`), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
@@ -751,9 +746,12 @@ each), then wire them in:
   file again: an import makes the file the **whole** running document, and is
   refused `409 seat_held` where it drops a human seat somebody holds or is
   invited to
-- Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
-  tracker of the code host you already run
-- Connect a knowledge backend, [Confluence](../integrations/confluence.md),
+- Work in the tracker your people already use: an installed module that is
+  [a tracker](configuration.md#tracker), such as
+  [Atlassian's](https://github.com/crewlet/integrations/tree/main/modules/atlassian) for
+  Jira, or the issues of the code host you already run
+- Search the wiki your people already write in: an installed module that is
+  [a knowledge base](configuration.md#knowledge), Atlassian's for Confluence,
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet knowledge import`
 - Connect a code host from the integration store, such as
@@ -776,22 +774,18 @@ each), then wire them in:
   than in place of one. A node hosting it beside its seats needs more memory
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
-  you already have at the root: add the `contact` identities for each
-  surface you connect (`atlassian_account_id`, an installed app's under
-  `accounts`) so escalations land in your DMs and agents recognise
+  you already have at the root: add your account at each app you
+  connect, under `contact.accounts`, so escalations land in your DMs and agents recognise
   your activity
-- Your config is already encrypted at rest: the keyring every node holds seals
-  the **entire** company document into the DB as one opaque blob on every
-  write, and that seal also lets a peer trust a revision it fetches.
+- Your config is already encrypted at rest: the **entire** company document is
+  sealed into the DB as one opaque blob on every write, and that seal also lets
+  a peer trust a revision it fetches.
   See [Configuration § Secrets](../concepts/configuration.md#secrets)
-- Stop exporting a variable per credential: with that keyring in place,
+- Stop exporting a variable per credential:
   `crewlet secrets set ANTHROPIC_API_KEY` puts the value in the encrypted
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already
   wrote, and when an `api-key` entry reads its harness's own key variable.
-  Provisioners can write there directly (`crewlet jira provision …
-  -secret-store`), so a minted credential reaches the engine with no file to
-  source and no shell to be in
 - Explore the [Nimbus example](../../examples/), a seven-seat company with
   no outside account: Chatlet, Worklet, Doclet and Gitlet for its chat, work,
   pages and code, running on Claude Code with your Claude plan rather than an

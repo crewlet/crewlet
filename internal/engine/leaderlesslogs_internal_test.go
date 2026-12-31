@@ -21,12 +21,13 @@ import (
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
 // one it has read nothing there that a beat could verify, or that a peer could have gone past. again ends it and starts
-// it anew.
-func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again func() *Engine) {
+// it anew, with between run while it is stopped.
+func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again func(between ...func(*config.Bootstrap)) *Engine) {
 	t.Helper()
 	srv = externaltest.Start(t, queue.MaxPayloadBytes)
 	rec, err := metrics.New() // A beat reads a log's lag for its gauge too.
@@ -57,9 +58,12 @@ func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again
 		t.Fatalf("evict a node from every log: %+v, %v", res, err)
 	}
 	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
-	return e, srv, func() *Engine {
+	return e, srv, func(between ...func(*config.Bootstrap)) *Engine {
 		e.Stop(context.WithoutCancel(t.Context()))
 		back.Close(context.WithoutCancel(t.Context()))
+		for _, change := range between {
+			change(&b)
+		}
 		next, _ := bootNodeWith(t, &b, cfg, func(*Backends) {})
 		return next
 	}
@@ -88,21 +92,66 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	for _, log := range held {
 		log.Release()
 	}
-	served := func(log *runningLog) error {
-		_, err := log.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadConsistentPrefix}, func(*sql.Tx) error { return nil })
-		return err
-	}
-	waitUntil(t, 60*time.Second, "a log whose leader answers to be served", func() bool { return served(logs[1]) == nil })
+	waitUntil(t, 60*time.Second, "a log whose leader answers to be served", func() bool { return served(t, logs[1]) == nil })
 	if looks := looksAt(t.Context(), logs[:1], nil); looks[0].err != nil {
 		t.Fatalf("premise: %s's leader says where it ends: %v", logs[0].domain.Name(), looks[0].err)
 	}
 	var refused *statelog.Refused
-	if err := served(logs[0]); !errors.As(err, &refused) || refused.Code != statelog.RefuseBrokerUnreachable {
+	if err := served(t, logs[0]); !errors.As(err, &refused) || refused.Code != statelog.RefuseBrokerUnreachable {
 		t.Errorf("a read of %s, which nobody could hold its rows against, ends with %v, want it refused %s",
 			logs[0].domain.Name(), err, statelog.RefuseBrokerUnreachable)
 	}
 	silent.Release()
 	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, next))
+}
+
+// served is how a read of log ends.
+func served(t *testing.T, log *runningLog) error {
+	_, err := log.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadConsistentPrefix}, func(*sql.Tx) error { return nil })
+	return err
+}
+
+// WHAT A NODE HAD READ IS HELD TO THE LOG TOO, once one that had no leader as the node started has one: with more of it
+// read than its rows and the log hold, not one read is served in between.
+//
+// Mutation: ask that at a start alone, or serve the rows once their checkpoint was verified.
+func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
+	t.Parallel()
+	e, srv, again := engineWithRecords(t)
+	stream := e.core.Load().log.running()[0].spec.Name
+	var unled *jsapitest.Held
+	next := again(func(b *config.Bootstrap) {
+		db, err := store.OpenNode(t.Context(), b.Store.Path, storeOptions(b, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		known, err := statelog.ReadTo(t.Context(), db)
+		own := known[stream]
+		if err != nil || own.Stood.Seq == 0 {
+			t.Fatalf("premise: its own database says %+v of %s, %v", own, stream, err)
+		}
+		own.Stood.Seq += 5
+		own.Stood.StoredAt = own.Stood.StoredAt.Add(time.Second)
+		if err := errors.Join(statelog.WriteReadTo(t.Context(), db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
+	})
+	log := next.core.Load().log.running()[0]
+	if log.spec.Name != stream || log.runner.LostRead() != nil {
+		t.Fatalf("premise: %s asks %+v with nobody who could say what the log holds", log.spec.Name, log.runner.LostRead())
+	}
+	unled.Release()
+	waitUntil(t, 60*time.Second, "the node to ask about what it had read", func() bool {
+		if err := served(t, log); err == nil {
+			t.Fatalf("a read of %s was served before that", stream)
+		}
+		return log.runner.LostRead() != nil
+	})
+	var refused *statelog.Refused
+	if err := served(t, log); !errors.As(err, &refused) || refused.Code != statelog.RefuseWrongStream {
+		t.Errorf("a read of %s then ends with %v, want it refused %s", stream, err, statelog.RefuseWrongStream)
+	}
 }
 
 // A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the
@@ -115,7 +164,7 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 // evicted, the fleet's generation or who opened a later one; ask one after another whom they evicted; have the node say
 // nothing of itself where none is ready, or 0 where none was read, or give it the whole budget; wait for a leader to
 // answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard, or tell nobody that
-// it didn't; have the report take a figure it couldn't read for read, or say nothing of it.
+// it didn't; take the emails' log for one that lost records; have the report take a figure it couldn't read for read, or say nothing of it.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv, _ := engineWithRecords(t)
@@ -184,6 +233,13 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if got := strings.Split(unanswered, ", "); len(got) != len(logs) {
 		t.Errorf("a beat with no log that says how it stands names %q as unanswered, want all %d", unanswered, len(logs))
 	}
+	// NOR IS THE EMAILS' LOG ONE THAT LOST RECORDS, which would stop the company's email.
+	s.lostEmail.looking.Lock()
+	lost, unread := len(s.lostEmail.found), s.lostEmail.unread
+	s.lostEmail.looking.Unlock()
+	if lost > 0 || !unread {
+		t.Errorf("of a log without a leader the node says that it lost %d records of emails, and that it couldn't ask: %v", lost, unread)
+	}
 	// SEVEN SECONDS, a look and one read of the queued checks, and the rest for a loaded box.
 	judged, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)
 	defer cancel()
@@ -241,17 +297,17 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	}
 	// ALL ANSWER AGAIN BUT THE ONE THAT NOBODY CAN BE PASSED ON, and none is ready: the others are held as passed until a
 	// beat asks them about that.
-	unread := 0
+	unnamed := 0
 	for i, running := range logs {
 		if !running.domain.ClaimsIdentity() {
-			unread++
+			unnamed++
 			continue
 		}
 		running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1)
 		held[i].Release()
 	}
-	if unread != 1 {
-		t.Fatalf("premise: %d logs claim no identity, want one", unread)
+	if unnamed != 1 {
+		t.Fatalf("premise: %d logs claim no identity, want one", unnamed)
 	}
 	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
 	defer cancel()

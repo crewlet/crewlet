@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -98,20 +101,74 @@ func (c *Connection) SignIn(read Lookup) (*SignIn, error) {
 }
 
 // BeforeSignIn is what a person does first where [Connection.SignIn] failed with err, as the
-// start of a sentence. It is empty for an err that no answer of theirs settles.
-func (c *Connection) BeforeSignIn(err error) string {
+// start of a sentence: every part of the app that is not there yet, as the form calls it. It
+// is empty for an err that no answer of theirs settles.
+func (c *Connection) BeforeSignIn(read Lookup, err error) string {
 	missing, ok := errors.AsType[*module.Missing](err)
 	if !ok {
 		return ""
 	}
-	setting, _ := c.Module.Find(missing.Place)
-	switch {
-	case missing.OfBase():
-		return "Finish the company's own setup of " + c.Base.Module.Title
-	case setting != nil:
-		return "Fill in " + setting.Label + " and save it"
+	// ALL OF THEM AT ONCE, or a person who gave the one that was named is sent back for the
+	// next. Those of the other half wait: they are on another page.
+	places := []string{missing.Place}
+	if k := c.Module.SignIn(); k != nil {
+		for _, place := range []string{k.SignIn.Client.ID, k.SignIn.Client.Secret} {
+			if place == "" || strings.HasPrefix(place, "base.") != missing.OfBase() || slices.Contains(places, place) {
+				continue
+			}
+			if _, there, err := c.Text(read, "", place); err == nil && !there {
+				places = append(places, place)
+			}
+		}
 	}
-	return "Finish the company's own setup of " + c.Module.Title
+	of := c.Module
+	if missing.OfBase() {
+		of = c.Base.Module
+	}
+	var lacks []words.Said
+	for _, place := range places {
+		if setting, _ := of.Find("company." + place[strings.Index(place, ".")+1:]); setting != nil {
+			lacks = append(lacks, words.Said(setting.Label))
+		}
+	}
+	switch {
+	case len(lacks) == 0:
+		return "Finish the company's own setup of " + of.Title
+	case missing.OfBase():
+		for i := range lacks {
+			lacks[i] = "the " + lacks[i]
+		}
+		return "Give " + words.And(lacks) + " on " + of.Title + "'s page"
+	case len(lacks) == 1:
+		return "Fill in " + words.And(lacks) + " and save it"
+	}
+	return "Fill in " + words.And(lacks) + " and save them"
+}
+
+// SignInSecret is what proves the app that somebody signs in as, as a sentence names it: its
+// secret, or its ID where it has none. at is the connection on whose page it is given, which
+// for a product is its base's. Both are empty where nobody signs in, or the module fixes it.
+func (c *Connection) SignInSecret() (called string, at *Connection) {
+	k := c.Module.SignIn()
+	if k == nil {
+		return "", nil
+	}
+	half, name, _ := strings.Cut(cmp.Or(k.SignIn.Client.Secret, k.SignIn.Client.ID), ".")
+	if at = c; half == "base" {
+		at = c.Base
+	}
+	if setting, _ := at.Module.Find("company." + name); setting != nil {
+		return (setup.Requirement{Field: name, Label: setting.Label}).Noun(), at
+	}
+	return "", nil
+}
+
+// beforeSignIn is [Connection.BeforeSignIn] for the setup as it is, and whether that is done
+// on the page of the connection c rests on. It is empty where a person can sign in.
+func (c *Connection) beforeSignIn(read Lookup) (first string, ofBase bool) {
+	_, err := c.SignIn(read)
+	missing, _ := errors.AsType[*module.Missing](err)
+	return c.BeforeSignIn(read, err), missing != nil && missing.OfBase()
 }
 
 // SignedOutByHand is how a person ends the company's sign-in at the vendor themselves, without
@@ -184,7 +241,7 @@ func (c *Connection) needsSignIn() *module.Keep {
 //
 // A SIGN-IN THAT IS OVER IS NOT ONE OF THEM. What rests on it is refused and says so, and a
 // product with a sign-in of its own does without.
-func (c *Connection) unfinished(ctx context.Context, read Lookup, sender *call.Caller) (bool, error) {
+func (c *Connection) unfinished(ctx context.Context, read Lookup, sender ask.Sender) (bool, error) {
 	if c.Base != nil {
 		if lacks, err := c.Base.lacks(ctx, read, sender, "base."); err != nil || lacks {
 			return lacks, err
@@ -195,7 +252,7 @@ func (c *Connection) unfinished(ctx context.Context, read Lookup, sender *call.C
 
 // lacks is [Connection.unfinished] for c alone, whose own places are called half where sender
 // stands: its own caller, or that of a connection which rests on it.
-func (c *Connection) lacks(ctx context.Context, read Lookup, sender *call.Caller, half string) (bool, error) {
+func (c *Connection) lacks(ctx context.Context, read Lookup, sender ask.Sender, half string) (bool, error) {
 	if len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0 {
 		return true, nil
 	}
@@ -225,11 +282,26 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 	case in == nil && k.SignIn.Optional:
 		return nil, true, nil
 	case in == nil:
-		return []integration.Finding{c.signInFinding(integration.FindingCredentialMissing, "Nobody is signed in",
-			app+" does not work until somebody signs in there for the company", "Sign in")}, false, nil
+		f := c.signInFinding(integration.FindingCredentialMissing, "Nobody is signed in",
+			app+" does not work until somebody signs in there for the company", "Sign in")
+		// NOBODY CAN BEFORE THE APP IS THERE, and it is put right where it is asked for.
+		if first, ofBase := c.beforeSignIn(p.Read); first != "" {
+			f.Remedy = first + " first"
+			if ofBase {
+				f.Subject = c.Base.subject("")
+			}
+		}
+		return []integration.Finding{f}, false, nil
 	case in.Over != nil:
 		//nolint:nilerr // A sign-in that is over is what the look found, not a look that failed.
 		return []integration.Finding{c.over(in.Over, in.Ends)}, k.SignIn.Optional, nil
+	}
+	// THE VENDOR'S LAST WORD COMES WITH A TOKEN, so one is asked for before anything goes
+	// out with it: the engine then says that it is over, and not a program whose every
+	// request was refused. A vendor that gave no answer said nothing about it.
+	_, err = in.Token(ctx)
+	if why, over := errors.AsType[*call.Over](err); over {
+		return []integration.Finding{c.over(why, in.Ends)}, k.SignIn.Optional, nil
 	}
 	if lacking := module.Lacking(c.scopes(), in.Scopes); len(lacking) > 0 {
 		found = append(found, c.signInFinding(integration.FindingGrantShort, "Sign-in allows too little",
@@ -251,7 +323,17 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 const signInMayNot = "Sign-in may not do this"
 
 func (c *Connection) signInFinding(kind integration.FindingKind, title, detail, remedy string) integration.Finding {
-	return integration.Finding{Kind: kind, Subject: c.subject(""), Title: title, Detail: detail, Remedy: remedy}
+	return integration.Finding{Kind: kind, Subject: c.signInSubject(), Title: title, Detail: detail, Remedy: remedy}
+}
+
+// signInSubject is what a finding about the company's sign-in is about: the row of the
+// connection's form that has the button, so that a page leads there. A secret that somebody
+// pastes is named by its setting, and a sign-in told as one would ask for a key.
+func (c *Connection) signInSubject() string {
+	if k := c.Module.SignIn(); k != nil {
+		return c.path(k.Name)
+	}
+	return c.subject("")
 }
 
 // over is that nothing goes out any more with whoever signed in, which ended at ends where

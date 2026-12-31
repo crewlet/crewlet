@@ -80,9 +80,11 @@ type Change struct {
 	Repository
 	Number int
 
-	// Name is how the host's own people write it, acme/web#42, and Address its page.
-	Name    string
-	Address string
+	// Name is how the host's own people write it, acme/web#42, Address its page, and
+	// RepositoryPage the repository's.
+	Name           string
+	Address        string
+	RepositoryPage string
 }
 
 // Ref is the one name the tracker keeps the change under, whichever way an address

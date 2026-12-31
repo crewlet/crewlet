@@ -32,7 +32,7 @@ func firstAt(t *testing.T, first uint64) []byte {
 func startingAt(t *testing.T, first uint64) *Leader {
 	t.Helper()
 	info := firstAt(t, first)
-	return &Leader{stream: "LOG", info: "info", timeout: 5 * time.Second, paged: new(atomic.Int64), proof: new(Proof),
+	return &Leader{stream: "LOG", info: "info", timeout: 5 * time.Second, paged: new(atomic.Int64),
 		conn: requests(func(context.Context, string) (*nats.Msg, error) { return &nats.Msg{Data: info}, nil })}
 }
 
@@ -120,7 +120,7 @@ func TestASinceWhoseCheckRunsOutOfTimeIsAnError(t *testing.T) {
 		}
 		info := firstAt(t, 1)
 		asked := 0
-		leader := &Leader{stream: "LOG", msgGet: "get", info: "info", timeout: bound, paged: new(atomic.Int64), proof: new(Proof),
+		leader := &Leader{stream: "LOG", msgGet: "get", info: "info", timeout: bound, paged: new(atomic.Int64),
 			conn: requests(func(ctx context.Context, subject string) (*nats.Msg, error) {
 				answered := time.NewTimer(slow)
 				defer answered.Stop()

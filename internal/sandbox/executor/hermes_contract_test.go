@@ -282,9 +282,11 @@ func TestADelegatedSubagentsTurnIsNoTurnOfTheHermesRuns(t *testing.T) {
 }
 
 // hermesTurnProbe runs the plugin over one of the stores (argv[4]), in a
-// process of its own as a run's gateway is, and fires the hooks argv[5] lists.
-// It prints after each the plugin's turn and whether it marks a request open.
-const hermesTurnProbe = `import importlib.util, json, os, sqlite3, sys
+// process of its own as a run's gateway is, and fires the hooks argv[5] lists,
+// one named `script` standing for what a held run's script writes, which the
+// plugin looks for. It prints after each the plugin's turn and whether it marks
+// a request open.
+const hermesTurnProbe = `import importlib.util, json, os, sqlite3, sys, time
 os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
 stores = {
     "rotated": [("run", None, "cli", "{}", "compression"), ("child", "run", "cli", "{}", None),
@@ -311,9 +313,17 @@ class Ctx:
 m.register(Ctx())
 seen = []
 for step in json.loads(sys.argv[5]):
-    for fn in hooks[step["hook"]]:
+    for fn in hooks.get(step["hook"], []):
         fn(session_id=step["session"], parent_session_id="", api_request_id=step["request"], tool_name="terminal",
-           result="x")
+           result="x", user_message=step.get("message"), turn_id=step.get("turn"))
+    if step["hook"] == "script":
+        held = json.load(open(sys.argv[2]))["held"]
+        with open(held["prompt"], "w", encoding="utf-8") as f:
+            f.write(step["message"])
+        waited = time.monotonic()
+        # By the state the plugin writes as the last of a turn's end: its own mark comes before the request is over.
+        while step["message"] == "left" and json.load(open(held["state"]))["running"] and time.monotonic() - waited < 10:
+            time.sleep(0.02)
     with open(json.load(open(sys.argv[2]))["open"], encoding="utf-8") as f:
         seen.append({"running": m._turn["running"], "session": m._turn["session"], "open": bool(f.read())})
 print(json.dumps(seen))
@@ -334,13 +344,30 @@ type hermesHook struct {
 	Request string `json:"request"`
 }
 
+// hermesHeldHook is a [hermesHook] of a held run, with the message its turn
+// answers and the turn's id, or what the run's script writes (`script`).
+type hermesHeldHook struct {
+	hermesHook
+	Message string `json:"message"`
+	Turn    string `json:"turn"`
+}
+
 // hermesTurns is the plugin's turn after each of the hooks fired over store
 // ([hermesTurnProbe]).
 func hermesTurns(t *testing.T, store string, fired ...hermesHook) []hermesTurn {
 	t.Helper()
+	return hermesTurnsIn(t, t.TempDir(), store, nil, fired)
+}
+
+// hermesTurnsIn is [hermesTurns] with the files of the plugin's settings in dir,
+// those of its held work among them where held is set.
+func hermesTurnsIn(t *testing.T, dir, store string, held map[string]any, fired any) []hermesTurn {
+	t.Helper()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
 	plugin, settings := hermesPluginOf(t, sandbox.RunRequest{})
-	dir := t.TempDir()
+	if held != nil {
+		settings["held"] = held
+	}
 	settings["record"], settings["open"] = filepath.Join(dir, "record.jsonl"), filepath.Join(dir, "open")
 	// A hand its launch turned off: its hook is registered, and hands nothing.
 	settings["checkouts"] = map[string]any{"config": filepath.Join(dir, "config")}
@@ -435,6 +462,58 @@ func TestAHookHermesFiredIntoNothingCostsTheRunNoTurn(t *testing.T) {
 		if seen := hermesTurns(t, c.store, c.fired...); !slices.Equal(seen, c.want) {
 			t.Errorf("%s: after each hook the plugin's turn is %+v, want %+v", name, seen, c.want)
 		}
+	}
+}
+
+// A HELD RUN'S TURN IS ALSO WHAT ITS SCRIPT SAYS OF IT, for the notes as for what
+// the agent left running. One whose end reached nobody is over once its client has
+// left, so no note is offered to an agent at rest, which Hermes refuses, and its
+// own last request has its answer; a later one whose start reached nobody starts
+// with the first request that answers the prompt the script has open, never with
+// another's, such as a background review's; and one that opens before the last was
+// seen to be over is under way all the same.
+//
+// Mutations, each red: leave the turn, or its request, under way as its client
+// leaves; end another's request with it; start none with a request; start one with
+// any request; end the last once the next has begun.
+func TestAHeldHermesRunsTurnIsWhatItsScriptSaysToo(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	brief, note := filepath.Join(dir, "brief"), filepath.Join(dir, "note")
+	for path, text := range map[string]string{brief: "do the work", note: "it goes on"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := func(says string) hermesHeldHook { return hermesHeldHook{hermesHook{Hook: "script"}, says, ""} }
+	hook := func(name, request, message, turn string) hermesHeldHook {
+		return hermesHeldHook{hermesHook{Hook: name, Session: "run", Request: request}, message, turn}
+	}
+	seen := hermesTurnsIn(t, dir, "run not ended by a compaction", map[string]any{
+		"state": filepath.Join(dir, "held.json"), "own": filepath.Join(dir, "own"), "prompt": filepath.Join(dir, "prompt")},
+		[]hermesHeldHook{
+			script(brief),
+			hook("pre_llm_call", "", "do the work", "1"),
+			hook("pre_api_request", "1", "do the work", "1"),
+			script("left"),
+			script(note),
+			hook("pre_api_request", "2", "review what was done", "review"),
+			hook("pre_api_request", "3", "it goes on", "2"),
+			hook("post_llm_call", "", "it goes on", "2"),
+			hook("pre_llm_call", "", "a command ended", "3"),
+			hook("pre_llm_call", "", "another did", "4"),
+			script(brief),
+			hook("pre_llm_call", "", "do the work", "5"),
+			hook("pre_api_request", "4", "do the work", "5"),
+			hook("pre_api_request", "5", "a third did", "6"),
+			script("left"),
+		})
+	running, over := hermesTurn{Running: true, Session: "run"}, hermesTurn{Session: "run"}
+	asking := hermesTurn{Running: true, Session: "run", Open: true}
+	want := []hermesTurn{{}, running, asking, over, over, {Session: "run", Open: true}, asking, over, running, running,
+		running, running, asking, asking, {Session: "run", Open: true}}
+	if !slices.Equal(seen, want) {
+		t.Errorf("after each step the plugin's turn is\n%+v, want\n%+v", seen, want)
 	}
 }
 

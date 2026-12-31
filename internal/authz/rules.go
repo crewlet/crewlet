@@ -50,12 +50,13 @@ const (
 	// [rule.seatOnly].
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
-	// AN AGENT SEAT'S OWN EMAIL: its answer to whoever wrote to it, the conversation that
-	// is in, its word that no answer is needed, and its address for a site that the company
+	// AN AGENT SEAT'S OWN EMAIL: what it writes, a conversation of its own and the list of
+	// them, its word that no answer is needed, and its address for a site that the company
 	// lets it sign up at. An agent's alone (see [rule.seatOnly]): a person has a mail program
 	// of their own.
 	ActionEmailSend   Action = toolname.SendEmail
 	ActionEmailThread Action = toolname.ReadEmail
+	ActionEmailList   Action = toolname.ListEmails
 	ActionEmailClose  Action = toolname.CloseEmail
 	ActionEmailSignUp Action = toolname.SignUpEmail
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
@@ -454,12 +455,13 @@ const (
 	// fetch on the node is served from: an operation on the node, as a backup
 	// is, not something a repository's grant decides.
 	ActionFleetOperate Action = "fleet.operate"
-	// ActionFleetTrust changes a setting of a node's own file that only a person
-	// changes (config.SettingPerson): who gets in and at what address, what the
-	// engine trusts, loads into itself or writes over, and where a credential or
-	// the company's data goes. Asked beside [ActionFleetOperate], which any change
-	// of the file takes, because what holds Crewlet's own AI in is a person's to
-	// say, never a pipeline's token's or Ask Crewlet's.
+	// ActionFleetTrust changes a setting that only a person changes, of a node's
+	// own file or of the whole fleet's (config.SettingRule): who gets in and at
+	// what address, what the engine trusts, loads into itself or writes over, and
+	// where a credential or the company's data goes. Asked beside
+	// [ActionFleetOperate], which any change of either takes, because what holds
+	// Crewlet's own AI in is a person's to say, never a pipeline's token's or Ask
+	// Crewlet's.
 	ActionFleetTrust Action = "fleet.trust"
 	// ActionFleetRead is those controls READ (maintenance status, the value a
 	// reanchor must echo, dead letters, a verify's outcome). Admin's, and its
@@ -619,6 +621,8 @@ const (
 	// (`GET /email/messages`). Its trail's class and not its verb: a trail is the agent's own
 	// words, which it reads itself, and an email is a stranger's, which it gets only once the
 	// checks let it through. So no agent and no assistant ever takes it ([assistantNever]).
+	// THE TRAIL ASKS IT TOO, beside [ActionSeatTrailRead], for the words of a turn that held an
+	// email: that turn repeats it. Whoever may read the trail alone is shown it without them.
 	ActionEmailRead Action = "email.read"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
 	// its agent off it, and acting in it while they hold it
@@ -1580,10 +1584,12 @@ var rules = map[Action]rule{
 	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
-	// A SEAT'S OWN EMAIL: the seat is whose address was written to, and whom an answer goes to
-	// is no question here, since the call names nobody (internal/email/book decides it).
+	// A SEAT'S OWN EMAIL: the seat is whose address was written to. Whom an email may go to, and
+	// what of them whoever woke the turn may see, is no question of this row: the tools ask it
+	// (internal/agent/builtin), and internal/email/book has the limits.
 	ActionEmailSend:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailThread: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	ActionEmailList:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	ActionEmailClose:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailSignUp: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
@@ -2272,8 +2278,9 @@ const (
 		"stays with you."
 	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
 		"you: use Advisor in Settings."
-	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
-		"you: use the node's own settings, under Nodes in Settings."
+	tellTrust = "Who gets in to a node, what it trusts and where the company's data goes is yours to " +
+		"decide, so this stays with you: use the node's own settings, under Nodes in Settings, or for " +
+		"the whole fleet the command crewlet fleet set."
 	tellEmail = "Stopping your agents' email and lifting that stop is how you hold them back, so " +
 		"this stays with you: use the commands crewlet email stop and crewlet email resume."
 	tellEmailRead = "An email can carry a way to sign in, and one that the checks stopped is kept from " +
@@ -2331,8 +2338,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"administrator's own, recorded beside their name", tellOwn},
 		ActionAdvisorAlone: {"what the Advisor may do with nobody asked is a person's to say, and the " +
 			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
-		ActionFleetTrust: {"who gets in to a node and what it trusts holds Crewlet's own AI in, so the " +
-			"assistant changing it would be that AI deciding about itself", tellTrust},
+		ActionFleetTrust: {"who gets in to a node, what it trusts and where the company's data goes hold " +
+			"Crewlet's own AI in, so the assistant changing it would be that AI deciding about itself", tellTrust},
 		ActionEmailStop: {"the stop of email holds back what the company's agents send and what reaches " +
 			"them, so the assistant taking or lifting it would be Crewlet's own AI deciding about itself", tellEmail},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
@@ -2359,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"domain, and a person writes with a mail program of their own", tellSeat},
 		ActionEmailThread: {"an agent seat's own verb: it reads the conversation that the agent's turn is " +
 			"about, which no conversation with the assistant is", tellSeat},
+		ActionEmailList: {"an agent seat's own verb: the conversations are that agent's, and a person reads them " +
+			"where the company's email is shown", tellSeat},
 		ActionEmailClose: {"an agent seat's own verb: whether an email to an agent needs an answer is said by " +
 			"the agent that got it", tellSeat},
 		ActionEmailSignUp: {"an agent seat's own verb: the address is that agent's for one site, and what comes " +

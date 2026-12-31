@@ -113,7 +113,10 @@ func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.
 	defer cancel(nil)
 	p.cancel = cancel
 	pub, err := jetstream.New(b.js.Conn(),
-		jetstream.WithPublishAsyncAckHandler(func(_ jetstream.JetStream, msg *nats.Msg, _ *jetstream.PubAck) {
+		jetstream.WithPublishAsyncAckHandler(func(_ jetstream.JetStream, msg *nats.Msg, ack *jetstream.PubAck) {
+			p.mu.Lock()
+			p.acked = ack.Sequence
+			p.mu.Unlock()
 			p.answered(msg, nil)
 		}),
 		jetstream.WithPublishAsyncErrHandler(func(_ jetstream.JetStream, msg *nats.Msg, err error) {
@@ -132,6 +135,11 @@ func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.
 	if err := p.run(putCtx, r, m); err != nil {
 		p.clean(context.WithoutCancel(ctx))
 		if jsprovision.StreamFull(err) {
+			// ONE THAT RESTS IS GIVEN ROOM BY THE ENGINE before files go there, and by
+			// nobody else: whoever puts one meanwhile asks again.
+			if info, unread := b.info(ctx); unread == nil && info.Config.MaxBytes == AtRest {
+				return fmt.Errorf("natsobj: put %s: %s keeps no room for files now: %w", name, Bucket, err)
+			}
 			// THE RESERVATION IS SPENT: the stream refused a message past
 			// its ceiling, which is the bucket filling, never the broker
 			// failing, and the one refusal its caller can name to a person
@@ -197,6 +205,9 @@ type put struct {
 	// metaOwed is whether the metadata was sent and nothing has yet said
 	// that the stream stored it, or never will: it may be stored later.
 	metaOwed bool
+	// acked is the stream sequence of the message last acknowledged: the metadata's
+	// once it was, which goes out alone.
+	acked uint64
 	// refused is why the leader did not store the metadata it was last sent,
 	// where the name held something else ([put.publishMeta]).
 	refused error
@@ -281,7 +292,6 @@ func (p *put) nameObject(ctx context.Context, meta []byte) error {
 	if !outOfDate(err) {
 		return err
 	}
-	p.b.proof.End() // Somebody stored it since the leader gave its word, or whoever gave it leads no more.
 	_, over, err := p.b.metaAt(ctx, p.name)
 	if err != nil && !errors.Is(err, objstore.ErrNotFound) && !errors.Is(err, objstore.ErrCorrupt) {
 		return fmt.Errorf("read what the name holds: %w", err)
@@ -294,7 +304,9 @@ func (p *put) nameObject(ctx context.Context, meta []byte) error {
 // it is not. A refusal while another write to the name is in flight compared
 // nothing and is waited out ([jsinflight.Decide]).
 func (p *put) publishMeta(ctx context.Context, meta []byte, over uint64) error {
-	return jsinflight.Decide(ctx, jsapi.Budget(p.b.js, 0), func(ctx context.Context) error {
+	var began time.Time
+	err := jsinflight.Decide(ctx, jsapi.Budget(p.b.js, 0), func(ctx context.Context) error {
+		began = time.Now()
 		msg := nats.NewMsg(metaSubject(p.name))
 		msg.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
 		msg.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(over, 10))
@@ -312,6 +324,14 @@ func (p *put) publishMeta(ctx context.Context, meta []byte, over uint64) error {
 		defer p.mu.Unlock()
 		return p.refused
 	})
+	if err != nil {
+		p.b.proof.End() // Somebody else stored it, or it is stored and nobody said where.
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.b.proof.Wrote(p.acked, began)
+	return nil
 }
 
 // outOfDate is whether err is the leader's answer to metadata sent over

@@ -1,10 +1,12 @@
 package connection_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"reflect"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -22,12 +25,14 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
 
 // robot is one account at the robots' vendor, which is marked with whom it is for.
@@ -57,6 +62,8 @@ type works struct {
 	deleted []string // each token that was, and the one it was asked with
 	cut     bool     // the line breaks once a request is on it
 	busy    bool     // no token can be ended now
+	away    error    // the line breaks before a request is on it
+	bad     int      // it answers this to everything
 
 	hooks  map[string]hook // each robot's own webhook, by the agent it is for
 	seenTo []string        // whose webhook the program was asked about, and where it is to lead
@@ -247,6 +254,12 @@ func (w *works) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 // RoundTrip is the line to the vendor. One that is cut has carried the request.
 func (w *works) RoundTrip(r *http.Request) (*http.Response, error) {
+	if w.away != nil {
+		return nil, w.away
+	}
+	if w.bad != 0 {
+		return httpxtest.InProcess(w.t, answers(w.bad, `{"message": "It is not well."}`)).Transport.RoundTrip(r)
+	}
 	got, err := httpxtest.InProcess(w.t, w).Transport.RoundTrip(r)
 	if w.cut && err == nil {
 		_ = got.Body.Close()
@@ -284,7 +297,7 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
 		Runner: runner, Sender: sender, Stored: stored, Addresses: w.addresses,
-		Agents: func() ([]string, bool, error) { return nil, true, nil }})
+		Agents: func() ([]string, bool, error) { return of.Able(w.known(c), w.sealed.Held) }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -292,6 +305,20 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 		Vendor: vendor, Ledger: w.ledger, Sink: w.sealed, Pass: "test", By: "test", Fleet: fleettime.New(nil, nil),
 		Open: seataccess.OpenInput{Config: c, Sink: w.sealed,
 			Reads: connection.Reads{Connection: of.Name, Sender: sender, Asker: asker, Read: w.sealed.Held}},
+	}
+}
+
+// known is who each agent of the company is there, by the ledger, as the engine has it.
+func (w *works) known(c *config.Company) func() ([]deliver.Agent, bool) {
+	return func() ([]deliver.Agent, bool) {
+		var out []deliver.Agent
+		for _, r := range c.Roles {
+			rec, _ := w.ledger.Record("desk", r.Handle)
+			ids, name, _ := connection.Account(rec)
+			on, lost := connection.On(rec, "desk")
+			out = append(out, deliver.Agent{Handle: r.Handle, IDs: ids, Name: name, On: on, Lost: lost})
+		}
+		return out, true
 	}
 }
 
@@ -550,7 +577,7 @@ func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
 				t.Fatal(err)
 			}
 			offer, err := session.Options(t.Context(), "desk")
-			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+			if err != nil || seataccess.UnreadOffers(c, "desk")["desk"].Identity != seataccess.IdentityMode(want) ||
 				offer.OwnUnavailable != "Acme has no seat left" {
 				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
 			}
@@ -980,6 +1007,70 @@ func TestAChangeKeepsTheCompanysApartFromTheAgents(t *testing.T) {
 	}
 }
 
+// AN APP THAT IS AWAY FOR THE AGENTS IS SAID ONCE, IN A PERSON'S WORDS, whatever the program
+// says of each, and leaves each agent's row as it was. So it is where it fails of itself.
+//
+// Mutation: make a plain error of what the program says, and each agent has a finding.
+func TestAnAppAwayForTheAgentsIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		breaks          func(*works)
+		says            string
+		silent, failing bool
+		whole           bool // the program gives the whole question up
+	}{
+		"no answer":           {func(w *works) { w.away = errors.New("connection refused") }, "Acme Robots could not be reached", true, false, false},
+		"it never answers":    {func(w *works) { w.away = context.DeadlineExceeded }, "Acme Robots did not answer in time.", true, false, false},
+		"nor any of its time": {func(w *works) { w.away = context.DeadlineExceeded }, "Acme Robots did not answer in time.", true, false, true},
+		"an error of its own": {func(w *works) { w.bad = http.StatusServiceUnavailable },
+			"Acme Robots answered with an error of its own (503).", false, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorks(t)
+			w.sync(robotAda, robotBob)
+			ada, _ := w.ledger.Record("desk", "ada")
+			accounts := w.program["accounts"]
+			w.program["accounts"] = func(ctx context.Context, q asktest.Question) (any, error) {
+				failed := "reading its details"
+				if got, err := q.Get(ctx, "https://api.robots.example.com/v1/robots/me", "company"); err != nil {
+					failed += ": " + err.Error()
+				} else {
+					failed += fmt.Sprintf(": Acme answered with the status %d (down)", got.Status)
+				}
+				if c.whole {
+					return nil, errors.New(failed)
+				}
+				return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": {Failed: failed}, "bob": {Failed: failed}}}, nil
+			}
+			c.breaks(w)
+			report, err := seataccess.Sync(t.Context(), w.input(w.company(robotAda, robotBob)))
+			away := report.Away
+			if c.whole {
+				away = err // the pass ends on it there and then
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			plain, ok := errors.AsType[*integration.Plain](away)
+			if !ok || !strings.HasPrefix(plain.Says, c.says) || plain.Unreached != c.silent || plain.Failing != c.failing {
+				t.Fatalf("the vendor is said to be away: %+v", away)
+			}
+			if !strings.Contains(plain.Error(), "reading its details") {
+				t.Errorf("the program's words are lost: %v", plain)
+			}
+			if len(report.Findings) != 0 {
+				t.Errorf("somebody is sent to it: %+v", report.Findings)
+			}
+			if now, _ := w.ledger.Record("desk", "ada"); !reflect.DeepEqual(now, ada) {
+				t.Errorf("ada's record was  %+v\nand is now %+v", ada, now)
+			}
+			w.program["accounts"], w.away, w.bad = accounts, nil, 0
+			w.sync(robotAda, robotBob)
+			w.did("bob", "ok")
+		})
+	}
+}
+
 // WHAT IS REFUSED TO EVERYBODY IS SAID WITH ITS REMEDY. Where nobody can be read that is
 // one finding and nothing changes, and where nobody can be given anything an agent that is
 // off is turned off all the same.
@@ -1093,6 +1184,12 @@ func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
 	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
 		t.Errorf("it says %+v", found)
 	}
+	// SO DOES A PASS THAT ONLY LOOKS, which is recorded as this one is.
+	in := w.input(w.company(strings.Replace(robotAda, "dns.write", "billing", 1)))
+	in.Sink, in.Open.Sink = nil, nil
+	if again := w.run(in); !reflect.DeepEqual(again, found) {
+		t.Errorf("a look says %+v, where the sync said %+v", again, found)
+	}
 }
 
 // THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
@@ -1114,6 +1211,142 @@ func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
 	const none = "Once an agent is on here, this lists what Acme Robots shows it. Name the first project yourself."
 	if !got.ScopeOpen || len(got.Scope) != 0 || got.ScopeUnlisted != none || len(got.Levels) != 3 {
 		t.Errorf("it offers %+v", got)
+	}
+}
+
+// WHAT A PERSON TYPES IS HELD TO A PATTERN THE BROWSER READS, and never to Go's: there `\A` is
+// the letter A, so no entry ever fits and a first agent can be given nothing. One that a browser
+// isn't given is said in words all the same. Mutation: send Pattern.String().
+func TestATypedEntryIsHeldToAPatternTheBrowserReads(t *testing.T) {
+	t.Parallel()
+	const plain = "empty: every project}"
+	for name, c := range map[string]struct{ shape, typed, format string }{
+		"digits":                   {`{pattern: "[0-9]{1,20}", says: "an ID, which is digits alone"}`, "(?:[0-9]){1,20}", "an ID, which is digits alone"},
+		"more ways with each turn": {`{pattern: "[a-z]+(/[a-z]+)+", says: "a whole path"}`, "", "a whole path"},
+		"none":                     {"", "", ""},
+	} {
+		w := newWorks(t)
+		if strings.Count(w.definition, plain) != 1 {
+			t.Fatal("the definition no longer says what an agent reaches")
+		}
+		if c.shape != "" {
+			w.definition = strings.Replace(w.definition, plain, "empty: every project, shape: "+c.shape+"}", 1)
+		}
+		in := w.input(w.company())
+		sess, err := in.Vendor.Open(t.Context(), in.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := seataccess.ReadOptions(t.Context(), in.Vendor, sess, in.Open, "desk")
+		if err != nil || got.ScopeTyped != c.typed || got.ScopeFormat != c.format {
+			t.Errorf("%s: the page is given %q, in words %q (%v), want %q and %q", name, got.ScopeTyped, got.ScopeFormat, err, c.typed, c.format)
+		}
+	}
+}
+
+// THE FIRST AGENT DOESN'T WAIT FOR ITSELF at such a vendor: the sync that finds out who it is
+// asks first what it can be given. From then on the program looks as that agent.
+func TestTheFirstAgentIsTurnedOnBeforeAnybodyCanLook(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	var as []string
+	w.program["options"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ask.OptionsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		for _, a := range asked.Agents {
+			as = append(as, a.Handle)
+		}
+		return w.options, nil
+	}
+	if found := w.sync(robotAda); len(found) != 0 || len(as) != 0 {
+		t.Errorf("the first agent's sync tells %+v, and the program looked as %q", found, as)
+	}
+	w.did("ada", "ok", "ada create 1/2", "ada create 2/2")
+	if got := w.robots[0].Grants; len(got) != 1 || got[0].Permission != "dns.write" {
+		t.Errorf("the first agent was given %+v, where nobody can say yet what there is to give", got)
+	}
+
+	w.sync(robotAda, robotBob)
+	if w.did("bob", "ok", "bob create 1/2", "bob create 2/2"); !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("with one agent known the program looks as %q", as)
+	}
+}
+
+// NOBODY LOOKS AS AN AGENT THAT WAITS FOR A PERSON THERE, though its account is known by then:
+// a request of its own can't be signed yet, which would fail the whole pass and keep it, and
+// each agent that works, where they are. Once somebody let it in the program looks as it too.
+func TestAnAgentThatWaitsForAPersonIsNotLookedAs(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	var as []string
+	w.program["options"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ask.OptionsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		as = nil
+		for _, a := range asked.Agents {
+			as = append(as, a.Handle)
+		}
+		return w.options, nil
+	}
+	letIn := false
+	w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		var asked ask.ChangeQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		answer, err := w.change(ctx, q)
+		if out, ok := answer.(*ask.ChangeAnswer); ok && err == nil && !letIn {
+			for _, r := range w.robots {
+				r.On = r.On && r.For != asked.Agent.Handle
+			}
+			out.Waits = &ask.Waits{For: "Let it in"}
+		}
+		return answer, err
+	}
+	waits := func(handle string) bool { return strings.HasPrefix(w.went(handle), string(seataccess.OutcomeWaiting)) }
+	for range 2 { // Its account is known from the first pass on.
+		if w.sync(robotAda); !waits("ada") || len(as) != 0 {
+			t.Fatalf("ada's sync ended as %q, and the program looked as %q", w.went("ada"), as)
+		}
+	}
+	letIn = true
+	w.sync(robotAda)
+	w.sync(robotAda)
+	if w.did("ada", "ok"); !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("once somebody let ada in the program looks as %q", as)
+	}
+	letIn = false
+	w.sync(robotAda, robotBob)
+	if w.sync(robotAda, robotBob); w.went("ada") != "ok" || !waits("bob") || !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("while bob waits ada's sync ends as %q and bob's as %q, and the program looks as %q", w.went("ada"), w.went("bob"), as)
+	}
+
+	// Without bob nothing is missing, for he has shown nothing yet. Without ada something is.
+	able := func() (who []string, every bool) {
+		t.Helper()
+		c := w.company(robotAda, robotBob)
+		of, err := connection.Of(c, "desk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if who, every, err = of.Able(w.known(c), w.sealed.Held); err != nil {
+			t.Fatal(err)
+		}
+		return who, every
+	}
+	if who, every := able(); !slices.Equal(who, []string{"ada"}) || !every {
+		t.Errorf("while bob waits %q can be looked as, which is all: %v", who, every)
+	}
+	w.robots[0].On = false // somebody turned hers off there
+	w.sync(robotAda, robotBob)
+	if who, every := able(); len(who) != 0 || every {
+		t.Errorf("once ada's account is off there %q can be looked as, which is all: %v", who, every)
 	}
 }
 
@@ -1207,9 +1440,10 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 	day := soon.UTC().Format(time.DateOnly)
 	chosen := ask.Access{Level: "build", Scope: []string{"p1"}}
 	for name, c := range map[string]struct {
-		seen *ask.Seen
-		err  error
-		want string
+		seen  *ask.Seen
+		err   error
+		apart bool // the program answers without a request
+		want  string
 	}{
 		"its account": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Name: "ada-bot", Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: ada-bot"},
@@ -1223,30 +1457,35 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7"},
 		"one that ends": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Ends: soon, Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7 | Expires: " + day + " | ! It expires soon. Create its replacement before " + day + "."},
-		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
+		"one that nobody was asked about": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: chosen}, apart: true,
+			want: "unchecked: Nothing to test yet. Crewlet asks Acme Robots once this agent works there. | Signs in as: rob-7"},
+		"none": {seen: &ask.Seen{},
+			want: "refused: Acme Robots did not accept this token. | ! Make a new one at Acme Robots and paste it here."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
-		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
-			want: "refused: Acme Robots does not work with this. | The module said: It is a person's | ! Paste a robot's."},
-		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
-			want: "refused: Acme Robots does not work with this. | The module said: The key is read-only | ! Paste an owner's."},
-		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | The module said: It answered 500 | Stored: Nothing"},
-		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | The module said: the integration's program said nothing about its account | Stored: Nothing"},
-		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | The module said: no such host | Stored: Nothing"},
+		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's.", URL: "https://robots.example.com/keys"}},
+			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's. <https://robots.example.com/keys>"},
+		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's.", URL: "https://robots.example.com/team"},
+			want: "refused: Acme Robots does not work with this. | ! The key is read-only. Paste an owner's. <https://robots.example.com/team>"},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: It answered 500."},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: no such host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var asked ask.AccountsQuestion
 			seen, fails := c.seen, c.err
-			asks := func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
-				return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
-					Runner: asktest.Program{"accounts": func(_ context.Context, q asktest.Question) (any, error) {
-						answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
-						if errors.As(fails, &answer.Refused) {
-							return answer, q.Into(&asked)
-						}
-						return answer, errors.Join(q.Into(&asked), fails)
-					}}})
-			}
+			asks := robotsAsk(httpxtest.InProcess(t, answers(http.StatusOK, `{}`)), func(ctx context.Context, q asktest.Question) (any, error) {
+				if !c.apart {
+					if _, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "agent"); err != nil {
+						return nil, err
+					}
+				}
+				answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
+				if errors.As(fails, &answer.Refused) {
+					return answer, q.Into(&asked)
+				}
+				return answer, errors.Join(q.Into(&asked), fails)
+			})
 			of := connected(t, moduletest.Pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
 				"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}}]\n")
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, connection.Means{Asker: asks})(t.Context(), setup.Check{
@@ -1263,6 +1502,283 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			}
 		})
 	}
+}
+
+// THE FORM OF AN AGENT THAT IS OFF GOES BY WHAT SAVING IT MAKES, where the document says nothing
+// of it: the program is asked about the module's first level, and an account with something else
+// is told of that. Nobody chose it, so nobody is told that they did, and what else the agent
+// could have is the Agents tab's to choose. WHAT THE DOCUMENT DOES SAY OF ONE THAT IS OFF WAS
+// CHOSEN, and so was all that one that is on has.
+//
+// Mutation: ask the program about no level, or word every difference as one from a choice.
+func TestTheTestOfAnAgentThatIsOff(t *testing.T) {
+	t.Parallel()
+	const reaches, required = "    scope: {label: Projects, one: project, empty: every project}\n", "    scope: {label: Projects, one: project, required: true}\n"
+	const levels = `    levels:
+      - {value: view, label: View, note: Reads projects.}
+      - {value: build, label: Build, note: Starts builds.}
+      - {value: admin, label: Admin, note: Manages members., administers: true}
+`
+	own := func(level string) string {
+		return strings.Replace(moduletest.Pasted(), reaches, reaches+"    changes: {level: [\""+level+"\"]}\n", 1)
+	}
+	narrowed := strings.Replace(moduletest.Pasted(), reaches, required, 1)
+	listed := strings.Replace(moduletest.Pasted(), levels, "    levels: program\n", 1)
+	for name, c := range map[string]struct {
+		file, block string
+		has         ask.Access
+		asked       string // the level that the program is asked about
+		want        string
+	}{
+		"as saving makes it": {has: ask.Access{Level: "view"}, asked: "view", want: "works: Works. Acme Robots accepts it. | Signs in as: ada-bot"},
+		"another level": {has: ask.Access{Level: "admin"}, asked: "view",
+			want: "refused: Its account has the level Admin, and this turns Ada on at View. | ! " +
+				"Give its account the level View at Acme Robots, or choose Admin on the Agents tab first."},
+		"another level, and the module says how a person changes it": {file: own("Make a token with the rights of {level}, and paste it for {agent}."),
+			has: ask.Access{Level: "build"}, asked: "view",
+			want: "refused: Its account has the level Build, and this turns Ada on at View. | ! " +
+				"Make a token with the rights of View, and paste it for Ada, or choose Build on the Agents tab first."},
+		"a level that nobody knows": {asked: "view",
+			want: "refused: Its account has no level that Crewlet knows, and this turns Ada on at View. | ! " +
+				"Give its account the level View at Acme Robots."},
+		"narrowed": {has: ask.Access{Level: "view", Scope: []string{"p2", "p1"}}, asked: "view",
+			want: "refused: Its account reaches only p1 and p2, and this turns Ada on for every project. | ! " +
+				"Let its account reach every project at Acme Robots, or choose the same on the Agents tab first."},
+		"narrowed, where every agent has to be": {file: narrowed, has: ask.Access{Level: "view", Scope: []string{"p1"}}, asked: "view",
+			want: "refused: Its account reaches only p1, and no project is chosen for Ada. | ! Choose the same on the Agents tab first."},
+		"more than its level": {has: ask.Access{Level: "view", Grants: []ask.Grant{{Permission: "logs.read"}}}, asked: "view",
+			want: "refused: Its account may do more than this turns Ada on with. | ! " +
+				"Take logs.read from its account at Acme Robots, or choose the same on the Agents tab first."},
+		"a level that the vendor lists": {file: listed, has: ask.Access{Level: "admin"},
+			want: "refused: Its account has the level admin, and no level is chosen for Ada. | ! Choose admin on the Agents tab first."},
+		"a level that the vendor listed once": {file: listed, has: ask.Access{Level: "r7"},
+			want: "refused: Its account has the level Release manager, and no level is chosen for Ada. | ! Choose Release manager on the Agents tab first."},
+		"narrowed to what the vendor listed once": {has: ask.Access{Level: "view", Scope: []string{"p7"}}, asked: "view",
+			want: "refused: Its account reaches only Storefront, and this turns Ada on for every project. | ! " +
+				"Let its account reach every project at Acme Robots, or choose the same on the Agents tab first."},
+		"none of those that the vendor lists": {file: listed,
+			want: "refused: Its account has no level that Crewlet knows, and no level is chosen for Ada. | ! Choose one on the Agents tab first."},
+
+		"off, with a level in the document": {block: "enabled: false, level: build", has: ask.Access{Level: "admin"}, asked: "build",
+			want: "refused: Its account has the level Admin, and you chose Build. | ! Change that at Acme Robots, or choose here what it has there."},
+		"off, with a scope in the document": {block: "enabled: false, scope: [p1]", has: ask.Access{Level: "view"}, asked: "view",
+			want: "refused: Its account may do something else than you chose here. | ! Change that at Acme Robots, or choose here what it has there."},
+		"off, with a grant in the document": {block: "enabled: false, grants: [{id: gaaaaaaaaaa, permission: logs.read, reason: To debug, granted_by: jane, granted_at: 2026-01-02T03:04:05Z}]",
+			has: ask.Access{Level: "view"}, asked: "view",
+			want: "refused: Its account may do something else than you chose here. | ! Change that at Acme Robots, or choose here what it has there."},
+		"on, with no level in the document": {block: "enabled: true", has: ask.Access{Level: "admin"}, asked: "view",
+			want: "refused: Its account has the level Admin, and you chose View. | ! Change that at Acme Robots, or choose here what it has there."},
+		"on, with none of those that the vendor lists": {file: listed, block: "enabled: true", has: ask.Access{Level: "admin"},
+			want: "refused: Its account has the level admin, and no level is chosen for Ada. | ! Choose admin on the Agents tab first."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var asked ask.AccountsQuestion
+			asks := robotsAsk(httpxtest.InProcess(t, answers(http.StatusOK, `{}`)), func(ctx context.Context, q asktest.Question) (any, error) {
+				_, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "agent")
+				return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": {There: true, On: true, ID: "rob-7", Name: "ada-bot", Access: c.has}}},
+					errors.Join(err, q.Into(&asked))
+			})
+			role := "{name: Ada}"
+			if c.block != "" {
+				role = "{name: Ada, integrations: {desk: {" + c.block + "}}}"
+			}
+			of := connected(t, cmp.Or(c.file, moduletest.Pasted()), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: ["+role+"]\n")
+			of.LastNamed = func() seataccess.Options {
+				return seataccess.Options{UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}}, ScopeNames: map[string]string{"p7": "Storefront"}}
+			}
+			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, connection.Means{Asker: asks})(t.Context(), setup.Check{
+				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := shown(verdict); got != c.want {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+			if len(asked.Agents) != 1 || asked.Agents[0].Access.Level != c.asked {
+				t.Errorf("the program was asked about %+v, want the level %q", asked.Agents, c.asked)
+			}
+		})
+	}
+}
+
+// robotsAsk has accounts answer for the robots' program, which reaches the vendor by way.
+func robotsAsk(
+	way *http.Client, accounts func(context.Context, asktest.Question) (any, error),
+) func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+	return func(of *connection.Connection, _ *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+		sender, err := call.New(call.Options{Definition: of.Module, Connection: of.Name, Stored: stored, HTTP: way})
+		if err != nil {
+			return nil, err
+		}
+		return ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
+			Runner: asktest.Program{"accounts": accounts}})
+	}
+}
+
+// robotsForm is what the Test of Ada's form at the robots' says, where a person makes the robot
+// and the form asks for settings, with typed in it.
+func robotsForm(t *testing.T, settings, field string, typed map[string]string, by connection.Means) setup.Verdict {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), setup.VerifyBudget)
+	defer cancel()
+	const token = "  settings:\n    token: {kind: secret, label: Token}\n"
+	const signed = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+	file := moduletest.Pasted()
+	if !strings.Contains(file, token) || !strings.Contains(file, signed) {
+		t.Fatalf("the robots' form is another one now:\n%s", file)
+	}
+	file = strings.Replace(file, token, settings, 1)
+	switch {
+	case !strings.Contains(settings, "    token: "):
+		file = strings.Replace(file, signed, "", 1)
+	case strings.Contains(settings, "    id: "):
+		file = strings.Replace(file, signed, strings.Replace(signed, "headers: {", "headers: {X-Id: \"{agent.id}\", ", 1), 1)
+	}
+	of := connected(t, file, "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
+		"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build}}}]\n")
+	verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, by)(ctx, setup.Check{
+		Field: field, Value: func(field string) string { return typed[field] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := slices.Collect(maps.Values(typed))
+	setuptest.Said(t, "the test", verdict, secrets...)
+	return verdict
+}
+
+// TestAKeyThatIsNotTakenIsSaidOfTheKey holds that a form whose vendor knows nobody by what was
+// just pasted names that by the form's own label, and where another is made as the form's steps
+// have it. Where nothing was pasted the form says that nobody is there, which is true then.
+// Mutation: say of every form that there is no account.
+func TestAKeyThatIsNotTakenIsSaidOfTheKey(t *testing.T) {
+	t.Parallel()
+	const keys, nobody = "https://robots.example.com/keys", "refused: Acme Robots has no account for this. | ! Check each answer against Acme Robots."
+	const token = "  settings:\n    token: {kind: secret, label: API token}\n"
+	const refused = "refused: Acme Robots did not accept this API token. | ! Make a new one at Acme Robots and paste it here."
+	pasted := map[string]string{"token": "typed-token"}
+	for name, c := range map[string]struct {
+		settings, field string
+		typed           map[string]string
+		want            string
+	}{
+		"it has no page":       {token, "token", pasted, refused},
+		"its steps link none":  {"  steps: [Add a robot.]\n" + token, "token", pasted, refused},
+		"its steps link one":   {"  steps: [\"Open [the keys](" + keys + ").\", \"Copy it.\"]\n" + token, "token", pasted, refused + " <" + keys + ">"},
+		"they link that twice": {"  steps: [\"Open [the keys](" + keys + ").\", \"Back [there](" + keys + "), copy it.\"]\n" + token, "token", pasted, refused + " <" + keys + ">"},
+		"they link two":        {"  steps: [\"Sign in [there](https://robots.example.com/in).\", \"Open [the keys](" + keys + ").\"]\n" + token, "token", pasted, refused},
+		"one is each agent's":  {"  steps: [\"Open [its keys](" + keys + "/{agent.handle}).\"]\n" + token, "token", pasted, refused + " <" + keys + "/ada>"},
+		"one takes an answer":  {"  steps: [\"Open [its keys](" + keys + "/{agent.number}).\"]\n" + token + "    number: {kind: text, label: Number}\n", "token", map[string]string{"token": "typed-token", "number": "7"}, refused},
+		"two that sign together": {"  settings:\n    id: {kind: secret, label: Access key}\n    token: {kind: secret, label: Robot's secret}\n", "token",
+			map[string]string{"token": "typed-token", "id": "typed-id"},
+			"refused: Acme Robots did not accept this access key and this robot's secret. | ! Make new ones at Acme Robots and paste them here."},
+		"one that was left out": {"  settings:\n    number: {kind: text, label: Number}\n    token: {kind: secret, label: Token, optional: true}\n", "number",
+			map[string]string{"number": "7"}, nobody},
+		"a form without one": {"  settings:\n    number: {kind: text, label: Number}\n", "number", map[string]string{"number": "7"}, nobody},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asks := robotsAsk(httpxtest.InProcess(t, answers(http.StatusUnauthorized, `{}`)), func(ctx context.Context, q asktest.Question) (any, error) {
+				_, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "company")
+				return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": {}}}, err
+			})
+			if got := shown(robotsForm(t, c.settings, c.field, c.typed, connection.Means{Asker: asks})); got != c.want {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAnAgentsTestSaysThatTheVendorIsOutOfReach holds an agent's form to the sentence of the
+// company's, whatever its program makes of a vendor that does not answer: the engine's words,
+// words of its own, or that nobody is there. Mutation: lay what failed on the module.
+func TestAnAgentsTestSaysThatTheVendorIsOutOfReach(t *testing.T) {
+	t.Parallel()
+	const me, raw = "https://api.robots.example.com/v1/me", "GET https://api.robots.example.com/v1/me: no answer: dial tcp: connection refused"
+	const away = "unreachable: Acme Robots could not be reached: the connection was refused or timed out. Nothing was saved. Try again. | said: "
+	const slow = "unreachable: Acme Robots did not answer within 10s. Nothing was saved. Try again. | said: "
+	const module = "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: "
+	const own = "Robots is away."
+	repeats := func(err error) *ask.Seen { return &ask.Seen{Failed: "reading the robot: " + err.Error()} }
+	failed := func(error) *ask.Seen { return &ask.Seen{Failed: own} }
+	nobody := func(error) *ask.Seen { return &ask.Seen{} }
+	for name, c := range map[string]struct {
+		answers int                   // how many requests the vendor answers first
+		hangs   bool                  // the next one is taken and never answered
+		says    func(error) *ask.Seen // what the program makes of that
+		want    string
+	}{
+		"it repeats what it was told": {says: repeats, want: away + "reading the robot: " + raw},
+		"it has words of its own":     {says: failed, want: away + own},
+		"it says nothing of her":      {says: func(error) *ask.Seen { return nil }, want: away + "the integration's program said nothing about its account"},
+		"it finds nobody":             {says: nobody, want: away + raw},
+		"it finds nobody after an answer": {answers: 1, says: nobody,
+			want: "refused: Acme Robots did not accept this token. | ! Make a new one at Acme Robots and paste it here."},
+		"it breaks off later":               {answers: 1, says: repeats, want: away + "reading the robot: " + raw},
+		"it fails for something else later": {answers: 1, says: failed, want: module + own},
+		"it hangs":                          {hangs: true, says: failed, want: slow + own},
+		"it hangs and finds nobody":         {hangs: true, says: nobody, want: slow + "GET " + me + ": no answer: context deadline exceeded"},
+		"it hangs later":                    {answers: 1, hangs: true, says: failed, want: slow + own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				over := make(chan struct{})
+				defer close(over)
+				left := c.answers
+				vendor := httpxtest.InProcess(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if left--; left < 0 {
+						<-over
+					}
+					fmt.Fprint(w, `{}`)
+				}))
+				if !c.hangs {
+					vendor = &http.Client{Transport: &breaks{after: c.answers, to: vendor.Transport}}
+				}
+				asks := robotsAsk(vendor, func(ctx context.Context, q asktest.Question) (any, error) {
+					var asked ask.AccountsQuestion
+					if err := q.Into(&asked); err != nil {
+						return nil, err
+					}
+					if got := asked.Until.Sub(asked.Now); got != setup.VerifyBudget {
+						t.Errorf("the program is given %s of the form's %s", got, setup.VerifyBudget)
+					}
+					// A PROGRAM GIVES UP IN TIME TO SAY SO, as the SDK has it do.
+					ctx, stop := context.WithCancel(ctx)
+					defer stop()
+					time.AfterFunc(9*time.Second, stop)
+					for range c.answers {
+						if _, err := q.Get(ctx, me, "agent"); err != nil {
+							return nil, err
+						}
+					}
+					_, err := q.Get(ctx, me, "agent")
+					if err == nil {
+						return nil, errors.New("the vendor answered")
+					}
+					return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": c.says(err)}}, nil
+				})
+				got := shown(robotsForm(t, "  settings:\n    token: {kind: secret, label: Token}\n", "token",
+					map[string]string{"token": "typed-token"}, connection.Means{Asker: asks}))
+				if got != c.want {
+					t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+				}
+			})
+		})
+	}
+}
+
+// breaks is a way to a vendor that nobody is at any longer once so many requests went it.
+type breaks struct {
+	after int
+	to    http.RoundTripper
+}
+
+func (b *breaks) RoundTrip(r *http.Request) (*http.Response, error) {
+	if b.after--; b.after < 0 {
+		return shut{}.RoundTrip(r)
+	}
+	return b.to.RoundTrip(r)
 }
 
 // AN ACCOUNT A PERSON MADE IS READ BY THE PROGRAM and changed by the person.

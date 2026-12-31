@@ -188,6 +188,7 @@ func TestEveryIdentityReadSaysWhetherARightIsDecidedOnIt(t *testing.T) {
 		"identity.invitations",
 		"identity.people",
 		"identity.person",
+		"identity.person_at_address",
 		"identity.person_by_login",
 		"identity.position_at",
 		"identity.seat_claims",

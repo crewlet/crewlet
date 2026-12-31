@@ -77,24 +77,53 @@ type claudeGuardMatcher struct {
 	Hooks   []claudeCommandHook `json:"hooks"`
 }
 
-// claudeCommandHook is one hook that runs a command: the bridge guard's, and
-// the checkouts' plugin's ([writeClaudeCheckouts]).
+// claudeCommandHook is one hook of the run's own that runs a program, IN EXEC FORM: Claude
+// Code starts it with its arguments and no shell, so nothing is around it that a settings
+// file, a repository's say, puts around every command line (CLAUDE_CODE_SHELL_PREFIX). There
+// a prefix that prints takes away what a hook answers, and one that loses its exit status
+// lets a change of the checkout in (measured on 2.1.358).
 type claudeCommandHook struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-	Timeout int    `json:"timeout"`
+	Type    string   `json:"type"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"` // which make it that form: with none it is a command line
+	Timeout int      `json:"timeout"`
+	// OnFailure is "block" for a hook whose failure, its timeout included, refuses what it is
+	// asked about (from 2.1.295).
+	OnFailure string `json:"onFailure,omitempty"`
 }
 
-// claudeGuardHooks is the guard's PreToolUse entries: one per bridge, on every
-// tool named inside its names, as a regular expression (Claude Code reads a
-// matcher of other characters than letters, digits, `_` and `|` as one).
-func claudeGuardHooks(bridges []string, paths Paths) []claudeGuardMatcher {
+// claudeExecFloor is the oldest release that starts a hook so, by its changelog: one before it
+// leaves the arguments out and takes the program for a whole command line.
+const claudeExecFloor = "2.1.139"
+
+// claudeShell is what runs a hook that is a script, or more than one command.
+const claudeShell = "/bin/sh"
+
+// claudeExecHook is the hook that runs program with args, for at most timeout.
+func claudeExecHook(timeout time.Duration, program string, args ...string) claudeCommandHook {
+	return claudeCommandHook{Type: "command", Command: program, Args: args, Timeout: int(timeout / time.Second)}
+}
+
+// claudeGuardHook is the hook that runs the guard, and claudeGuardLine the same as a command
+// line, for a release before [claudeExecFloor].
+func claudeGuardHook(paths Paths) claudeCommandHook {
+	return claudeExecHook(ClaudeHookTimeout, claudeShell, paths.ClaudeBridgeGuard())
+}
+
+func claudeGuardLine(paths Paths) claudeCommandHook {
+	return claudeCommandHook{Type: "command", Command: "sh " + shellword.Quote(paths.ClaudeBridgeGuard()),
+		Timeout: int(ClaudeHookTimeout / time.Second)}
+}
+
+// claudeGuardHooks is the guard's PreToolUse entries, each running hook: one per
+// bridge, on every tool named inside its names, as a regular expression (Claude
+// Code reads a matcher of other characters than letters, digits, `_` and `|` as one).
+func claudeGuardHooks(bridges []string, hook claudeCommandHook) []claudeGuardMatcher {
 	var out []claudeGuardMatcher
 	for _, name := range bridges {
 		out = append(out, claudeGuardMatcher{
 			Matcher: "^" + regexp.QuoteMeta(claudeToolPrefix(name)) + "__",
-			Hooks: []claudeCommandHook{{Type: "command", Command: "sh " + shellword.Quote(paths.ClaudeBridgeGuard()),
-				Timeout: int(ClaudeHookTimeout / time.Second)}},
+			Hooks:   []claudeCommandHook{hook},
 		})
 	}
 	return out
@@ -113,8 +142,8 @@ type claudeGuardedSettings struct {
 }
 
 // writeClaudeGuard writes, for a run handed a bridge, the guard's script and
-// the guarded copies of its settings: every run's, and the notes' where it
-// reads notes.
+// the guarded copies of its settings: every run's, in each of the guard's two
+// forms, and the notes' where it reads notes.
 func writeClaudeGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	pin map[string]string) error {
 	bridges := crewletServers(req.MCPServers)
@@ -128,13 +157,18 @@ func writeClaudeGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunR
 	if err = box.WriteFile(ctx, paths.ClaudeBridgeGuard(), []byte(script)); err != nil {
 		return fmt.Errorf("executor: writing the run's bridge guard: %w", err)
 	}
-	guard := claudeGuardHooks(bridges, paths)
-	err = writeClaudeSettings(ctx, box, paths.ClaudeSettingsGuarded(), claudeGuardedSettings{
-		claudeSettings: newClaudeSettings(pin), Hooks: map[string]any{claudeEventToolCall: guard}})
-	if err != nil || !req.Steer.Set() {
-		return err
+	guard := claudeGuardHooks(bridges, claudeGuardHook(paths))
+	for file, hooks := range map[string][]claudeGuardMatcher{paths.ClaudeSettingsGuarded(): guard,
+		paths.ClaudeSettingsGuardedLine(): claudeGuardHooks(bridges, claudeGuardLine(paths))} {
+		if err = writeClaudeSettings(ctx, box, file, claudeGuardedSettings{claudeSettings: newClaudeSettings(pin),
+			Hooks: map[string]any{claudeEventToolCall: hooks}}); err != nil {
+			return err
+		}
 	}
-	notes := claudeSteerSettings(req.Steer, newClaudeSettings(pin))
+	if !req.Steer.Set() {
+		return nil
+	}
+	notes := claudeSteerSettings(req, newClaudeSettings(pin))
 	hooks := map[string]any{claudeEventToolCall: guard}
 	for event, matchers := range notes.Hooks {
 		hooks[event] = matchers

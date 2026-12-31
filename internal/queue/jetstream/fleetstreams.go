@@ -62,11 +62,11 @@ type FleetStream struct {
 	Lacks                   uint64
 	// Age is how long it keeps what it holds, 0 for as long as it is wanted.
 	Age time.Duration
-	// Last is the newest message it has held, Bytes what one copy takes, and MaxBytes the most that one may, 0 for
-	// no such limit.
-	Last, Bytes, MaxBytes uint64
-	// Sealed is whether it is closed for good: it takes nothing more, and gives nothing up.
-	Sealed bool
+	// Last is the newest message it has held, and First the oldest that it still does, the one after Last where it holds
+	// none: neither ever goes down.
+	First, Last uint64
+	// Bytes is what one copy takes, and MaxBytes the most that one may, 0 for no such limit.
+	Bytes, MaxBytes uint64
 }
 
 // Filling reports whether some of its copies are still being made.
@@ -136,8 +136,11 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 	cfg := info.Config
 	s := FleetStream{Name: cfg.Name, Copies: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
 		Sure: jsprovision.Whole(cfg.Replicas, cfg.Metadata), Placed: 1, Has: votingCopies(info.Cluster), Full: 1,
-		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), Last: info.State.LastSeq, Bytes: info.State.Bytes,
-		MaxBytes: uint64(max(cfg.MaxBytes, 0)), Sealed: cfg.Sealed}
+		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), First: info.State.FirstSeq, Last: info.State.LastSeq,
+		Bytes: info.State.Bytes, MaxBytes: uint64(max(cfg.MaxBytes, 0))}
+	if info.State.Msgs == 0 {
+		s.First = s.Last + 1
+	}
 	s.Moving = s.Copies != cfg.Replicas
 	_, s.Refilling = cfg.Metadata[jsprovision.RefillCopies]
 	if info.Cluster == nil {
@@ -204,7 +207,7 @@ var ErrCopyTakenAnew = errors.New("one of its copies is being taken anew")
 //
 // COPIES THAT AREN'T THERE YET ARE MARKED IN THE SAME WRITE, and count once [Queue.SetStreamSure] says so.
 func (q *Queue) SetStreamCopies(ctx context.Context, name string, copies int, left bool) error {
-	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+	err := setStream(ctx, q.js, q.provisioning(), name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
 		askForCopies(cfg, votingCopies(is.Cluster), copies)
 		return nil
 	})
@@ -229,7 +232,7 @@ var ErrNotFull = errors.New("one of its copies still lacks something")
 // SetStreamSure has the stream called name count for so many copies, as many as whoever calls this has seen
 // hold all of it. ITS LEADER IS ASKED ONCE MORE HERE, which may know of one that lacks something by now.
 func (q *Queue) SetStreamSure(ctx context.Context, name string, copies int, left bool) error {
-	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+	err := setStream(ctx, q.js, q.provisioning(), name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
 		if fleetStreamOf(is).Full < copies {
 			return ErrNotFull
 		}
@@ -306,7 +309,7 @@ func markSure(cfg *jetstream.StreamConfig, sure int) {
 
 // SetStreamAge has the stream called name keep what it holds for age. What is older goes at once.
 func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration, left bool) error {
-	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+	err := setStream(ctx, q.js, q.provisioning(), name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
 		cfg.MaxAge = age
 		return nil
 	})
@@ -320,12 +323,48 @@ func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration
 // all and takes nothing more, as the engine's streams refuse what is new and never drop what is old. The
 // broker refuses more than it has room for ([ErrInsufficientStorage]).
 func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64, left bool) error {
-	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+	return sizeStream(ctx, q.js, q.provisioning(), name, bytes, left)
+}
+
+// SetStreamSize is [Queue.SetStreamSize] for a command that runs beside no node.
+func (c *Coordination) SetStreamSize(ctx context.Context, name string, bytes uint64) error {
+	return sizeStream(ctx, c.js, c.timing, name, bytes, false)
+}
+
+func sizeStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, bytes uint64, left bool) error {
+	err := setStream(ctx, js, timing, name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
 		cfg.MaxBytes = int64(bytes)
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("jetstream: have %s hold at most %d bytes: %w", name, bytes, err)
+	}
+	return nil
+}
+
+// EmptyStream has the stream called name let go of all that it got up to the message through, and of nothing that it got later,
+// HOWEVER LATE THE REQUEST ARRIVES. So one that nobody answered may be asked again.
+//
+// ITS SETTINGS SAY SO FIRST, for whoever finds the messages gone to know that nobody lost them ([jsprovision.EmptiedThrough]). A
+// broker that has promised more room than it has takes no settings, and gets room back by this alone, so it goes on without.
+func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, left bool) error {
+	before := through + 1
+	if before == 0 { // The broker would take that for all there is.
+		return fmt.Errorf("jetstream: empty %s through message %d: no stream gets that many", name, through)
+	}
+	err := setStream(ctx, q.js, q.provisioning(), name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+		jsprovision.MarkEmptied(cfg.Metadata, through)
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrInsufficientStorage) {
+		return fmt.Errorf("jetstream: mark %s as emptied through message %d: %w", name, through, err)
+	}
+	leader, err := jsapi.NewLeader(q.js, name)
+	if err == nil {
+		_, err = leader.Purge(ctx, q.provisioning(), "", before)
+	}
+	if err != nil {
+		return fmt.Errorf("jetstream: empty %s through message %d: %w", name, through, err)
 	}
 	return nil
 }
@@ -341,11 +380,12 @@ func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64, le
 //
 // ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins
 // while a request is on its way, which is then tried again, or a node that has just lost the duty. What it takes back is
-// written again at the next look, so whoever calls this goes by what the streams have, never by what it wrote.
-func (q *Queue) setStream(ctx context.Context, name string, left bool,
+// written again at the next look, but for the mark of an emptying that is through. So whoever calls this goes by what
+// the streams have, never by what it wrote.
+func setStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
-	err := jsapi.TryChangeSettings(ctx, q.provisioning(), q.js, name, func(ctx context.Context, is *jetstream.StreamInfo) error {
+	err := jsapi.TryChangeSettings(ctx, timing, js, name, func(ctx context.Context, is *jetstream.StreamInfo) error {
 		cfg := is.Config
 		if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
 			return ErrCopyTakenAnew
@@ -357,7 +397,7 @@ func (q *Queue) setStream(ctx context.Context, name string, left bool,
 			return err
 		}
 		//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
-		_, err := q.js.UpdateStream(ctx, cfg)
+		_, err := js.UpdateStream(ctx, cfg)
 		return err
 	})
 	if jsprovision.OutOfCapacity(err) {

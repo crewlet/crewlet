@@ -370,7 +370,7 @@ test("the card says an approval asks for the person's identity, and when it expi
     vi.setSystemTime(new Date("2026-10-24T10:27:00Z"));
     draw({ scope: "server", state: "proposed", step_up: true });
     const said = document.body.textContent ?? "";
-    expect(said).toContain("Approving asks you to confirm it’s you");
+    expect(said).toContain("Approving asks you to confirm it’s you unless you did recently");
     expect(said).toContain("Expires in 14m");
     cleanup();
     draw({ scope: "server", state: "proposed" });

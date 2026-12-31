@@ -200,6 +200,15 @@ type DisconnectRequest struct {
 	// request named it in an If-Match header; see [ApplyRequest.Expect].
 	Expect string
 	Stated bool
+
+	// Still is asked once the document the disconnect is of has been read,
+	// and its error refuses it: a teardown that ran for a while says here
+	// whether the connection there is the one it was asked of
+	// ([integration.TeardownRequest]). THE WRITE REPLACES THAT DOCUMENT OR
+	// NOTHING, and a connection's status is gone before the next one under
+	// its name is there ([StartConnections]), so no answer goes stale
+	// before the write. Nil asks nothing.
+	Still func(context.Context) error
 }
 
 // Disconnected is what a disconnect wrote: the revision, and the seats it
@@ -223,15 +232,26 @@ type ConsentRevocation struct {
 // on through the connection it held, as ONE revision.
 //
 // THE ONE WRITER OF A DISCONNECT, for the engine's teardown and a forced one
-// alike. The merge patch `{"integrations":{kind:null}}` alone is refused where
-// an agent is still on at an integration the company has not connected
-// (Jira, Confluence, SSH), so the teardown would retry for ever.
-// The seats go off in the same revision the block leaves in
-// ([config.Company.TurnOffDisconnected]).
+// alike: a merge patch of the block alone is refused where an agent is still on.
 //
 // The refusals are a write's: a [*RacedError] for a stale Expect and a
 // [*ValidationError] for a company the change still leaves invalid.
+//
+// A CALLER THAT EXPECTS NO REVISION HAS LOST NOTHING when another lands first
+// (the teardown's own sealing among them), so it is made again on the one that
+// won, Still asked anew, [charterAttempts] times in all.
 func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Disconnected, error) {
+	for attempt := 1; ; attempt++ {
+		out, err := s.disconnectOnce(ctx, req)
+		var raced *RacedError
+		if req.Expect != "" || attempt == charterAttempts || !errors.As(err, &raced) {
+			return out, err
+		}
+	}
+}
+
+// disconnectOnce is one attempt, on the fleet's revision as it reads now.
+func (s *Service) disconnectOnce(ctx context.Context, req DisconnectRequest) (Disconnected, error) {
 	kind := strings.TrimSpace(req.Kind)
 	if kind == "" {
 		return Disconnected{}, &PatchError{Err: errEmptyPatch}
@@ -247,6 +267,11 @@ func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Discon
 		requireActive: true, by: req.By,
 		rules: authoredRules, authored: true,
 		build: func(b base) (*config.Company, []byte, error) {
+			if req.Still != nil {
+				if err := req.Still(ctx); err != nil {
+					return nil, nil, err
+				}
+			}
 			document, err := applyMergePatch(b.document, patch)
 			if err != nil {
 				return nil, nil, &PatchError{Err: err}

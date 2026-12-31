@@ -126,9 +126,9 @@ type Leader struct {
 	// page's term is given beside the read term ([Leader.Subjects]); shared
 	// by every copy [Leader.Carrying] makes, since they ask the one leader.
 	paged *atomic.Int64
-	// proof is the leader's last word that nobody leads beside it, shared by those copies too:
-	// this reader's own, or the one it was given ([Leader.Sharing]).
-	proof *Proof
+	// patience is how long a member is given beyond a round trip before another is asked beside
+	// it: [memberWait], but in a case that counts who was asked.
+	patience time.Duration
 }
 
 // NewLeader addresses the leader reads of stream in the API js speaks.
@@ -159,14 +159,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	}
 	return &Leader{conn: requesterOf(js), stream: stream, nc: js.Conn, api: api,
 		msgGet: msgGet, info: info, remove: remove, purge: purge,
-		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64), proof: new(Proof)}, nil
-}
-
-// Sharing is l going by p, the leader's word that every reader of the stream keeps together.
-func (l *Leader) Sharing(p *Proof) *Leader {
-	s := *l
-	s.proof = p
-	return &s
+		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64), patience: memberWait}, nil
 }
 
 // Carrying is l for a stream whose messages may be as large as messageBytes,
@@ -488,12 +481,42 @@ func (l *Leader) First(ctx context.Context, subject string) (Message, error) {
 func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message, error) {
 	ctx, cancel := l.within(ctx)
 	defer cancel()
-	until, good := l.proof.until(0)
 	msg, err := l.next(ctx, subject, from)
-	if errors.Is(err, ErrNoMessage) && (!good || !time.Now().Before(until)) {
+	if errors.Is(err, ErrNoMessage) {
 		return l.none(ctx, subject, from)
 	}
 	return msg, err
+}
+
+// none is [Leader.Next] once whoever took itself for the leader found nothing. THE NOTHING ALONE
+// WANTS MORE: a message is what it was on the copy of a leader that was replaced too, and whatever
+// lies before it had been stored by then; what was stored since is what that copy lacks. So the
+// first from there on is looked for on one that shows it reaches the stream's end
+// ([Leader.Messages]), by its headers alone.
+//
+// A broker of somebody else's that makes no such pass has no more to say than the first answer did.
+func (l *Leader) none(ctx context.Context, subject string, from uint64) (Message, error) {
+	for {
+		held, err := l.Messages(ctx, Pass{Filters: []string{subject}, HeadersOnly: true,
+			Term: jsprovision.OwnTerm(true), Quiet: PassIdle + l.crossing}, from, 1)
+		switch {
+		case errors.Is(err, ErrOtherCopy), err == nil && len(held) == 0:
+			return Message{}, ErrNoMessage
+		case err != nil:
+			return Message{}, err
+		}
+		msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: held[0].Sequence})
+		if err == nil {
+			return l.on(msg, subject)
+		}
+		if !errors.Is(err, ErrNoMessage) {
+			return Message{}, err
+		}
+		// Removed since, or the leader before this one was asked again.
+		if ended := pause(ctx); ended != nil {
+			return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w (before it: %w)", l.stream, ended, ErrUnread)
+		}
+	}
 }
 
 // next is [Leader.Next] as whoever takes itself for the leader answers it.

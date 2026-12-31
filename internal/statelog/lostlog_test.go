@@ -30,6 +30,11 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 		change(&p)
 		return p
 	}
+	had := func(p coord.DomainPosition, seq uint64) coord.DomainPosition {
+		p.CheckpointStoredAt = reportAt.Add(time.Duration(p.Seq) * time.Second)
+		p.Stood = coord.StoodIn{StreamCreatedAt: born, Generation: 1, Seq: seq, StoredAt: reportAt.Add(time.Duration(seq) * time.Second)}
+		return p
+	}
 	for name, tc := range map[string]struct {
 		inputs func(*statelog.DomainInputs)
 		rows   map[string]coord.DomainPosition
@@ -78,6 +83,18 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 			map[string]coord.DomainPosition{"node-1": at(107), "node-2": at(200),
 				"node-3": otherwise(at(300), func(p *coord.DomainPosition) { p.Generation = 2 })},
 			[]string{"node-1 107 past_end furthest"}},
+		"nobody is the furthest where a node had read further": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 112)},
+			[]string{"node-1 107 past_end", "node-2 99 within read 112"}},
+		"one whose rows reach as far is": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 107), "node-3": had(at(104), 104)},
+			[]string{"node-1 107 past_end furthest", "node-2 99 within read 107", "node-3 104 past_end"}},
+		"what a reanchor went past is no longer read": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107),
+				"node-2": otherwise(had(at(99), 112), func(p *coord.DomainPosition) { p.Stood.Generation = 0 })},
+			[]string{"node-1 107 past_end furthest", "node-2 99 within"}},
 		"a log each node re-anchors for itself": {func(d *statelog.DomainInputs) {
 			d.Rewound, d.Replay = rewound("node-1", 107, false), statelog.ReplayCompacted
 		}, map[string]coord.DomainPosition{"node-1": at(107)}, nil},
@@ -99,10 +116,58 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 				if r.Furthest {
 					line += " furthest"
 				}
+				if r.Read > 0 {
+					line += fmt.Sprintf(" read %d", r.Read)
+				}
 				got = append(got, line)
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("the report says %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// NOBODY IS THE FURTHEST BESIDE A NODE WHOSE ROW CAN'T BE READ, which may reach further: it is listed as that, until it is evicted.
+//
+// Mutations: name the furthest of the others; leave the node out, or the whole list where no other holds what was lost; list it once
+// it is evicted.
+func TestNobodyReachesFurthestBesideANodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		evicted []statelog.Tombstone
+		alone   bool // whether the loss shows by what its row last said, and by no other
+		want    []statelog.RowsReach
+	}{
+		"it counts": {want: []statelog.RowsReach{{NodeID: "node-1", Seq: 107, Rows: statelog.RowsPastEnd},
+			{NodeID: "node-2", Rows: statelog.RowsUnread}, {NodeID: "node-3", Seq: 99, Rows: statelog.RowsWithin}}},
+		"it is evicted": {evicted: []statelog.Tombstone{{NodeID: "node-2", At: reportAt}},
+			want: []statelog.RowsReach{{NodeID: "node-1", Seq: 107, Rows: statelog.RowsPastEnd, Furthest: true},
+				{NodeID: "node-3", Seq: 99, Rows: statelog.RowsWithin}}},
+		"it alone holds what the log lost": {alone: true, want: []statelog.RowsReach{{NodeID: "node-1", Seq: 97, Rows: statelog.RowsWithin},
+			{NodeID: "node-2", Rows: statelog.RowsUnread}, {NodeID: "node-3", Seq: 99, Rows: statelog.RowsWithin}}},
+		"it alone did, and is evicted": {alone: true, evicted: []statelog.Tombstone{{NodeID: "node-2", At: reportAt}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := healthyDomain("tracker", true)
+			d.Generation, d.LastSeq, d.Replay, d.Tombstones = 1, 100, statelog.ReplayStrict, tc.evicted
+			d.Rewound = &statelog.Rewind{Self: "node-1", Node: "node-1", Last: 100, Ahead: true,
+				At: statelog.Position{Stream: "S", Generation: 1, Seq: 107}}
+			in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true, Unread: []string{"node-2"},
+				Domains: []statelog.DomainInputs{d}}
+			own := uint64(107)
+			if tc.alone {
+				own = 97
+				in.Domains[0].Rewound = &statelog.Rewind{Self: "node-1", Node: "node-2", Last: 100,
+					At: statelog.Position{Stream: "S", Generation: 1, Seq: 107}}
+			}
+			for node, seq := range map[string]uint64{"node-1": own, "node-3": 99} {
+				in.Register = append(in.Register, coord.NodePositions{NodeID: node, At: reportAt, Domains: map[string]coord.DomainPosition{
+					"tracker": {Generation: 1, Seq: seq, StreamCreatedAt: reportAt}}})
+			}
+			if got := statelog.NewReport(in).Domains[0].LostRecords; !slices.Equal(got, tc.want) {
+				t.Errorf("the report says %+v, want %+v", got, tc.want)
 			}
 		})
 	}

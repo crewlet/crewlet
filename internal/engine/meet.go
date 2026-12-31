@@ -94,7 +94,7 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 	seats := make([]meetInvite, 0, len(call.Colleagues)+len(call.Runs))
 	for _, c := range call.Colleagues {
 		needed[c.Seat] = needed[c.Seat] || c.Needed
-		seats = append(seats, meetInvite{Seat: c.Seat, Needed: c.Needed})
+		seats = append(seats, meetInvite{Seat: c.Seat, Session: c.Session, Needed: c.Needed})
 	}
 	for _, r := range call.Runs {
 		in := meetInvite{Seat: t.Seat.Handle(), Run: r.Turn, Needed: r.Needed}
@@ -117,7 +117,7 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 	out := builtin.MeetCalled{Seats: make([]builtin.MeetSeat, 0, len(called.Seats))}
 	for _, s := range called.Seats {
 		out.Seats = append(out.Seats, builtin.MeetSeat{Seat: s.Seat, Needed: needed[s.Seat], State: s.State,
-			How: s.How, Reason: s.Reason})
+			How: s.How, On: s.On, Reason: s.Reason})
 	}
 	if called.Meet == nil {
 		d.count(ctx, tool, meetCallNotStarted, t, "", nil)
@@ -174,6 +174,9 @@ func (d *meetDesk) say(ctx context.Context, tool string, t *turnctx.Turn, in mee
 	hold func(meet.Meet, time.Time) (meet.Meet, error)) (meetSent, error) {
 
 	id := in.meet.ID
+	if err := d.mayBeHeard(ctx, tool, t, in); err != nil {
+		return meetSent{}, err
+	}
 	sent, err := d.engine.sendMeetUnless(ctx, meetWriterOf(in.run), in.meet, msg, hold)
 	switch {
 	case errors.Is(err, meet.ErrOutcomeStands):
@@ -187,6 +190,19 @@ func (d *meetDesk) say(ctx context.Context, tool string, t *turnctx.Turn, in mee
 			"engine: message %d is in meet %s, and not every run it went to was handed it: %w", sent.Seq, id, err))
 	}
 	return sent, nil
+}
+
+// mayBeHeard refuses in's words where those of somebody outside the company came with its run's work since it
+// joined: the others there work without them, and would hear them as a colleague's ([mayMeet]). It still hears them,
+// says whether it is done, and leaves.
+func (d *meetDesk) mayBeHeard(ctx context.Context, tool string, t *turnctx.Turn, in meetPlace) error {
+	if mayJoinFor(runsFor(in.run), whomOf(in.meet.WorkingFor)) {
+		return nil
+	}
+	return d.refuse(ctx, tool, t, in.meet.ID.String(), builtin.MeetRefusedApart, "Nothing was said: since you joined that "+
+		"meet somebody outside the company has written in the conversation that your work is about, and the others' work "+
+		"there came without their words. Leave it with `"+builtin.LeaveMeetTool+"` and no `why`, and if you still need "+
+		"the others, call a new one.")
 }
 
 // closing is the closing word of m, which in's own call closed, as it tells in of it
@@ -259,6 +275,9 @@ func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uu
 	}
 	var gone builtin.MeetGone
 	if why != "" {
+		if err := d.mayBeHeard(ctx, tool, t, in); err != nil {
+			return builtin.MeetGone{}, err
+		}
 		// THE REASON IS THE SEAT'S WORDS, so it is the seat's message, fenced
 		// as its own: the engine's word that it left carries none of them.
 		sent, err := d.engine.sendMeet(ctx, meetWriterOf(in.run), in.meet, in.message(nil, why, false, ""))

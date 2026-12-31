@@ -87,33 +87,49 @@ func (k *keptSessions) reads() []string {
 	return slices.Clone(k.asked)
 }
 
-func (k *keptSessions) Sessions(_ context.Context, handle, cursor string, limit int,
-	fresh statelog.Freshness) (executordomain.Page, error) {
+func (k *keptSessions) SeenSessions(_ context.Context, handle, cursor string, limit int,
+	sight executorkeep.EmailSight, fresh statelog.Freshness) (executordomain.Page, error) {
 	k.record("sessions", handle, fresh)
+	if !sight.Valid() {
+		return executordomain.Page{}, fmt.Errorf("%w: a turn's read names no bound", executordomain.ErrInvalid)
+	}
 	if cursor == "x" {
 		return executordomain.Page{}, fmt.Errorf("%w: the cursor %q is not one a page of sessions "+
 			"handed out", executordomain.ErrInvalid, cursor)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return executordomain.Page{Sessions: slices.Clone(k.rows[handle]), Complete: true}, nil
+	shown := slices.DeleteFunc(slices.Clone(k.rows[handle]), func(s executordomain.Session) bool {
+		return !sight.Shows(s.Turn, s.Emails)
+	})
+	return executordomain.Page{Sessions: shown, Complete: true}, nil
 }
 
-func (k *keptSessions) Search(_ context.Context, handle string, _ executordomain.SessionSearch,
+func (k *keptSessions) Search(_ context.Context, handle string, ask executordomain.SessionSearch,
 	fresh statelog.Freshness) (executordomain.SearchPage, error) {
 	k.record("search", handle, fresh)
+	if !ask.Sight.Valid() {
+		return executordomain.SearchPage{}, fmt.Errorf("%w: a turn's search names no bound", executordomain.ErrInvalid)
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.found, nil
+	found := k.found
+	found.Hits = slices.DeleteFunc(slices.Clone(found.Hits), func(h executordomain.SearchHit) bool {
+		return !ask.Sight.Shows(h.Session.Turn, h.Session.Emails)
+	})
+	return found, nil
 }
 
-func (k *keptSessions) Session(_ context.Context, handle, turn string,
+func (k *keptSessions) SeenSession(_ context.Context, handle, turn string, sight executorkeep.EmailSight,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	k.record("session", handle, fresh)
+	if !sight.Valid() {
+		return executordomain.SessionRead{}, fmt.Errorf("%w: a turn's read names no bound", executordomain.ErrInvalid)
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for _, row := range k.rows[handle] {
-		if row.Turn == turn {
+		if row.Turn == turn && sight.Shows(row.Turn, row.Emails) {
 			return executordomain.SessionRead{Session: row, Complete: true}, nil
 		}
 	}
@@ -1180,9 +1196,9 @@ func TestAnIncompleteAnswerNeverSaysNothingWasFound(t *testing.T) {
 // record answers it: whatever rows it holds, not complete.
 type incompleteRows struct{ *keptSessions }
 
-func (r *incompleteRows) Sessions(ctx context.Context, handle, cursor string, limit int,
-	fresh statelog.Freshness) (executordomain.Page, error) {
-	page, err := r.keptSessions.Sessions(ctx, handle, cursor, limit, fresh)
+func (r *incompleteRows) SeenSessions(ctx context.Context, handle, cursor string, limit int,
+	sight executorkeep.EmailSight, fresh statelog.Freshness) (executordomain.Page, error) {
+	page, err := r.keptSessions.SeenSessions(ctx, handle, cursor, limit, sight, fresh)
 	page.Complete = false
 	return page, err
 }
@@ -1194,12 +1210,12 @@ type rereadFails struct {
 	served int
 }
 
-func (r *rereadFails) Session(ctx context.Context, handle, turn string,
+func (r *rereadFails) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	if r.served++; r.served > 1 {
 		return executordomain.SessionRead{}, errors.New("estate: no data node answered within its budget")
 	}
-	return r.keptSessions.Session(ctx, handle, turn, fresh)
+	return r.keptSessions.SeenSession(ctx, handle, turn, sight, fresh)
 }
 
 // refusingObjects fails every open as a store that did not answer.

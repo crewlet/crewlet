@@ -14,7 +14,8 @@
 //
 // # Why a leaf
 //
-// The seal imports nothing of the engine: no state log, no store, no
+// The seal imports nothing of the engine but how a ring is read
+// ([internal/keyring], a leaf itself): no state log, no store, no
 // configuration, no domain. What drives a box, what answers a scatter and
 // what fences a row each needs to sign and verify, and none of them needs an
 // ordered log, an applier or a SQL estate to do it. Kept inside the state
@@ -26,8 +27,8 @@
 // package that links the state log does so because it reads a log.
 //
 // The leaf is held, not declared: TestTheRecordSealLinksNothingOfTheEngine
-// reads what this package links and refuses every path of the module but its
-// own. One engine import here is one more graph in everything that seals, and
+// reads what this package links and refuses every path of the module but these
+// two. One engine import here is one more graph in everything that seals, and
 // no test downstream would name it — the sandbox's refuses the state log, the
 // configuration and Gitlet, not the next package somebody reaches for.
 //
@@ -94,7 +95,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/keyring"
 )
 
 // frameMagic prefixes every signed record, so a record from before this rule
@@ -162,14 +166,27 @@ type Keyring struct {
 	Keys []Key
 }
 
-// Signer frames and signs one domain's records.
+// Source is the fleet's keyring as it stands, which a signer and a verifier
+// read at each use ([keyring.Source]).
+type Source = keyring.Source[Keyring]
+
+// Ring implements [Source]: a Keyring is one that never changes.
+func (k Keyring) Ring() (Keyring, uint64) { return k, 0 }
+
+// Signer frames and signs one domain's records under the key that is active
+// as it does.
 //
-// SAFE FOR CONCURRENT USE and immutable: a frame is a function of the key, the
-// domain and the body.
+// SAFE FOR CONCURRENT USE: a frame is a function of that key, the domain and
+// the body.
 type Signer struct {
-	domain   string
-	activeID string
-	keys     map[string][]byte
+	domain string
+	active *keyring.Derived[Keyring, activeKey]
+}
+
+// activeKey is the key a domain's records are signed under, and its id.
+type activeKey struct {
+	id  string
+	key []byte
 }
 
 // Verifier opens a framed record.
@@ -180,52 +197,59 @@ type Signer struct {
 // applies.
 type Verifier struct {
 	domain string
-	keys   map[string][]byte
+	keys   *keyring.Derived[Keyring, map[string][]byte]
 }
 
 // NewSigner builds the write half. It refuses a keyring that names no active
 // key, because a signer that silently signed under nothing would produce
 // records the fleet refuses one at a time, on every node, for ever.
-func NewSigner(domain string, ring Keyring) (*Signer, error) {
-	keys, err := deriveKeys(domain, ring)
+func NewSigner(domain string, keys Source) (*Signer, error) {
+	active, err := keyring.Derive(keys, func(ring Keyring) (activeKey, error) {
+		derived, err := deriveKeys(domain, ring)
+		if err != nil {
+			return activeKey{}, err
+		}
+		key, held := derived[ring.ActiveID]
+		if !held {
+			return activeKey{}, fmt.Errorf("%w: %s's records are signed under the ring's active key, "+
+				"and %q is none of its keys", ErrUnsigned, domain, ring.ActiveID)
+		}
+		return activeKey{id: ring.ActiveID, key: key}, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if _, held := keys[ring.ActiveID]; !held {
-		return nil, fmt.Errorf("%w: %s's records are signed under secrets.active_key_id "+
-			"and it names %q, which is not in secrets.keys — set it to one of them, "+
-			"or run `crewlet secrets keygen` to create the first",
-			ErrUnsigned, domain, ring.ActiveID)
-	}
-	return &Signer{domain: domain, activeID: ring.ActiveID, keys: keys}, nil
+	return &Signer{domain: domain, active: active}, nil
 }
 
 // NewVerifier builds the read half. A verifier needs no active key: it opens
 // whatever the ring can open and answers [KeyUnknown] for the rest.
-func NewVerifier(domain string, ring Keyring) (*Verifier, error) {
-	keys, err := deriveKeys(domain, ring)
+func NewVerifier(domain string, keys Source) (*Verifier, error) {
+	held, err := keyring.Derive(keys, func(ring Keyring) (map[string][]byte, error) {
+		derived, err := deriveKeys(domain, ring)
+		if err == nil && len(derived) == 0 {
+			err = fmt.Errorf("%w: %s's records are verified against the fleet's keys "+
+				"and this ring has none, so it could not tell a peer's record from one "+
+				"written by anything else that can reach the broker", ErrUnsigned, domain)
+		}
+		return derived, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("%w: %s's records are verified against secrets.keys "+
-			"and this node has none, so it could not tell a peer's record from one "+
-			"written by anything else that can reach the broker — run `crewlet "+
-			"secrets keygen`", ErrUnsigned, domain)
-	}
-	return &Verifier{domain: domain, keys: keys}, nil
+	return &Verifier{domain: domain, keys: held}, nil
 }
 
 func deriveKeys(domain string, ring Keyring) (map[string][]byte, error) {
 	keys := make(map[string][]byte, len(ring.Keys))
 	for _, key := range ring.Keys {
 		if key.ID == "" {
-			return nil, fmt.Errorf("%w: a secrets.keys entry has no id, and the id is "+
+			return nil, fmt.Errorf("%w: a key of the ring has no id, and the id is "+
 				"what a record names so that a rotation does not refuse the fleet's "+
 				"own records", ErrUnsigned)
 		}
 		if len(key.ID) > maxKeyIDLen {
-			return nil, fmt.Errorf("%w: the secrets.keys id %q is longer than %d bytes, "+
+			return nil, fmt.Errorf("%w: the key id %q is longer than %d bytes, "+
 				"and it travels in every record this node writes", ErrUnsigned,
 				key.ID, maxKeyIDLen)
 		}
@@ -255,12 +279,13 @@ func deriveRecordKey(domain, id, material string) []byte {
 
 // Seal frames and signs one record body.
 func (s *Signer) Seal(body []byte) []byte {
-	id := s.activeID
+	active := s.active.Get()
+	id := active.id
 	out := make([]byte, 0, len(frameMagic)+2+len(id)+macLen+len(body))
 	out = append(out, frameMagic[:]...)
 	out = append(out, frameVersion, byte(len(id)))
 	out = append(out, id...)
-	mac := recordMAC(s.keys[id], s.domain, id, body)
+	mac := recordMAC(active.key, s.domain, id, body)
 	out = append(out, mac...)
 	return append(out, body...)
 }
@@ -273,10 +298,10 @@ func (s *Signer) Seal(body []byte) []byte {
 // it; it is decoded to file, never applied: the one apply site applies on
 // [Verified] alone. [Tampered] bytes get no domain decoder.
 //
-// TWO RESULTS AND NO ERROR: keys were derived when the verifier was built, and
-// every way a record fails to open (not a frame, truncated, an id not held, a
-// MAC mismatch) is one of the three verdicts; an error would force an
-// unreachable branch.
+// TWO RESULTS AND NO ERROR: a ring that nothing can be verified against is
+// refused where the verifier is built, and every way a record fails to open
+// (not a frame, truncated, an id not held, a MAC mismatch) is one of the three
+// verdicts; an error would force an unreachable branch.
 func (v *Verifier) Open(framed []byte) ([]byte, Verdict) {
 	id, mac, body, ok := splitFrame(framed)
 	if !ok {
@@ -288,7 +313,7 @@ func (v *Verifier) Open(framed []byte) ([]byte, Verdict) {
 		// guessed at by an applier.
 		return nil, Tampered
 	}
-	key, held := v.keys[id]
+	key, held := v.keys.Get()[id]
 	if !held {
 		return body, KeyUnknown
 	}
@@ -298,16 +323,13 @@ func (v *Verifier) Open(framed []byte) ([]byte, Verdict) {
 	return body, Verified
 }
 
+// Version is that of the keyring this verifier goes by ([keyring.Source.Ring]).
+// Once it is another one, what was [KeyUnknown] may open.
+func (v *Verifier) Version() uint64 { return v.keys.Version() }
+
 // KeyIDs is every id this verifier holds, sorted, for the log line that says
 // why a record was retained.
-func (v *Verifier) KeyIDs() []string {
-	out := make([]string, 0, len(v.keys))
-	for id := range v.keys {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
-}
+func (v *Verifier) KeyIDs() []string { return slices.Sorted(maps.Keys(v.keys.Get())) }
 
 // ClaimedKeyID is the key id a frame names, or empty when the bytes are not a
 // frame. It authenticates nothing: it is what a refusal REPORTS, and the id is

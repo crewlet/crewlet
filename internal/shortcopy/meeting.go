@@ -1,0 +1,356 @@
+package shortcopy
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+)
+
+// place is where a copy stood in its stream's raft log while its messages were counted: every entry up to index was
+// applied, and none after it was confirmed. Zero is a copy that was at work, or whose log nobody looked at.
+//
+// term is that of the log's LAST entry, which may lie behind index. It is enough: two logs whose last entries are of one
+// term are the same up to the end of the shorter, and what is confirmed lies before that.
+type place struct{ term, index uint64 }
+
+// between is the place of a copy that was counted after its log said from and before it said to. AN ENTRY THAT WAITS TO BE
+// CONFIRMED DOESN'T COUNT, for it has changed nothing in the copy yet, and while mail comes there nearly always is one. The
+// server moves Committed before it hands an entry on, and Applied after the copy has it, so where the two are one number
+// before the count and after it, nothing changed the copy in between. An entry that a member skips after an error counts as
+// applied with the next one, and what the copy lacks by it shows beside another at the same place.
+func between(from, to raftLog) place {
+	rests := func(l raftLog) bool {
+		return l.runs() && l.Committed > 0 && l.Applied == l.Committed
+	}
+	if !rests(from) || !rests(to) || from.Committed != to.Committed || from.PTerm != to.PTerm {
+		return place{}
+	}
+	return place{to.PTerm, to.Committed}
+}
+
+// readers is who reads each stream by a member's own word, and when it gave that.
+type readers struct {
+	at time.Time
+	of map[string]string
+}
+
+// readersIn is the consumers of each stream that info names, with what each one reads, as one word a stream: two members
+// that list the same ones give the same.
+func readersIn(info *server.JSInfo) map[string]string {
+	out := map[string]string{}
+	for _, account := range info.AccountDetails {
+		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {
+			continue
+		}
+		for _, s := range account.Streams {
+			names := []string{}
+			for _, c := range s.Consumer {
+				if c == nil || c.Config == nil {
+					continue
+				}
+				reads := append(slices.Clone(c.Config.FilterSubjects), c.Config.FilterSubject)
+				slices.Sort(reads)
+				names = append(names, c.Name+strings.Join(reads, " "))
+			}
+			slices.Sort(names)
+			out[s.Name] = "read by " + strings.Join(names, "\n") // Never empty, which is a stream nobody told of.
+		}
+	}
+	return out
+}
+
+// meets is whether c and other hold the same letters: both were counted behind the same entry of the same log, and are
+// alike. WRITES AND DROPS ARE BOTH ENTRIES OF THAT LOG, so by then the two were told the same, and a letter that one of
+// them lacks shows, wherever it was (the package doc). When each was counted doesn't matter.
+//
+// UNDER THE SAME READERS: what a removed one leaves behind each member drops by itself, not by the log.
+func (c streamCopy) meets(other streamCopy) bool {
+	return c.level(other) && c.msgs == other.msgs && c.first == other.first && c.last == other.last
+}
+
+// level is whether both were counted behind the same entry, so that they are alike or one lacks something. A mailbox's under the
+// same readers.
+func (c streamCopy) level(other streamCopy) bool {
+	return c.group == other.group && c.place != place{} && c.place == other.place && (!c.dropsOnAcks || c.readers != "" && c.readers == other.readers)
+}
+
+// alike is whether they are level and neither lacks anything. WHERE A STREAM'S MESSAGES EXPIRE each member drops them by its
+// own clock, not by the log, so there two may differ by those ([judge]).
+func (c streamCopy) alike(other streamCopy) bool {
+	return c.meets(other) || c.level(other) && !c.dropsOnAcks && c.keepsFor > 0 && judge(c, other).whole() && judge(other, c).whole()
+}
+
+// readApart is whether two level copies of a mailbox may differ by what was just read alone. A MEMBER THAT DOESN'T LEAD THE MAILBOX
+// drops a read letter by itself where it is the first one, and any other by the log (stream.ackMsg of nats-server 2.15.4). So both
+// end with the same letter, and the one with fewer lacks no more than it begins later by. ANY OTHER DIFFERENCE COUNTS AS A LOSS, and may
+// be none: a member that catches up from the leader leaves out every letter that it knows to be read (stream.processCatchupMsg). Then a set
+// is renewed later, or blocks are set aside that nobody needs.
+func (c streamCopy) readApart(other streamCopy) bool {
+	fewer, more := c, other
+	if other.msgs < c.msgs {
+		fewer, more = other, c
+	}
+	return c.level(other) && c.dropsOnAcks && fewer.last == more.last && fewer.msgs < more.msgs && more.first+more.msgs-fewer.msgs <= fewer.first
+}
+
+// doubt is how little member's copy of stream may be trusted to be whole: not at all where it was found short, and less
+// than any other where it came back from a crash and wasn't proven whole beside another one yet.
+type doubt int
+
+const (
+	doubtNone doubt = iota
+	doubtCrashed
+	doubtShort
+)
+
+// doubtOf is the doubt about member's copy of stream. One that came back from a crash is in none once another one vouched for
+// it, or once it met every other one.
+func (r *record) doubtOf(stream string, member peerID) doubt {
+	switch {
+	case r.lacks(stream, member):
+		return doubtShort
+	case r.runs[member].crashed && !r.metEvery(stream, member):
+		for against, is := range r.proofs[pair{stream, member}] {
+			if against != member && is.stands() {
+				return doubtNone
+			}
+		}
+		return doubtCrashed
+	}
+	return doubtNone
+}
+
+// metEvery is whether member's copy of stream met that of every other member of the group twice, since either came back from a
+// crash. NONE IS SET ASIDE. Where two lost as many letters each and a third holds them, the two are alike, and only that they
+// never meet the third tells: neither that it is there does, nor that it was found short, for that can be a mistake. One that
+// is short is refilled first, and met then.
+//
+// A SHORT ONE THAT IS MET is as full again, or this one lacks as many. So that counts only where it was the fuller of the two,
+// or the short one was made anew since.
+func (r *record) metEvery(stream string, member peerID) (met bool) {
+	for _, m := range r.groups[stream] {
+		if m == member {
+			continue
+		}
+		own, other := r.proofs[pair{stream, member}][m], r.proofs[pair{stream, m}][member]
+		if !own.twice() && (!other.twice() || other.past) || r.lacks(stream, m) && !r.shortBeside(stream, m, member) {
+			return false
+		}
+		met = true
+	}
+	return met
+}
+
+// shortBeside is whether member's copy of stream was found short beside other's, or is this member's own and filled since.
+//
+// THAT ANOTHER MEMBER'S WAS FILLED SINCE CAN'T BE TOLD where the one that filled it left before the two met. It goes on as short
+// then until nobody holds a letter of that time, and so may one that has only it to meet stay in doubt: a wait, and no loss.
+func (r *record) shortBeside(stream string, member, other peerID) bool {
+	if member != r.self {
+		return r.lacked[pair{stream, member}].Beside == other
+	}
+	_, filled := r.filling[stream]
+	_, tell := r.differs[pair{stream, other}].told()
+	return filled || tell || r.known[stream].Member == other
+}
+
+// vouches is whether another copy may be called whole for being like of.against's. NEVER ITS OWN, AND NEVER ONE THAT WAS
+// FOUND SHORT: two that lost as many letters are alike, whichever those were. So after a crash of some members one that
+// didn't crash has to vouch. AFTER A POWER CUT there is none, and the first to vouch is one that met every other. One that is
+// away was met by none, and may be the only one that holds what two others lost.
+func (r *record) vouches(of versus) bool {
+	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone
+}
+
+// vouched takes the copies of stream for whole that met one twice which is in no doubt any more. ONE THAT IS OUT OF DOUBT BY
+// THIS vouches for the next.
+func (r *record) vouched(stream string) {
+	for again := true; again; {
+		again = false
+		for _, m := range r.groups[stream] {
+			for against, is := range r.proofs[pair{stream, m}] {
+				of := versus{pair{stream, m}, against}
+				if !is.open || !is.twice() || !r.vouches(of) {
+					continue
+				}
+				is.open, again = false, true
+				r.notes(of, is)
+				if now := r.full[stream][m]; m == r.self || now != copyUnseen && now != copyLacking {
+					continue
+				}
+				r.weighed(of.pair, copyWhole, lack{})
+				if _, doubt := r.cut[pair{stream, against}]; !doubt {
+					delete(r.cut, of.pair)
+				}
+			}
+		}
+	}
+}
+
+// there is whether member's copy of stream can be looked at now.
+func (r *record) there(stream string, member peerID, now time.Time) bool {
+	if member == r.self {
+		return r.own[stream].writes != writingStopped
+	}
+	said := r.said[member]
+	return now.Sub(said.at) <= 2*lookEvery && !said.off && said.copies[stream].writes != writingStopped
+}
+
+// outlived ends what was found of a mailbox's copies once nothing of it is left: every copy of the group is there and begins
+// past the last letter that there was at the last look that found one short, so none of that time is held anywhere. NOTHING
+// ELSE ENDS IT WHERE EACH COPY SEEMED SHORT BESIDE ANOTHER, for then none may vouch, however alike they are. What a crash
+// leaves open stays that ([record.doubtOf]), and a copy being filled is that one's to end.
+func (r *record) outlived(now time.Time) {
+	for stream, mine := range r.own {
+		begins := mine.first
+		gone := func(m peerID) bool {
+			c, holds := mine, true
+			if m != r.self {
+				c, holds = r.said[m].copies[stream]
+			}
+			begins = min(begins, c.first)
+			return !holds || c.group != mine.group || !r.there(stream, m, now)
+		}
+		if _, filling := r.filling[stream]; filling || !mine.dropsOnAcks || slices.ContainsFunc(r.groups[stream], gone) {
+			continue
+		}
+		for p, lacks := range r.lacked {
+			if p.stream == stream && r.told(p) == copyLacking && max(lacks.Last, lacks.Own) < begins {
+				r.weighed(p, copyUnseen, lack{})
+			}
+		}
+		for p, d := range r.differs {
+			if _, tell := d.told(); p.stream == stream && tell && d.past < begins {
+				delete(r.differs, p)
+				delete(r.mending, p)
+			}
+		}
+		if k, known := r.known[stream]; known && k.Held != nil && k.Held.Last < begins {
+			delete(r.known, stream)
+		}
+	}
+}
+
+// witness is whose copy of stream member's is held against: the fullest there is. But where member's is a mailbox's in doubt,
+// another one that may vouch for it, or else one that isn't short, if there is any. ONE THAT IS SHORT, and nobody vouches for,
+// is held against the one beside which it was found so, for as long as that is there: no other meeting counts ([record.metEvery]).
+func (r *record) witness(stream string, member peerID, now time.Time) peerID {
+	fullest, _ := r.fullest(stream)
+	if !r.mailbox(pair{stream, member}) || r.doubtOf(stream, member) == doubtNone {
+		return fullest
+	}
+	others := append([]peerID{r.lacked[pair{stream, member}].Beside, fullest}, slices.Sorted(slices.Values(r.groups[stream]))...)
+	others = slices.DeleteFunc(others, func(m peerID) bool {
+		return m == member || !slices.Contains(r.groups[stream], m) || !r.there(stream, m, now)
+	})
+	for _, may := range []func(m peerID) bool{
+		func(m peerID) bool { return r.vouches(versus{pair{stream, member}, m}) },
+		func(m peerID) bool { return !r.lacks(stream, m) },
+	} {
+		if i := slices.IndexFunc(others, may); i >= 0 {
+			return others[i]
+		}
+	}
+	return fullest
+}
+
+// lacks is whether member's copy of stream, this one's own too, was found short and not proven whole since.
+func (r *record) lacks(stream string, member peerID) bool {
+	if member == r.self {
+		_, short := r.fullest(stream)
+		return short
+	}
+	return r.told(pair{stream, member}) == copyLacking
+}
+
+// asksPlaces is the raft groups of the streams for which member's answer is one of the two that a closer look now
+// compares: the mailboxes, and what a look found to differ.
+func (r *record) asksPlaces(member peerID, now time.Time) (groups []string) {
+	for stream, members := range r.groups {
+		mine := r.own[stream]
+		if _, parted := r.parted[pair{stream, member}]; !slices.Contains(members, member) || !mine.dropsOnAcks && !parted || mine.group == "" {
+			continue
+		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) {
+			groups = append(groups, mine.group)
+		}
+	}
+	slices.Sort(groups)
+	return groups
+}
+
+// lookedAgainst is whether a look goes on at a copy of stream that is held against member's.
+func (r *record) lookedAgainst(stream string, member peerID) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool { return of.stream == stream && of.against == member })
+}
+
+// reads fills in who reads each of member's copies, by its last word on that.
+func (r *record) reads(member peerID, copies map[string]streamCopy) {
+	for stream, c := range copies {
+		c.readers = r.readers[member].of[stream]
+		copies[stream] = c
+	}
+}
+
+// ownLogs is what this member's server says of each of groups.
+func (w *Watch) ownLogs(groups []string) map[string]raftLog {
+	out := map[string]raftLog{}
+	for _, group := range groups {
+		said := w.ns.Raftz(&server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
+		if said == nil {
+			continue
+		}
+		if g, runs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT][group]; runs {
+			out[group] = raftLog{State: g.State, PTerm: g.PTerm, PIndex: g.PIndex, Committed: g.Committed, Applied: g.Applied}
+		}
+	}
+	return out
+}
+
+// ownPlaced is [Watch.ownCopies] with the place of those in groups, and with who reads them, asked anew where anew says so.
+func (w *Watch) ownPlaced(groups []string, anew bool) (map[string]streamCopy, error) {
+	from := w.ownLogs(groups)
+	own, err := w.ownCopiesBy(anew)
+	if err != nil {
+		return nil, err
+	}
+	places(own, from, w.ownLogs(groups))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.record.reads(w.record.self, own)
+	return own, nil
+}
+
+// places notes where each of copies stood, which were counted after their logs said from and before they said to.
+func places(copies map[string]streamCopy, from, to map[string]raftLog) {
+	for stream, c := range copies {
+		c.place = between(from[c.group], to[c.group])
+		copies[stream] = c
+	}
+}
+
+// placed takes a member's word on where one of its logs stands, which it was asked for before its counts and after them.
+// The last one makes the answer whole.
+func (w *Watch) placed(m *nats.Msg) {
+	from, group, log, ok := logIn(m, placeSaid)
+	if !ok {
+		return
+	}
+	member := idOf(from.Name)
+	w.mu.Lock()
+	q, asked := w.record.closerAsked[member]
+	if !asked || w.record.said[member].server != from.ID {
+		w.mu.Unlock()
+		return
+	}
+	if q.theirs == nil {
+		q.from[group] = log
+	} else {
+		q.to[group] = log
+	}
+	w.mu.Unlock()
+	w.judgesCloser(member)
+}

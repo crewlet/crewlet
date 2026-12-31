@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,8 @@ func (s emailOf) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState(s), nil
 }
 
+func (s emailOf) EmailBudgets(context.Context) ([]engine.EmailBudget, error) { return s.Budgets, nil }
+
 // unreadStop is a node whose store doesn't say whether somebody stopped email.
 type unreadStop struct{}
 
@@ -35,22 +38,38 @@ func (unreadStop) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState{}, coord.ErrUnavailable
 }
 
+func (unreadStop) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
+	return nil, coord.ErrUnavailable
+}
+
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
-// not, and a test's answer comes as its server wrote it. The stop carries the version that
-// lifts it, and an entry for the DNS its type, its name and its value apart.
+// not, and a test's answer comes as its server wrote it. One without the role `mail` is told
+// from a server that is off, and behind an open door one that takes email from one that doesn't, as one
+// that the mail server's name has left, and one that sends any from one that doesn't. While there is no
+// email nothing leaves, whatever a server that hasn't heard of it yet says. The stop carries the version
+// that lifts it, and an entry for the DNS its type, its name and its value apart.
 //
-// Mutation: leave a node without a record out, or the version off the stop.
+// Mutation: leave a node without a record out, say that whoever has its door open takes email, or sends
+// any, leave the version off the stop, or say that emails leave while there are none.
 func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
 	for node, mail := range map[string]*coord.MailStatus{
 		"node-a": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
-			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
+			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		"node-b": nil,
+		"node-c": {Carries: 1, State: coord.MailOpen, Works: true, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
+		"node-d": {Carries: 1, State: coord.MailShut, Works: true, Sends: true, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		"node-e": {Carries: 1, State: coord.MailOpen, Works: true, Tests: []coord.MailTest{{Name: "address", Answer: coord.MailNo}}},
 	} {
-		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute})
+		roles := []string{"data", "mail"}
+		if mail == nil {
+			roles = []string{"data", "seats"}
+		}
+		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute,
+			Meta: map[string]any{"roles": roles}})
 		if err != nil || lease == nil {
 			t.Fatalf("claim the presence of %s: %v", node, err)
 		}
@@ -82,27 +101,95 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		"answer": "no", "said": "There is none."}}; !reflect.DeepEqual(wire["entries"], want) {
 		t.Errorf("the entries for the DNS are answered as %v, want %v", wire["entries"], want)
 	}
-	if !got.Enabled || got.On || !slices.Equal(got.Off, off) || wire["domain"] != "agents.example.com" {
-		t.Errorf("a stopped company's status says enabled %t, on %t, %v and the domain %v", got.Enabled, got.On, got.Off, wire["domain"])
+	if !got.Enabled || got.On || got.Leaves || !slices.Equal(got.Off, off) || wire["domain"] != "agents.example.com" {
+		t.Errorf("a stopped company's status says enabled %t, on %t, that emails leave %t, %v and the domain %v",
+			got.Enabled, got.On, got.Leaves, got.Off, wire["domain"])
 	}
 	if want := map[string]any{"by": "jane.doe", "by_kind": "operator", "reason": "a customer complained",
 		"at": "2026-12-27T09:00:00Z", "version": 7.0}; !reflect.DeepEqual(wire["stop"], want) {
 		t.Errorf("the stop is answered as %v, want %v", wire["stop"], want)
 	}
 	want := []queries.EmailNode{
-		{Node: "node-a", Said: true, Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
-			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
+		{Node: "node-a", Server: true, Said: true, Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
+			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}},
+		{Node: "node-c", Server: true, Said: true, Carries: 1, State: coord.MailOpen, Takes: true, Works: true,
+			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
+		{Node: "node-d", Server: true, Said: true, Carries: 1, State: coord.MailShut, Works: true, Sends: true,
+			Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		{Node: "node-e", Server: true, Said: true, Carries: 1, State: coord.MailOpen, Works: true,
+			Tests: []coord.MailTest{{Name: "address", Answer: coord.MailNo}}},
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {
 		t.Errorf("the servers are %+v, want %+v", got.Nodes, want)
 	}
+	first := wire["nodes"].([]any)[0].(map[string]any)["tests"]
+	if want := []any{map[string]any{"name": "dns", "answer": "no", "said": "Add the MX entry.", "asked": "2026-12-27T09:00:00Z"},
+		map[string]any{"name": "builds", "answer": "yes"}}; !reflect.DeepEqual(first, want) {
+		t.Errorf("a server's tests are answered as %v, want %v", first, want)
+	}
 
 	got, wire = ask(emailOf{Enabled: true})
-	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) ||
+	if !got.On || wire["leaves"] != true || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) ||
 		!reflect.DeepEqual(wire["systems"], []any{}) {
-		t.Errorf("a company with email is answered on %t, stop %v, off %v, entries %v and systems %v", got.On, wire["stop"], wire["off"],
-			wire["entries"], wire["systems"])
+		t.Errorf("a company with email is answered on %t, that emails leave %v, stop %v, off %v, entries %v and systems %v", got.On,
+			wire["leaves"], wire["stop"], wire["off"], wire["entries"], wire["systems"])
+	}
+
+	// NOTHING IS KNOWN OF A BUDGET is null, and there is none to look at an empty list.
+	if way, stands := wire["way_in"]; way != nil || !stands || !reflect.DeepEqual(wire["budgets"], []any{}) {
+		t.Errorf("with nothing out of the book the way in is %v and the budgets are %v", way, wire["budgets"])
+	}
+	seen := &engine.EmailWayIn{Answer: coord.MailYes, Last: at, Said: "They get in."}
+	if _, wire = ask(emailOf{Enabled: true, WayIn: seen}); wire["budgets"] != nil ||
+		!reflect.DeepEqual(wire["way_in"], map[string]any{"answer": "yes", "last": "2026-12-27T09:00:00Z", "said": "They get in."}) {
+		t.Errorf("with budgets nobody can read the way in is %v and the budgets are %v", wire["way_in"], wire["budgets"])
+	}
+	_, wire = ask(emailOf{Enabled: true, WayIn: seen, Budgets: []engine.EmailBudget{{Agent: "maya", Counts: "sent", Period: "day", ResetsAt: at,
+		EmailRoom: engine.EmailRoom{Used: 3, Held: 1, Limit: 5, Left: 1, State: "ok", May: "yes"},
+		Shares:    []engine.EmailShare{{Of: "new", Percent: 50, EmailRoom: engine.EmailRoom{Used: 3, Limit: 3, State: "refusing", May: "later", Until: at}}},
+		Setting:   "email_budget.sent.day"}}})
+	if want := []any{map[string]any{"agent": "maya", "counts": "sent", "period": "day", "resets_at": "2026-12-27T09:00:00Z",
+		"used": 3.0, "held": 1.0, "limit": 5.0, "left": 1.0, "state": "ok", "may": "yes",
+		"shares": []any{map[string]any{"of": "new", "percent": 50.0, "used": 3.0, "held": 0.0, "limit": 3.0, "left": 0.0, "state": "refusing", "may": "later",
+			"until": "2026-12-27T09:00:00Z"}},
+		"setting": "email_budget.sent.day"}}; !reflect.DeepEqual(wire["budgets"], want) {
+		t.Errorf("the budgets are answered as %v, want %v", wire["budgets"], want)
+	}
+}
+
+// WHERE NO NODE THAT RUNS CAN BE A MAIL SERVER THE STATUS SAYS SO, with what to do, by the roles of the live
+// nodes alone: a node that has only just started has said nothing yet and is a server all the same.
+//
+// Mutation: go by what the nodes say of email, or say it whatever roles they have.
+func TestTheStatusSaysThatThereIsNoMailServer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		roles [][]string
+		want  string
+	}{
+		"no node":                 {nil, engine.EmailNoServer},
+		"none with the role":      {[][]string{{"data"}, {"seats"}}, engine.EmailNoServer},
+		"one that has the role":   {[][]string{{"seats"}, {"data", "mail"}}, ""},
+		"one that has every role": {[][]string{nil}, ""},
+	} {
+		leases := coordmemory.New()
+		for i, roles := range c.roles {
+			meta := map[string]any{}
+			if roles != nil {
+				meta["roles"] = roles
+			}
+			node := "node-" + strconv.Itoa(i)
+			if lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1",
+				TTL: time.Minute, Meta: meta}); err != nil || lease == nil {
+				t.Fatalf("claim the presence of %s: %v", node, err)
+			}
+		}
+		got := askRaw(t, registryOver(t, queries.Sources{Email: emailOf{Enabled: true}, Coord: leases, NodeStatuses: coordmemory.NewFleet(),
+			FleetTime: fleettime.New(nil, nil)}), "email_status", nil).(queries.EmailStatus)
+		if got.NoServer != c.want {
+			t.Errorf("with %s the status says %q, want %q", name, got.NoServer, c.want)
+		}
 	}
 }
 

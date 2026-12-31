@@ -29,7 +29,7 @@ function stubFetch(sent: Sent[], status = 202) {
         path: new URL(String(input), "http://engine.test").pathname,
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      return new Response(JSON.stringify({ key: "jira", disconnecting: true }), { status });
+      return new Response(JSON.stringify({ key: "acme_crm", disconnecting: true }), { status });
     }),
   );
 }
@@ -47,20 +47,38 @@ afterEach(() => {
 test("the accounts are kept unless the box is ticked", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await waitFor(() => expect(sent.length).toBe(1));
 
   expect(sent[0]!.method).toBe("DELETE");
-  expect(sent[0]!.path).toBe("/setup/integrations/jira");
+  expect(sent[0]!.path).toBe("/setup/integrations/acme_crm");
   expect(sent[0]!.body).toEqual({ remove_seats: false, force: false });
 });
 
 test("ticking the box asks for the accounts too", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
 
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
@@ -71,13 +89,22 @@ test("ticking the box asks for the accounts too", async () => {
 // WHAT DISCONNECTING DOES is one group: the one destructive choice, and what
 // stays whichever way it is answered.
 test("the accounts choice and what stays are said under When you disconnect", () => {
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
   const group = screen.getByRole("group", { name: "When you disconnect" });
   const box = screen.getByRole("checkbox", { name: "Also remove the accounts Crewlet created" });
   expect(group.contains(box)).toBe(true);
   expect((box as HTMLInputElement).checked).toBe(false);
-  expect(group.textContent).toContain("What they wrote stays.");
-  expect(group.textContent).toContain("keeps what it was given");
+  expect(group.textContent).toContain("What agents wrote there stays.");
+  expect(group.textContent).toContain("turned off or deleted.");
 });
 
 // FORCE IS NOT OFFERED UP FRONT. It leaves the third-party app holding things
@@ -86,7 +113,9 @@ test("the accounts choice and what stays are said under When you disconnect", ()
 test("forcing is offered only after a failure", async () => {
   const sent: Sent[] = [];
   stubFetch(sent, 503);
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
 
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
 
@@ -110,19 +139,18 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
   stubFetch(sent);
   render(
     <DisconnectDialog
-      name="Jira"
-      kinds={["jira"]}
-      stuck="jira: GET /rest/webhooks/1.0/webhook: 401: Client must be authenticated"
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      stuck="Acme CRM’s webhook is still there: Acme CRM refused the key. Enter a new one, then disconnect again."
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
 
-  // The app's own words, and the sentence that says what happened.
-  expect(screen.getByText(/401: Client must be authenticated/)).toBeTruthy();
-  expect(screen.getByText("Jira hasn’t let the disconnect finish")).toBeTruthy();
+  expect(screen.getByRole("alertdialog", { name: "Disconnect Acme CRM anyway" })).toBeTruthy();
+  expect(screen.getByText("Disconnecting Acme CRM hasn’t finished yet")).toBeTruthy();
   expect(
-    screen.getByText(/Disconnecting anyway leaves anything still there for you to remove\.$/),
+    screen.getByText(/refused the key\. Enter a new one, then disconnect again\.$/),
   ).toBeTruthy();
 
   const force = screen.getByRole("button", { name: /anyway/i });
@@ -134,28 +162,27 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
 // A DISCONNECT THE COMPANY'S SETTINGS HOLD IS NOT THE VENDOR'S. The loop says
 // which (`teardown_held_by: settings`), and the dialog names the setting, says
 // where it is changed and offers no force: forcing writes the same revision,
-// and the settings refuse it again. It used to read "Jira hasn't let the
-// disconnect finish" over a list of setting paths. Mutation: ignore stuckOn
-// and the vendor sentence and its force come back.
+// and the settings refuse it again. Mutation: ignore stuckOn
+// and the vendor's title and its force come back.
 test("a disconnect the settings hold names the setting and offers no force", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
   render(
     <DisconnectDialog
-      name="Jira"
-      kinds={["jira"]}
-      stuck="engine: remove the jira block: roles[0].integrations.jira.project_role: conflicting settings"
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      stuck="engine: remove the acme_crm block: roles[0].integrations.acme_crm.project_role: conflicting settings"
       stuckOn="settings"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.getByText("The company’s settings refused it")).toBeTruthy();
-  expect(screen.getByText("roles[0].integrations.jira.project_role")).toBeTruthy();
+  expect(screen.getByText("roles[0].integrations.acme_crm.project_role")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Configuration" }).getAttribute("href")).toBe(
     "#/settings/config",
   );
-  expect(screen.queryByText(/hasn’t let the disconnect finish/)).toBeNull();
+  expect(screen.queryByText(/hasn’t finished yet/)).toBeNull();
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
   // DISCONNECT AGAIN is the ordinary ask, never a force.
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
@@ -169,7 +196,9 @@ test("a disconnect the settings hold names the setting and offers no force", asy
 test("a disconnect in flight does not offer forcing", () => {
   const sent: Sent[] = [];
   stubFetch(sent);
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
 });
 
@@ -216,14 +245,15 @@ function stubFetchWithOrphans(sent: Sent[], byKind: Record<string, string[]>, qu
 test("the credentials left in the store are named on screen", async () => {
   const sent: Sent[] = [];
   stubFetchWithOrphans(sent, {
-    jira: ["SRE_ATLASSIAN"],
-    atlassian: ["ORG_KEY", "SRE_EMAIL", "SRE_ATLASSIAN"],
+    acme_crm: ["SRE_KEY"],
+    acme: ["ORG_KEY", "SRE_EMAIL", "SRE_KEY"],
   });
   const closed = vi.fn();
   render(
     <DisconnectDialog
-      name="Atlassian"
-      kinds={["jira", "atlassian"]}
+      module={{ address: false }}
+      name="Acme"
+      kinds={["acme_crm", "acme"]}
       onClose={closed}
       onDone={() => {}}
     />,
@@ -234,11 +264,13 @@ test("the credentials left in the store are named on screen", async () => {
   // UNIONED ACROSS THE SURFACES, and deduplicated: one card is several
   // requests, and a seat's token is named by every product that reads it.
   await waitFor(() => expect(screen.getByText("ORG_KEY")).toBeTruthy());
-  expect(screen.getAllByText("SRE_ATLASSIAN")).toHaveLength(1);
+  expect(screen.getAllByText("SRE_KEY")).toHaveLength(1);
   expect(screen.getByText("SRE_EMAIL")).toBeTruthy();
-  // AND THE GESTURE THAT REMOVES THEM, because a list nobody can act on is
+  // AND EACH LEADS TO WHERE IT IS REMOVED, because a list nobody can act on is
   // not better than no list.
-  expect(screen.getByText(/crewlet secrets unset/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "ORG_KEY" }).getAttribute("href")).toBe(
+    "#/settings/secrets/ORG_KEY",
+  );
   // HELD OPEN. Closing is what lost this in the first place.
   expect(closed).not.toHaveBeenCalled();
 });
@@ -256,11 +288,12 @@ test("the credentials left in the store are named on screen", async () => {
  */
 test("a queued disconnect says to wait before revoking anything", async () => {
   const sent: Sent[] = [];
-  stubFetchWithOrphans(sent, { atlassian: ["ORG_KEY"] });
+  stubFetchWithOrphans(sent, { acme: ["ORG_KEY"] });
   render(
     <DisconnectDialog
-      name="Atlassian"
-      kinds={["atlassian"]}
+      module={{ address: false }}
+      name="Acme"
+      kinds={["acme"]}
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -270,14 +303,14 @@ test("a queued disconnect says to wait before revoking anything", async () => {
 
   await waitFor(() => expect(screen.getByText("ORG_KEY")).toBeTruthy());
   // NOT "disconnected", because it is not: the teardown has not run.
-  expect(screen.queryByText("Atlassian disconnected")).toBeNull();
-  expect(screen.getByText("Disconnecting Atlassian")).toBeTruthy();
+  expect(screen.queryByText("Acme disconnected")).toBeNull();
+  expect(screen.getByText("Disconnecting Acme")).toBeTruthy();
   // AND THE ORDER IS STATED, which is the part that keeps the teardown able
   // to authenticate.
   expect(
-    screen.getByText(/Wait until the card stops showing Disconnecting/).closest("p")?.textContent,
+    screen.getByText(/Wait until Acme no longer shows Disconnecting/).closest("p")?.textContent,
   ).toBe(
-    "Wait until the card stops showing Disconnecting, then revoke each one and remove it with crewlet secrets unset <name>.",
+    "Wait until Acme no longer shows Disconnecting: until then Crewlet signs in with it to clean up there. Then revoke it at Acme, and remove it under Secrets.",
   );
 });
 
@@ -291,11 +324,12 @@ test("a queued disconnect says to wait before revoking anything", async () => {
  */
 test("a forced disconnect says to revoke now", async () => {
   const sent: Sent[] = [];
-  stubFetchWithOrphans(sent, { atlassian: ["ORG_KEY"] }, false);
+  stubFetchWithOrphans(sent, { acme: ["ORG_KEY"] }, false);
   render(
     <DisconnectDialog
-      name="Atlassian"
-      kinds={["atlassian"]}
+      module={{ address: false }}
+      name="Acme"
+      kinds={["acme"]}
       stuck="the teardown keeps failing"
       onClose={() => {}}
       onDone={() => {}}
@@ -305,9 +339,9 @@ test("a forced disconnect says to revoke now", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Disconnect anyway" }));
 
   await waitFor(() => expect(screen.getByText("ORG_KEY")).toBeTruthy());
-  expect(screen.getByText("Atlassian disconnected")).toBeTruthy();
-  expect(screen.queryByText(/Wait until the card stops showing/)).toBeNull();
-  expect(screen.getByText(/crewlet secrets unset/)).toBeTruthy();
+  expect(screen.getByText("Acme disconnected")).toBeTruthy();
+  expect(screen.queryByText(/Wait until/)).toBeNull();
+  expect(screen.getByText("Revoke it at Acme, then remove it under Secrets.")).toBeTruthy();
 });
 
 // AND A DISCONNECT THAT LEAVES NOTHING JUST CLOSES, rather than showing an
@@ -316,7 +350,15 @@ test("a disconnect that leaves nothing behind closes", async () => {
   const sent: Sent[] = [];
   stubFetchWithOrphans(sent, {});
   const closed = vi.fn();
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={closed} onDone={() => {}} />);
+  render(
+    <DisconnectDialog
+      module={{ address: false }}
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      onClose={closed}
+      onDone={() => {}}
+    />,
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
@@ -368,7 +410,7 @@ const deletes = (sent: Sent[]) =>
  * A reconcile tick or an operator's own pass holds a surface while it runs,
  * and the engine answers `surface_busy`, naming when it clears. This dialog
  * stopped at the first refusal of any kind, so a
- * collision on the second of Atlassian's three surfaces left the tool half
+ * collision on the second of Acme's three surfaces left the tool half
  * disconnected with nothing retrying: measured on a live disconnect, where
  * the same gesture minutes later completed cleanly.
  *
@@ -379,13 +421,13 @@ const deletes = (sent: Sent[]) =>
 test("a surface that is busy is retried rather than abandoning the rest", async () => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
-  stubSurfaces(sent, (kind, nth) => (kind === "jira" && nth < 2 ? busy(3) : null));
+  stubSurfaces(sent, (kind, nth) => (kind === "acme_crm" && nth < 2 ? busy(3) : null));
 
   const done = vi.fn();
   render(
     <DisconnectDialog
-      name="Atlassian"
-      kinds={["jira", "confluence", "atlassian"]}
+      name="Acme"
+      kinds={["acme_crm", "acme_wiki", "acme"]}
       onClose={() => {}}
       onDone={done}
     />,
@@ -395,16 +437,16 @@ test("a surface that is busy is retried rather than abandoning the rest", async 
   // THE WAIT IS SAID, and not as an error: the disconnect has not failed, it
   // has not started.
   await eventually(() =>
-    expect(screen.getByText("Waiting for Atlassian to finish provisioning.")).toBeTruthy(),
+    expect(screen.getByText("Waiting for Acme to finish provisioning.")).toBeTruthy(),
   );
   await vi.advanceTimersByTimeAsync(10_000);
 
   await eventually(() => expect(done).toHaveBeenCalled());
   const asked = deletes(sent);
-  for (const kind of ["jira", "confluence", "atlassian"]) expect(asked).toContain(kind);
+  for (const kind of ["acme_crm", "acme_wiki", "acme"]) expect(asked).toContain(kind);
   // AND THE ORDER HELD: the organization is last, after the product that had
   // to wait.
-  expect(asked[asked.length - 1]).toBe("atlassian");
+  expect(asked[asked.length - 1]).toBe("acme");
 });
 
 /**
@@ -418,17 +460,19 @@ test("a busy surface is asked again when the engine says, and not before", async
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? busy(7) : null));
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
 
   await act(() => vi.advanceTimersByTimeAsync(6_999));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
   await act(() => vi.advanceTimersByTimeAsync(1));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira", "jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm", "acme_crm"]);
 });
 
 // BOUNDED BY `retryAfterMs`: a minute named is asked again at thirty seconds
@@ -437,16 +481,18 @@ test("a busy surface naming a minute is asked again at thirty seconds", async ()
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? busy(60) : null));
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
 
   await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS - 1));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
   await act(() => vi.advanceTimersByTimeAsync(1));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira", "jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm", "acme_crm"]);
 });
 
 // NO WAIT NAMED IS NO WAIT TO SIT OUT: a `surface_busy` the engine sent with
@@ -468,14 +514,16 @@ test.each([
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? answer : null));
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
   expect(screen.getByRole("alert").textContent).toContain(said);
 
   await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
   expect(screen.queryByText(/to finish provisioning/)).toBeNull();
 });
 
@@ -486,11 +534,11 @@ test.each([
 test("a surface still busy past the window is said, and the rest are not taken", async () => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
-  stubSurfaces(sent, (kind) => (kind === "jira" ? busy(3) : null));
+  stubSurfaces(sent, (kind) => (kind === "acme_crm" ? busy(3) : null));
   render(
     <DisconnectDialog
-      name="Atlassian"
-      kinds={["jira", "atlassian"]}
+      name="Acme"
+      kinds={["acme_crm", "acme"]}
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -502,7 +550,7 @@ test("a surface still busy past the window is said, and the rest are not taken",
 
   expect(screen.getByRole("alert").textContent).toContain("Try again in a moment.");
   const asked = deletes(sent);
-  expect(asked.every((kind) => kind === "jira")).toBe(true);
+  expect(asked.every((kind) => kind === "acme_crm")).toBe(true);
   // Every ask the engine's three seconds apart, and none after the window.
   expect(asked).toHaveLength(WAIT_WINDOW_MS / 3_000 + 1);
 });
@@ -540,15 +588,12 @@ const BUILDS =
 test("a condition a wait clears is asked again on its wait, in the engine's words", async () => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
-  stubSurfaces(sent, (kind, nth) => (kind === "jira" && nth === 0 ? condition(4, BLINK) : null));
+  stubSurfaces(sent, (kind, nth) =>
+    kind === "acme_crm" && nth === 0 ? condition(4, BLINK) : null,
+  );
   const done = vi.fn();
   render(
-    <DisconnectDialog
-      name="Atlassian"
-      kinds={["jira", "atlassian"]}
-      onClose={() => {}}
-      onDone={done}
-    />,
+    <DisconnectDialog name="Acme" kinds={["acme_crm", "acme"]} onClose={() => {}} onDone={done} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
@@ -562,10 +607,10 @@ test("a condition a wait clears is asked again on its wait, in the engine's word
 
   await act(() => vi.advanceTimersByTimeAsync(3_999));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
   await act(() => vi.advanceTimersByTimeAsync(1));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira", "jira", "atlassian"]);
+  expect(deletes(sent)).toEqual(["acme_crm", "acme_crm", "acme"]);
   expect(done).toHaveBeenCalled();
 });
 
@@ -577,7 +622,9 @@ test("a condition no wait clears is said at once and not asked again", async () 
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? condition(null, BUILDS) : null));
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
   expect(screen.getByRole("alert").textContent).toContain(BUILDS);
@@ -585,7 +632,7 @@ test("a condition no wait clears is said at once and not asked again", async () 
 
   await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm"]);
 });
 
 // THE WINDOW IS THE WHOLE WAIT, a hint's included: a wait that would end past
@@ -596,18 +643,20 @@ test("a wait that would end past the window is not begun", async () => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, () => condition(30, BLINK));
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
 
   await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira", "jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm", "acme_crm"]);
   expect(screen.getByRole("alert").textContent).toContain(BLINK);
 
   await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
   await settled(() => sent.length);
-  expect(deletes(sent)).toEqual(["jira", "jira"]);
+  expect(deletes(sent)).toEqual(["acme_crm", "acme_crm"]);
 });
 
 /**
@@ -631,14 +680,14 @@ const STORED_UNANSWERED = () =>
     { "Retry-After": "2" },
   );
 
-/** A stuck Jira's dialog, forced once and waited out past the window. */
+/** A stuck Acme CRM's dialog, forced once and waited out past the window. */
 async function forceOnce(sent: Sent[], answer: () => Response) {
   vi.useFakeTimers();
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? answer() : null));
   render(
     <DisconnectDialog
-      name="Jira"
-      kinds={["jira"]}
+      name="Acme CRM"
+      kinds={["acme_crm"]}
       stuck="the teardown keeps failing"
       onClose={() => {}}
       onDone={() => {}}
@@ -758,7 +807,9 @@ test.each([
 ])("a refused disconnect says %s", async (_what, answer, said) => {
   const sent: Sent[] = [];
   stubSurfaces(sent, () => answer());
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
   expect(screen.getByRole("alert").textContent).toContain(said);
@@ -788,10 +839,348 @@ test("a refusal that is not a race stops and offers the force", async () => {
     }),
   );
 
-  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
   await waitFor(() => expect(screen.getByText(/status row could not be written/)).toBeTruthy());
   expect(screen.queryByText(/to finish provisioning/)).toBeNull();
   expect(sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
+});
+
+// THE KEY THAT STAYS IS SAID BEFORE THE YES, where one was entered: the list
+// after it came as a surprise beside "what Crewlet made is deleted". Mutation:
+// say it whatever the form holds, or never.
+test("the question says that a key that was entered stays", () => {
+  const ask = (keys: boolean) => (
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      keys={keys}
+      module={{ address: false }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const kept = "The key you entered stays under Secrets until you remove it there.";
+  const { rerender } = render(ask(true));
+  expect(screen.getByText(kept)).toBeTruthy();
+  rerender(ask(false));
+  expect(screen.queryByText(kept)).toBeNull();
+});
+
+// THE ENGINE REFUSES TO DISCONNECT WHAT THE COMPANY RUNS ON, so there is no yes
+// to press: the dialog says which job to move first, and where. Mutation: ask
+// the question all the same, and it is answered with a refusal.
+test("an app that is the company's chat says what to move first, and asks nothing", () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(
+    <DisconnectDialog
+      name="Acme Chat"
+      kinds={["acme_chat"]}
+      keys
+      jobs={[{ as: "chat", hint: "Conversations stay where they are." }]}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Disconnect Acme Chat" });
+  expect(dialog.textContent).toContain(
+    "Acme Chat is your company’s chat, so it can’t be disconnected yet.",
+  );
+  expect(dialog.textContent).toContain("Conversations stay where they are.");
+  expect(within(dialog).queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect(within(dialog).getByRole("link", { name: "Choose another" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_chat?tab=settings",
+  );
+  expect(sent).toEqual([]);
+});
+
+// THE ACCOUNTS CREWLET MADE DO NOT STAY: a module's program turns each off, and
+// at an app that keeps none that is off deletes it, so the question may not
+// promise that they stay. Mutation: say the one sentence of both.
+test("the question says what becomes of the agents' accounts, whoever made them", () => {
+  const ask = (agents: "gave" | "made") => (
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      module={{ address: false, agents }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const { rerender } = render(ask("made"));
+  expect(screen.getByRole("alertdialog").textContent).toContain(
+    "the account Crewlet made for it there is turned off or deleted.",
+  );
+  expect(screen.queryByText(/Its account there stays/)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  rerender(ask("gave"));
+  expect(screen.getByText(/Its account there stays/)).toBeTruthy();
+});
+
+// WHAT IS SENT IS WHAT WAS TICKED, at a module as at an app of the engine's own.
+// Mutation: offer the choice and send remove_seats false whatever it says.
+test("the accounts a module's program made can be removed with the connection", async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", (_: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Promise.resolve(engineJson({ disconnecting: true }, 202));
+  });
+  render(
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{
+        made: true,
+        off: [
+          { who: ["CEO"], steps: "Suspend its app." },
+          { who: ["A", "B", "C", "D"], steps: "Block its account." },
+        ],
+      }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const asked = screen.getByRole("alertdialog");
+  expect(asked.textContent).toContain("For CEO: Suspend its app.");
+  expect(asked.textContent).toContain("For each of A, B and 2 more: Block its account.");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  expect(asked.textContent).not.toContain("Suspend its app.");
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(bodies).toEqual([{ remove_seats: true, force: false }]));
+});
+
+/** The question about a module's connection, with what is known of it so far. */
+const asking = (known: Partial<Parameters<typeof DisconnectDialog>[0]>) => (
+  <DisconnectDialog
+    name="Acme"
+    kinds={["acme"]}
+    module={{ address: false, agents: "made" }}
+    onClose={() => {}}
+    onDone={() => {}}
+    {...known}
+  />
+);
+const yes = () => screen.getByRole("button", { name: /^Disconnect$/ });
+
+/** What the question says, and what may be pressed in it. */
+const asked = () => {
+  const dialog = screen.getByRole("alertdialog");
+  const buttons = within(dialog)
+    .getAllByRole("button")
+    .map((b) => b.textContent)
+    .filter(Boolean);
+  return { text: dialog.textContent, buttons };
+};
+
+// A DISCONNECT WAITS FOR THE APP, and an agent's tools go on until it has answered, so the
+// question doesn't say that they stop at once. Mutation: say it without the "once".
+test("disconnecting says that agents work there until it has finished", () => {
+  render(asking({ module: { address: false, events: false, agents: "made" } }));
+  expect(asked().text).toContain("Agents stop working in Acme once the disconnect has finished.");
+});
+
+// NOTHING IS TAKEN AWAY AT THE APP ANY MORE, so the question to disconnect anyway says what stays
+// there and what a person does with it, and nothing of what the first one would have deleted.
+// Mutation: keep the first question's steps or its choice, or its button beside the other.
+test("disconnecting anyway says what stays, and takes one yes", () => {
+  render(
+    asking({
+      stuck: "Acme could not be reached: the connection failed.",
+      stuckOn: "vendor",
+      keys: true,
+      module: { address: false, events: true, agents: "made" },
+      accounts: {
+        made: true,
+        who: ["Ada (crewlet-ada)", "Ben"],
+        off: [{ who: ["Ada"], steps: "Delete its app." }],
+      },
+    }),
+  );
+  const { text, buttons } = asked();
+  expect(text).toContain(
+    "Agents stop working in Acme at once, and Crewlet takes nothing more away",
+  );
+  expect(text).toContain(
+    "The accounts Crewlet made for Ada (crewlet-ada) and Ben stay at Acme and may still be on. Delete each there.",
+  );
+  expect(text).toContain("The key you entered stays under Secrets and still works at Acme.");
+  expect(text).toContain("Acme may keep sending events until you remove Crewlet’s address there.");
+  expect(text).toContain("What agents wrote there stays.");
+  expect(text).not.toMatch(/Delete its app|is deleted|are deleted|turned off or deleted/);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(buttons).toEqual(["Try again", "Cancel", "Disconnect anyway"]);
+});
+
+// WHAT IS NOT THERE IS NOT SAID TO STAY, and accounts that could not be read are not said to be
+// gone. Mutation: say the one sentence of all of them.
+test.each<[string, Parameters<typeof asking>[0], RegExp, RegExp | null]>([
+  ["one account", { accounts: { made: true, who: ["Ada"] } }, /for Ada stays at Acme/, /for an/],
+  ["accounts not read", { accounts: { made: true } }, /for an agent stays at Acme/, null],
+  ["no account left", { accounts: { made: false, who: [] } }, /wrote there stays/, /Delete/],
+  [
+    "accounts that people gave",
+    { module: { address: false, agents: "gave" } },
+    /What each agent signs in with stays under Secrets .* Revoke it there: the account stays/,
+    /Crewlet made/,
+  ],
+])("disconnecting anyway with %s", (_what, known, said, not) => {
+  render(asking({ stuck: "It could not be reached.", stuckOn: "vendor", ...known }));
+  expect(asked().text).toMatch(said);
+  if (not) expect(asked().text).not.toMatch(not);
+  expect(asked().text).not.toMatch(/sending events|The key you entered/);
+});
+
+// ASKING THE FIRST WAY AGAIN KEEPS WHAT WAS CHOSEN: the engine takes the last ask for the whole of
+// it. Mutation: send the box as a new question has it, and the accounts are left there.
+test("trying again asks for the accounts to go where they were asked to", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(asking({ stuck: "It could not be reached.", stuckOn: "vendor", removing: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(sent.length).toBe(1));
+  expect(sent[0]!.body).toEqual({ remove_seats: true, force: false });
+});
+
+// A FIRST TRY THAT FAILED IS THE SAME QUESTION, in the same dialog, and trying again is the first
+// one once more. Mutation: leave the first question standing beside its failure.
+test("a request that fails turns into the question to disconnect anyway", async () => {
+  const sent: Sent[] = [];
+  let fails = true;
+  vi.stubGlobal("fetch", (_: unknown, init?: RequestInit) => {
+    sent.push({ method: "DELETE", path: "", body: JSON.parse(String(init?.body)) });
+    return Promise.resolve(
+      fails
+        ? engineJson({ error: "internal_error", detail: "It could not be written." }, 500)
+        : engineJson({ disconnecting: true, orphaned_secrets: ["ACME_KEY"] }, 202),
+    );
+  });
+  render(asking({ accounts: { made: true, who: ["Ada"], off: [] } }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  fireEvent.click(yes());
+  expect(await screen.findByRole("alertdialog", { name: "Disconnect Acme anyway" })).toBeTruthy();
+  expect(asked().text).toContain("It could not be written.");
+  expect(asked().text).toContain("The account Crewlet made for Ada stays at Acme");
+  fails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("dialog", { name: "Disconnecting Acme" })).toBeTruthy();
+  expect(sent.map((s) => s.body)).toEqual([
+    { remove_seats: true, force: false },
+    { remove_seats: true, force: false },
+  ]);
+});
+
+// PRESSED WHILE IT IS STILL BEING READ, the question was never asked whole: nobody
+// was offered to remove the accounts, and afterwards Crewlet can't. Mutation: leave
+// the button pressable, or say nothing of what it waits for.
+test("the question waits until what the agents have there is known", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  const { rerender } = render(asking({ accounts: "reading" }));
+  expect(screen.getByText("Looking at what your agents have at Acme…")).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText(/turned off or deleted/)).toBeNull();
+  fireEvent.click(yes());
+  await settled();
+  expect(sent).toEqual([]);
+
+  rerender(asking({ accounts: { made: true, off: [{ who: ["CEO"], steps: "Suspend it." }] } }));
+  expect(screen.queryByText(/Looking at/)).toBeNull();
+  expect(screen.getByText("For CEO: Suspend it.")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Also remove the accounts/ })).toBeTruthy();
+  fireEvent.click(yes());
+  await waitFor(() => expect(sent.length).toBe(1));
+});
+
+test("the question waits until what the company uses the app for is known", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  const { rerender } = render(asking({ module: undefined, jobs: "reading" }));
+  expect(screen.getByText("Looking at what your company uses Acme for…")).toBeTruthy();
+  fireEvent.click(yes());
+  await settled();
+  expect(sent).toEqual([]);
+  rerender(asking({ module: undefined, jobs: [] }));
+  fireEvent.click(yes());
+  await waitFor(() => expect(sent.length).toBe(1));
+});
+
+// NOT KNOWING IS NO REASON TO HIDE A CHOICE that only this disconnect has, nor to
+// hold somebody who disconnects an app because it is down. Mutation: offer nothing
+// where the steps are missing, or wait for an answer that never comes.
+test("a question whose answer can't be read offers the removal and can be answered", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(asking({ accounts: "reading" }));
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(screen.queryByText(/Looking at/)).toBeNull();
+  expect(screen.getByText(/turned off or deleted/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  fireEvent.click(yes());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(sent[0]?.body).toEqual({ remove_seats: true, force: false });
+});
+
+// FORCING IS REFUSED BY THE SAME RULE: the engine asks for something else to be done
+// first. Mutation: offer the force after every refusal.
+test("a disconnect that something else has to come before offers no force", async () => {
+  const says = "Acme is the company's chat, so it can't be disconnected.";
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(engineJson({ error: "conflict", detail: says }, 409)),
+  );
+  render(asking({ module: undefined }));
+  fireEvent.click(yes());
+  expect(await screen.findByText(says)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /anyway/ })).toBeNull();
+  expect(screen.queryByText(/Disconnecting anyway/)).toBeNull();
+});
+
+// WHAT SSH'S DISCONNECT TAKES AND LEAVES, and nothing of an app that makes
+// accounts or registers webhooks. Mutation: say a module's question of it.
+test("SSH's question says what goes, what stays and how to end a server's trust", () => {
+  const ask = (servers?: number) => (
+    <DisconnectDialog
+      name="SSH"
+      kinds={["ssh"]}
+      keys
+      servers={servers}
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const { rerender } = render(ask(3));
+  const said = () => screen.getByRole("alertdialog").textContent;
+  expect(said()).toContain("Agents stop reaching your servers.");
+  expect(said()).toContain("The list of 3 servers and what each allows is removed.");
+  expect(said()).toContain("The certificate authority stays under Secrets");
+  expect(said()).toContain("needs no new setup when you add it again under the same ID.");
+  expect(said()).not.toMatch(/webhook|account|key you entered|revoke/i);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: /take Crewlet’s line off the server/ }).getAttribute("href"),
+  ).toContain("/integrations/ssh/#disconnecting-ssh");
+  rerender(ask(1));
+  expect(said()).toContain("The list of 1 server and what it allows is removed.");
+  rerender(ask());
+  expect(said()).toContain("The list of servers and what each allows is removed.");
+  rerender(ask(0));
+  expect(said()).not.toContain("The list of");
+});
+
+// NOTHING IS LEFT TO REVOKE once SSH is gone: the question said the authority
+// stays, so the dialog closes. Mutation: list what is left sealed, as of a
+// module.
+test("SSH's disconnect asks nothing more once it is asked for", async () => {
+  const sent: Sent[] = [];
+  stubFetchWithOrphans(sent, { ssh: ["SSH_CERTIFICATE_AUTHORITY"] });
+  const closed = vi.fn();
+  render(<DisconnectDialog name="SSH" kinds={["ssh"]} onClose={closed} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(closed).toHaveBeenCalled());
+  expect(screen.queryByText("SSH_CERTIFICATE_AUTHORITY")).toBeNull();
 });

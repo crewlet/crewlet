@@ -157,7 +157,6 @@ import {
   holderName,
   credentialTimeColumns,
   AccessTags,
-  IamOutcome,
   listsNoCompany,
   MintTokenDialog,
   ShownOnce,
@@ -422,14 +421,6 @@ export const INVITATION_WORDS: Record<string, Words> = {
   open: { label: "Open", tone: "success", hint: "Not used yet." },
   expired: { label: "Expired", tone: "neutral", hint: "Link expired." },
   redeemed: { label: "Used", tone: "neutral", hint: "Used to join." },
-};
-
-/**
- * The surface each contact field reaches a person on, in the chart's own
- * field order. A key this build has no word for is drawn as the key itself.
- */
-const CONTACT_SURFACES: Record<string, string> = {
-  atlassian_account_id: "Atlassian",
 };
 
 /**
@@ -1411,23 +1402,17 @@ function Contacts({
   company: CompanyDocument | null;
   installed: ModuleRow[] | undefined;
 }) {
-  const entries = [
-    ...Object.entries(contact ?? {}).flatMap(([key, value]) =>
-      typeof value === "string" && value !== ""
-        ? [{ key, app: CONTACT_SURFACES[key] ?? key, value }]
-        : [],
-    ),
-    ...heldAccounts(company, installed, contact).map(({ connection, app, value }) => ({
-      key: `accounts.${connection}`,
-      app,
-      value,
-    })),
-  ];
+  const entries = heldAccounts(company, installed, contact);
   if (entries.length === 0) return <EmptyValue label="No surface" />;
   return (
     <Inline as="span" gap={1} wrap>
-      {entries.map(({ key, app, value }) => (
-        <Tag key={key} size="sm" appearance="outline" title={`${key}: ${value}`}>
+      {entries.map(({ connection, app, value }) => (
+        <Tag
+          key={connection}
+          size="sm"
+          appearance="outline"
+          title={`accounts.${connection}: ${value}`}
+        >
           {app}{" "}
           <Text variant="inherit" mono>
             {value}
@@ -2579,7 +2564,6 @@ function ResetLink({
         <ShownOnce label="Reset link" value={url}>
           Copy it now. You won’t see it again. Works until {fmtDate(expires)}.
         </ShownOnce>
-        <IamOutcome answer={write.answer} />
       </Modal>
     );
   }

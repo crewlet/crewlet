@@ -80,6 +80,9 @@ func (r Record) bounded() Record {
 		if lr.Words != nil {
 			lr.Words = lr.Words.bounded()
 		}
+		if lr.Shown != nil {
+			lr.Shown = lr.Shown.bounded()
+		}
 		out.Lanes[lane] = lr
 	}
 	return out
@@ -107,12 +110,12 @@ func (r SyncResult) bounded() SyncResult {
 	return out
 }
 
-// bounded is w with each level's words and each scope entry's name held to
+// bounded is w with its level's words and each scope entry's name held to
 // [MaxSeatAccessTextBytes].
 func (w *GrantWords) bounded() *GrantWords {
 	out := &GrantWords{}
-	for _, l := range w.Levels {
-		out.Levels = append(out.Levels, Level{ID: l.ID, Name: boundedText(l.Name), Note: boundedText(l.Note)})
+	if l := w.Level; l != nil {
+		out.Level = &Level{ID: l.ID, Name: boundedText(l.Name), Note: boundedText(l.Note)}
 	}
 	if w.ScopeNames != nil {
 		out.ScopeNames = maps.Clone(w.ScopeNames)
@@ -121,6 +124,18 @@ func (w *GrantWords) bounded() *GrantWords {
 		}
 	}
 	return out
+}
+
+// showingNoNames is r without [LaneRecord.Shown], and whether it had any. r's own lanes are
+// left as they were.
+func (r Record) showingNoNames() (less Record, had bool) {
+	r.Lanes = maps.Clone(r.Lanes)
+	for lane, lr := range r.Lanes {
+		had = had || lr.Shown != nil
+		lr.Shown = nil
+		r.Lanes[lane] = lr
+	}
+	return r, had
 }
 
 // fitsItsClass reports whether r, as the ledger keeps it, is within its class.

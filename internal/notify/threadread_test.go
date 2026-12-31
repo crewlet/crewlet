@@ -72,9 +72,8 @@ func TestTheThreadIsReadFromTheBackendThatWokeTheTurn(t *testing.T) {
 // A THREAD ON A BACKEND THIS NODE HAS NO READER FOR reports false rather than
 // falling through to whichever reader is first.
 //
-// It is an ordinary state, not a wiring bug: a maintenance-mode node runs no
-// chat transport at all, and a node whose instance was unreachable at boot
-// runs the company without its chat surface.
+// It is an ordinary state, not a wiring bug: a node whose instance was
+// unreachable at boot runs the company without its chat surface.
 func TestAThreadWithNoReaderIsReportedUnreadable(t *testing.T) {
 	t.Parallel()
 	only := &reader{backend: "slack", answer: []notify.Message{{Text: "hello"}}}

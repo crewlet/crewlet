@@ -137,7 +137,7 @@ func titles(found []integration.Finding) []string {
 // setup did to a sign-in since then is one finding with one thing to do about it.
 func TestALookSaysHowTheSignInStands(t *testing.T) {
 	t.Parallel()
-	const at = "integrations.club: "
+	const at = "integrations.club.token: "
 	soon := time.Now().UTC().AddDate(0, 0, 5)
 	for name, c := range map[string]struct {
 		in     *call.SignIn
@@ -201,6 +201,68 @@ func TestALookSaysHowTheSignInStands(t *testing.T) {
 	}
 }
 
+// THAT A SIGN-IN IS OVER IS THE ENGINE'S TO SAY, for every module and from the first look: a
+// program whose requests were all refused has only a guess at why. One whose token ran out is
+// not asked at all, and one that the vendor took back before its time is found out by asking.
+// Where the vendor gave no answer nothing is known of the sign-in, so the program's word stands.
+//
+// Mutation: ask the program before a token, or take its word for a sign-in that is over.
+func TestAProgramNeverSaysThatTheSignInIsOver(t *testing.T) {
+	t.Parallel()
+	const refused = "credential_rejected integrations.club.token: Sign-in refused"
+	over := &call.Over{Says: "revoked by its owner"}
+	for name, c := range map[string]struct {
+		before, after error // of asking for a token, until the program was asked and from then on
+		want          string
+		asked         int
+	}{
+		"its token ran out, and there is no other": {before: over, after: over, want: refused},
+		"it was taken back meanwhile":              {after: over, want: refused, asked: 1},
+		"the vendor gave no answer": {before: errors.New("502"), after: errors.New("502"),
+			want: "credential_rejected integrations.club: Setup refused", asked: 1},
+		"it stands": {want: "credential_rejected integrations.club: Setup refused", asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := visitTo(t, "club", strings.Replace(optionalClub(t, false), "        optional: true\n", "", 1), theClub+memberAda)
+			asked := 0
+			program := asktest.Program{"company": func(context.Context, asktest.Question) (any, error) {
+				asked++
+				return map[string]any{"refused": map[string]string{"said": "The club does not know this agent."}}, nil
+			}}
+			var err error
+			if v.pass.Asker, err = askerOf(program, v.Connection, v.pass.Sender, v.Stored(appsSecret.read)); err != nil {
+				t.Fatal(err)
+			}
+			in := somebody("members.read", "invitations.write")
+			in.Token = func(context.Context) (string, error) {
+				if asked == 0 {
+					return "t-1", c.before
+				}
+				return "t-1", c.after
+			}
+			v.signed["club"] = in
+			if got := titles(v.found(t)); !slices.Equal(got, []string{c.want}) || asked != c.asked {
+				t.Errorf("it says %q after asking the program %d times, want %q after %d", got, asked, c.want, c.asked)
+			}
+		})
+	}
+}
+
+// AN END THAT THE CHECK TELLS OF IS THE SIGN-IN'S TOO: the finding leads to the form's own
+// button, and asks nobody for a key.
+func TestACheckThatSaysASignInEndsLeadsToIt(t *testing.T) {
+	t.Parallel()
+	const asks = "    get: \"{company.url}/api/club\"\n"
+	v := visitTo(t, "club", strings.Replace(moduletest.Clubs(), asks, asks+"    expires: ends_at\n", 1), theClub+memberAda)
+	v.signed["club"] = somebody("members.read", "invitations.write")
+	v.answer = answers(http.StatusOK, `{"name": "Acme", "ends_at": "`+time.Now().UTC().AddDate(0, 0, 5).Format(time.RFC3339)+`"}`)
+	found := v.found(t)
+	if got := titles(found); !slices.Equal(got, []string{"credential_expiring integrations.club.token: Credential expires soon"}) || found[0].Remedy != "Sign in again" {
+		t.Errorf("it says %+v", found)
+	}
+}
+
 // A SIGN-IN THAT CANNOT BE READ IS NEITHER THERE NOR MISSING, so the look has no answer
 // rather than a wrong one.
 func TestASignInThatCannotBeReadIsNoFinding(t *testing.T) {
@@ -254,7 +316,7 @@ func TestAnOptionalSignInHoldsNothingBack(t *testing.T) {
 		t.Errorf("without anybody it says %+v", found)
 	}
 	v.signed["club"] = overFor(call.Over{Says: "gone"}, time.Time{})
-	if got := titles(v.found(t)); !slices.Equal(got, []string{"credential_rejected integrations.club: Sign-in refused"}) {
+	if got := titles(v.found(t)); !slices.Equal(got, []string{"credential_rejected integrations.club.token: Sign-in refused"}) {
 		t.Errorf("with one that is over it says %q", got)
 	}
 	v.signed["club"] = somebody("members.read", "invitations.write")
@@ -299,7 +361,7 @@ func TestAProductPointsAtItsBasesSignIn(t *testing.T) {
 		"that one is over": {at: "club_bar", signed: map[string]*call.SignIn{"club": gone},
 			want: []string{"credential_rejected integrations.club: Crewlet can't sign in to Acme Club"}},
 		"nobody at the shop": {at: "club_shop", signed: map[string]*call.SignIn{"club": stands},
-			want: []string{"credential_missing integrations.club_shop: Nobody is signed in"}},
+			want: []string{"credential_missing integrations.club_shop.session: Nobody is signed in"}},
 		"the shop does without the club's": {at: "club_shop", signed: map[string]*call.SignIn{"club": gone, "club_shop": somebody("orders.read", "stock.read")}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -308,6 +370,56 @@ func TestAProductPointsAtItsBasesSignIn(t *testing.T) {
 			v.signed = c.signed
 			if got := titles(v.found(t)); !slices.Equal(got, c.want) || len(v.asked) != c.asked {
 				t.Errorf("it says %q after %q, want %q", got, v.asked, c.want)
+			}
+		})
+	}
+}
+
+// NOBODY CAN SIGN IN BEFORE THE APP THEY DO IT AS IS THERE. Whoever looks at the connection
+// or opens its form is told every part of it that is missing, by the form's own names for
+// them, and is sent to the page that asks for them.
+func TestASignInSaysWhatItWaitsFor(t *testing.T) {
+	t.Parallel()
+	optional := strings.NewReplacer("label: Client ID}", "label: Client ID, optional: true}",
+		"label: Client secret}", "label: Client secret, optional: true}").Replace(moduletest.Clubs())
+	clubWith := func(settings string) string {
+		return strings.Replace(theClub, "{client_id: crewlet, client_secret: \"${SECRET}\"}", settings, 1)
+	}
+	const both, idAlone, secretAlone = "{}", "{client_id: crewlet}", `{client_secret: "${SECRET}"}`
+	for name, c := range map[string]struct{ at, club, field, subject, before string }{
+		"at the club, both":              {"club", both, "token", "integrations.club.token", "Fill in Client ID and Client secret and save them first"},
+		"at the club, the secret":        {"club", idAlone, "token", "integrations.club.token", "Fill in Client secret and save it first"},
+		"at its shop, both":              {"club_shop", both, "session", "integrations.club", "Give the Client ID and the Client secret on Acme Club's page first"},
+		"at its shop, the ID":            {"club_shop", secretAlone, "session", "integrations.club", "Give the Client ID on Acme Club's page first"},
+		"at its shop, an unset variable": {"club_shop", `{client_id: crewlet, client_secret: "${NOBODY_SET}"}`, "session", "integrations.club", "Give the Client secret on Acme Club's page first"},
+		"at its shop, neither":           {"club_shop", `{client_id: crewlet, client_secret: "${SECRET}"}`, "session", "integrations.club_shop.session", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := visitTo(t, c.at, optional, clubWith(c.club))
+			if c.at != "club" {
+				v.signed["club"] = somebody("members.read", "invitations.write")
+			}
+			found := v.found(t)
+			remedy := c.before
+			if remedy == "" {
+				remedy = "Sign in"
+			}
+			if len(found) != 1 || found[0].Title != "Nobody is signed in" || found[0].Subject != c.subject || found[0].Remedy != remedy {
+				t.Errorf("a look says %+v, want %q about %s", found, remedy, c.subject)
+			}
+			for _, read := range []connection.Lookup{appsSecret.read, nil} {
+				before := c.before
+				if read == nil {
+					before = "" // whoever can't tell whether a variable is set says nothing of it
+				}
+				at := slices.IndexFunc(v.Requirements("", read), func(r setup.Requirement) bool { return r.Field == c.field })
+				if at < 0 {
+					t.Fatal("the form has no sign-in")
+				}
+				if said := v.Requirements("", read)[at].Before; said != before {
+					t.Errorf("its form says %q, want %q", said, before)
+				}
 			}
 		})
 	}
@@ -391,7 +503,8 @@ func TestTheFormOfASignIn(t *testing.T) {
 		r.Hint.String() != "As somebody who may invite members." {
 		t.Errorf("its button is %+v", r)
 	}
-	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required || r.Hint.String() == "" {
+	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required ||
+		r.Hint.String() != "Add it to the OAuth client that you make at Acme Club." {
 		t.Errorf("where people come back to is %+v", r)
 	}
 	if r := by["client_secret"]; r.CheckNote != "Signing in proves it." {
@@ -460,7 +573,7 @@ func TestATestGoesOutWithTheBasesSignInAlone(t *testing.T) {
 	verdict, err := clubOf(t, "club", optionalClub(t, true), alone).Probe("", appsSecret.read, by)(t.Context(), setup.Check{
 		Field: "client_secret", Value: func(name string) string { return typed[name] },
 	})
-	if err != nil || verdict.Outcome != setup.VerifyWorks || !reflect.DeepEqual(told.token, []any{nil}) || len(asked) != 0 {
+	if err != nil || verdict.Outcome != setup.VerifyUnchecked || !reflect.DeepEqual(told.token, []any{nil}) || len(asked) != 0 {
 		t.Errorf("the Test says %s (%v), its program was told of the sign-in %v, and it asked who signed in at %q",
 			shown(verdict), err, told.token, asked)
 	}

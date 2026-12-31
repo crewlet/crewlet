@@ -85,6 +85,10 @@ type grantKind interface {
 	// page is where a person signs in again, for a remedy's sentence, and
 	// title what a person calls the grant's subject.
 	page() string
+	// badClient is what a person corrects where the vendor does not know the
+	// app they signed in as: what it is called, where it is given, for a
+	// sentence, and the connection whose page that is, "" for no page.
+	badClient(e *Engine, name string) (what, where, at string)
 	title(e *Engine, name string) string
 	// usable is why the grant may not be finished, renewed or sent under
 	// the running configuration, nil where it may.
@@ -123,6 +127,9 @@ type SignInRefusal struct {
 	Status int
 	// Reason is what went wrong, and Remedy what to do about it.
 	Reason, Remedy string
+	// At is the connection whose settings the remedy is about, "" where it is
+	// the sign-in that is made again.
+	At string
 }
 
 func (r *SignInRefusal) Error() string { return "engine: " + r.Reason + ". " + r.Remedy }
@@ -133,7 +140,7 @@ func (r *SignInRefusal) Error() string { return "engine: " + r.Reason + ". " + r
 var refusedState = &SignInRefusal{
 	Status: http.StatusBadRequest,
 	Reason: "this sign-in link is not one this engine issued, has expired, or was already used",
-	Remedy: "Start the sign-in again from its page in Settings",
+	Remedy: "Start the sign-in again from its own page",
 }
 
 // SignInLanding is what the vendor sent the person's browser back with.
@@ -206,13 +213,8 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 // the callback lands on whichever node the browser reaches (ADR-0203).
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
-		material, err := tokenMaterial(e.boot)
-		if err != nil {
-			e.oauth.signerErr = err
-			return
-		}
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: material, Clock: e.FleetTime()})
+			Domain: oauthDomain, Material: e.keys.Tokens(), Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }
@@ -496,18 +498,20 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if err != nil {
 		return landed, err
 	}
-	again := "Start it again from " + kind.page()
-	fail := func(reason, remedy string) (SignInLanded, error) {
+	app, again := landed.Title, "Sign in again from "+kind.page()
+	failAt := func(at, reason, remedy string) (SignInLanded, error) {
+		reason = strings.TrimRight(reason, ". ") // the vendor's own words may end in one
 		e.endSignIn(ctx, fam, session, coord.OAuthSignInFailed, reason)
 		log.WarnContext(ctx, fam.Owner+"_sign_in_failed", "grant", name, "sign_in", id.String(), "reason", reason)
-		return landed, &SignInRefusal{Status: http.StatusBadGateway, Reason: reason, Remedy: remedy}
+		return landed, &SignInRefusal{Status: http.StatusBadGateway, Reason: reason, Remedy: remedy, At: at}
 	}
+	fail := func(reason, remedy string) (SignInLanded, error) { return failAt("", reason, remedy) }
 	if landing.Error != "" {
 		said := vendorSaid(landing.Error, landing.Description)
 		if landing.Error == "access_denied" {
-			return fail("the sign-in was declined at the vendor ("+said+")", again+" if that was not meant")
+			return fail(app+" reports that the sign-in was turned down. It said: "+said, again+" if that was not meant")
 		}
-		return fail("the vendor refused the sign-in ("+said+")", again+", or ask the vendor")
+		return fail(app+" refused the sign-in. It said: "+said, again)
 	}
 	plain, err := e.cipher.Decrypt(session.Sealed, signInAAD(fam, session.ID))
 	if err != nil {
@@ -522,11 +526,11 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	// never sent to this one's endpoint.
 	switch {
 	case landing.Issuer != "" && !kind.at(landing.Issuer, ep.Issuer):
-		return fail("the sign-in came back from an authorization server other than the one it was started at", again)
+		return fail("the sign-in came back from another address than the one it was started at", again)
 	case landing.Issuer == "" && ep.IssuerInResponse:
-		return fail("the authorization server did not name itself in its answer, which it says it always does", again)
+		return fail(app+" did not name itself in its answer, which it says that it always does", again)
 	case strings.TrimSpace(landing.Code) == "":
-		return fail("the vendor sent no approval code", again)
+		return fail(app+" sent no approval code", again)
 	}
 	// CHANGED UNDER THE SIGN-IN: exchanged now, it is a grant nothing uses.
 	if unusable := kind.usable(e, name, coord.OAuthGrant{ClientID: sealed.Client.ID, Issuer: ep.Issuer,
@@ -540,7 +544,13 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	tokens, err := oauth.Exchange(ctx, ep, client, landing.Code, sealed.Verifier, sealed.Redirect, e.now())
 	fixed := errors.Is(err, oauth.ErrNoRefreshToken) && kind.keepsFixed()
 	if err != nil && !fixed {
-		return fail("the authorization server did not complete the sign-in: "+oauthWords(err), again+", or ask the vendor")
+		if no, ok := errors.AsType[*oauth.Error](err); ok && no.Code == "invalid_client" {
+			// SIGNING IN AGAIN SETTLES NOTHING until what proves the app is right.
+			what, where, at := kind.badClient(e, name)
+			return failAt(at, app+" does not take the "+what+". It said: "+oauthWords(err),
+				"Give the right one "+where+", then sign in again")
+		}
+		return fail(app+" did not finish the sign-in. It said: "+oauthWords(err), again)
 	}
 	grant, ends := sealedGrant{Grant: uuid.New(), Refresh: tokens.Refresh, Client: sealed.Client, Endpoints: *ep},
 		tokens.RefreshExpiry
@@ -801,6 +811,10 @@ type GrantSignOut struct {
 // answers what to report instead, with the client client resolves (the configuration before a
 // removal, whose secret the new one may no longer name). It reports whether
 // there was a grant, and re-activates nothing.
+//
+// ONLY WHAT WAS THERE WHEN IT BEGAN GOES. The vendor may take its time to
+// answer, in which somebody can have signed in under that name again: a renewal
+// keeps the grant's id and a sign-in makes another, so the id says which it is.
 func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	client func(grantClient) (oauth.Client, error), keep func(sealedGrant) *GrantSignOut) (GrantSignOut, bool, error) {
 
@@ -818,6 +832,14 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	if err != nil {
 		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant: %w", err)
 	}
+	record, recordFound, err := fleet.OAuthGrant(ctx, fam, name)
+	if err != nil {
+		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant record: %w", err)
+	}
+	// FIRST, so that a sign-in under way does not land while the vendor is asked.
+	if session, found, unread := fleet.OAuthSignIn(ctx, fam, name); unread == nil && found {
+		_, _ = fleet.DeleteOAuthSignIn(ctx, fam, name, session.Version)
+	}
 	if sealedFound {
 		var grant sealedGrant
 		_ = json.Unmarshal([]byte(held.Value), &grant)
@@ -826,24 +848,39 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 		} else {
 			out = e.revokeHeld(ctx, kind, name, held.Value, client)
 		}
-		if _, gone := estate.Delete(ctx, row); gone != nil {
-			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant: %w", gone)
+		if err = deleteEnded(grant.Grant, func() (uuid.UUID, uint64, bool, error) {
+			again, found, unread := estate.Held(ctx, row)
+			var now sealedGrant
+			_ = json.Unmarshal([]byte(again.Value), &now)
+			return now.Grant, again.Version, found, unread
+		}, func(version uint64) (bool, error) { return estate.DeleteAt(ctx, row, version) }); err != nil {
+			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant: %w", err)
 		}
 	}
-	record, recordFound, err := fleet.OAuthGrant(ctx, fam, name)
-	if err != nil {
-		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant record: %w", err)
-	}
 	if recordFound {
-		if _, err := fleet.DeleteOAuthGrant(ctx, fam, name, record.Version); err != nil {
+		if err = deleteEnded(record.Grant, func() (uuid.UUID, uint64, bool, error) {
+			now, found, unread := fleet.OAuthGrant(ctx, fam, name)
+			return now.Grant, now.Version, found, unread
+		}, func(version uint64) (bool, error) { return fleet.DeleteOAuthGrant(ctx, fam, name, version) }); err != nil {
 			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant record: %w", err)
 		}
 	}
-	if session, found, err := fleet.OAuthSignIn(ctx, fam, name); err == nil && found {
-		_, _ = fleet.DeleteOAuthSignIn(ctx, fam, name, session.Version)
-	}
 	e.forgetSource(kind.key(name))
 	return out, sealedFound || recordFound, nil
+}
+
+// deleteEnded deletes what read answers for as long as it is of the grant ended,
+// reading it again where a renewal moved it on between the two.
+func deleteEnded(ended uuid.UUID, read func() (uuid.UUID, uint64, bool, error), remove func(version uint64) (bool, error)) error {
+	for {
+		grant, version, found, err := read()
+		if err != nil || !found || grant != ended {
+			return err
+		}
+		if gone, err := remove(version); err != nil || gone {
+			return err
+		}
+	}
 }
 
 // revokeHeld revokes a sealed grant at its vendor by the token in it, and says
@@ -1043,6 +1080,14 @@ func (e *Engine) forgetSource(key string) {
 	delete(e.oauth.seen, key)
 }
 
+// forgetSeen has the grant key names read again at the next look at how it stands
+// ([Engine.seenGrant]).
+func (e *Engine) forgetSeen(key string) {
+	e.oauth.mu.Lock()
+	defer e.oauth.mu.Unlock()
+	delete(e.oauth.seen, key)
+}
+
 // oauthSource is one grant's access token on this node: the
 // [mcp.BearerSource] its requests send with, and the token's only holder.
 //
@@ -1170,6 +1215,7 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	if errors.As(err, &refused) && refused.Definitive() {
 		said := oauthWords(err)
 		e.recordRenewalRefused(ctx, fam, record, said)
+		e.forgetSeen(kind.key(s.server))
 		n := needed()
 		n.failure = said
 		return oauth.Tokens{}, n

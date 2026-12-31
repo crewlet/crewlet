@@ -99,7 +99,7 @@ func TestADiscardDecidesTheRowsOfANodeThatReadOnSinceItsLastBeat(t *testing.T) {
 	b := eb.core.Load().log
 	quietHeartbeat(b)
 	b.publishPositions(t.Context())
-	rows, err := backB.Fleet.Positions(t.Context())
+	rows, _, err := backB.Fleet.ReadablePositions(t.Context())
 	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == d.b.Node.ID })
 	if err != nil || i < 0 {
 		t.Fatalf("B has no row in %+v (%v)", rows, err)

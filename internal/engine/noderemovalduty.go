@@ -44,6 +44,8 @@ const (
 // removalHands is the fleet as the duty sees it and what it does there: declared here, so that a test can be one.
 type removalHands interface {
 	fleetSight(ctx context.Context) (*fleetSight, error)
+	// carriers is the nodes that run and may see to the removals, by id.
+	carriers(ctx context.Context) ([]string, error)
 	copiesOn(ctx context.Context, fleet *fleetSight, nodes ...string) error
 
 	// move has another server take the copy of stream that peer keeps, and leave has the broker's servers count the node no more.
@@ -66,6 +68,14 @@ type nodeRemovalsDuty struct {
 	declined dutyDecline
 	giveBack func(context.Context) (bool, error)
 
+	// holder names the node that holds the duty now, "" for nobody ([Engine.dutyHolder]), nil on a node with no fleet, and free is for how
+	// long this node saw nobody hold it while it left the removals to another.
+	holder func(context.Context) (string, error)
+	free   seenFree
+
+	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to.
+	tells func()
+
 	records coord.NodeRemovals
 	hands   removalHands
 	node    string // this one
@@ -77,8 +87,7 @@ type nodeRemovalsDuty struct {
 	told  map[string]NodeOrder
 	quiet int
 
-	heard       chan struct{}
-	loop, watch *loop
+	loop *wakeful
 }
 
 // startNodeRemovals looks from now on, on every node that may hold the duty.
@@ -87,12 +96,16 @@ func (e *Engine) startNodeRemovals(ctx context.Context) {
 		return
 	}
 	e.nodeRemovals = &nodeRemovalsDuty{claim: e.workerDuty(nodeRemovalsDutyName, nodeRemovalsDutyTTL), records: e.backends.Fleet,
-		declines: e.declinesRemovals, giveBack: e.workerGiveBack(nodeRemovalsDutyName), hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
+		declines: e.declinesRemovals, giveBack: e.workerGiveBack(nodeRemovalsDutyName),
+		holder: e.dutyHolder(nodeRemovalsDutyName), tells: e.fleetSettings.wake, hands: removalByEngine{e},
+		node: e.id, clock: e.FleetTime}
 	e.nodeRemovals.start(ctx)
 }
 
 // declinesRemovals is why this node leaves the removals to another now, the zero value where it doesn't. WHOM THE STATE LOGS COUNT it reads from
-// its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them.
+// its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them. A COPY
+// THAT IS WRONG FOR ANOTHER REASON COMES FIRST, since the eviction it holds may be none. One that is out of service for its eviction alone
+// ([statelog.RefuseEvicted]) is told as that: to look after the copy helps nobody.
 func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	var carry []string // the logs that say whom they evicted
 	for _, domain := range registeredDomains() {
@@ -100,76 +113,40 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 			carry = append(carry, domain.Name())
 		}
 	}
-	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry); out.key != "" {
+	others := slices.DeleteFunc(slices.Clone(carry), func(domain string) bool { return e.copyOutForEviction(ctx, domain) })
+	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, others); out.key != "" {
 		return out
 	}
-	if out := unansweredDeclineReason(ctx, nodeRemovalsDecline, e.copyUnanswered, carry); out.key != "" {
+	if out := unansweredDeclineReason(ctx, nodeRemovalsDecline, e.copyUnanswered, others); out.key != "" {
 		return out
 	}
-	return evictedDeclineReason(nodeRemovalsDecline, e.readEvictions(ctx).on(e.id))
+	if out := evictedDeclineReason(nodeRemovalsDecline, e.readEvictions(ctx).on(e.id)); out.key != "" {
+		return out
+	}
+	return copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry) // out for an eviction that its rows don't hold any more
 }
 
 // stopNodeRemovals ends it, waiting out a look in flight. Nil-safe.
 func (e *Engine) stopNodeRemovals() {
 	if d := e.nodeRemovals; d != nil {
-		d.stop()
+		d.loop.stop()
 		e.nodeRemovals = nil
 	}
 }
 
 // start has it look from now on, and as soon as the record changes.
 func (d *nodeRemovalsDuty) start(ctx context.Context) {
-	d.heard = make(chan struct{}, 1)
 	said := ""
-	d.loop = startLoop(ctx, d.wait, func(ctx context.Context) time.Duration {
-		next, err := d.look(ctx)
-		if ctx.Err() == nil {
-			said = sayFailing(ctx, said, err, "node_removals_not_looked_at", "node_removals_looked_at_again",
-				"a node that is to go, or to come back, stays as it is until a node can look")
-		}
-		return next
-	})
-	attempt := 0
-	d.watch = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
-		attempt++
-		if d.hear(ctx) {
-			attempt = 1
-		}
-		return backoff.Doubling(attempt, seatPauseRewatchBase, seatPauseRewatchCeiling)
-	})
-}
-
-// stop ends that, waiting out a look in flight.
-func (d *nodeRemovalsDuty) stop() {
-	d.watch.stop()
-	d.loop.stop()
-}
-
-// wait is [sleep], ended early by a change of the record.
-func (d *nodeRemovalsDuty) wait(ctx context.Context, span time.Duration) {
-	ctx, cancel := context.WithTimeout(ctx, span)
-	defer cancel()
-	select {
-	case <-ctx.Done():
-	case <-d.heard:
-	}
-}
-
-// hear wakes the loop at each change until the watch ends, reporting whether it ever gave a complete answer. A change it misses is
-// found at the next look.
-func (d *nodeRemovalsDuty) hear(ctx context.Context) (current bool) {
-	updates, err := d.records.WatchNodeRemovals(ctx)
-	if err != nil {
-		return false
-	}
-	for u := range updates {
-		current = current || u.Current
-		select {
-		case d.heard <- struct{}{}:
-		default:
-		}
-	}
-	return current
+	d.loop = newWakeful()
+	startWakeful(ctx, d.loop, "node_removals", d.records.WatchNodeRemovals, func(u coord.NodeRemovalUpdate) bool { return u.Current },
+		func(ctx context.Context) time.Duration {
+			next, err := d.look(ctx)
+			if ctx.Err() == nil {
+				said = sayFailing(ctx, said, err, "node_removals_not_looked_at", "node_removals_looked_at_again",
+					"a node that is to go, or to come back, stays as it is until a node can look")
+			}
+			return next
+		}, d.tells)
 }
 
 // look takes one look, and answers when the next is due.
@@ -178,6 +155,7 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	defer cancel()
 	all, err := removalsInOrder(ctx, d.records)
 	if err != nil {
+		d.free.last = time.Time{}
 		return nodeRemovalsLook, err
 	}
 	held := false
@@ -186,8 +164,12 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	}
 	if err != nil || !held {
 		d.claimed, d.seen, d.told, d.quiet = time.Time{}, nil, nil, 0
+		if err == nil {
+			err = d.saysNobodyDoes(ctx, all)
+		}
 		return nodeRemovalsLook, err
 	}
+	d.free = seenFree{}
 	all, news, err := d.bring(ctx, all)
 	if d.quiet++; news {
 		d.quiet = 1
@@ -196,6 +178,82 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 		return nodeRemovalsLook, err
 	}
 	return backoff.Doubling(d.quiet, nodeRemovalsStep, nodeRemovalsLook), nil
+}
+
+// nobodyTook begins what a removal waits for while no node sees to it.
+const nobodyTook = "nobody has taken it on: "
+
+// saysNobodyDoes has the record of each removal say that nobody has taken it on, once this node, which leaves them to another, saw the duty
+// free for as long as a claim of it lasts: whoever doesn't leave them takes it at its next look. Without this the record would say nothing,
+// or what the last holder waited for, and no alarm would come of it.
+//
+// ONLY WHAT THIS NODE KNOWS: that, and why it doesn't see to them itself. One that says so is enough, since one node that sees to them again
+// is: what another one wrote stays for as long as that one runs, or they would write in turn, as two do that don't see each other run, for
+// as long as they don't. THE LEASE IS READ AFTER THE RECORDS, and written over is only what was read, so the word of a node that took the
+// duty since stands.
+func (d *nodeRemovalsDuty) saysNobodyDoes(ctx context.Context, all []coord.NodeRemoval) error {
+	why := d.declined.now()
+	if len(all) == 0 || why.key == "" { // Nobody asks for the duty then, or another one holds it.
+		d.free = seenFree{}
+		return nil
+	}
+	by := ""
+	if d.holder != nil {
+		var err error
+		if by, err = d.holder(ctx); err != nil {
+			d.free.last = time.Time{}
+			return err
+		}
+	}
+	if !d.free.longEnough(by) {
+		return nil
+	}
+	may, err := d.hands.carriers(ctx)
+	if err != nil || !slices.Contains(may, d.node) {
+		return err
+	}
+	var errs []error
+	for _, is := range all {
+		if is.Step == coord.RemovalOut || slices.ContainsFunc(may, func(node string) bool {
+			return node != d.node && strings.HasPrefix(is.Waits, nobodyTook+node+leavesIt)
+		}) {
+			continue
+		}
+		says := is
+		says.Waits, says.Unless, says.Behind = nobodyTook+leavesRemovals(d.node, why), "", ""
+		_, _, err := d.keep(ctx, is, says)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// seenFree is for how long this node saw that nobody held the duty, by this machine's clock: between two looks that both read the lease and
+// found nobody. A look that couldn't read it, or the removals before it, says nothing, so the time around it isn't counted, and what was counted before stays.
+type seenFree struct {
+	last time.Time // the look before, zero where that didn't read it
+	span time.Duration
+}
+
+// longEnough takes in that by holds the duty now, "" for nobody, and reports whether it was free for as long as a claim lasts.
+func (f *seenFree) longEnough(by string) bool {
+	if by != "" {
+		*f = seenFree{}
+		return false
+	}
+	now := time.Now()
+	if !f.last.IsZero() {
+		f.span += now.Sub(f.last)
+	}
+	f.last = now
+	return f.span >= nodeRemovalsDutyTTL
+}
+
+// leavesIt is what a node does with the removals that it leaves to another.
+const leavesIt = " leaves it to another one, since "
+
+// leavesRemovals is that node leaves the removals to another, why, and what ends it.
+func leavesRemovals(node string, why declineReason) string {
+	return node + leavesIt + why.since + ", and " + why.ends
 }
 
 // now is the fleet's time.
@@ -485,6 +543,14 @@ func (h removalByEngine) fleetSight(ctx context.Context) (*fleetSight, error) {
 		return nil, err // One without that would be taken for a fleet whose logs evicted nobody.
 	}
 	return fleet, nil
+}
+
+func (h removalByEngine) carriers(ctx context.Context) ([]string, error) {
+	fleet, err := h.Engine.fleetSight(ctx) // not with whom the logs count, which this node may be unable to tell
+	if err != nil {
+		return nil, err
+	}
+	return fleet.of("", nil).carriers(), nil
 }
 
 func (h removalByEngine) move(ctx context.Context, stream, peer string) error {

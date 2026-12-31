@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -183,6 +184,11 @@ type Release struct {
 	// [LaunchRecord.ResumeFailures] the same way. Zero for any other release,
 	// a resume held on a condition included, which is a wait.
 	ResumeFailedAt time.Time
+
+	// MeetLetGo says the run, its question to a person standing, could not go on
+	// with what came for it in a meet ([PendingRun.MeetBeside]): it waits for its
+	// person again, out of that meet, and its failures to go on count no more.
+	MeetLetGo bool
 
 	// ResumeBackedOff is whether the job's resume failed and its next attempt
 	// waits ([Coordinator.backOffResume]): counted onto
@@ -675,6 +681,11 @@ type Revival struct {
 	// Clock is the reviving process's incarnation, whose clock dates a lost
 	// claim ([RecordedAnswer.LostOn]).
 	Clock string
+
+	// MeetLetGo is [Release.MeetLetGo]'s for a claim whose node stopped: a run
+	// carried on beside its question ([PendingRun.MeetBeside]) whose claim died too
+	// often, or once its turn took it, waits for its person alone again.
+	MeetLetGo bool
 }
 
 // Holding are the statuses in which a run holds its seat, so the seat takes no
@@ -1466,6 +1477,13 @@ type PendingRun struct {
 	// [RunWait]: an older build reads a WaitsFor as a wait on the run it names.
 	MeetWait *MeetWait `json:"meet_wait,omitempty"`
 
+	// MeetBeside is what carries the run on in a meet while its question waits
+	// for a person (meetbeside.go): the message heard there, or other mail.
+	// Written with what came by [PendingStore.HearInMeet] and cleared when the
+	// next job opens, which keeps the question. NEVER A [PendingRun.MeetWait]:
+	// the run waits for the person, and a build without the key reads it as that.
+	MeetBeside *MeetWait `json:"meet_beside,omitempty"`
+
 	// ParkedCalls is every bridged call of the job answered still running
 	// before its harness's ceiling, its job parked on it ([Ask.Call],
 	// callwait.go), in the order they parked: each told with what it returned
@@ -1661,7 +1679,9 @@ type PendingRun struct {
 
 	// WorkingFor is who the turn works for when a meet's call, or a
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
-	// ([types.WorkingFor]); its resumed turn works for them too.
+	// ([types.WorkingFor]); its resumed turn works for them too. Named for any
+	// turn whose work came with an outsider's words, at its launch or since
+	// ([PendingRun.AddWords]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 
 	// TraceID and SpanID are the trace the run started under, so the follow-up
@@ -1709,6 +1729,14 @@ type PendingRun struct {
 	// turn's. UNIONED across the turn's launches, as CodeHolds is:
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
+
+	// Emails is what the turn holds of its agent's emails beyond those of its own
+	// conversation ([executorkeep.EmailHeld]), which its kept session then has word for
+	// word, and by which that session is shown. Said BEFORE they reach the run: by its
+	// launch for what it begins with ([TurnRef.Emails]), with a wake that brings
+	// them ([WakeFiling.Emails]), and by the tool that hands them over
+	// ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
 	// each file named by why ([PendingStore.RecordMemoryTake]): past a
@@ -2056,6 +2084,20 @@ func (r PendingRun) Paused() bool { return !r.PausedAt.IsZero() }
 
 // HasBox reports whether a box exists for this run at all.
 func (r PendingRun) HasBox() bool { return r.SandboxID != "" }
+
+// EmailsHeld is all that r's turn holds of its agent's emails: those of its own conversation, and what its
+// row says beyond them ([PendingRun.Emails]).
+func (r PendingRun) EmailsHeld() executorkeep.EmailHeld {
+	return executorkeep.EmailOf(r.ConversationKey).With(r.Emails)
+}
+
+// event is payload as an event about r's turn: under its trace, from its seat, and saying what the turn
+// holds of its agent's emails ([events.Event.Emails]).
+func (r PendingRun) event(payload events.Payload) *events.Event {
+	ev := events.NewFrom(payload, events.TraceContext{TraceID: r.TraceID, ParentSpanID: r.SpanID})
+	ev.Source, ev.Emails = r.Role, r.EmailsHeld()
+	return ev
+}
 
 // BridgeLog is what a run made through the MCP bridge: its bridged tool log,
 // kept in the coordination store BESIDE the run's record ([coord.SandboxRuns]).
@@ -3042,6 +3084,19 @@ type PendingStore interface {
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
 
+	// HoldEmails says on a live run's row that the turn holds held too ([PendingRun.Emails]),
+	// and answers all that it holds then; with none it only reads. WHOEVER ASKS HANDS NOTHING
+	// OVER ON AN ERROR, which a row that is gone ([ErrRunGone]) or whose ending is decided
+	// ([ErrRunEnding]) answers too: what a run got and nobody noted, its kept session shows to
+	// everybody. Unfenced, as a code hold: a fact whoever holds the seat.
+	HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+
+	// HoldWords says on a live run's row that the words of the outsider that of names came with its
+	// work ([PendingRun.AddWords]). WHOEVER ASKS SHOWS THE TURN NONE OF THEM ON AN ERROR, the same two as
+	// of HoldEmails: all that the run hands on reads the row, and would go as if they were not in it.
+	// Unfenced, for the same reason.
+	HoldWords(ctx context.Context, turnID, of string) error
+
 	// RecordMemoryTake puts what came of a take of launch's harness memory on
 	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
 	// an earlier take said (a take made again of the same box names the same
@@ -3104,6 +3159,16 @@ type PendingStore interface {
 	// IS THE GRANT: Gitlet's box admission reads it on every request. Unfenced, like a
 	// floor raise: what the box was given is true whoever holds the seat.
 	GrantRepo(ctx context.Context, turnID, launchID string, g RepoGrant) (RunRepo, GrantOutcome, error)
+
+	// KeepOver keeps, before [PendingStore.Finish] deletes the record of a run whose ending is
+	// decided, whose words from outside the company the run had and between when it may have
+	// written, for what an app tells late of it: nothing for a run without such words, and once
+	// however often it is kept.
+	KeepOver(ctx context.Context, run PendingRun) error
+
+	// RunsOver are the runs of the seat handle that KeepOver kept. READ AFTER THE SEAT'S RUNS
+	// ([PendingStore.ListActiveForSeat]), a run is in one of the two, whenever it ends.
+	RunsOver(ctx context.Context, handle string) (coord.RunsOver, error)
 
 	// ListRuns returns EVERY run the store holds, whatever its status (a newer
 	// build's included), oldest first, raising rather than answering short. A run is
@@ -3236,15 +3301,17 @@ type PendingStore interface {
 	ReviveWaitOver(ctx context.Context, turnID string, revival Revival) (PendingRun, bool, error)
 
 	// HearInMeet records what carries a job parked on a meet on
-	// ([PendingRun.MeetWait]): the message at h's place, or other mail where
-	// h holds none. [HeardNow] where this call wrote it, the meet dropped
-	// from the run's [PendingRun.Meets] where the message closes it;
-	// [HeardBefore] where the run has it already (the message the row holds,
-	// or mail beside it); [HeardNotParked] where no job of the row waits in
-	// that meet now, parked or asked and not yet parked ([hearsInMeet]).
-	// [ErrHeardPending] where another message, or mail, carries the job on and
-	// the next job has not opened. No fence: the delivery is the seat
-	// holder's, and a row that moved on hears nothing.
+	// ([PendingRun.MeetWait]), or one of that meet parked on a person's question,
+	// which then stands ([PendingRun.MeetBeside]): the message at h's place, or
+	// other mail where h holds none. [HeardNow] where this call wrote it, the meet
+	// dropped from the run's [PendingRun.Meets] where the message closes it, which is
+	// all that a close with no message does to a job parked on a person's question;
+	// [HeardBefore] where the run has it already (the message on the row, or mail
+	// beside it); [HeardNotParked] where no job of the row waits in that meet now,
+	// parked or asked and not yet parked ([hearsInMeet]). [ErrHeardPending] where
+	// another message, or mail, carries the job on and the next job has not opened,
+	// [ErrRunMeetsFull] where h joins a run in as many meets as it may be. No fence:
+	// the delivery is the seat holder's, and a row that moved on hears nothing.
 	HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error)
 
 	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
@@ -3343,8 +3410,9 @@ type PendingStore interface {
 	// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one,
 	// past what its [WakeRoom] may fill [ErrWakesSpent]; one past
 	// [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
-	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
-	// item. No fence. See the package doc, "A wake joins a running run".
+	// [ErrRunMeetsFull] with nothing filed, and what the wake brings of emails
+	// ([WakeFiling.Emails]) is on the row in that write. A retry of a wake held answers
+	// its item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
 	// HandBackWakes marks each wake ids names handed back by the job launch
@@ -3389,14 +3457,6 @@ type PendingStore interface {
 	// row unchanged. No fence: the meet's record already names the run, and
 	// the row follows it.
 	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
-
-	// ListActiveOn returns the unfinished runs of seats other than the one on
-	// excepts that are on its work: charged to an item it names, or in its
-	// conversation; on what its caller created or wrote; or that created or
-	// wrote its item or conversation ([PendingRun.WroteKeys]). Oldest first, at
-	// most [MaxRunsAround]; none for work that names nothing. One read, never
-	// one per seat nor per run.
-	ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error)
 
 	// TakeNotes records the notes a take names read, where its Read says, and answers
 	// the ones THIS CALL recorded, each with its read. Pinned ([NoteTake]): a failed
@@ -3679,6 +3739,10 @@ type Clarification struct {
 	// ([PendingRun.RoundSteps]), for the review of the round its answer carries
 	// on. Nil leaves the row's as they are.
 	Steps *RoundSteps
+
+	// LeftMeets is the meets the run leaves as it parks: a job one of them carried
+	// on beside its question failed there (meetbeside.go).
+	LeftMeets []uuid.UUID
 }
 
 // RecordedAnswer is a person's reply, recorded on the run it answers before
@@ -4239,8 +4303,9 @@ var Parked = []string{StatusRunning, StatusAwaiting, StatusReseed, StatusAnswere
 // CountedPark is run's park as busy time counts it up to upTo (ADR-0207):
 // from the later of [PendingRun.ParkedAt] and [PendingRun.ClaimedAt], less
 // the stretch it waited on a person's answer, from its question to the answer
-// recorded, or to upTo while it still waits ([PendingRun.WaitsOnPerson]).
-// False where the row records no park.
+// recorded, or to upTo while it still waits ([PendingRun.WaitsOnPerson]) or as a
+// meet carries it on. A JOB A MEET CARRIED ON BESIDE ITS QUESTION waits only from
+// its end ([RunHold.WaitsFrom]). False where the row records no park.
 func (r PendingRun) CountedPark(upTo time.Time) (types.TurnPark, bool) {
 	if r.ParkedAt.IsZero() {
 		return types.TurnPark{}, false
@@ -4249,15 +4314,19 @@ func (r PendingRun) CountedPark(upTo time.Time) (types.TurnPark, bool) {
 	if r.ClaimedAt.After(park.Since) {
 		park.Since = r.ClaimedAt.UTC()
 	}
+	from := r.AskedAt.UTC()
+	if h := r.JobHold(); h.AskedIn != "" {
+		from = h.WaitsFrom.UTC()
+	}
 	var to time.Time
 	switch {
-	case r.AskedAt.IsZero():
+	case from.IsZero():
 	case r.Answer != nil:
 		to = r.Answer.RecordedAt
-	case r.WaitsOnPerson():
+	case r.WaitsOnPerson(), claimedWaitOver(r) && r.MeetBeside.Over():
 		to = upTo
 	}
-	if from := r.AskedAt.UTC(); !to.IsZero() && to.After(park.Since) {
+	if to.After(park.Since) && to.After(from) {
 		park.PersonFrom, park.PersonTo = from, to.UTC()
 		if from.Before(park.Since) {
 			park.PersonFrom = park.Since
@@ -4898,6 +4967,6 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
+		Straggling: r.JobHold().Straggling(), BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
 		InPasses: r.JobPasses() != nil}
 }

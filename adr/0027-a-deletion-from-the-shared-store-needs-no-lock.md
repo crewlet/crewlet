@@ -15,6 +15,13 @@
   - `internal/engine.TestTheEnginesCollectorKeepsWhatANewerBuildMayName`
   - `internal/engine.TestARolledBackCopyOfTheEstateIsUnseen`
   - `internal/executordomain.TestACarryNamesOnlyAnObjectItsTurnOrBaseNamesLive`
+  - `internal/objstore/collect.TestACompanyAndItsCopyDeleteNothingOfEachOthers`
+  - `internal/objstore/collect.TestHowLongAnotherCompanysMarkHoldsAPassBack`
+  - `internal/objstore/collect.TestTheNodesOfOneCompanyAreNoOthersToEachOther`
+  - `internal/objstore/collect.TestAMarkWhoseAnswerGotLostIsKnown`
+  - `internal/objstore/collect.TestACompanyKnowsItsMarksWhateverTheStoreWasCalled`
+  - `internal/objstore/collect.TestARestoredCompanyKeepsWhatItStoredSinceTheBackup`
+  - `internal/engine.TestTheEnginesCollectorFindsAnotherCompanysInItsBucket`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -155,9 +162,57 @@ judges nothing while one may (`collect.Options.Unseen`):
   ship: a newer build migrated it before the node was rolled back, and the
   node's own row names only the logs it runs now.
 
-An answer the node cannot get is a failed pass, never one that went ahead. An
-object migration's final pass asks the same question, since it copies only
-what this build's tables name and the store it leaves behind is deleted after
-it. This is the older-peer rule (`CLAUDE.md`) applied to the one duty whose
+An answer the node cannot get is a failed pass, never one that went ahead. A
+move of the files to another store asks the same question before it lets go of
+the one that they left, since a row that nobody here can read may name what only
+that one has. This is the older-peer rule (`CLAUDE.md`) applied to the one duty whose
 mistake cannot be undone: the next build's objects are not this build's to
 delete.
+
+## Amendment: another company in the same place
+
+"No row names it" is judged by one company's rows, and one place may hold the
+files of two: of companies whose settings name the same bucket and prefix, or
+of a company and a copy of it that was started from its disks. Each one's
+collector would delete what the other stored, a day after it was. The broker's
+bucket is in the fleet's own broker, so this is asked only of a backend that
+others reach (`objstore.Marked`).
+
+So a collector **leaves a mark there at each pass, and deletes nothing while
+the last mark that isn't its own company's is younger than thirty days**
+(`collect.QuietFor`). Which are its company's stands in the coordination store
+(`coord.CollectorMarks`), whatever the place was called when it left them, since
+one may go by two addresses. No other company has that record, and a copy has it
+only as it was when the copy was made.
+
+- **The marks are listed before the record is read, and a mark is recorded
+  before it is left.** So each of the company's own that is listed is known,
+  whichever of its nodes left it, and also where the answer to its put got lost.
+- **Both stop.** Nothing says which of the two is in the right. What waiting
+  costs is the storage of files that nothing names.
+- **Thirty days**, because a company that is stopped leaves no marks and has to
+  find its files again when it is started.
+- **An alarm only while both are at work**: while the other's last mark is no
+  older than the oldest of the three that this company keeps there. One that was
+  there before is gone, or stopped, or is this company itself, whose backup
+  doesn't know the marks that it left since (a backup of the last few hours
+  raises the alarm for as long). That wait is wanted: it keeps what was stored
+  after the backup, should a newer one be restored.
+- **Another's marks are never deleted.** Somebody's own folder may have the same
+  name, and a company that is gone leaves three small objects at most.
+- **A store without room takes no mark, and the pass goes on.** It took no file
+  of anybody else's either, and what the pass deletes makes the room.
+
+A copy goes on while it finds only marks that it knows. That is harmless while
+the company it was made of runs: its collector leaves the next one within an
+hour, and everything it stored since the copy was made is within the grace. A
+copy that is started after that company was stopped may remove what was stored
+between its last mark and the stop. So a copy is given a place of its own all
+the same (`docs/guides/backup.md`).
+
+**One object that each pass writes anew**, in place of marks of their own, hides
+two companies from each other that work in step. **A lease, or an owner's name
+in the store**, protects the files of the one that holds it alone, a copy has
+the same name, and not every provider writes on a condition. **Numbered marks**
+are counted on by a copy just as by the company it was made of. **Refusing to
+start** would stop a company over somebody else's mistake.

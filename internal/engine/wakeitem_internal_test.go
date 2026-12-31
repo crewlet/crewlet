@@ -343,21 +343,20 @@ func TestAWakeItemShowsEveryMessageItsReadClaims(t *testing.T) {
 	}
 }
 
-// A WAKE ITEM FITS ITS BOUND WHATEVER NAME AN OUTSIDE WRITER CHOSE: a name and
-// an account at their bound, every rune of them one with no glyph, whose
-// quoting could spell each as ten, still leave the item within its units.
+// NO NAME AN OUTSIDE WRITER CHOSE CROWDS A WORD OUT OF THEIR WAKE: a name and an
+// account far past their bound, every rune of them one that a quote takes two for,
+// leave the item within its units and every word of the longest message in it.
 //
-// Mutation: quote a glyphless rune as it is, and this goes red.
-func TestAWakeItemFitsItsBoundWhateverNameItsWriterChose(t *testing.T) {
+// Mutation: show a name whole in the heading (prompts' wakeNameMax), and half the
+// words are cut to make room.
+func TestAWakeItemKeepsEveryWordWhateverNameItsWriterChose(t *testing.T) {
 	t.Parallel()
-	glyphless := strings.Repeat("\U000E0041", steer.MaxNameRunes)
 	w := wakeAbout("w-1", strings.Repeat("\U0001F680", steer.MaxWakeRunes))
-	w.By, w.ByKind, w.Conversation = "", "", "chat:C2"
-	w.Relation, w.Name, w.Platform, w.Account = steer.RelationOutside, glyphless, "slack", glyphless
+	w.By, w.ByKind, w.Conversation, w.Relation, w.Platform = "", "", "chat:C2", steer.RelationOutside, "slack"
+	w.Name, w.Account = strings.Repeat(`"`, 8*steer.MaxNameRunes), strings.Repeat(`\`, 8*steer.MaxNameRunes)
 	msg := wakeItemMessage([]steer.Wake{w}, provenance.NewBoundary(), "chat:C1")
-	if units := executor.UTF16Len(msg); units > maxWakeItemUnits || strings.Contains(msg, `\U000e0041`) {
-		t.Errorf("the item runs %d units, past its %d, or spells a glyphless rune out:\n%s", units,
-			maxWakeItemUnits, msg)
+	if units := executor.UTF16Len(msg); units > maxWakeItemUnits || !strings.Contains(msg, w.Text) {
+		t.Errorf("the item runs %d of its %d units, and holds not every word:\n%s", units, maxWakeItemUnits, msg)
 	}
 }
 

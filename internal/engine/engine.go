@@ -82,6 +82,10 @@ type Company struct {
 	// replaced by every apply (the seatTools field in run.go).
 	Tools *tools.Registry
 
+	// chatlet is that its agents write on the engine's own chat from this node
+	// ([Engine.usedHalves]), as their tools on Tools do.
+	chatlet bool
+
 	// connections are the company's connections to its modules, by name, as
 	// their tools were filed on Tools ([Engine.fileModuleTools]).
 	connections map[string]*connection.Connection
@@ -395,7 +399,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// ${VAR} contact ids resolve through.
 		Seat: prompts.Seat{Org: c.Org, Role: role, Env: c.contacts,
 			Withheld: in.Turn.Context.WithholdsContacts,
-			Chatlet:  c.Config.ChatBackendFor() == config.ChatChatlet},
+			Chatlet:  c.chatlet},
 		Registry: reg,
 		// What this seat's surfaces leave out, every call of which it would
 		// be refused: builtins the authority table refuses before any object

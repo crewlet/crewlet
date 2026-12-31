@@ -25,6 +25,9 @@
 //
 // internal/wordsgate holds the whole module to it.
 //
+// The package also names the dashboard's pages that sentences send people to
+// ([IntegrationsPage], [ModelsPage]), for the same readers.
+//
 // # A leaf
 //
 // A LEAF over the standard library, held to it by a test, because its readers
@@ -84,8 +87,8 @@ func list[S ~[]E, E Word](set S, conjunction string) string {
 
 // Said is a member its caller has already said as the sentence says it, which
 // [Or], [And] and [AndMore] write as it is: a command in backticks, a
-// variable reference written `${NAME}`, a phrase ("the Jira integration to
-// mint ${TOKEN}"), a name a screen prints capitalised.
+// variable reference written `${NAME}`, a phrase ("the desk integration to
+// make ${TOKEN}"), a name a screen prints capitalised.
 //
 // A VALUE IS QUOTED and a Said is not, because the two are different things
 // in a sentence: a value is what a reader typed or may type, quoted so it

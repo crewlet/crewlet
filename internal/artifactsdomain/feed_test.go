@@ -104,6 +104,31 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 
 func first(rec changefeed.Record, _ string) changefeed.Record { return rec }
 
+// THE PLACE OF A COMMENT QUOTES THE PAGE AS IT IS WRITTEN: with the joiner that keeps two letters of a
+// Persian word apart, on one line where it is shown, and in quotes that nothing in it ends.
+//
+// Mutation: quote the page by strconv, which spells the joiner out, or escape no quote.
+func TestACommentsPlaceQuotesThePageAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	about := snapshot()
+	about.About.Quote = "می\u200cخواهم \"now\"\nor never"
+	rec, _ := commentRecord(t, artifactsdomain.OpCommentReply, artifactsdomain.CommentReplyPayload{
+		Remark: uuid.NewString(), Body: "When?", MaxRemarks: artifacts.MaxRemarksPerThread, Notify: about})
+	delivery, _, err := artifactsdomain.NewTranslator().Translate(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routed, err := artifactsdomain.NewParser(artifactsdomain.ParserOptions{}).Parse(t.Context(),
+		types.RawWebhook{Body: delivery.Body}, nil)
+	if err != nil || len(routed) == 0 || routed[0].Comment == nil {
+		t.Fatalf("routed %+v (%v), want a comment", routed, err)
+	}
+	const want = `"Slide 2: “Results”, version 3, at the text \"می` + "\u200c" + `خواهم \\\"now\\\" or never\""`
+	if got := provenance.Place(provenance.NewBoundary(), routed[0].Comment.On); got != want {
+		t.Errorf("the comment is on %s\nwant             %s", got, want)
+	}
+}
+
 // A comment's prompt says who, where and how to answer, the quote fenced as the
 // page's words; a burst on one artifact is one partition and one conversation.
 func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {

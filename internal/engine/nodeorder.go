@@ -15,9 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -63,10 +63,6 @@ func (o NodeOp) goesDown() bool { return o == NodeRestart || o == NodeStop }
 type NodeOrder struct {
 	Op NodeOp
 
-	// Mode is what the next start runs as, for that start alone, and empty for one
-	// that runs as its command line says. No drain's and no stop's.
-	Mode statelog.MaintenanceMode
-
 	// Now is not to wait: a turn still running is ended where it is, for the next
 	// holder of its seat to run again, a stop ends what agents run in boxes there, and
 	// neither it nor a restart waits for the rest of the fleet, but a restart does for copies of
@@ -94,15 +90,10 @@ func (o NodeOrder) check() error {
 	switch {
 	case !o.Op.Valid():
 		return fmt.Errorf("%w: %q is not one of %s", ErrInvalidNodeOrder, o.Op, words.Or(NodeOps))
-	case o.Mode != "" && (o.Op == NodeDrain || o.Op == NodeStop):
-		return fmt.Errorf("%w: a mode is what a node starts in, and this is a %s", ErrInvalidNodeOrder, o.Op)
 	case o.Removes && (o.Op != NodeStop || o.Force):
 		return fmt.Errorf("%w: a node goes for good by a stop that isn't forced", ErrInvalidNodeOrder)
 	case o.Op == NodeStart && (o.Now || o.Force):
 		return fmt.Errorf("%w: nothing holds a %s up, so none is hurried or forced", ErrInvalidNodeOrder, o.Op)
-	case o.Mode != "" && !o.Mode.Valid():
-		return fmt.Errorf("%w: %q is no mode a node runs in: %s", ErrInvalidNodeOrder, o.Mode,
-			words.Or(statelog.MaintenanceModes))
 	}
 	return nil
 }
@@ -239,8 +230,7 @@ type goesFor struct {
 }
 
 func newNodeOrders() *nodeOrders {
-	return &nodeOrders{taking: newOrderTurn(),
-		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
+	return &nodeOrders{started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 
@@ -336,18 +326,14 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 }
 
 // orderTurn is one order's at a time to be judged and taken in, so that no two are decided from one moment.
-type orderTurn chan struct{}
-
-func newOrderTurn() orderTurn { return make(orderTurn, 1) }
+type orderTurn struct{ one keylock.Lock[struct{}] }
 
 // take waits for the turn, which is the caller's until done is called.
-func (t orderTurn) take(ctx context.Context) (done func(), err error) {
-	select {
-	case t <- struct{}{}:
-		return func() { <-t }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, ctx.Err())
+func (t *orderTurn) take(ctx context.Context) (done func(), err error) {
+	if done, err = t.one.Take(ctx, struct{}{}); err != nil {
+		err = fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, err)
 	}
+	return done, err
 }
 
 // taken is an order that this node is in a state to take.
@@ -384,7 +370,7 @@ func (e *Engine) takes(order NodeOrder) (taken, error) {
 	switch {
 	case o.stopped.is() || told && before.Reason == coord.AwayStop && !before.Ordered():
 		return taken{}, ErrNodeStopping
-	case told && before.State == coord.AwayStarting && order.Op == NodeStart && order.Mode == "":
+	case told && before.State == coord.AwayStarting && order.Op == NodeStart:
 		return taken{entry: before, does: true}, nil
 	case !o.started.is():
 		return taken{}, ErrNodeStarting
@@ -402,7 +388,6 @@ func (e *Engine) takes(order NodeOrder) (taken, error) {
 	switch {
 	case t.again:
 		t.entry = before
-		t.entry.Mode = string(order.Mode)
 	case told && before.State == coord.AwayWaiting:
 		t.entry.State = coord.AwayDrained // What held it as it was told before needn't hold it now.
 	case told:
@@ -423,29 +408,20 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 		}
 		return coord.NodeAway{}, err
 	}
-	if order.Op.goesDown() {
-		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody asked for
-		// maintenance, or in maintenance, once it is started, where a stop took a restart's place.
-		if err := e.starts.AskMode(order.Mode); err != nil {
-			e.away.takeBack(entry, t.before)
-			return coord.NodeAway{}, fmt.Errorf("engine: %w", err)
-		}
-	}
 	if o.stopped.is() {
 		return coord.NodeAway{}, ErrNodeStopping
 	}
 	if err := last(); err != nil {
 		e.away.takeBack(entry, t.before)
-		e.asksModeOf(ctx, t.before)
 		return coord.NodeAway{}, err
 	}
 	op := order.Op
 	if len(t.settings) > 0 {
 		op = nodeChangesSettings
 	}
-	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(op), "mode", string(order.Mode),
-		"now", order.Now, "force", order.Force, "removes", order.Removes, "settings", t.settings, "by", order.By.Name,
-		"by_kind", string(order.By.Kind), "operator_id", order.By.OperatorID, "asked_by", from)
+	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(op), "now", order.Now, "force", order.Force,
+		"removes", order.Removes, "settings", t.settings, "by", order.By.Name, "by_kind", string(order.By.Kind),
+		"operator_id", order.By.OperatorID, "asked_by", from)
 	if len(t.lone) > 0 {
 		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", t.lone,
 			"detail", "too few other nodes run and write their copies of these streams, so they take no "+
@@ -463,19 +439,6 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 	}
 	entry, _ = e.away.current()
 	return entry, nil
-}
-
-// asksModeOf has the next start run as before says, what this node said of itself before an order that
-// wasn't taken after all.
-func (e *Engine) asksModeOf(ctx context.Context, before *coord.NodeAway) {
-	mode := statelog.MaintenanceMode("")
-	if before != nil && before.Reason == coord.AwayRestart {
-		mode = statelog.MaintenanceMode(before.Mode)
-	}
-	if err := e.starts.AskMode(mode); err != nil {
-		log.WarnContext(ctx, "start_mode_not_put_back", "node", e.id, "mode", string(mode), "error", err.Error(),
-			"detail", "the next start of this node runs in the mode of a restart that it didn't take")
-	}
 }
 
 // goDown has whoever runs this engine end it, once they know what is to become of the node: it
@@ -501,8 +464,7 @@ func (e *Engine) awayFor(order NodeOrder) coord.NodeAway {
 		reason = coord.AwayStop
 	}
 	return coord.NodeAway{Node: e.id, Boot: e.incarnation, Reason: reason, State: coord.AwayDraining,
-		Mode: string(order.Mode), By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID,
-		Since: e.now().UTC()}
+		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: e.now().UTC()}
 }
 
 // drainOrdered drains this node beside what goes on, as [Engine.Stop] waits for.

@@ -269,6 +269,33 @@ func TestAChangeWakeKeepsTheExcerptBesideTheDeltas(t *testing.T) {
 	}
 }
 
+// A BURST KEEPS WHAT WAS WRITTEN WITH A TASK, as it was opened and as it was handed on: each was written once, and no later
+// update has it.
+//
+// Mutation: say of a task's text that it is its whole one, which comes again ([notify.BodyWholeField]).
+func TestABurstKeepsWhatWasWrittenWithATask(t *testing.T) {
+	t.Parallel()
+	written := []string{"The payment webhook drops retries.", "You know that vendor.", ""}
+	burst := make([]types.ExternalNotification, len(written))
+	for i, kind := range []worklet.ChangeKind{worklet.ChangeCreated, worklet.ChangeAssignee, worklet.ChangeStatus} {
+		record := parseRecord(&worklet.Notify{Kind: kind, Excerpt: written[i],
+			Snapshot: worklet.Snapshot{Key: "ENG-1", Project: "ENG", Title: "wire it", Assignee: "cy"}})
+		routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record), registry(t, "ana", "cy"))
+		if err != nil || len(routed) == 0 {
+			t.Fatalf("the %s wakes %d agents, %v", kind, len(routed), err)
+		}
+		in := routed[0].Inbound
+		burst[i] = types.ExternalNotification{NotificationSource: in.Source, SourceEventType: in.EventType, Sender: in.Sender,
+			Body: in.Body, SalientBody: &in.Body, Metadata: in.Metadata}
+	}
+	merged, ok := notify.Coalesce(notify.NewPrompts(worklet.Prompt{}), burst, nil)
+	for _, text := range written {
+		if !ok || !strings.Contains(merged.Body, text) || !strings.Contains(*merged.SalientBody, text) {
+			t.Errorf("a burst (merged: %t) doesn't have %q, in what the turn reads or in what it is asked:\n%s", ok, text, merged.Body)
+		}
+	}
+}
+
 // AN ASKED WAKE RENDERS THE OPTIONS AND THE ANSWERING CALL, WHOLE: options by
 // id with the recommendation marked, and the call with the item, the ask's id
 // and a choice, so the seat edits one value and sends it rather than hunting

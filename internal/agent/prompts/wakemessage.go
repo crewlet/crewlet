@@ -341,12 +341,10 @@ func ownRun(b provenance.Boundary, key string) string {
 	return "another run of this seat (" + wakeName(b, key, "unnamed") + ")"
 }
 
-// quotedName is a name its writer chose as a wake's header shows it: Go-quoted
-// with every quote and backslash in it escaped ([strconv.QuoteToGraphic]), so
-// nothing in it can close the quote and read on in the engine's voice;
-// unnamed, unquoted, where nothing of it is left to show. [wakeName] has left
-// only graphic runes, so the quote escapes those two alone and never grows a
-// name past its bound.
+// quotedName is a name its writer chose as a wake's header shows it: with every
+// quote and backslash in it escaped ([provenance.Quoted]), so nothing in it can
+// close the quote and read on in the engine's voice; unnamed, unquoted, where
+// nothing of it is left to show.
 func quotedName(b provenance.Boundary, name string) string {
 	return cmp.Or(provenance.Quoted(b, name, wakeNameMax), "unnamed")
 }
@@ -509,11 +507,9 @@ func (m meetTold) weigh() string {
 	return weigh
 }
 
-// wakeName is name as a wake's heading or line shows it: on one line, at most
-// [wakeNameMax] characters, defused under b; nobody where it names none. A line
-// break in a writer's name could otherwise end the heading and open another,
-// and a rune with no glyph (a format or private-use one) shows as U+FFFD: it
-// hides what a reader sees, and quoting would spell it as up to ten.
+// wakeName is name as a wake's heading or line shows it ([provenance.OneLine]): at
+// most [wakeNameMax] characters of it, and nobody where it names none. A line break
+// in a writer's name could otherwise end the heading and open another.
 func wakeName(b provenance.Boundary, name, nobody string) string {
 	return cmp.Or(provenance.OneLine(b, name, wakeNameMax), nobody)
 }

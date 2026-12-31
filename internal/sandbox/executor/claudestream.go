@@ -66,9 +66,18 @@ type claudeEventWire struct {
 	Status      json.RawMessage `json:"status"`
 	Patch       json.RawMessage `json:"patch"`
 	Summary     json.RawMessage `json:"summary"`
+	// HookEvent is the event a `hook_started` line's hook runs for, a sub-agent's
+	// finish named apart (SubagentStop).
+	HookEvent json.RawMessage `json:"hook_event"`
 	// ToolUseResult is what a user line's call returned, as Claude Code itself
 	// holds it ([claudeLeft]).
 	ToolUseResult json.RawMessage `json:"tool_use_result"`
+	// Name and Error are a `plugin_install` line's, of a marketplace, and Plugins and
+	// PluginErrors the init event's ([claudePlugins]).
+	Name         json.RawMessage `json:"name"`
+	Error        json.RawMessage `json:"error"`
+	Plugins      json.RawMessage `json:"plugins"`
+	PluginErrors json.RawMessage `json:"plugin_errors"`
 }
 
 // claudeMessageWire is one line's message, each key raw: its content (blocks,
@@ -265,8 +274,10 @@ type claudeToolInput struct {
 type claudeEvents struct {
 	transcript transcriptLines
 
-	// ended is whether a `result` line was read ([claudeEvents.Ended]).
-	ended bool
+	// ended is whether a `result` line was read ([claudeEvents.Ended]), resulted
+	// whether the newest line is one, and idled whether it is one of a turn that asked
+	// its model nothing, after another's ([claudeEvents.atEnd]).
+	ended, resulted, idled bool
 
 	// calls is each pending call by its id, so its result, in this read or a
 	// later one, names it ([activityline]). A call is forgotten when its result
@@ -282,7 +293,8 @@ type claudeEvents struct {
 	spawned int
 	subagentLedger
 	backgroundShells
-	// idle is whether the main agent's turn ended and none began since.
+	// idle is whether the main agent's turn ended, or its Stop hook began, and no
+	// turn began since ([claudeEvents.mainBegins]).
 	idle bool
 	undecidedLines
 
@@ -300,6 +312,8 @@ type claudeEvents struct {
 	// selected is whether the run's memory selector ran, whose request no
 	// figure counts ([claudeMemorySelected]).
 	selected bool
+	// plugins is what the stream said of the run's plugins before it began.
+	plugins claudePlugins
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -507,6 +521,7 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 }
 
 func (d *claudeEvents) Line(line []byte) {
+	d.resulted, d.idled = false, false
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return
@@ -542,16 +557,24 @@ func (d *claudeEvents) Line(line []byte) {
 		d.refusal(line)
 	case claudeUnreviewedEvent:
 		d.unreviewed = claudeUnreviewedWhy(line)
+	case claudePluginsEvent:
+		d.plugins.switched(line)
 	case "system":
-		d.began = d.began || looseString(ev.Subtype) == "init"
-		if looseString(ev.Subtype) == subtypeCompactBoundary {
+		switch looseString(ev.Subtype) {
+		case "init":
+			if !d.began {
+				d.pluginsBegan(ev)
+			}
+			d.began = true
+		case "plugin_install":
+			d.plugins.fetched(ev)
+		case subtypeCompactBoundary:
 			d.unsaid = true
-		}
-		d.task(ev)
-		if looseString(ev.Subtype) == "api_retry" {
+		case "api_retry":
 			d.again = true
 			d.retried = d.retried || string(ev.ErrorStatus) == "null"
 		}
+		d.task(ev)
 		if said, ok := claudeSteerSaid(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.handed(said)
 		}
@@ -598,8 +621,7 @@ func (d *claudeEvents) Line(line []byte) {
 		// A MAIN-THREAD USER LINE, a call's result, leads its next request, as
 		// an `init` leads each turn's first.
 		if claudeMainLine(ev.ParentToolUseID) {
-			d.idle = false
-			d.mainAsks()
+			d.mainBegins()
 		}
 		_ = eachClaudeBlock(claudeMessageOf(ev.Message).Content, func(block claudeBlock) error {
 			if block.Type != "tool_result" {
@@ -625,7 +647,6 @@ func (d *claudeEvents) Line(line []byte) {
 			return nil
 		})
 	case "result":
-		d.ended, d.idle, d.since = true, true, false
 		// A run that succeeded ends on its final text, already carried as the
 		// assistant's last message, so its text is decoded only where it did
 		// not, to say how, as [ClaudeCode.Parse] reads the same line.
@@ -633,8 +654,19 @@ func (d *claudeEvents) Line(line []byte) {
 		text := wire.Result
 		wire.Result = nil
 		result := wire.result()
+		d.idled = d.ended && result.Unasked
+		d.resulted = !d.idled
+		d.ended, d.idle, d.since = true, true, false
 		if !result.succeeded() {
 			result.Result = looseString(text)
+		}
+		switch said := strings.Fields(result.unaskedWords()); {
+		case d.idled && len(said) > 0:
+			// WHAT THE ANSWER LACKS: a turn a hook refused after it, on a background
+			// command's end say, of which the model never heard.
+			d.transcript.add(activityline.Words(activityline.TagError, "a turn after the run's result never "+
+				"reached the model: "+firstLine(strings.Join(said, " "), transcriptDetailLimit)))
+		case !d.idled && !result.succeeded():
 			d.transcript.add(activityline.Words(activityline.TagError,
 				"the run ended: "+firstLine(result.failure(), transcriptDetailLimit)))
 		}
@@ -741,6 +773,10 @@ func (d *claudeEvents) Entries(end bool) []string { return d.transcript.take(end
 // run ends.
 func (d *claudeEvents) Ended() bool { return d.ended }
 
+// atEnd implements [endPasser], as the run's script passes over the same line
+// ([claudeResults]).
+func (d *claudeEvents) atEnd() (ended, passed bool) { return d.resulted, d.idled }
+
 // Requests implements [Decoder]: the run's agent steps, the assistant
 // messages the stream named, by id, every thread's, a subagent's included;
 // never a compaction's summary request, which is spend and no step (a
@@ -788,18 +824,28 @@ const (
 	claudeTaskShell    = "local_bash"
 )
 
-// task reads a turn's beginning, and one line of a task's life: `task_started`,
-// then its end on `task_updated` (its patch's status) and `task_notification`,
-// `completed`, `failed`, or `killed` and `stopped` where Claude Code's own wait
-// ran out or the main agent stopped it (measured on 2.1.310 and 2.1.330). A run
-// ended from outside writes no end.
+// mainBegins says the main agent makes a request. What was stopped as it rested ended
+// before the run did, so no end of the run's stopped it.
+func (d *claudeEvents) mainBegins() {
+	d.idle, d.stopped = false, nil
+	d.mainAsks()
+}
+
+// task reads a turn's beginning and its Stop hook's, and one line of a task's life:
+// `task_started`, then its end on `task_updated` (its patch's status) and
+// `task_notification`, `completed`, `failed`, or `killed` and `stopped` where Claude
+// Code's own wait ran out, an agent stopped it, or the run was ended: after its result,
+// or in its Stop hook, before the result the run then prints (measured on 2.1.310 and
+// 2.1.358). A run killed from outside writes no end.
 func (d *claudeEvents) task(ev claudeEventWire) {
 	id := looseString(ev.TaskID)
 	status := looseString(ev.Status)
 	switch looseString(ev.Subtype) {
 	case "init":
-		d.idle = false
-		d.mainAsks()
+		d.mainBegins()
+		return
+	case "hook_started":
+		d.idle = d.idle || looseString(ev.HookEvent) == "Stop"
 		return
 	case "task_started":
 		switch looseString(ev.TaskType) {
@@ -828,12 +874,13 @@ func (d *claudeEvents) task(ev claudeEventWire) {
 		d.subagentEnds(id, false)
 		d.shellEnded(id)
 	case "killed", "stopped":
-		if d.stoppedByMain(id) {
+		called := d.stoppedByCall(id)
+		if called {
 			d.subagentDismissed(id)
 		}
 		d.subagentEnds(id, true)
-		// STOPPED WITH NO TURN UNDER WAY, by the run's end and not the model.
-		if d.idle && d.shellRuns(id) {
+		// STOPPED AS THE MAIN AGENT RESTS AND BY NO CALL: by the run's end.
+		if d.idle && !called && d.shellRuns(id) {
 			d.shellStopped(id, "")
 		} else {
 			d.shellEnded(id)
@@ -1075,10 +1122,10 @@ func claudeStops(block claudeBlock) string {
 	return looseString(in.TaskID)
 }
 
-// stoppedByMain reports whether a TaskStop call in flight names the task id: its
+// stoppedByCall reports whether a TaskStop call in flight names the task id: its
 // stop is told of before the call's result (measured on 2.1.310), and one the
 // run's end made has no call.
-func (d *claudeEvents) stoppedByMain(id string) bool {
+func (d *claudeEvents) stoppedByCall(id string) bool {
 	for _, call := range d.calls.m {
 		if call.stops == id {
 			return true

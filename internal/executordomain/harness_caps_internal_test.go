@@ -28,11 +28,12 @@ func worstHarnessTurn() executorkeep.TurnProvenance {
 }
 
 // worstLeftOut is what an apply names left out at its caps, every path of `<`
-// and every one a store with its size.
+// and every one with a size, its harness's configuration's mark and an entry.
 func worstLeftOut() executorkeep.LeftOuts {
 	var out executorkeep.LeftOuts
 	for range executorkeep.LeftOutNamedMax + 1 {
-		out.AddSized(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftStoreRefused, 1<<62)
+		out.Name(executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
+			Why: executorkeep.LeftStoreRefused, Size: 1 << 62, Config: true, Entry: strings.Repeat("e", executorkeep.EntryKeyMaxBytes)})
 	}
 	return out
 }

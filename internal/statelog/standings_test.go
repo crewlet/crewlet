@@ -1,13 +1,16 @@
 package statelog_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -24,6 +27,7 @@ type gateLine struct {
 	// carries is whom a generation record brings as evicted, and from and through what its
 	// opener's rows went through ([statelog.Decided]).
 	carries string
+	carried time.Time // the eviction's instant, zero for one of long before
 	lost    bool
 	from    []uint32
 	through []uint32
@@ -44,8 +48,12 @@ func readmitsNode(writer, node string) gateLine {
 
 // gateLog is a log of those records, the first at 1, each stored a second after the one
 // before ([reanchorLog.At]).
-func gateLog(lines ...gateLine) *reanchorLog {
+func gateLog(lines ...gateLine) *reanchorLog { return gateLogLate(0, lines...) }
+
+// gateLogLate is gateLog with each record stored that much later.
+func gateLogLate(late time.Duration, lines ...gateLine) *reanchorLog {
 	log := newReanchorLog(nil)
+	log.late = late
 	for i, l := range lines {
 		if l.plain {
 			log.put(probePrefix+".row."+l.writer, fmt.Sprintf("op-%d", i), []byte(fmt.Sprintf(`{"gen":%d,"writer":%q}`, l.gen, l.writer)))
@@ -56,7 +64,7 @@ func gateLog(lines ...gateLine) *reanchorLog {
 				Inputs: statelog.ReanchorInputs{Through: l.from}, Gates: statelog.DecidedGates{Through: l.through, Since: l.since}}
 			if l.carries != "" {
 				facts.Gates.Evicted = []statelog.CarriedEviction{{Node: l.carries, By: "ops", Lost: l.lost,
-					At: reanchorCreated.Add(-time.Hour)}}
+					At: cmp.Or(l.carried, reanchorCreated.Add(-time.Hour))}}
 			}
 			rec, _, _ := probeGeneration{keeps: true}.GenerationRecord(facts)
 			log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
@@ -172,6 +180,35 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 			}
 		})
 	}
+	// A ROW THAT CAN'T BE READ takes no eviction back, and only what the log says since does. A reanchor goes by the same, as past
+	// a row that reads as the eviction names it.
+	for name, tc := range map[string]struct {
+		lines []gateLine
+		gone  bool
+	}{
+		"nothing since":                 {[]gateLine{theirs, names(&stood)}, true},
+		"evicted beside that row":       {[]gateLine{theirs, names(nil)}, true},
+		"it wrote since":                {[]gateLine{theirs, names(&stood), evictsNode("node-b", "node-c")}, false},
+		"it was readmitted by one gone": {[]gateLine{theirs, evictsNode("node-a", "node-c"), names(&stood), readmitsNode("node-c", "node-b")}, false},
+		"nobody evicted it":             {[]gateLine{theirs}, false},
+	} {
+		s := standingsOn(t, listingProbe{}, gateLog(tc.lines...), rowsAt(t, 0, reanchorCreated, 0).Reader())
+		register := statelog.Register{Walks: &statelog.GoneWalks{}, Stands: func(context.Context, string) (statelog.PeerStands, error) {
+			return statelog.PeerStands{}, fmt.Errorf("node-b's row: %w", coord.ErrPositionsUnreadable)
+		}}
+		if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone != tc.gone {
+			t.Errorf("beside a row that can't be read, %s: node-b is gone: %v (%v), want %v", name, gone, err, tc.gone)
+		}
+		register.Passing = true
+		as := statelog.Register{Passing: true, Walks: &statelog.GoneWalks{}, Stands: func(context.Context, string) (statelog.PeerStands, error) { return stood, nil }}
+		want, err := s.Gone(t.Context(), "node-b", as, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || name != "evicted beside that row" && gone != want || gone && !tc.gone {
+			t.Errorf("to a reanchor beside that row, %s: node-b is gone: %v (%v), want %v", name, gone, err, want)
+		}
+	}
 	unread := errors.New("the register can't be read")
 	s := standingsOn(t, listingProbe{}, gateLog(names(&stood)), rowsAt(t, 0, reanchorCreated, 0).Reader())
 	if gone, err := s.Gone(t.Context(), "node-b", statelog.Register{
@@ -215,6 +252,106 @@ func TestAPeerIsLookedForAgainOnceTheLogIsRestored(t *testing.T) {
 			}
 			asked(false)
 		})
+	}
+}
+
+// evictedProbe is the evicting probe whose rows hold node-b evicted at that instant.
+type evictedProbe struct {
+	evictingProbe
+	at time.Time
+}
+
+func (p evictedProbe) Evictions(context.Context, store.ReplicatedReader) ([]statelog.EvictionRow, error) {
+	return []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: p.at}}, nil
+}
+
+// A ROW THAT GOES BAD TAKES NOTHING BACK THAT IT SHOWED: the eviction it spoke against lets nobody past its node, by whichever
+// record or rows that eviction is known, until the row reads again and a beat took it back. Another eviction does. Who asks beside the
+// beat takes nothing back: its answer may rest on a row from before the one that showed it.
+//
+// Mutations: remember nothing; take it back with every answer; know the eviction by its sequence; compare the instants to the
+// microsecond; hold it against every eviction.
+func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	stood := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 3, Seq: 1, StoredAt: reanchorCreated.Add(time.Second)}
+	wentOn, further := stood, stood
+	wentOn.Generation, further.Generation = 4, 5
+	late := 1500 * time.Microsecond
+	first := reanchorCreated.Add(time.Second + late)
+	names := func(at *statelog.PeerStands) gateLine {
+		return gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: at}
+	}
+	carries := gateLine{writer: "node-c", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}, carries: "node-b", carried: first}
+	unread := fmt.Errorf("node-b's row: %w", coord.ErrPositionsUnreadable)
+	log := func(trim []uint64, lines ...gateLine) *reanchorLog {
+		l := gateLogLate(late, lines...)
+		l.forget(trim...)
+		return l
+	}
+	rowsHold := evictedProbe{at: first.Truncate(time.Millisecond)}
+	for name, tc := range map[string]struct {
+		was  *statelog.PeerStands // where the eviction has it, stood where nil
+		row  statelog.PeerStands  // as it last read
+		then *reanchorLog         // the log once it can't be read
+		by   statelog.Domain      // and whose rows
+		read int                  // how much of that log they read
+		beat bool                 // a beat took it back by that row
+		gone bool
+	}{
+		"it went on":                             {row: wentOn, then: log(nil, names(&stood)), by: listingProbe{}},
+		"it went on, and these rows read that":   {row: wentOn, then: log(nil, names(&stood)), by: rowsHold, read: 1},
+		"it did, and the log lost the eviction":  {row: wentOn, then: log([]uint64{1}, names(&stood), evictsNode("node-c", "node-d")), by: rowsHold, read: 1},
+		"it did, and a third node carries it on": {row: wentOn, then: log([]uint64{1}, names(&stood), carries), by: listingProbe{}},
+		"it did, and is evicted again":           {row: wentOn, then: log(nil, names(&stood), names(nil)), by: listingProbe{}, gone: true},
+		"readmitted and evicted again since": {row: wentOn, then: log(nil, names(&stood), readmitsNode("node-a", "node-b"), names(nil)),
+			by: listingProbe{}, gone: true},
+		"it is as the eviction names it":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}, beat: true, gone: true},
+		"it is so again, past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}, beat: true, gone: true},
+		"somebody asked by an older row":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}},
+		"by an older one past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			was := cmp.Or(tc.was, &stood)
+			row, rowErr := further, error(nil)
+			register := statelog.Register{Walks: &statelog.GoneWalks{}, Against: &statelog.SpokeAgainst{},
+				Stands: func(context.Context, string) (statelog.PeerStands, error) { return row, rowErr }}
+			asked := func(when string, d statelog.Domain, log *reanchorLog, read int, want bool) {
+				t.Helper()
+				s := standingsOn(t, d, log, rowsAt(t, uint64(read), reanchorCreated, 0).Reader())
+				if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone != want {
+					t.Errorf("%s node-b is gone: %v (%v), want %v", when, gone, err, want)
+				}
+			}
+			asked("beside a row that shows it went on", listingProbe{}, log(nil, names(was)), 0, false)
+			row = tc.row
+			asked("as the row last read", listingProbe{}, log(nil, names(was)), 0, tc.row == *was)
+			if tc.beat {
+				register.Against.Forget(listingProbe{}.Stream().Name, "node-b")
+			}
+			row, rowErr = statelog.PeerStands{}, unread
+			asked("once the row can't be read", tc.by, tc.then, tc.read, tc.gone)
+		})
+	}
+}
+
+// A ROW THAT HAS ITS NODE NOWHERE SPEAKS AGAINST NO EVICTION, whatever it says that the node had read once: it is as one that is gone.
+//
+// Mutation: go by all that the row says.
+func TestARowWithoutAPlaceSpeaksAgainstNoEviction(t *testing.T) {
+	t.Parallel()
+	stood := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 1, StoredAt: reanchorCreated.Add(time.Second)}
+	evicted := gateLog(gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: &stood})
+	row, rowErr := statelog.PeerStands{Row: &statelog.RowSaid{Stood: statelog.RowStood{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 9}}}, error(nil)
+	register := statelog.Register{Walks: &statelog.GoneWalks{}, Against: &statelog.SpokeAgainst{},
+		Stands: func(context.Context, string) (statelog.PeerStands, error) { return row, rowErr }}
+	s := standingsOn(t, listingProbe{}, evicted, rowsAt(t, 0, reanchorCreated, 0).Reader())
+	if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone {
+		t.Fatalf("the premise: beside a row that has it nowhere node-b, which stood past these rows, is gone: %v (%v)", gone, err)
+	}
+	row, rowErr = statelog.PeerStands{}, coord.ErrPositionsUnreadable
+	if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || !gone {
+		t.Errorf("once that row can't be read node-b is gone: %v (%v), want its eviction to stand", gone, err)
 	}
 }
 
@@ -430,5 +567,38 @@ func TestAGateOnALogBuiltAgainCountsWhereItsWriterStood(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A BUILD WITHOUT [statelog.PeerStands.SaidAt] READS THE PLACE BESIDE IT AS IT ALWAYS DID, as a rolling upgrade has both on one log. Each
+// domain's own reader is held to that with any key it doesn't know (statelogtest).
+//
+// Mutation: say the last word's place under other keys than a row's that read.
+func TestAPlaceSaidLastIsReadByABuildThatDoesntKnowTheMark(t *testing.T) {
+	t.Parallel()
+	at := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 9, StoredAt: reanchorCreated.Add(time.Second),
+		OpenerSeq: 7, OpenerStoredAt: reanchorCreated.Add(time.Minute), SaidAt: reanchorCreated.Add(time.Hour)}
+	wire, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wire), `"said_at"`) {
+		t.Fatalf("the place is written as %s, without its mark", wire)
+	}
+	var older struct {
+		StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
+		Generation      uint32    `json:"generation,omitempty"`
+		Seq             uint64    `json:"seq,omitempty"`
+		StoredAt        time.Time `json:"stored_at,omitzero"`
+		OpenerSeq       uint64    `json:"opener_seq,omitempty"`
+		OpenerStoredAt  time.Time `json:"opener_stored_at,omitzero"`
+	}
+	if err := json.Unmarshal(wire, &older); err != nil {
+		t.Fatalf("a build without the mark refuses the place: %v", err)
+	}
+	read := statelog.PeerStands{StreamCreatedAt: older.StreamCreatedAt, Generation: older.Generation, Seq: older.Seq,
+		StoredAt: older.StoredAt, OpenerSeq: older.OpenerSeq, OpenerStoredAt: older.OpenerStoredAt}
+	if !read.Same(at) {
+		t.Errorf("a build without the mark reads %+v, want the place %+v", read, at)
 	}
 }

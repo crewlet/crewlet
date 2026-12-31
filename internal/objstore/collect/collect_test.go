@@ -78,12 +78,29 @@ func (s *fakeSource) Required(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&fakeWalk{s: s}}
 }
 
-// Moved is the same walk: every reference the source names is a required
-// table's, and a store move walks the required tables too.
-func (s *fakeSource) Moved(at statelog.Position) []objstore.Walk { return s.Required(at) }
+// Named is each of among that the source names, every one of them a required table's.
+func (s *fakeSource) Named(_ context.Context, among []objstore.Key,
+	_ statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[objstore.Key]objstore.Reference{}
+	for _, k := range among {
+		if ref, ok := s.named[k]; ok {
+			out[k] = ref
+		}
+	}
+	return out, !s.incomplete, nil
+}
 
-// StoredBytes counts nothing: no case here is about the storage limit.
-func (s *fakeSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Expendable is none of among: every reference the source names is a required table's.
+func (s *fakeSource) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, nil
+}
+
+// Stored counts nothing: no case here is about the storage limit.
+func (s *fakeSource) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // fakeWalk is a [fakeSource]'s walk, keyset-paged on the key as a table's is.
 type fakeWalk struct {

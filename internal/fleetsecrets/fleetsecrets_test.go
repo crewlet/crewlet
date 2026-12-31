@@ -256,7 +256,7 @@ func TestTheOperatorsViewDoesNotReachTheEnginesKeys(t *testing.T) {
 
 	// A REKEY MOVES IT, and counts rather than names it.
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	rekeyed, err := rotated.Rekey(t.Context(), "k2")
+	rekeyed, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestTheOperatorsViewDoesNotReachTheEnginesKeys(t *testing.T) {
 	}
 	if held, err := rotated.Inventory(t.Context()); err != nil ||
 		held.Engine.StaleUnder("k2") != 0 {
-		t.Errorf("after the rekey %d engine keys are still under a retired key "+
+		t.Errorf("after the rekey %d engine keys are still under an older key "+
 			"(%v)", held.Engine.StaleUnder("k2"), err)
 	}
 	if got, err := rotated.Estate().Get(t.Context(), key); err != nil ||
@@ -326,9 +326,8 @@ func TestWithoutAKeyringEveryWriteAndReadIsRefused(t *testing.T) {
 	}
 }
 
-// A REKEY MOVES ONLY STALE ROWS AND REPORTS THE NAMES, which is what an
-// operator confirms before retiring the old key. A count cannot answer "which
-// one did not move".
+// A REKEY MOVES ONLY STALE ROWS AND REPORTS THE NAMES: a count cannot answer
+// "which one did not move".
 func TestARekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 	t.Parallel()
 	old := ring(t, "k1", "k2")
@@ -338,16 +337,16 @@ func TestARekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 
 	// The same key material, with k2 active.
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	moved, err := rotated.Rekey(t.Context(), "k2")
+	moved, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
-	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 0 {
-		t.Fatalf("moved = %v, want both names", moved)
+	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 0 || moved.Under != "k2" {
+		t.Fatalf("moved = %+v, want both names, to the key that seals now", moved)
 	}
 	// A SECOND RUN IS A NO-OP, which is what makes this safe in a deploy
 	// script.
-	again, err := rotated.Rekey(t.Context(), "k2")
+	again, err := rotated.Rekey(t.Context())
 	if err != nil || len(again.Moved) != 0 || again.EngineKeys != 0 {
 		t.Fatalf("a second rekey moved %v (err %v), want nothing", again, err)
 	}
@@ -409,7 +408,7 @@ func TestARekeyNeverUndoesAWriteThatLandedWhileItRan(t *testing.T) {
 			t.Errorf("delete mid-pass: %v", err)
 		}
 	}
-	moved, err := rotated.Rekey(t.Context(), "k2")
+	moved, err := rotated.Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("Rekey: %v", err)
 	}
@@ -447,7 +446,7 @@ func TestARekeyKeepsWhoStoredEachRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	rotated := fleetsecrets.New(fleet, ring(t, "k2", "k1"))
-	if moved, err := rotated.Rekey(t.Context(), "k2"); err != nil ||
+	if moved, err := rotated.Rekey(t.Context()); err != nil ||
 		len(moved.Moved) != 1 {
 		t.Fatalf("Rekey moved %+v (%v), want the one row", moved, err)
 	}
@@ -468,8 +467,7 @@ func TestARekeyKeepsWhoStoredEachRow(t *testing.T) {
 }
 
 // A REKEY ABORTS ON A ROW IT CANNOT OPEN, rather than reporting success over
-// a secret that is now unreadable for ever — which is the state the operator
-// is about to retire the old key on the strength of.
+// a secret that is now unreadable for ever.
 func TestARekeyRefusesToLeaveARowBehind(t *testing.T) {
 	t.Parallel()
 	s, fleet := fleetStore(t, ring(t, "k1"))
@@ -479,7 +477,7 @@ func TestARekeyRefusesToLeaveARowBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.Rekey(t.Context(), "k1"); err == nil {
+	if _, err := s.Rekey(t.Context()); err == nil {
 		t.Fatal("a rekey reported success while leaving a row under a key " +
 			"this node cannot open")
 	}
@@ -705,40 +703,122 @@ func TestAnEngineRowIsRewrittenOnlyAtTheVersionItWasReadAt(t *testing.T) {
 		secrets.SourceMCPSignIn, clock); err != nil || wrote {
 		t.Fatalf("a swap at a version that moved wrote=%t (%v), want a lost race", wrote, err)
 	}
-	if held, _, err := estate.Held(t.Context(), name); err != nil || held.Value != "grant-2" {
+	held, _, err := estate.Held(t.Context(), name)
+	if err != nil || held.Value != "grant-2" {
 		t.Errorf("after the lost race the row reads %q (%v), want the first swap's", held.Value, err)
 	}
-	if removed, err := estate.Delete(t.Context(), name); err != nil || !removed {
-		t.Fatalf("Delete: (%v, %v)", removed, err)
+	if removed, err := estate.DeleteAt(t.Context(), name, first.Version); err != nil || removed {
+		t.Errorf("a delete at a version that moved removed=%t (%v), want a lost race", removed, err)
+	}
+	if removed, err := estate.DeleteAt(t.Context(), name, held.Version); err != nil || !removed {
+		t.Fatalf("DeleteAt: (%v, %v)", removed, err)
 	}
 	if wrote, err := estate.Swap(t.Context(), name, "grant-3", first.Version+1, nodeA,
 		secrets.SourceMCPSignIn, clock); err != nil || wrote {
 		t.Errorf("a swap over a deleted row wrote=%t (%v), want a lost race", wrote, err)
 	}
-	if removed, err := estate.Delete(t.Context(), name); err != nil || removed {
+	if removed, err := estate.DeleteAt(t.Context(), name, held.Version); err != nil || removed {
 		t.Errorf("deleting an absent row reported removed=%t (%v)", removed, err)
 	}
 }
 
-// THE ENGINE'S VIEW NAMES ONE OWNER'S ROWS, never another's and never an
-// operator's: whoever deletes what it kept goes by that list.
-func TestTheEnginesViewNamesOneOwnersRows(t *testing.T) {
+// sealed is the name of every row the fleet holds, the operator's and the engine's.
+func sealed(t *testing.T, fleet coord.Fleet) []string {
+	t.Helper()
+	rows, err := fleet.SecretValues(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// EACH VIEW DELETES ITS OWN ROWS: the engine's one owner's, never another's and never an
+// operator's, and the operator's none of the engine's, whatever a caller matches.
+func TestADeleteOfWhatMatchesStaysInItsView(t *testing.T) {
 	t.Parallel()
-	s, _ := fleetStore(t, ring(t, "k1"))
+	s, fleet := fleetStore(t, ring(t, "k1"))
 	for _, name := range []string{"mcp/linear/refresh", "module/module_hub/access", "module/module_depot/access"} {
 		mustCreate(t, s.Estate(), name, "v")
 	}
 	if err := s.Set(t.Context(), "MODULE_DEPOT__KEY", "v", sam, secrets.SourceAPI, clock); err != nil {
 		t.Fatal(err)
 	}
-	names, err := s.Estate().Names(t.Context(), "module")
-	slices.Sort(names)
-	if want := []string{"module/module_depot/access", "module/module_hub/access"}; err != nil || !slices.Equal(names, want) {
-		t.Errorf("the modules' rows are %q (%v), want %q", names, err, want)
-	}
+	all := func(string) bool { return true }
 	for _, owner := range []string{"", "MODULE", "modul"} {
-		if names, err := s.Estate().Names(t.Context(), owner); !errors.Is(err, secrets.ErrInvalidName) {
-			t.Errorf("the rows of %q are %q (%v)", owner, names, err)
+		if err := s.Estate().DeleteWhile(t.Context(), owner, nil, all); !errors.Is(err, secrets.ErrInvalidName) {
+			t.Errorf("deleting the rows of %q says %v", owner, err)
+		}
+	}
+	if err := s.Estate().DeleteWhile(t.Context(), "module", nil, func(name string) bool { return !strings.Contains(name, "hub") }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sealed(t, fleet), []string{"MODULE_DEPOT__KEY", "mcp/linear/refresh", "module/module_hub/access"}; !slices.Equal(got, want) {
+		t.Errorf("the engine's delete left %q, want %q", got, want)
+	}
+	if err := s.UnsetWhile(t.Context(), nil, all); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sealed(t, fleet), []string{"mcp/linear/refresh", "module/module_hub/access"}; !slices.Equal(got, want) {
+		t.Errorf("the operator's delete left %q, want %q", got, want)
+	}
+}
+
+// sealingFleet seals another value under a name just before a delete reaches it.
+type sealingFleet struct {
+	coord.Fleet
+	before func()
+}
+
+func (f *sealingFleet) first() {
+	if before := f.before; before != nil {
+		f.before = nil
+		before()
+	}
+}
+
+func (f *sealingFleet) DeleteSecret(ctx context.Context, name string) (bool, error) {
+	f.first()
+	return f.Fleet.DeleteSecret(ctx, name)
+}
+
+func (f *sealingFleet) DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error) {
+	f.first()
+	return f.Fleet.DeleteSecretAt(ctx, name, version)
+}
+
+// WHAT IS SEALED BETWEEN THE ASKING AND THE DELETE STAYS once it is another connection's, and goes
+// too while the teardown still stands: one left behind goes on resolving.
+//
+// Mutation: delete by name alone, and the new connection's key goes.
+func TestATeardownDeletesWhatItReadAndNothingSealedSince(t *testing.T) {
+	t.Parallel()
+	over := errors.New("the disconnect is over")
+	for name, tc := range map[string]struct {
+		ends error
+		want []string
+	}{
+		"another connection's":  {over, []string{"DESK_KEY"}},
+		"the same connection's": {nil, []string{}},
+	} {
+		fleet := &sealingFleet{Fleet: coordmem.NewFleet()}
+		s := fleetsecrets.New(fleet, ring(t, "k1"))
+		set := func(value string) {
+			t.Helper()
+			if err := s.Set(t.Context(), "DESK_KEY", value, sam, secrets.SourceAPI, clock); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set("old")
+		var stands error
+		fleet.before = func() { set("new"); stands = tc.ends }
+		err := s.UnsetWhile(t.Context(), func(context.Context) error { return stands }, func(name string) bool { return name == "DESK_KEY" })
+		if got := sealed(t, fleet.Fleet); !errors.Is(err, tc.ends) || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v; left %q, want %q", name, err, got, tc.want)
 		}
 	}
 }
@@ -783,7 +863,7 @@ func TestAnOAuthGrantIsUnreachableFromTheOperatorsView(t *testing.T) {
 	}
 	s, _ := fleetStore(t, ring(t, "k1"))
 	for _, other := range []string{"GITLAB_TOKEN", "iamx/x", "mcp//refresh", "integration//refresh"} {
-		if _, err := s.Estate().Delete(t.Context(), other); !errors.Is(err, secrets.ErrInvalidName) {
+		if _, err := s.Estate().DeleteAt(t.Context(), other, 1); !errors.Is(err, secrets.ErrInvalidName) {
 			t.Errorf("the engine's view deleted %q (%v)", other, err)
 		}
 	}

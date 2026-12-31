@@ -59,8 +59,14 @@ type Pass struct {
 
 // Converge makes the secrets the engine makes for the connection, asks the
 // vendor whether the company's credentials work, and says what is left for a
-// person to do. An error is a look that saw nothing: it is made again.
+// person to do. An error is a look that saw nothing: it is made again. One that is the
+// vendor's silence says so in a person's words ([integration.Plain]).
 func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Finding, error) {
+	findings, err := c.converge(ctx, p)
+	return findings, c.plainly(err)
+}
+
+func (c *Connection) converge(ctx context.Context, p Pass) ([]integration.Finding, error) {
 	if !c.Made {
 		return nil, integration.ErrNotConfigured
 	}
@@ -114,14 +120,23 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		// can't tell half a form from one that does not work.
 		return findings, nil
 	}
+	var signIn []integration.Finding
 	if len(left) == 0 {
 		found, stands, err := c.signedIn(ctx, p)
-		if findings = append(findings, found...); err != nil || !stands {
-			return findings, err
+		if err != nil || !stands {
+			return append(findings, found...), err
 		}
+		signIn = found
 	}
 	checked, err := c.check(ctx, p)
 	no := refuses(checked)
+	if (err != nil || no) && !refuses(signIn) && len(left) == 0 {
+		// WHAT THE VENDOR TOOK BACK BEFORE ITS TIME shows only once it refuses a request.
+		if found, _, unread := c.signedIn(ctx, p); unread == nil && refuses(found) {
+			return append(findings, found...), nil
+		}
+	}
+	findings = append(findings, signIn...)
 	if slices.ContainsFunc(findings, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort }) {
 		// WHAT NOBODY ALLOWED IS WHY THE VENDOR SAYS NO, and is told once.
 		checked = slices.DeleteFunc(checked, func(f integration.Finding) bool { return f.Title == signInMayNot })
@@ -240,12 +255,12 @@ func (c *Connection) expiring(ends, now time.Time) []integration.Finding {
 	if !integration.ExpiresSoon(ends, now) {
 		return nil
 	}
-	remedy := "Create its replacement and paste it here"
+	subject, remedy := c.subject(""), "Create its replacement and paste it here"
 	if c.needsSignIn() != nil {
-		remedy = "Sign in again"
+		subject, remedy = c.signInSubject(), "Sign in again"
 	}
 	return []integration.Finding{{
-		Kind: integration.FindingCredentialExpiring, Subject: "integrations." + c.Name,
+		Kind: integration.FindingCredentialExpiring, Subject: subject,
 		Title: "Credential expires soon",
 		Detail: "What Crewlet signs in to " + c.Module.Title + " with ends on " + ends.Format(time.DateOnly) +
 			", and nothing works there from then on",
@@ -288,7 +303,7 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		f.Detail = c.Module.Title + " knows what Crewlet signs in with, and does not let it do what is needed"
 		f.Remedy = "Give it the access the steps name, or paste one that has it"
 		if no.SignIn {
-			f.Title = signInMayNot
+			f.Subject, f.Title = c.signInSubject(), signInMayNot
 			f.Detail = c.Module.Title + " knows who signed in for the company, and does not let them do what is needed"
 			f.Remedy = "Sign in as somebody who may, and allow all that is asked for"
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
 )
@@ -40,6 +41,10 @@ type ModuleConnections interface {
 	// Uses is what agent has of connection. It fails where the company has no such
 	// connection.
 	Uses(ctx context.Context, connection, agent string) (ModuleUse, error)
+
+	// LevelName is what the company calls the level that agent has at connection, empty where
+	// it has none or nobody here knows its name.
+	LevelName(ctx context.Context, connection, agent string) (string, error)
 
 	// Send sends r as connection's.
 	Send(ctx context.Context, connection string, r *module.Request, to call.For) (*call.Answer, error)
@@ -338,7 +343,7 @@ func parts(reads []module.Kept, whole bool, answer *call.Answer) string {
 	}
 	parts := map[string]any{}
 	for _, part := range reads {
-		switch all := part.From.Values(answer.Doc); len(all) {
+		switch all := part.From.All(answer.Doc); len(all) {
 		case 0:
 		case 1:
 			parts[part.Name] = all[0]
@@ -403,7 +408,7 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 	if no.Unsure {
 		return t.unsure(err, sentence("it was sent, and no answer said whether it was.", t.appSays(turn, no)))
 	}
-	class, why, helps, again := t.no(turn, no)
+	class, why, helps, again := t.no(ctx, turn, no)
 	return refusedBy(class, err, sentence(t.Name()+" wasn't done: "+why, helps, again))
 }
 
@@ -424,28 +429,36 @@ func (t *ModuleTool) oneFailed(ctx context.Context, turn *turnctx.Turn, err erro
 	case no.Unsure:
 		return sentence("It was sent, and no answer said whether it was done.", t.appSays(turn, no)), whole.Cause
 	}
-	_, why, helps, _ := t.no(turn, no)
+	_, why, helps, _ := t.no(ctx, turn, no)
 	return sentence(why, helps), whole.Cause
 }
 
 // no is a request's no: what the app makes of it, who can help, and what comes of calling
 // again.
-func (t *ModuleTool) no(turn *turnctx.Turn, err *call.Error) (class tools.Refusal, why, helps, again string) {
-	app, on := t.at(err.OfBase)
+func (t *ModuleTool) no(ctx context.Context, turn *turnctx.Turn, err *call.Error) (class tools.Refusal, why, helps, again string) {
+	app, place := t.at(err.OfBase)
 	class, why = tools.RefusalUnavailable, "doesn't answer, or failed"
 	again = "Try again later."
 	const until = "Trying again changes nothing until then."
 	switch err.Outcome {
 	case module.Refused:
 		class, why, again = tools.RefusalConflict, "doesn't take the key it was sent", until
-		helps = "A person has to replace it under Settings, Integrations, " + on + ". Tell them."
+		helps = "A person has to replace it under " + place + ". Tell them."
 		if err.SignIn {
 			why = "doesn't take the company's sign-in any more"
-			helps = "A person has to sign in again under Settings, Integrations, " + on + ". Tell them."
+			helps = "A person has to sign in again under " + place + ". Tell them."
 		}
 	case module.Forbidden:
 		class, why, again = tools.RefusalForbidden, "doesn't let this account do it", until
 		helps = "Who runs " + app + " can change that."
+		switch company, level := t.asWhom(ctx, turn); {
+		case err.OfBase || err.SignIn:
+		case company:
+			why = "doesn't let the company's account do it"
+		case level != "":
+			// NEVER THAT IT IS WHY: the app says no for reasons of its own as well.
+			helps += " Crewlet has you at " + level + " there: if that is why, an administrator can change it."
+		}
 	case module.Gone:
 		class, why, again = tools.RefusalNotFound, "has nothing there", ""
 	case module.Busy:
@@ -457,6 +470,27 @@ func (t *ModuleTool) no(turn *turnctx.Turn, err *call.Error) (class tools.Refusa
 		class, why, again = tools.RefusalInvalid, "doesn't take this request", ""
 	}
 	return class, sentence(app+" "+why+".", t.appSays(turn, err)), helps, again
+}
+
+// asWhom is whose account the app said no to: the company's, or else the agent's own, with
+// the level the company has it at as far as anybody knows that.
+//
+// NO LEVEL IS WHY THE COMPANY'S ACCOUNT MAY NOT: an agent whose level has not the tool is
+// refused before anything is sent ([ModuleTool.refusal]).
+func (t *ModuleTool) asWhom(ctx context.Context, turn *turnctx.Turn) (company bool, level string) {
+	agent := turn.Handle()
+	use, err := t.connections.Uses(ctx, t.connection, agent)
+	switch {
+	case t.of.AsCompany(), t.def.By != module.ByProgram && !t.of.NeedsOwn(t.def), err == nil && use.AsCompany:
+		return true, ""
+	case err != nil:
+		return false, ""
+	}
+	name, err := t.connections.LevelName(ctx, t.connection, agent)
+	if err != nil {
+		return false, "" // it is said beside the app's no, which stands without it
+	}
+	return false, provenance.Quoted(turn.FenceBoundary(), name, maxModuleSays)
 }
 
 // appSays is the app's own sentence about its answer, as nobody's order.
@@ -478,13 +512,14 @@ func (t *ModuleTool) unsure(err error, why string) tools.Result {
 // maxModuleSays bounds an app's own sentence in what an agent is told.
 const maxModuleSays = 300
 
-// at is the app that a connection is to, and its name: of the tool's own, or of the one
-// that rests on.
-func (t *ModuleTool) at(base bool) (app, connection string) {
+// at is the app that a connection is to, and where a person finds that connection: of the
+// tool's own, or of the one that rests on.
+func (t *ModuleTool) at(base bool) (app, place string) {
+	of, connection := t.of, t.connection
 	if base {
-		return t.of.Base.Title, t.base
+		of, connection = of.Base, t.base
 	}
-	return t.of.Title, t.connection
+	return of.Title, seataccess.ConnectionPlace(module.ConnectionName(of.Title, of.Ref(), connection))
 }
 
 // missing says what a request has nothing to put in place of, and whose it is
@@ -505,13 +540,13 @@ func (t *ModuleTool) missing(no *module.Missing, err error) tools.Result {
 	if of == "agent" {
 		whose = "your own "
 	}
-	app, on := t.at(no.OfBase())
+	app, place := t.at(no.OfBase())
 	if _, kept := t.of.Find(no.Place); kept != nil && kept.SignIn != nil {
 		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: nobody has signed in to %s for the company yet. A "+
-			"person does under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
-			t.Name(), app, on))
+			"person does under %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+			t.Name(), app, place))
 	}
 	return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: %s at %s is not there yet. A person fills it in "+
-		"under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
-		t.Name(), whose+label, app, on))
+		"under %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+		t.Name(), whose+label, app, place))
 }

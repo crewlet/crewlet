@@ -32,10 +32,8 @@ const BoxUser = "run"
 // (config.DefaultMinAge, the trim's replay window) bounds the one case the
 // row cannot, a live row whose box is gone, which the completion poll or the
 // seat's next holder settles sooner; a copied token is worthless past either.
-// It floors a keyring rotation's last step, as an old key dropped sooner
-// refuses running boxes' pushes (docs/concepts/secret-store.md), and is a
-// ceiling: with sandbox.KeptBoxMaxAge and the clocks' error it may not pass
-// gitlet.PruneGrace, held at compile time in land.go ([Server.forged]).
+// It has a ceiling: with sandbox.KeptBoxMaxAge and the clocks' error it may not
+// pass gitlet.PruneGrace, held at compile time in land.go ([Server.forged]).
 const RunTokenTTL = 7 * 24 * time.Hour
 
 // BoxRunRef names a run's ONE job: the row's key (the turn's run id) and the
@@ -65,7 +63,7 @@ type BoxTokens struct{ signer *runtoken.Signer }
 // node that launched a run and the Gitlet node its box dials derive one key,
 // and a rotation in flight verifies by every key the ring still holds. clock
 // is the engine's FleetTime().
-func NewBoxTokens(m runtoken.Material, clock fleettime.Clock) (*BoxTokens, error) {
+func NewBoxTokens(m runtoken.Source, clock fleettime.Clock) (*BoxTokens, error) {
 	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, err

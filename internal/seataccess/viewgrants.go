@@ -100,13 +100,14 @@ func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
 }
 
 // VendorStep is what a person adds to the company's own connection at a vendor
-// (Google Cloud's provisioner, say): Crewlet grants only what it holds.
+// (to an identity that may grant only the roles on its list, say): Crewlet
+// grants only what it holds.
 type VendorStep struct {
 	// Label says the step, naming the vendor.
 	Label string `json:"label"`
 
 	// Add is each permission to add, as the vendor shows it.
-	Add []string `json:"add"`
+	Add []string `json:"add" untrusted:"name"`
 
 	// URL is where, from the catalogue's engine-built [GrantEntry.ActionURL].
 	URL string `json:"url,omitempty" link:"engine"`
@@ -144,8 +145,8 @@ type LookupEntry struct {
 	// ID is the vendor's name a grant stores; Name how a person finds it; Group its
 	// heading.
 	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Group string `json:"group,omitempty"`
+	Name  string `json:"name" untrusted:"name"`
+	Group string `json:"group,omitempty" untrusted:"name"`
 
 	// Write is a permission that changes things, so granting it asks a step-up.
 	Write bool `json:"write"`
@@ -155,9 +156,9 @@ type LookupEntry struct {
 
 	// Grantable is "Yes", or why the connection cannot grant it yet; Missing is what
 	// to add at the vendor, and ActionURL where.
-	Grantable string `json:"grantable"`
-	Missing   string `json:"missing,omitempty"`
-	ActionURL string `json:"action_url,omitempty"`
+	Grantable string `json:"grantable" untrusted:"fence"`
+	Missing   string `json:"missing,omitempty" untrusted:"name"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
 }
 
 // lookupEntry is e as a lookup answers it for a seat on level.
@@ -169,7 +170,7 @@ func lookupEntry(offer Options, e GrantEntry, level string) LookupEntry {
 	case heldByLevel(offer, e.InLevel, level):
 		out.Level = "Already in this agent's level"
 	default:
-		out.Level = inLevelName(offer, e.InLevel) + " and above"
+		out.Level = offer.LevelName(e.InLevel) + " and above"
 	}
 	if e.Unavailable != "" {
 		out.Grantable = e.Unavailable
@@ -264,7 +265,7 @@ func entryWords(offer Options, e GrantEntry, level string) string {
 	case heldByLevel(offer, e.InLevel, level):
 		facts = append(facts, "already in this agent's level")
 	default:
-		facts = append(facts, "in the "+inLevelName(offer, e.InLevel)+" level and above")
+		facts = append(facts, "in the "+offer.LevelName(e.InLevel)+" level and above")
 	}
 	words := e.Name + " (" + strings.Join(facts, ", ") + ")"
 	if e.Unavailable == "" {
@@ -278,14 +279,6 @@ func entryWords(offer Options, e GrantEntry, level string) string {
 		}
 	}
 	return words
-}
-
-// inLevelName is the vendor's name for an entry's lowest level, else its id.
-func inLevelName(offer Options, id string) string {
-	if l, _, ok := offer.Level(id); ok && l.Name != "" {
-		return l.Name
-	}
-	return id
 }
 
 // grantableWords counts the catalogue beside a seat's level.

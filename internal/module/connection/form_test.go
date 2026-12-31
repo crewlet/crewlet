@@ -76,6 +76,8 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	}
 	if r := form["country"]; r.Format != "two small letters" {
 		t.Errorf("the country's form is said as %q", r.Format)
+	} else if r.Pattern == "" {
+		t.Error("the country has no pattern, so a wrong one is first said at the save")
 	}
 	if r := form["tags"]; r.Shape != setup.ShapeLines {
 		t.Errorf("the tags are typed as %q", r.Shape)
@@ -201,6 +203,29 @@ func TestTheFormHasBesideATextWhatItIsWrittenFrom(t *testing.T) {
 	}
 }
 
+// ONLY A SCRIPT PRINTS ANYTHING. What proves a text that is pasted at the vendor is what the
+// vendor's page shows then, so the form names the boxes that it goes in.
+func TestTheFormSaysWhatProvesATextToRun(t *testing.T) {
+	t.Parallel()
+	const written = "        language: sh\n"
+	more := "    team: {kind: text, label: Team ID}\n    note: {kind: text, label: Note, optional: true}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    anchor:\n"
+	checked := strings.Replace(moduletest.Cloud, "    key: {secret: true, make: es256}\n", "    key: {secret: true, make: es256}\n  check: {by: program}\n", 1)
+	in := func(language, definition string) string {
+		return strings.Replace(definition, written, "        language: "+language+"\n", 1)
+	}
+	for name, c := range map[string]struct{ definition, note string }{
+		"a script":               {checked, "It is tested with the last line that the script prints."},
+		"one for a database":     {in("sql", checked), "It is tested with the last line that the script prints."},
+		"a key to paste":         {in("text", checked), "It is tested with the trust anchor."},
+		"one that brings three":  {in("text", strings.Replace(checked, "    anchor:\n", more, 1)), "It is tested with the team ID and the trust anchor."},
+		"where nothing is asked": {moduletest.Cloud, "Nothing proves it before it is used."},
+	} {
+		if note := asked(t, connected(t, c.definition, ""), nil)["authority"].CheckNote; note != c.note {
+			t.Errorf("%s: it says %q, want %q", name, note, c.note)
+		}
+	}
+}
+
 // WHAT IS TYPED IS HELD TO THE MODULE'S OWN RULE before it is saved, in the
 // module's words. A name to read it from is judged when it is read.
 func TestTheFormJudgesWhatIsTyped(t *testing.T) {
@@ -238,8 +263,11 @@ const (
 )
 
 // THERE IS ONE TEST TO PRESS, whatever is chosen: on the last secret that is
-// always asked, or on each choice's own where none is. It names what has to be
+// always asked, or on each choice's own where none is, and under an answer that asks
+// for no secret on the last setting that it does ask for. It names what has to be
 // typed first, and every other secret of the check says what it is tested with.
+//
+// Mutations: give an answer without a secret no Test; offer its Test under the others too.
 func TestTheFormHasOneTest(t *testing.T) {
 	t.Parallel()
 	const audit = "    audit_key: {kind: secret, label: Audit key, only: {plan: pro}}\n"
@@ -250,20 +278,24 @@ func TestTheFormHasOneTest(t *testing.T) {
 		definition string
 		with       map[string][]string // each field with a Test, and what it needs
 		notes      map[string]string
+		when       map[string]setup.Gate // the answers its Test is offered under, where it is asked for under more
 	}{
 		"a secret that is always asked": {
 			moduletest.Desk,
 			map[string][]string{"key": {"url", "plan"}},
 			map[string]string{"audit_key": "It is tested with the API key."},
+			nil,
 		},
 		"two that are": {
 			strings.Replace(moduletest.Desk, audit, "    audit_key: {kind: secret, label: Audit key}\n", 1),
 			map[string][]string{"audit_key": {"url", "key"}},
 			map[string]string{"key": "It is tested with the audit key."},
+			nil,
 		},
 		"each choice's own": {
 			strings.Replace(moduletest.Desk, key, "    key: {kind: secret, label: API key, only: {plan: team}}\n", 1),
 			map[string][]string{"key": {"url", "plan"}, "audit_key": {"url", "plan"}},
+			nil,
 			nil,
 		},
 		"two of one choice's own": {
@@ -272,35 +304,76 @@ func TestTheFormHasOneTest(t *testing.T) {
 				`"{company.audit_key}"`, `"{company.audit_key}", X-Audit-Pass: "{company.audit_pass}"`),
 			map[string][]string{"key": {"url", "plan"}, "audit_pass": {"url", "plan", "audit_key"}},
 			map[string]string{"audit_key": "It is tested with the audit pass."},
+			nil,
+		},
+		"none under one of the choices": {
+			desk(t, key, "    key: {kind: secret, label: API key, only: {plan: pro}}\n"),
+			map[string][]string{"audit_key": {"url", "plan", "key"}, "plan": {"url"}},
+			map[string]string{"key": "It is tested with the audit key."},
+			map[string]setup.Gate{"plan": {Field: "plan", In: []string{"team"}}},
+		},
+		"none under two of three": {
+			desk(t, key, "", audit, "    page: {kind: text, label: Page, only: {plan: free}}\n"+audit, `X-Api-Key: "{company.key}", `, "",
+				"        - {value: pro,", "        - {value: free, label: Free, with: {page: free}}\n        - {value: open, label: Open, with: {page: open}}\n        - {value: pro,",
+				"    get: \"{company.url}/api/team\"\n", "    get: \"{company.url}/api/team\"\n    query: {page: \"{company.page}\"}\n"),
+			map[string][]string{"audit_key": {"url", "plan"}, "page": {"url", "plan"}, "plan": {"url"}},
+			nil,
+			map[string]setup.Gate{"plan": {Field: "plan", In: []string{"team", "open"}}},
+		},
+		"none with a switch off": {
+			desk(t, key, "", audit, "    whole: {kind: toggle, label: Everything}\n    audit_key: {kind: secret, label: Audit key, only: {whole: true}}\n",
+				`X-Api-Key: "{company.key}", `, ""),
+			map[string][]string{"audit_key": {"url"}, "url": nil},
+			nil,
+			map[string]setup.Gate{"url": {Field: "whole", In: []string{"false"}}},
 		},
 		"one a token is fetched with": {
 			desk(t, "    team: {label: Team}\n", "    team: {label: Team}\n"+pass,
 				`X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.pass}"`, "\nauth:\n", "\nauth:\n"+trade),
 			map[string][]string{"key": {"url", "plan"}},
 			map[string]string{"audit_key": "It is tested with the API key."},
+			nil,
+		},
+		"a secret that may be left out": {
+			desk(t, key, "    key: {kind: secret, label: API key, optional: true}\n", audit, "", `, X-Audit-Key: "{company.audit_key}"`, ""),
+			map[string][]string{"url": nil},
+			map[string]string{"key": "It is tested with the address."},
+			nil,
+		},
+		"a second one that may be": {
+			strings.Replace(moduletest.Desk, audit, "    audit_key: {kind: secret, label: Audit key, optional: true}\n", 1),
+			map[string][]string{"key": {"url"}},
+			map[string]string{"audit_key": "It is tested with the API key."},
+			nil,
 		},
 		"answers that may be left out": {
 			desk(t, "    get: \"{company.url}/api/team\"\n",
 				"    get: \"{company.url}/api/team\"\n    query: {country: \"{company.country}\", quiet: \"{company.quiet}\"}\n"),
 			map[string][]string{"key": {"url", "plan"}},
 			nil,
+			nil,
 		},
 		"none in the check": {
 			strings.NewReplacer("    get: \"{company.url}/api/team\"\n", "    get: \"{company.url}/api/status\"\n    as: nobody\n").Replace(moduletest.Desk),
 			map[string][]string{"url": nil},
 			map[string]string{"key": "Nothing proves it before it is used."},
+			nil,
 		},
 		"no check": {
 			unchecked, map[string][]string{},
 			map[string]string{"key": "Nothing proves it before it is used."},
+			nil,
 		},
 	} {
 		c := connected(t, tc.definition, "")
 		form := asked(t, c, nil)
-		got := map[string][]string{}
+		got, when := map[string][]string{}, map[string]setup.Gate{}
 		for field, r := range form {
 			if r.Checkable {
 				got[field] = r.CheckWith
+			}
+			if r.CheckWhen != nil {
+				when[field] = *r.CheckWhen
 			}
 			// A field with no Test on the form is refused one.
 			_, err := c.Probe("", variables{}.read, connection.Means{})(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
@@ -311,6 +384,9 @@ func TestTheFormHasOneTest(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.with) {
 			t.Errorf("%s: the tests are %q, want %q", name, got, tc.with)
 		}
+		if len(when)+len(tc.when) > 0 && !reflect.DeepEqual(when, tc.when) {
+			t.Errorf("%s: they are offered under %v, want %v", name, when, tc.when)
+		}
 		for field, want := range tc.notes {
 			if note := form[field].CheckNote; note != want {
 				t.Errorf("%s: %s says %q, want %q", name, field, note, want)
@@ -319,12 +395,24 @@ func TestTheFormHasOneTest(t *testing.T) {
 	}
 }
 
+// THE FORM DOESN'T REPEAT WHAT THE MODULE IS, which stands above it on the module's page.
+func TestAModulesGuideDoesNotRepeatItsSummary(t *testing.T) {
+	t.Parallel()
+	c := connected(t, moduletest.Desk, "integrations:\n  desk: {}\n")
+	if c.Module.Summary == "" {
+		t.Fatal("the premise: the module says what it is")
+	}
+	if got := c.Guide(nil).Summary; got != "" {
+		t.Errorf("the form begins with %q, which the page says already", got)
+	}
+}
+
 // THE STEPS NAME WHAT THE FORM ASKS, for the form to fill as it is typed.
 func TestTheStepsAreFilledByTheForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n")
-	guide := c.Guide()
-	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
+	guide := c.Guide(nil)
+	if len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
 		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce("", nil))
 	}
 	var links []string

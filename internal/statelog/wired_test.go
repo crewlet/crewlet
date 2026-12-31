@@ -330,7 +330,7 @@ func (n *wiredNode) read(ctx context.Context) (statelog.Position, error) {
 func (n *wiredNode) reader(tb testing.TB, waiter statelog.Waiter) *statelog.Reader {
 	tb.Helper()
 	r, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: probeDomain{}, Spec: n.spec, Mode: statelog.ModeNormal,
+		Domain: probeDomain{}, Spec: n.spec,
 		DB: n.estate, Index: n.index, Waiter: waiter,
 		Health: func() (statelog.Health, error) {
 			h := healthy()

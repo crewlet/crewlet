@@ -148,9 +148,6 @@ func TestTheDoorSaysNoAtEachQuestion(t *testing.T) {
 			"C: .", "S: 550 5.7.1 No",
 			"C: MAIL FROM:<>", "S: 250 ",
 		)...)
-		if door.unheard != 0 {
-			t.Error("the door is told that nobody heard an answer that was heard")
-		}
 	})
 }
 
@@ -270,9 +267,6 @@ func TestAYesToAMessageThatWasNotReadIsNone(t *testing.T) {
 				"C: QUIT", "C: RSET", "C: last", "C: .", "S: 451 4.3.0 ",
 				"C: NOOP", "S: 250 ",
 			)...)
-			if door.unheard != 1 {
-				t.Errorf("the door was told %d times that its yes was not heard, want once", door.unheard)
-			}
 		})
 	}
 	// Its no needs no whole message, and is given behind the end of it.
@@ -283,9 +277,6 @@ func TestAYesToAMessageThatWasNotReadIsNone(t *testing.T) {
 		"C: QUIT", "C: .", "S: 554 5.7.1 Not this one",
 		"C: NOOP", "S: 250 ",
 	)...)
-	if door.unheard != 0 {
-		t.Error("the door is told that nobody heard a no that was heard")
-	}
 }
 
 // TestTheOrderOfCommands is RFC 5321 section 4.1.4: what comes too early is 503, and

@@ -262,25 +262,20 @@ func (m SeatHarnessMemory) OpenHarnessFile(ctx context.Context, f executordomain
 }
 
 // ExecutorSessions is the store a session's sealed bytes stream into and out
-// of: the fleet's object store, sealed under the Tier A keyring's stream
+// of: the fleet's object store, sealed under the fleet's keys in their stream
 // format. Nil on a node with no object store, which captures and restores no
 // session; an error where the keyring cannot seal a stream (a key id no header
 // can name), the operator's to fix.
 //
-// THE TIER A KEYRING, so one rotation covers it, the secret store and the
-// state-log signatures. A session sealed under a dropped key reads as
-// executordomain.ErrUnreadable; GET /secrets' census of sessions by key
-// (`executor_values`) is what an operator waits out before dropping one.
+// UNDER THE SAME KEYS AS THE SECRET STORE and the state-log signatures, so a new
+// one covers them all. A session under a key that this node hasn't reads as
+// executordomain.ErrUnreadable; GET /secrets counts them by key (`executor_values`).
 func (e *Engine) ExecutorSessions() (*executordomain.SessionStore, error) {
 	objects := e.Objects()
-	if objects == nil || e.boot == nil {
+	if objects == nil || e.keys == nil {
 		return nil, nil
 	}
-	ring, err := e.boot.Secrets.Keyring()
-	if err != nil {
-		return nil, fmt.Errorf("engine: executor sessions: %w", err)
-	}
-	sealer, err := secrets.NewStreamSealer(ring)
+	sealer, err := secrets.NewStreamSealer(e.keys.Sealing())
 	if err != nil {
 		return nil, fmt.Errorf("engine: executor sessions: %w", err)
 	}
@@ -555,13 +550,12 @@ func parseExpiryItem(id string) (handle, turn, conversationKey string, ok bool) 
 }
 
 // executorSource is the executor sessions' source for the trash reaper on this
-// node, false where this node writes nothing: a mode that publishes nothing, a
-// core runtime without the executor's sides, or a node with no fleet store to
-// read the live runs from.
+// node, false on a core runtime without the executor's sides, or a node with no
+// fleet store to read the live runs from.
 func (e *Engine) executorSource() (executorTrash, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.executorReader == nil ||
-		c.executorWriter == nil || e.backends == nil || e.backends.Fleet == nil {
+	if c == nil || c.executorReader == nil || c.executorWriter == nil ||
+		e.backends == nil || e.backends.Fleet == nil {
 		return executorTrash{}, false
 	}
 	return executorTrash{reader: c.executorReader, writer: c.executorWriter,

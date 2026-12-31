@@ -928,7 +928,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
 	user = beside.then(user)
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around, colleagues), meets))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err
@@ -1126,7 +1126,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	colleagues := r.mayCallColleagues(ctx)
 	meets := r.meetTools(around, colleagues)
 	offering := state
-	for _, name := range slices.Concat(r.runTools(around), meets) {
+	for _, name := range slices.Concat(r.runTools(around, colleagues), meets) {
 		if !slices.Contains(offering.ActiveTools, name) {
 			offering.ActiveTools = append(slices.Clone(offering.ActiveTools), name)
 		}
@@ -1201,6 +1201,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// session's count has a bound a box can judge, the held one; their lead
 	// comes once the approved call is made.
 	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
+	emit = r.emitter() // which says what the run holds by that
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,
@@ -1262,7 +1263,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// it again (leads.go). None for a loss or a replaced sign-in, whose words
 	// every later brief's cut-off section says too, nor for a provider's
 	// refusal, whose run did no work for a later session to lack.
-	own := ownLeads(state.Round, carry.lead())
+	own := ownLeads(state.Round, carry.leads()...)
 	// THE GUARD IS THE RELAUNCH'S FROM HERE, empty until its launch decides
 	// which session its run takes up ([Runner.sessionDecided]): the rebuild
 	// armed it as the job before left it, which is what a run that continues

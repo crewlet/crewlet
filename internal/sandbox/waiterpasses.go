@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -239,8 +238,8 @@ func (w *Waiter) publishOver(ctx context.Context, run PendingRun, public bool, r
 		LaunchID: run.LaunchID, WorkKey: run.WorkKey, SandboxID: run.SandboxID, Harness: run.Harness,
 		Over: string(run.JobPasses().Over),
 	}
-	announcement := events.New(over, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	announcement.Source, announcement.Timestamp = run.Role, instant(w.mint)
+	announcement := run.event(over)
+	announcement.Timestamp = instant(w.mint)
 	askedRow(announcement, read)
 	if public {
 		if err := w.queue.Publish(ctx, topics.Event(over.EventType()), announcement); err != nil {

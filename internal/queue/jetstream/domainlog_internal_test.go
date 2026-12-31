@@ -1150,11 +1150,8 @@ func (s *silentLeader) RequestWithContext(ctx context.Context, subject string, r
 // at all: its state, its newest record, or the one asked for by sequence.
 func leadersAnswer(subject string, req []byte) (*nats.Msg, error) {
 	if strings.Contains(subject, ".STREAM.INFO.") {
-		return reply(struct {
-			jetstream.StreamInfo
-			Total int `json:"total"` // subjects that match the filter asked with
-		}{jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7, Bytes: 640},
-			Config: jetstream.StreamConfig{Name: "CREWLET_CODE_LOG", MaxBytes: 1 << 20}}, 1})
+		return reply(&jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7, Bytes: 640},
+			Config: jetstream.StreamConfig{Name: "CREWLET_CODE_LOG", MaxBytes: 1 << 20}})
 	}
 	var asked server.JSApiMsgGetRequest
 	if err := json.Unmarshal(req, &asked); err != nil {
@@ -1180,24 +1177,23 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		asks int32 // two that are lost, and what the answer takes
 		read func(ctx context.Context, l *DomainLog) error
 	}{
-		{"stats", 3, func(ctx context.Context, l *DomainLog) error {
+		{"stats", func(ctx context.Context, l *DomainLog) error {
 			stats, err := l.Stats(ctx)
 			if err == nil && (stats.LastSeq != 7 || stats.MaxBytes != 1<<20) {
 				err = errors.New("the stats are not the answer the leader gave")
 			}
 			return err
 		}},
-		{"last_on_a_subject", 4, func(ctx context.Context, l *DomainLog) error {
-			seq, ok, err := l.LastSeq(ctx, "crewlet.code.repo.r")
+		{"last_on_a_subject_by_word", func(ctx context.Context, l *DomainLog) error {
+			seq, ok, err := l.lastByWord(ctx, "crewlet.code.repo.r")
 			if err == nil && (!ok || seq != 7) {
 				err = errors.New("the last sequence is not the answer the leader gave")
 			}
 			return err
 		}},
-		{"record_at_a_sequence", 3, func(ctx context.Context, l *DomainLog) error {
+		{"record_at_a_sequence", func(ctx context.Context, l *DomainLog) error {
 			_, _, _, ok, err := l.At(ctx, 3)
 			if err == nil && !ok {
 				err = errors.New("the record the leader answered with was reported gone")
@@ -1218,8 +1214,8 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 				if err := c.read(ctx, l); err != nil {
 					t.Fatalf("a read its leader lost twice: %v", err)
 				}
-				if got := s.calls.Load(); got != c.asks {
-					t.Fatalf("the read was asked %d times, want %d, two of them lost", got, c.asks)
+				if got := s.calls.Load(); got != 3 {
+					t.Fatalf("the read was asked %d times, want 3 — two lost, one answered", got)
 				}
 			})
 		})
@@ -1280,10 +1276,7 @@ func logOver(t *testing.T, js jetstream.JetStream) *DomainLog {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := new(jsapi.Proof)
-	leader = leader.Sharing(proof)
-	return &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: jsprovision.Clustered(true).Timing()},
-		leader: leader, deciding: leader, proof: proof}
+	return &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: jsprovision.Clustered(true).Timing()}, leader: leader}
 }
 
 // slowLeader is a client whose stream's LEADER answers every request late — alive
@@ -1321,8 +1314,8 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 			_, err := l.Stats(ctx)
 			return err
 		}},
-		{"last_on_a_subject", func(ctx context.Context, l *DomainLog) error {
-			_, _, err := l.LastSeq(ctx, "crewlet.code.repo.r")
+		{"last_on_a_subject_by_word", func(ctx context.Context, l *DomainLog) error {
+			_, _, err := l.lastByWord(ctx, "crewlet.code.repo.r")
 			return err
 		}},
 		{"record_at_a_sequence", func(ctx context.Context, l *DomainLog) error {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // PER-SEAT INTEGRATION ACCESS, run by the engine. Each vendor registers with
@@ -58,41 +60,6 @@ func (e *Engine) seatAccessReads() (*seataccess.CoordLedger, error) {
 	return seataccess.NewCoordLedger(e.backends.Fleet)
 }
 
-// seatAccessAccounts is each seat's account the ledger records as held for
-// kind, by the seat's handle: the agents' accounts the access sync manages,
-// which a company-level pass leaves to it or touches only as its own.
-func (e *Engine) seatAccessAccounts(ctx context.Context, kind integration.Kind) (map[string]string, error) {
-	records, err := e.seatAccessHeld(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(records))
-	for handle, rec := range records {
-		out[handle] = rec.Account.ID
-	}
-	return out, nil
-}
-
-// seatAccessHeld is every ledger record of kind that holds an account, by
-// seat handle.
-func (e *Engine) seatAccessHeld(ctx context.Context, kind integration.Kind) (map[string]seataccess.Record, error) {
-	ledger, err := e.SeatAccessLedger()
-	if err != nil {
-		return nil, err
-	}
-	records, err := ledger.Records(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]seataccess.Record, len(records))
-	for handle, rec := range records {
-		if rec.Held() {
-			out[handle] = rec
-		}
-	}
-	return out, nil
-}
-
 // SyncSeatAccess runs one integration's seat access sync for a person's
 // action on the access routes (save, rotate, remove, restore, retry, done),
 // under the integration's provisioning lease, sealing as by. A lease already
@@ -128,7 +95,6 @@ func (e *Engine) SecretResolver() *config.Resolver { return e.resolver() }
 type seatSync struct {
 	sink        provision.TokenSink
 	by          iam.Actor
-	operator    string
 	webhookBase string
 	asks        map[string]seataccess.Ask
 	handles     []string
@@ -143,9 +109,7 @@ type seatSync struct {
 // sealed or cleared reaches this node's snapshot and every seat waiting on it.
 // [integration.ErrNotConfigured] is an integration with no vendor
 // ([seataccess.VendorOf]), no company document, one the company does not
-// connect, or one the vendor says it does not provision. One whose credentials
-// are handed in from outside Crewlet (D4b) is one advisory finding
-// ([seataccess.ExternalFinding]).
+// connect, or one that is switched off.
 func (e *Engine) syncSeatAccess(
 	ctx context.Context, kind integration.Kind, in seatSync,
 ) (seataccess.SyncReport, error) {
@@ -157,13 +121,10 @@ func (e *Engine) syncSeatAccess(
 	if !ok {
 		return seataccess.SyncReport{}, integration.ErrNotConfigured
 	}
-	// EXTERNAL MODE IS BOUND, NEVER MANAGED (D4b): where the engine lacks the
-	// authority to create an agent's account, the sync opens no session and
-	// writes no ledger record; each seat's tool reads the credential it names
-	// ([config.Company.SeatCredentialMode]). A disconnect still runs: it acts
-	// only on accounts the ledger records this engine made.
-	if !in.disconnect && company.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine {
-		return e.externalSeatAccess(company.Config, kind)
+	// SWITCHED OFF, NOTHING IS SET UP THERE. A disconnect still runs: it acts only
+	// on accounts the ledger records this engine made.
+	if !in.disconnect && !company.Config.SeatAccessProvisioned(string(kind)) {
+		return seataccess.SyncReport{}, integration.ErrNotConfigured
 	}
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
@@ -177,7 +138,7 @@ func (e *Engine) syncSeatAccess(
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
 		Vendor: vendor,
 		Open: seataccess.OpenInput{
-			Config: company.Config, Org: company.Org, Env: e.resolver(), Operator: in.operator,
+			Config: company.Config, Org: company.Org, Env: e.resolver(),
 			// A DRY RUN HANDS NEITHER, so a session rotates and registers
 			// nothing (vendor.go).
 			Sink: in.sink, WebhookBase: in.webhookBase,
@@ -222,7 +183,7 @@ func (e *Engine) withSeatAccess(
 
 // withSeatAccessReads is [Engine.withSeatAccess] for a company half that
 // hands its session what it already read at the vendor, so a pass reads a
-// listing once (Google Cloud's projects and roles).
+// listing once.
 func (e *Engine) withSeatAccessReads(
 	ctx context.Context, kind integration.Kind, in setup.PassInput,
 	company func(context.Context, setup.PassInput) ([]integration.Finding, seataccess.PassReads, error),
@@ -237,7 +198,7 @@ func (e *Engine) withSeatAccessReads(
 		return nil, err
 	}
 	report, err := e.syncSeatAccess(ctx, kind, seatSync{
-		sink: in.Sink, by: in.By, operator: in.Operator, webhookBase: in.WebhookBase, reads: reads,
+		sink: in.Sink, by: in.By, webhookBase: in.WebhookBase, reads: reads,
 	})
 	switch {
 	case errors.Is(err, integration.ErrNotConfigured):
@@ -245,23 +206,22 @@ func (e *Engine) withSeatAccessReads(
 	case err != nil:
 		return nil, fmt.Errorf("engine: %s access sync: %w", kind, err)
 	}
-	return append(findings, report.Findings...), nil
+	return besideAway(kind, append(findings, report.Findings...), report.Away)
 }
 
-// externalSeatAccess is a sync's answer for an integration whose agents'
-// credentials are handed in from outside Crewlet: not configured where the
-// company does not connect it, nothing where no agent is on there, and
-// otherwise the one advisory that its agents' accounts are managed outside
-// Crewlet.
-func (e *Engine) externalSeatAccess(c *config.Company, kind integration.Kind) (seataccess.SyncReport, error) {
-	var said []integration.Finding
+// besideAway is what a pass over kind reports that made findings, where the vendor itself was
+// behind a fault on the way ([seataccess.SyncReport.Away]) or away is nil. THE PASS ENDS ON
+// THAT FAULT, as where the vendor does not answer the company's own look, unless a person owes
+// something: that stays, whichever agents the vendor had an answer for.
+func besideAway(kind integration.Kind, findings []integration.Finding, away error) ([]integration.Finding, error) {
 	switch {
-	case !c.SeatAccessConnected(string(kind)):
-		return seataccess.SyncReport{}, integration.ErrNotConfigured
-	case slices.ContainsFunc(seataccess.SeatsOf(c), func(s seataccess.Seat) bool { return s.OnAt(kind) }):
-		said = append(said, seataccess.ExternalFinding(kind))
+	case away == nil:
+		return findings, nil
+	case !integration.PersonHolds(findings):
+		return nil, fmt.Errorf("engine: %s access sync: %w", kind, away)
 	}
-	return seataccess.SyncReport{Findings: said}, nil
+	return append(findings, integration.Finding{Kind: integration.FindingIdentityPending,
+		Detail: strings.TrimRight(integration.Problem(away), "."), Remedy: "Crewlet tries again by itself"}), nil
 }
 
 // errSeatCredentialOwned is a pass's company half writing a seat's own
@@ -348,29 +308,24 @@ func (e *Engine) tearDownSeatAccess(
 	ctx context.Context, kind integration.Kind, by iam.Actor, remove bool,
 ) error {
 	connected := !kind.Valid()
-	if _, ok := seataccess.Lookup(kind); !connected && !ok {
-		// NO PER-SEAT ACCESS AT THIS SURFACE: Jira and Confluence are
-		// products of the Atlassian account, which Atlassian's disconnect
-		// turns off.
-		return nil
-	}
 	if connected {
 		_, err := e.connection(string(kind))
 		if errors.Is(err, connection.ErrNone) {
 			return nil // the settings no longer have it
 		}
 		if err != nil {
-			return fmt.Errorf("engine: %s teardown: %w", kind, err)
+			return err
 		}
 	}
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
 	records, err := ledger.Records(ctx, kind)
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
+	app := seataccess.KindNameIn(e.Company().Config, kind)
 	var held int
 	asks := make(map[string]seataccess.Ask, len(records))
 	for handle, rec := range records {
@@ -383,7 +338,7 @@ func (e *Engine) tearDownSeatAccess(
 	}
 	sink, err := e.SetupSink(by)
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
 	report, err := e.syncSeatAccess(ctx, kind, seatSync{
 		sink: sink, by: by, asks: asks, disconnect: true, webhookBase: e.webhookBase,
@@ -391,22 +346,28 @@ func (e *Engine) tearDownSeatAccess(
 	switch {
 	case err == nil:
 		if remove || connected {
-			if err = accountsLeft(ctx, ledger, kind, remove, report.Findings); err != nil {
+			if err = accountsLeft(ctx, ledger, kind, app, remove, report.Findings); err != nil {
 				return err
 			}
 		}
 		tellLeft(ctx, kind, report)
 		return nil
 	case connected || !errors.Is(err, integration.ErrNotConfigured):
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		state := "on"
+		if remove {
+			state = "there"
+		}
+		return integration.Because("The agents' accounts at "+app+" may still be "+state, err)
 	case remove && held > 0:
 		// REMOVAL WAS ASKED FOR AND CANNOT BE DONE: nil here would drop the
 		// block, the only credential reaching these accounts, while each stays
 		// live at the vendor and the operator is told remove_seats succeeded.
-		return fmt.Errorf("engine: %s teardown: the ledger records %d agent "+
-			"account(s) to remove and the vendor cannot be reached to remove them: %w; "+
-			"fix the connection, or disconnect without removing accounts and remove "+
-			"them at the vendor by hand", kind, held, err)
+		return &integration.Plain{
+			Says: app + " is not connected, so Crewlet can't remove the agents' accounts there. Connect it again, " +
+				"or disconnect without removing the accounts and remove them there yourself.",
+			Err: fmt.Errorf("the ledger records %d agent account(s) to remove and the vendor cannot be reached "+
+				"to remove them: %w", held, err),
+		}
 	default:
 		// KEPT AS THEY ARE: removing nothing needs no vendor, and the ledger
 		// keeps every account for a reconnect.
@@ -443,84 +404,92 @@ func tellLeft(ctx context.Context, kind integration.Kind, report seataccess.Sync
 // it, where the ledger keeps those of an integration of the engine's own for a
 // reconnect.
 func accountsLeft(
-	ctx context.Context, ledger seataccess.Ledger, kind integration.Kind, remove bool, found []integration.Finding,
+	ctx context.Context, ledger seataccess.Ledger, kind integration.Kind, app string, remove bool, found []integration.Finding,
 ) error {
 	records, err := ledger.Records(ctx, kind)
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: read what is left to remove: %w", kind, err)
+		return fmt.Errorf("read what is left to remove: %w", err)
 	}
-	why := map[string]string{} // by the agent's handle, and under none what the vendor says of the company
+	why := map[string]integration.Finding{} // by the agent's handle, and under none what the vendor says of the company
 	for _, f := range found {
-		if f.Seat || f.Subject == "" {
-			why[f.Subject] = cmp.Or(why[f.Subject], f.Detail)
+		if _, has := why[f.Subject]; !has && (f.Seat || f.Subject == "") {
+			why[f.Subject] = f
 		}
 	}
-	var left []string
-	for handle, rec := range records {
+	var left, names, reasons []string
+	of := map[string][]string{} // whose accounts each reason keeps, by their names
+	for _, handle := range slices.Sorted(maps.Keys(records)) {
+		rec := records[handle]
 		if rec.Off() && (!remove || !rec.Held()) {
 			continue
 		}
-		if waits := why[handle]; waits != "" {
-			handle += ": " + waits
+		f, own := why[handle]
+		if !own {
+			f = why[""]
 		}
-		left = append(left, handle)
+		name := cmp.Or(rec.Name, handle)
+		left, names = append(left, handle+": "+cmp.Or(f.Detail, "nothing says why")), append(names, name)
+		reason := heldUp(f, rec)
+		if of[reason] == nil {
+			reasons = append(reasons, reason)
+		}
+		of[reason] = append(of[reason], name)
 	}
 	if len(left) == 0 {
 		return nil
 	}
-	slices.Sort(left)
-	done, company := "turned off", ""
+	done := "turned off"
 	if remove {
 		done = "removed"
 	}
-	if why[""] != "" {
-		company = ". " + why[""]
-	}
-	return fmt.Errorf("engine: %s teardown: %d agent account(s) are not %s yet, so the integration "+
-		"stays connected until each one is (%s)%s", kind, len(left), done, strings.Join(left, "; "), company)
-}
-
-// seatAccessPlan is the provisioning plan a seat's tool waits on for kind:
-// every agent seat that is on at one of kind's lanes, with the engine-owned
-// names its credential is sealed under. [seatMinter.seatPlan] answers it for
-// every pass that mints a seat's credential, so the name a sync seals and the
-// name a seat's server waits for are one derivation.
-func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.Plan, error) {
-	if c == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	vendor, ok := seataccess.VendorOf(c.Config, kind)
-	if !ok || c.Config == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	cat := vendor.Catalog()
-	plan := &provision.Plan{}
-	// NOTHING IS ON ITS WAY where the sync seals nothing: credentials handed
-	// in from outside (D4b), or every lane's credential issued at use
-	// ([seatIssuer.variable]). A seat's child naming a sealed name there waits
-	// on no pass and is reported as the missing secret it is.
-	if c.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine ||
-		len(cat.Credentials) == 0 {
-		return plan, nil
-	}
-	for _, seat := range seataccess.SeatsOf(c.Config) {
-		if !seat.OnAt(kind) {
-			continue
-		}
-		sinks := seataccess.SinkNames(cat, seat.Handle)
-		s := provision.Seat{Handle: seat.Handle, Role: seat.Name, TokenVar: sinks[cat.Credentials[0]]}
-		// EVERY OTHER VALUE THE SEAT'S TOOL READS that this sync seals beside
-		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
-		// address; one issued at use (a Google access token) is sealed
-		// by nobody.
-		for _, field := range config.SeatFields(string(kind)) {
-			if name := sinks[field]; name != "" && field != cat.Credentials[0] {
-				s.AlsoVars = append(s.AlsoVars, name)
+	says := accountsOf(names, "The account of ", "The accounts of ") + " at " + app +
+		map[bool]string{true: " is not ", false: " are not "}[len(names) == 1] + done + " yet"
+	switch {
+	case len(reasons) == 1 && reasons[0] == "":
+		says += "."
+	case len(reasons) == 1:
+		says += ": " + reasons[0]
+	default:
+		says += "."
+		for _, reason := range reasons {
+			if reason != "" {
+				says += " " + accountsOf(of[reason], "", "") + ": " + reason
 			}
 		}
-		plan.Add(s)
 	}
-	return plan, nil
+	return &integration.Plain{Says: says, Err: fmt.Errorf("%d agent account(s) are not %s yet, so the integration "+
+		"stays connected until each one is (%s)", len(left), done, strings.Join(left, "; "))}
+}
+
+// accountsOf is these agents after the words for one of them, or for several. A long list
+// names the first few.
+func accountsOf(names []string, one, several string) string {
+	said := make([]words.Said, len(names))
+	for i, name := range names {
+		said[i] = words.Said(name)
+	}
+	if len(names) == 1 {
+		return one + names[0]
+	}
+	return several + words.AndMore(said, 5)
+}
+
+// heldUp is why an account stays, in sentences, with what somebody has to do about it. What
+// the engine tries again by itself is nobody's to do.
+func heldUp(f integration.Finding, rec seataccess.Record) string {
+	says := strings.TrimRight(f.Detail, ". ")
+	if says == "" {
+		return ""
+	}
+	for _, lane := range rec.Lanes {
+		if f.Seat && lane.Sync != nil && lane.Sync.Error != nil && lane.Sync.Error.Actor == seataccess.ByCrewlet {
+			return says + "."
+		}
+	}
+	if remedy := strings.TrimRight(f.Remedy, ". "); remedy != "" {
+		says += ". " + remedy + ", then disconnect again"
+	}
+	return says + "."
 }
 
 // publishDriftRestored announces one restored setting (D2).
@@ -559,24 +528,4 @@ func accessSetting(d seataccess.Desired) types.AccessSetting {
 		}
 	}
 	return out
-}
-
-// grantHeld reads whether the engine's grant to the seat on lane is in place,
-// as the seat access ledger last observed it at the vendor; known is false
-// where the ledger cannot be read.
-func (e *Engine) grantHeld(ctx context.Context, handle, lane string) (held, known bool) {
-	ledger, err := e.SeatAccessLedger()
-	if err != nil {
-		return false, false
-	}
-	l := seataccess.Lane(lane)
-	rec, found, err := ledger.SeatRecord(ctx, l.Kind(), handle)
-	if err != nil {
-		return false, false
-	}
-	if !found {
-		return false, true
-	}
-	observed := rec.Lanes[l].Observed
-	return observed.Exists && observed.Enabled, true
 }

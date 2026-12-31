@@ -62,6 +62,13 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db.IsZero() {
 		return s, nil
 	}
+	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
+		lister, lists := d.(evictionLister)
+		if !lists {
+			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
+		}
+		return lister.Evictions(ctx, db)
+	}
 	var err error
 	if s.cp, s.reanchors, s.held, err = reanchoredCheckpoint(ctx, db, spec.Name); err != nil || !s.held {
 		return s, err
@@ -72,13 +79,6 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	}
 	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
 	s.db, s.tables = db, tables{stream: spec.Name}
-	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
-		lister, lists := d.(evictionLister)
-		if !lists {
-			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
-		}
-		return lister.Evictions(ctx, db)
-	}
 	return s, nil
 }
 
@@ -87,6 +87,9 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // answer instead: the log holds no word of node, or one the rows settled, or the domain keeps
 // no eviction gate.
 func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bool, err error) {
+	if s.gated && s.gates.evicting(node) {
+		return true, true, nil
+	}
 	word, found, err := s.word(ctx, node)
 	return word.evicts, found, err
 }

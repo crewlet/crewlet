@@ -29,18 +29,13 @@ func startLoop(ctx context.Context, wait func(context.Context, time.Duration),
 	return l
 }
 
-// startRetry runs run every so often, the first time once every has passed,
-// until it answers that there is nothing left to retry or the loop is stopped.
-func startRetry(ctx context.Context, every time.Duration, run func(context.Context) bool) *loop {
+// startRunning runs run, which goes on until its context ends, and has the loop's end wait for it.
+func startRunning(ctx context.Context, run func(context.Context)) *loop {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	l := &loop{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(l.done)
-		defer cancel()
-		for left := true; left; {
-			sleep(ctx, every)
-			left = ctx.Err() == nil && run(ctx)
-		}
+		run(ctx)
 	}()
 	return l
 }
@@ -48,6 +43,57 @@ func startRetry(ctx context.Context, every time.Duration, run func(context.Conte
 func (l *loop) stop() {
 	l.cancel()
 	l.wait()
+}
+
+// wakeful is a loop that runs again as soon as it is woken, however long it was to wait.
+type wakeful struct {
+	due         chan struct{}
+	loop, watch *loop
+}
+
+func newWakeful() *wakeful { return &wakeful{due: make(chan struct{}, 1)} }
+
+// startWakeful has w run run as [startLoop] does, and at once whenever a record that watch gives has changed ([watchRecords], which calls
+// them name in the log), of which tells hears too, nil for nobody. A change that it misses is found once the wait is over.
+func startWakeful[U any](ctx context.Context, w *wakeful, name string, watch func(context.Context) (<-chan U, error), marker func(U) bool,
+	run func(context.Context) time.Duration, tells func()) {
+
+	w.loop = startLoop(ctx, w.wait, run)
+	w.watch = startRunning(ctx, func(ctx context.Context) {
+		watchRecords(ctx, name, watch, marker, func(context.Context, U) {
+			w.wake()
+			if tells != nil {
+				tells()
+			}
+		})
+	})
+}
+
+// wake has it run now. Nil-safe.
+func (w *wakeful) wake() {
+	if w == nil {
+		return
+	}
+	select {
+	case w.due <- struct{}{}:
+	default:
+	}
+}
+
+// wait is [sleep], ended early by a call of wake.
+func (w *wakeful) wait(ctx context.Context, d time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+	case <-w.due:
+	}
+}
+
+// stop ends it, waiting out a run in flight.
+func (w *wakeful) stop() {
+	w.watch.stop()
+	w.loop.stop()
 }
 
 // wait returns once a cancelled loop has: [loop.stop] in two halves, for a run

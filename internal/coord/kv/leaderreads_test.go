@@ -76,7 +76,7 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
+		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys, false)
 		if err != nil {
 			t.Fatalf("a key index the broker dropped once was not asked again: %v", err)
 		}
@@ -154,7 +154,7 @@ func TestAMembersOwnCopyIsAskedPast(t *testing.T) {
 		putBudget(t.Context(), t, f.meets, "org", 1)
 		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.meets)))
 
-		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
+		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys, false)
 		if err != nil || len(names) != 1 || names[0] != encodeKey("org") {
 			t.Errorf("the index named %q (%v), want [%s]", names, err, encodeKey("org"))
 		}
@@ -218,7 +218,7 @@ func TestAListingsCertifyingReadAMemberDropsIsAskedAgain(t *testing.T) {
 	}
 	held := jsapitest.DropFirst(t, ns, jsapitest.MsgGet(bucketStream(f.meets)), 1)
 
-	got, err := listScopes(context.Background(), f, losing(f.meets, encodeKey("seat-a")))
+	got, err := listScopes(context.Background(), f, rewritten(context.Background(), t, f.meets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("a listing whose certifying read the broker dropped once "+
 			"failed rather than asking again: %v", err)

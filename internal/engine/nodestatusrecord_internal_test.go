@@ -43,7 +43,7 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 
 // everyPart reads every class of a node's status.
 var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Machine: true, BoxPods: true,
-	Errors: true, Alarms: true, Mail: true, Clock: true}
+	Errors: true, Alarms: true, Mail: true, Files: true, Clock: true}
 
 // A DATA NODE'S RECORD SAYS WHAT IT FINDS OF THE COMPANY'S MODELS AND TOOL SERVERS, by name,
 // and its presence only what stands on the node. Before its table has run the record says
@@ -178,6 +178,9 @@ func TestANodesStatusRowsLeaveItsPresenceLease(t *testing.T) {
 	if want := NodeInfra(e.boot); record.Infra.Meta() == nil || !slices.Equal(record.Infra.BrokerServers, want.BrokerServers) ||
 		record.Infra.ObjectsBackend != want.ObjectsBackend || record.Infra.Address != want.Address {
 		t.Errorf("the record says it runs on %+v, want what its file says, %+v", record.Infra, want)
+	}
+	if is := back.Objects.Record(); record.Files == nil || record.Files.Version != is.Version {
+		t.Errorf("the record says of the company's files %+v, want that the node goes by version %d", record.Files, is.Version)
 	}
 
 	// A CLEAN STOP REMOVES IT, rather than leaving it for the age.
@@ -640,5 +643,51 @@ func TestARowWhoseWriteLostItsAnswerIsRemovedOnceDropped(t *testing.T) {
 	got, err := store.NodeStatusRecords(t.Context(), everyPart)
 	if err != nil || len(got) != 1 || len(got[0].MCP) != 1 || got[0].MCP[0].Server != "alpha" {
 		t.Errorf("after beta was dropped the store reads %+v (%v), want node-a with alpha alone", got, err)
+	}
+}
+
+// A MAIL SERVER'S TEST THAT WAS ASKED AGAIN AND FOUND THE SAME WRITES NO ROW: they are asked every
+// minute, and a row for each would be a write for nothing. When it was asked goes along with the row's
+// next write, which is due by itself, and one that found something else is written at once.
+//
+// Mutations, each red: have the time decide whether the row moved, or leave it out of what is written.
+func TestAMailServersTestThatFoundTheSameWritesNoRow(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	now, test := began, coord.MailTest{Name: "dns", Answer: coord.MailNo, Asked: began}
+	store := coordmemory.NewFleet()
+	w := newStatusRecordWriter(store, "node-a", func() (int64, bool) { return 3, true },
+		func(context.Context) coord.NodeStatusRecord {
+			return coord.NodeStatusRecord{Mail: &coord.MailStatus{State: coord.MailShut, Tests: []coord.MailTest{test}}}
+		}, time.Second, func() time.Time { return now })
+	// after is what a reader sees d after the first write, of a test asked again then.
+	after := func(d time.Duration) coord.MailTest {
+		t.Helper()
+		now, test.Asked = began.Add(d), began.Add(d)
+		if !w.pass(t.Context()) {
+			t.Fatal("the pass did not answer")
+		}
+		got, err := store.NodeStatusRecords(t.Context(), everyPart)
+		if err != nil || len(got) != 1 || got[0].Mail == nil || len(got[0].Mail.Tests) != 1 {
+			t.Fatalf("the store reads %+v (%v), want node-a's one test", got, err)
+		}
+		return got[0].Mail.Tests[0]
+	}
+	if got := after(0); !got.Asked.Equal(began) {
+		t.Fatalf("the first row says the test was asked %s, want %s", got.Asked, began)
+	}
+	if got := after(coord.ReconcileInterval - time.Second); !got.Asked.Equal(began) {
+		t.Errorf("a test that found the same wrote its row again: it says %s", got.Asked)
+	}
+	due := began.Add(coord.ReconcileInterval)
+	if got := after(coord.ReconcileInterval); !got.Asked.Equal(due) {
+		t.Errorf("the row that was due says the test was asked %s, want %s", got.Asked, due)
+	}
+	test.Answer = coord.MailYes
+	if got := after(coord.ReconcileInterval + time.Second); got.Answer != coord.MailYes || !got.Asked.Equal(due.Add(time.Second)) {
+		t.Errorf("a test that found something else is read as %+v, want its new answer at once", got)
+	}
+	if !test.Asked.Equal(due.Add(time.Second)) {
+		t.Errorf("comparing the row took the time out of the server's own answer: %+v", test)
 	}
 }

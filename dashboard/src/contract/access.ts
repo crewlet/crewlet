@@ -9,12 +9,8 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Google Cloud's `viewer`, `operator` or
- * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
- * under the vendor's exact name, which `options` carries. Jira's and
- * Confluence's lists are read live from the vendor, so no list of them lives
- * here. A lane with no levels has permissions, one at a time.
+ * and is drawn under the vendor's exact name, which `options` carries. A list
+ * may be read live from the vendor, so none lives here. A lane with no levels has permissions, one at a time.
  */
 
 import type { GrowthBilledAccount } from "./growth.ts";
@@ -22,18 +18,14 @@ import type { GrowthBilledAccount } from "./growth.ts";
 /** How much of one permission is held. Absent from a map means No access. */
 export type PermissionLevel = "read" | "write";
 
-/** "external" on a lane the engine does not provision for the company. */
-type AccessManaged = "external";
-
 /** Who wrote the company document instead of the dashboard: the Kubernetes operator. */
 type AccessManagedBy = "operator";
 
 /**
- * Whether Crewlet minted and sealed a seat's credential, it was provided from
- * outside Crewlet, or Crewlet issues it at use and never seals it (a token
+ * Whether Crewlet minted and sealed a seat's credential, or issues it at use and never seals it (a token
  * that lasts an hour, issued by each node for its own runs).
  */
-type AccessCredentialSource = "minted" | "external" | "issued";
+type AccessCredentialSource = "minted" | "issued";
 
 /** Who turned an account off: this engine, or somebody at the vendor by hand. */
 type AccessDisabledBy = "crewlet" | "hand";
@@ -50,19 +42,17 @@ interface AccessLevel {
   id: string;
   /** The vendor's exact name. */
   name: string;
-  /** A role the company defined at the vendor rather than one the vendor ships. */
-  custom?: boolean;
   /** An administration grant: raising a seat to it asks for a fresh step-up (D10). */
   administers?: boolean;
-  /** What a seat on it then sees, where the name alone does not say (product access only). */
+  /** What a seat on it then sees, where the name alone does not say. */
   note?: string;
   /** Why no seat can be given it yet: offered disabled, with this as the reason. */
   unavailable?: string;
 }
 
 /**
- * One permission a lane's live catalogue offers a seat beside its level (a
- * Google Cloud role), as the company's connection can grant it now.
+ * One permission a lane's live catalogue offers a seat beside its level (one of
+ * a cloud's roles, say), as the company's connection can grant it now.
  */
 export interface AccessGrantEntry {
   /** The vendor's own name for it, which a grant stores ("Origin Write"). */
@@ -120,7 +110,7 @@ export const GRANT_REQUEST_OPTION_PREFIX = "grant-r";
 export interface AccessGrantRequest {
   id: string;
   kind: string;
-  /** The product: an integration's kind, `jira` or `confluence`, or a module's connection. */
+  /** The product: an integration's kind, or a module's connection. */
   lane: string;
   handle: string;
   permission: string;
@@ -155,6 +145,12 @@ export interface AccessOptions {
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
   live: boolean;
+  /**
+   * Levels that `levels` does not list, by the names Crewlet has for them: one
+   * taken away at the vendor, or each one while it does not answer. To be read,
+   * never offered. Absent where there is none.
+   */
+  unlisted_levels?: AccessLevel[];
   /** The permissions a seat holds one by one, on a lane without levels. */
   permissions?: AccessPermission[];
   /** Whether the lane narrows a seat by scope at all, whatever `scope` lists now. */
@@ -163,8 +159,9 @@ export interface AccessOptions {
   scope?: string[];
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
-   * where the two differ (a Jira project's key). Absent where the
-   * identifier is the name.
+   * where the two differ (a project's key). Absent where the
+   * identifier is the name. An entry that an agent has and `scope` does not list
+   * is in it too, by the name it had last.
    */
   scope_names?: Record<string, string>;
   /**
@@ -178,8 +175,13 @@ export interface AccessOptions {
    * the identifier stored, for a picker's headings. Absent where entries stand alone.
    */
   scope_groups?: Record<string, string>;
-  /** The shape a typed entry must have, a regular expression; absent where any text may be one. */
+  /**
+   * The pattern a typed entry must match whole, written for a browser (`inForm`
+   * reads it); absent where any text may be one or only the save judges it.
+   */
   scope_typed?: string;
+  /** That rule in words, as they go on after "It has to be"; absent where there is none. */
+  scope_format?: string;
   /** Whether `scope` is the company document's list rather than what the connection listed. */
   scope_document?: boolean;
   /** What the connection listed itself, where `scope_document` replaced `scope`. */
@@ -212,29 +214,6 @@ export interface AccessOptions {
   action_url?: string;
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
-  /**
-   * The `mcp_servers` entry a per-seat tool server for this lane is started
-   * from, where one takes the seat's credential; absent where none does.
-   */
-  tool_server?: string;
-  /**
-   * The lane's access is a SET of levels rather than one (Confluence's space
-   * permissions by operation, on a site without space roles): a seat's level
-   * is the chosen ids, sorted and space-separated.
-   */
-  multiple?: boolean;
-  /**
-   * On a `multiple` lane, the level every other level in a set needs, so a set
-   * naming any level holds this one too: Confluence's View (`read:space`).
-   * The engine refuses a set without it. Absent where no level is required.
-   */
-  required_level?: string;
-  /**
-   * "external" where the engine does not provision this lane for the company:
-   * a seat's switch still binds its tool to the credential, and its access is
-   * managed outside Crewlet.
-   */
-  managed?: AccessManaged;
   /**
    * Every permission a seat may be granted beside its level, from the
    * vendor's live catalogue; absent on a lane that takes no grants.
@@ -272,7 +251,7 @@ export interface AccessDesired {
 /** A seat's credential: the engine-owned variable it is sealed in, and when. Never the value. */
 interface AccessCredential {
   variable: string;
-  /** Further variables the same credential seals (an Atlassian account address). */
+  /** Further variables the same credential seals. */
   others?: string[];
   /** The vendor's own id for it, where a later change deletes it by that. */
   id?: string;
@@ -379,6 +358,8 @@ interface AccessFailure {
   action_url?: string;
   /** The way a person sets out on for it, in place of `action_url`. */
   trip?: AccessTrip;
+  /** Nobody at the app was asked: what was chosen for the agent can't be applied as it is. */
+  unasked: boolean;
 }
 
 /** A way to the vendor and back, whose address is made for whoever presses its button. */
@@ -396,9 +377,8 @@ interface AccessSync {
   error?: AccessFailure;
 }
 
-/** Whether the seat can use its credential through a tool right now.
- *  `server_off`: every tool server reading the credential is turned off. */
-type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_off" | "off";
+/** Whether the seat can use its credential through a tool right now. */
+type AccessToolState = "builtin" | "waiting" | "off";
 
 /**
  * One seat's lane as one word, computed by the engine once so the Agents tab
@@ -407,12 +387,15 @@ type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_of
 export type AccessLaneStatus =
   | "syncing"
   | "refused"
+  | "trying_again"
   | "changed_at_vendor"
   | "needs_you"
   | "next_sync"
   | "in_sync"
   | "off_account_kept"
   | "off"
+  | "unconnected"
+  | "turning_off"
   | "departed";
 
 /**
@@ -501,6 +484,12 @@ export interface AccessAnswer {
   name: string;
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
+  /** The company has the integration off, or never set it up: an agent that is on waits for it. */
+  unconnected: boolean;
+  /** Crewlet is disconnecting it: no agent's access there can be changed. */
+  disconnecting: boolean;
+  /** A read of the app is running: read again for its answer. */
+  options_pending: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
@@ -556,13 +545,15 @@ export interface AccessPlanAnswer {
   reviews?: AccessSeatReview[];
 }
 
-/** The control of one seat's lane an `access_not_offered` refusal is about. */
+/** The control of one seat's lane that a refusal is about. */
 export type AccessRefusalField = "level" | "permissions" | "scope" | "grants";
 
 /**
  * An `access_not_offered` refusal's body, beside the envelope's `error` and
  * `message`: the first seat whose draft asks for what the vendor does not
- * offer, on which lane and control, and why.
+ * offer, on which lane and control, and why. A save's `validation_error` names
+ * a `seat`, `lane` and `field` too, where one control of the draft is all that
+ * the document can't hold.
  */
 export interface AccessRefusal {
   seat: string;
@@ -571,8 +562,6 @@ export interface AccessRefusal {
   detail: string;
   /** What the lane offers instead, where it lists them. */
   offered?: string[];
-  /** The level every other level in a set needs, where the refusal is its absence. */
-  required?: string;
 }
 
 /**

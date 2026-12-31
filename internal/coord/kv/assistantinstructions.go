@@ -146,7 +146,7 @@ func (f *FleetStore) ForgetSeatInstructions(ctx context.Context, handle string, 
 			removed = false
 			return true, nil
 		}
-		err = f.positions.Purge(ctx, coord.AssistantInstructionsKey(handle), jetstream.LastRevision(revision))
+		err = f.positions.Purge(ctx, coord.AssistantInstructionsKey(handle), lastRevision(revision))
 		switch {
 		case err == nil:
 			removed = true

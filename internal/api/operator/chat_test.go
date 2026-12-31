@@ -471,9 +471,7 @@ func TestOwnBookkeepingIsAuditedApartFromTheCompanysActivity(t *testing.T) {
 // CHAT IS A HALF OF ITS OWN, as the tracker and the knowledge base are: a
 // company may run the engine's chat beside a vendor's tracker, and a half
 // that offered the others' tools whenever it had one would hand an assistant
-// tools that fail at the call. And a half holding a person's READ STATE alone
-// — a node in a maintenance mode, which publishes no chat record — serves
-// `mark_chat_read` alone, since the cursor is the fleet's coordination record.
+// tools that fail at the call.
 func TestChatIsAHalfOfItsOwn(t *testing.T) {
 	t.Parallel()
 	every := append(chatlet.Tools(), chatlet.OperatorOnlyTools()...)
@@ -486,16 +484,6 @@ func TestChatIsAHalfOfItsOwn(t *testing.T) {
 	for _, tool := range whole {
 		if slices.Contains(worklet.Tools(), tool) || slices.Contains(builtin.PageTools(), tool) {
 			t.Errorf("a company whose only native half is chat was offered %q", tool)
-		}
-	}
-
-	desk := &chatDesk{}
-	cursors := newSurface(t, operator.Options{Halves: fixed(operator.Halves{
-		Chat: builtin.ChatDeps{Cursors: desk, ReadState: desk.readState},
-	})}).Tools()
-	for _, tool := range every {
-		if offered := slices.Contains(cursors, tool); offered != (tool == chatlet.MarkChatReadTool) {
-			t.Errorf("a half holding the read state alone offers %s: %v", tool, offered)
 		}
 	}
 }

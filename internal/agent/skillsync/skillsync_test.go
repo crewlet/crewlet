@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/skills"
@@ -28,6 +29,7 @@ type wiki struct {
 	// failWalks fails that many walks before one succeeds; failReads fails
 	// every single-page read while set.
 	failWalks int
+	missing   bool // there is no container at all, and nobody named one
 	failReads bool
 
 	// hold, when set, blocks a walk after it has read the pages and before
@@ -78,6 +80,10 @@ func (w *wiki) walk(_ context.Context, container string) ([]skills.Page, error) 
 		w.failWalks--
 		w.mu.Unlock()
 		return nil, errors.New("the wiki is unreachable")
+	}
+	if w.missing {
+		w.mu.Unlock()
+		return nil, fmt.Errorf("%w: 404", ErrNoContainer)
 	}
 	var out []skills.Page
 	for id, page := range w.pages {
@@ -195,6 +201,45 @@ func TestAFailedWalkIsRetriedUntilItSucceeds(t *testing.T) {
 	if walks, _ := w.counts(); walks != 4 {
 		t.Errorf("the walk ran %d times, want three failures and one success", walks)
 	}
+}
+
+// A COMPANY WITHOUT A CONTAINER FOR TOOL SKILLS HAS NONE, which is no failure to try again
+// at once: the next walk looks as after one that worked, and finds a container made since.
+// One that is gone again takes no skill away, and fails.
+//
+// Mutations: retry it as a failure; take the registry's skills for it.
+func TestAContainerNobodyMadeIsNoFailure(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWiki()
+		is := func(missing bool) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.missing = missing
+		}
+		is(true)
+		s, r := syncer(t, nil, "", func(s *Syncer) { s.interval, s.retryBase = 10*time.Minute, time.Second })
+		s.SetSource(w.source("TS"))
+		time.Sleep(5 * time.Minute)
+		if walks, _ := w.counts(); walks != 1 {
+			t.Errorf("it is walked %d times in half an interval, want once", walks)
+		}
+		is(false)
+		w.put("1", "TS", skillText("deploy", "tag the release"))
+		time.Sleep(10 * time.Minute)
+		if skill, there := r.Get("deploy"); !there || !strings.Contains(skill.Body, "tag the release") {
+			t.Errorf("once there is one, the skill is %+v (%v)", skill, there)
+		}
+		is(true)
+		before, _ := w.counts()
+		time.Sleep(15 * time.Minute)
+		if _, there := r.Get("deploy"); !there {
+			t.Error("a container that is gone took its skill away")
+		}
+		if walks, _ := w.counts(); walks < before+3 {
+			t.Errorf("a container that is gone is walked %d times, want it tried again as a failure", walks-before)
+		}
+	})
 }
 
 // AN APPLY RETRIES A SOURCE WHOSE LAST WALK FAILED, without waiting out the

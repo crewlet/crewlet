@@ -17,10 +17,7 @@
   - `internal/agent/builtin.TestAPermissionIsAnsweredOnlyOnceItsAgentHoldsIt`
   - `internal/integration.TestASurfaceHoldingALapseIsDueAtIt`
   - `internal/capability.TestASeatIsToldTheGrantsItsCredentialHolds`
-  - `internal/seataccess.TestEveryGrantLaneSaysHowAnAgentReadsItsGrants`
   - `internal/capability.TestYourAccessSpeaksEachGrantLanesOwnWords`
-  - `internal/googlecloud.TestAGrantBindsBesideTheLevel`
-  - `internal/googlecloud.TestAGrantOutsideTheGrantsListIsRefusedNamingIt`
   - `internal/agent/builtin.TestRequestAccessNamesEveryGrantLane`
 - **Tag-status:** unreleased
 
@@ -28,11 +25,11 @@
 
 **A seat's access at an integration is its level plus its live grants.** A
 level stays the safe default, a fixed set the engine names. A grant is one
-permission from the vendor's live catalogue (a Google Cloud role),
+permission from the vendor's live catalogue (a cloud's role),
 on a scope (some of the company's projects, or the permission's whole reach),
 for a number of hours or for good, with who granted it, when and why. It is
 stored where the seat's level is, in the seat's block of the company document
-(`roles[].integrations.google_cloud.grants`), and saved through the Agents tab's
+(`roles[].integrations.<lane>.grants`), and saved through the Agents tab's
 draft, so its preview, plan, history and revert are the level's.
 
 - **The engine writes who and when.** A draft adds a grant without its id,
@@ -41,7 +38,7 @@ draft, so its preview, plan, history and revert are the level's.
 - **Only what the catalogue offers and the provisioner holds is granted.**
   The vendor's session lists every permission a seat may be granted
   (`seataccess.Granter`), the vendor's never-granted permissions left out
-  (for Google Cloud: a role that would let the agent grant itself more)
+  (a role that would let the agent grant itself more)
   and each the provisioner does not hold marked unavailable. A save refuses
   one it cannot grant; a stored one the provisioner later lacks is reported
   (`grant_short`, naming what to add) and left off the credential while the
@@ -87,10 +84,9 @@ leave the agent told yes with nothing changed (ADR-0118's reasoning).
 
 ## What this does not decide
 
-Which integrations take grants beyond this one: Google Cloud (a role a project's
-grants list names) does, by setting `LaneSpec.Grants` and its `GrantTerms`, implementing
-`Granter`, reading its grants back in `Observe` and taking `OpGrants`; another
-adds them the same way. An installed module takes them where its definition has
+Which integrations take grants. One does by setting `LaneSpec.Grants` and its
+`GrantTerms`, implementing `Granter`, reading its grants back in `Observe` and
+taking `OpGrants`. An installed module takes them where its definition has
 `grants`, and its program answers for the catalogue, the reading back and the change.
 GitHub's access already is a set of permissions `request_access` edits, and
 its tokens outlive an hour's expiry; SSH narrows no credential. An operator-managed company's document is

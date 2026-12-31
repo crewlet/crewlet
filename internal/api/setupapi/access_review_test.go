@@ -27,31 +27,6 @@ func accessPerson() iam.Principal {
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
-// AN ACCOUNT MANAGED OUTSIDE CREWLET IS NOT REMOVED OR TURNED BACK ON HERE.
-//
-// The engine opens no session on a lane it does not provision, so an ask would
-// change nothing while the card said it had: both are refused, saying where
-// the account is changed, and no sync is asked. Mutation: let either reach the
-// sync, and a case here fails.
-func TestAnAccountManagedOutsideIsNotRemovedOrRestored(t *testing.T) {
-	t.Parallel()
-	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: robots,
-		Managed: seataccess.ManagedExternal}}
-	for _, action := range []string{"remove", "restore"} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/cto/robots/"+
-			action, "", nil)
-		if res.Code != http.StatusConflict ||
-			decode(t, res)["error"] != string(httpjson.CodeAccessExternal) {
-			t.Errorf("%s on an external lane = %d %s, want 409 access_external", action,
-				res.Code, res.Body)
-		}
-	}
-	if len(s.access.syncs) != 0 {
-		t.Errorf("a refused ask reached the sync: %+v", s.access.syncs)
-	}
-}
-
 // KEEPING THE VENDOR'S SETTING IS A SAVE, AND A RAISE WHERE IT IS ONE (D10).
 //
 // Somebody gave the SRE lead the Admin level at the robots. Keeping that writes an
@@ -88,7 +63,8 @@ func TestKeepingAnAdministrationRoleNeedsAPerson(t *testing.T) {
 // answering after it is no failure of the save: the answer is the tab as read
 // before, at the revision written, with the saved setting in place and a sync
 // under way. Mutation: answer the re-read's failure, and the person is told
-// to save a change that already landed.
+// to save a change that already landed; leave the saved setting without its
+// steps, and the row says that the app has it.
 func TestALandedSaveIsAnsweredWhenTheTabCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
@@ -110,6 +86,9 @@ func TestALandedSaveIsAnsweredWhenTheTabCannotBeRead(t *testing.T) {
 		if d := seat.Lanes[robots].Desired; seat.Handle == "cto" &&
 			(!d.Enabled || d.Level != "view") {
 			t.Errorf("the CTO is answered as %+v, want the saved setting", d)
+		}
+		if la := seat.Lanes[robots]; seat.Handle == "cto" && (la.Status != seataccess.StatusSyncing || len(la.Plan) != 1) {
+			t.Errorf("the CTO's row says %q with the steps %+v, though the app has nothing of it yet", la.StatusLabel, la.Plan)
 		}
 	}
 }

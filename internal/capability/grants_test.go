@@ -9,9 +9,9 @@ import (
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // names the levels TestEveryKindOfChangeIsTold reads
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	_ "github.com/crewlet/crewlet/internal/ssh" // names the levels TestEveryKindOfChangeIsTold reads
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -120,7 +120,7 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 				"`request_access`. This is current",
 			refused + "ask for that one permission with request_access: `integration` is `robots`, `permission` is a permission " +
 				"of the robot's, such as logs.read",
-			"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
+			"Acme Hub › Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
 				"and `level` `read` or `write`.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{

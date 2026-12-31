@@ -12,18 +12,18 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 )
 
-// Of are the vendors whose pages c's people may be shown: this build's own, then
-// one for each connection to a module whose file names pages, and for each module
-// and product nobody connected yet ([config.Company.Offered]).
+// Of are the vendors whose pages c's people may be shown: one for each connection to
+// a module whose file names pages, and for each module and product nobody connected
+// yet ([config.Company.Offered]).
 //
-// A MODULE'S PAGE IS HELD TO WHAT A BUILT-IN ONE IS: its file wrote the address,
-// the engine fills it from the company's own values, and a model may add a path
-// where the file says one may follow, never one of [everywhere].
+// ITS FILE WROTE THE ADDRESS, the engine fills it from the company's own values, and
+// a model may add a path where the file says one may follow, never one of
+// [everywhere].
 func Of(c *config.Company) Set {
-	out := slices.Clone(BuiltIn())
 	if c == nil {
-		return out
+		return nil
 	}
+	var out Set
 	names := slices.Concat(slices.Collect(maps.Keys(c.Modules)), c.Offered(), c.Connections())
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
@@ -47,9 +47,8 @@ var everywhere = []string{
 
 // vendorOf is the connection called name as a vendor, title what people read for it.
 func vendorOf(name, title string, d *module.Definition) Vendor {
-	defaults := Values{}
 	v := Vendor{Kind: name, Names: []string{d.Title}, Params: map[string]Param{}, Deny: everywhere,
-		Values: func(*config.Company, func(string) string) Values { return maps.Clone(defaults) }}
+		Defaults: Values{}}
 	for i := range d.Pages {
 		p := &d.Pages[i]
 		label := []string{title}
@@ -74,7 +73,7 @@ func vendorOf(name, title string, d *module.Definition) Vendor {
 		}
 		for _, place := range filled {
 			if first, ok := firstOf(d, place[1]); ok {
-				defaults[place[1]] = []string{first}
+				v.Defaults[place[1]] = []string{first}
 			}
 		}
 		for _, param := range ParamsOf(root) {

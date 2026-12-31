@@ -164,6 +164,10 @@ type WakeFiling struct {
 
 	// Room is what of the record's room the wake may fill, by whose it is.
 	Room WakeRoom
+
+	// Emails is what the wake brings of the agent's emails, which the run holds from
+	// the same write on ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // WakeRoom is what of a run's room for wakes one may fill ([WakeFiling.Room]).
@@ -306,7 +310,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			section.Wakes = append(slices.Clone(section.Wakes), wake)
 			joined.Wake = &section
 			notes[newest], item = joined, joined
-			run.Steer.Notes = notes
+			run.Steer.Notes, run.Emails = notes, run.Emails.With(filing.Emails)
 			return true
 		}
 		if job >= jobs || turn >= turns {
@@ -317,7 +321,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 		item = RunNote{ID: wakeItemID(filing.Launch, wake.ID), Seq: run.Steer.Seq, At: wake.At, For: filing.Launch,
 			Wake: &WakeItem{Wakes: []SealedWake{wake}, Meet: meets}}
 		notes = append(notes, item)
-		run.Steer.Notes = notes
+		run.Steer.Notes, run.Emails = notes, run.Emails.With(filing.Emails)
 		return true
 	})
 	switch {

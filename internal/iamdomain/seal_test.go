@@ -672,9 +672,9 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealedKeys: %v", err)
 	}
-	if counted.InvitationsOutside("k2") != 1 {
+	if len(counted.Invitations) != 1 || counted.Invitations["k1"] != 1 {
 		t.Errorf("after the re-seal the estate counts %+v, want Sam's live "+
-			"invitation still under k1 — it is waited out, not moved", counted)
+			"invitation still under k1, which isn't moved", counted)
 	}
 	if counted.Outside("k2") != 0 || counted.People["k2"] != 4 {
 		t.Errorf("after the re-seal the estate counts %+v, want every person's "+

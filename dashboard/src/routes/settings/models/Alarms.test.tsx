@@ -465,6 +465,25 @@ test("a refused credential's details add the engine's record, not the body again
   expect(details.querySelector(".mono")).toBeNull();
 });
 
+// EMAILS WAIT WHILE THEIR MODEL CAN'T ANSWER, so the alarm says that it stops them too.
+test("an alarm says that it stops the checks of agents' email", () => {
+  const data = modelsData({
+    entries: [
+      modelEntry({ key: "big", health: "rejected", used_by: [{ email: "check", position: 0 }] }),
+    ],
+    alarms: [
+      {
+        kind: "llm_sign_in_refused",
+        detail: "big's sign-in was refused",
+        remedy: "Replace it.",
+        entries: [{ key: "big", detail: "big's sign-in was refused" }],
+      },
+    ],
+  });
+  mount(data);
+  expect(callouts()[0]!.el.textContent).toContain("It stops the checks of agents’ email");
+});
+
 // A MODEL KEY IS AN IDENTIFIER, set as code wherever an alarm names it, so a
 // key that is an ordinary word ("limit", "default") never reads as prose.
 test("every model key an alarm names is set as code, in its title and its body", () => {

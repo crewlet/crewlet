@@ -138,19 +138,21 @@ function plainTitle(s: OutlineSection, halves: readonly OutlineHalf[]): string {
  * `links: "text"` where the title is drawn INSIDE a control — an outline row,
  * a picker's option — whose children are presentational to assistive tech and
  * whose click a link would take for a navigation: a quoted heading can carry
- * one. The reader's own title keeps its links; nothing there is a control.
+ * one. The reader's own title is no control and reads as the body does
+ * (`MODEL_WORDS`): anybody's heading can stand in a prompt, so a link is live
+ * only where the dashboard built it.
  */
 function Title({
   section,
   halves,
-  links = "anchor",
+  links = "checked",
 }: {
   section: OutlineSection;
   halves: readonly OutlineHalf[];
-  links?: "anchor" | "text";
+  links?: "checked" | "text";
 }) {
   return section.title ? (
-    <>{renderInline(section.title, `t-${section.id}`, { links })}</>
+    <>{renderInline(section.title, `t-${section.id}`, { ...MODEL_WORDS, links })}</>
   ) : (
     <span className="muted">{untitled(section, halves)}</span>
   );
@@ -637,7 +639,7 @@ function SectionBody({ body, nested }: { body: string; nested: SectionNode[] }) 
       {rendered && <div className="prose md">{rendered}</div>}
       {nested.map((child, i) => (
         <div key={i} className="prompt-sub">
-          <div className="prompt-sub-title">{renderInline(child.title, `s${i}`)}</div>
+          <div className="prompt-sub-title">{renderInline(child.title, `s${i}`, MODEL_WORDS)}</div>
           <SectionBody body={child.body} nested={child.children} />
         </div>
       ))}

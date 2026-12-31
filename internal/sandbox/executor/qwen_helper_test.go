@@ -1579,15 +1579,15 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 
 // A QWEN RUN WAITS FOR ITS MEMORY'S EXTRACTION, which 0.32.0 announces nothing of: until
 // its record says that this session's, begun no earlier than the turn's last request,
-// ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR
-// ONE WHERE A KEY WAS REFUSED, or where it can be nothing else (extracted, in the
-// helper), never a Stop hook's, which Qwen Code announces; all else is waited for until Qwen Code's own limit, the run then marked short
-// of a request. One over as the answer comes leaves no pass and no marker.
+// ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR ONE
+// where a key was refused, or where it can be nothing else (extracted, in the helper); all
+// else is waited for until Qwen Code's own limit, the run then marked short of a request.
+// One over as the answer comes leaves no pass and no marker.
 //
-// Mutations, each red: wait for an agent's start alone; loosen or tighten what the
-// record must say, or read it in one form or place alone; take one request answered for
-// a failure, or any with another's or a rewrite's about; drop the count, the limit or
-// the box's own; leave a cut one unsaid; mark one over already; wait with memory off, or
+// Mutations, each red: wait for an agent's start alone; loosen or tighten what the record
+// must say; take fewer requests answered than the release may make for a failure, or wait
+// for more than it makes; take any with another's or a rewrite's about for one; drop the
+// count or a limit; leave a cut one unsaid; mark one over already; wait with memory off, or
 // where the agent wrote to it, or not where its write failed or was no write of its own.
 func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 	t.Parallel()
@@ -1703,6 +1703,14 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 			config: map[string]any{"passRetryMs": 15_000}, sent: 5, ended: "done"},
 		"asked again for an exact quote": {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, slow}, sent: 2, ended: "done"},
 		"asked twice for nothing usable": {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 2, ended: "done"},
+		"asked twice for nothing usable, of 0.33.1": {env: "QWEN_FAKE_RELEASE=0.33.1", steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never},
+			sent: 2, ended: "done"},
+		"asked a third time, of 0.34.0": {env: "QWEN_FAKE_RELEASE=0.34.0", steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, slow},
+			sent: 3, ended: "done"},
+		"asked a third time, of no release it says": {env: "QWEN_FAKE_RELEASE=", steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, slow},
+			sent: 3, ended: "done"},
+		"asked three times for nothing usable, of 0.34.0": {env: "QWEN_FAKE_RELEASE=0.34.0", steps: []qwenMemoryStep{{Ms: 300, Ended: 1},
+			{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 3, ended: "done"},
 		"asked twice, its record a moment later": {steps: []qwenMemoryStep{{Ms: 3000, Ended: 2}, {Ms: 300, Record: "this"}, never},
 			config: map[string]any{"passIdleMs": 3000}, sent: 2, ended: "done"},
 		"gone over to an agent that leaves no record": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},

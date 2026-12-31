@@ -356,83 +356,24 @@ func TestAPieceReadIsGivenAPiecesCrossingAcrossALink(t *testing.T) {
 	}
 }
 
-// A SEAL ASKED FOR AGAIN TAKES NOTHING BACK that others have set meanwhile.
-//
-// Mutation: read what the bucket's stream is set to once, before all requests.
-func TestASealAskedForAgainTakesNothingBack(t *testing.T) {
-	t.Parallel()
-	const mark = "crewlet.said"
-	srv, b, _ := accountBucket(t)
-	nc, err := nats.Connect("", nats.InProcessServer(srv))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jsapitest.SetMeanwhile(t, srv, natsobj.Stream, func() error {
-		is, err := jsapi.LookupStream(t.Context(), js, natsobj.Stream)
-		if err != nil {
-			return err
-		}
-		cfg := is.Config
-		cfg.Metadata = map[string]string{mark: "by somebody"}
-		_, err = js.UpdateStream(t.Context(), cfg)
-		return err
-	})
-	if err := b.Seal(deadline(t)); err != nil {
-		t.Fatal(err)
-	}
-	if is, err := jsapi.LookupStream(t.Context(), js, natsobj.Stream); err != nil || !is.Config.Sealed || is.Config.Metadata[mark] != "by somebody" {
-		t.Errorf("the bucket's stream is set to %+v (%v); want it sealed, with what others said of it", is, err)
-	}
-}
-
-// THE STREAM INFO A USAGE READING AND A SEAL BEGIN WITH, DROPPED BY A MEMBER,
-// IS ASKED AGAIN.
+// THE STREAM INFO A USAGE READING BEGINS WITH, DROPPED BY A MEMBER, IS ASKED
+// AGAIN.
 //
 // Only the stream's leader answers its info, so a member that still believes
 // in a leader its group has just lost drops it. Sent as one request on the
 // bucket's handle, a usage reading — the object gauge's, on every turn of the
 // collector's duty, which carries no deadline — waited out the client's five
-// seconds and read the bucket as unreadable, and a seal the migration's last
-// step makes failed a move that had copied every object. Asked again, the new
-// leader answers.
-func TestTheStreamInfoAUsageAndASealReadIsAskedAgainWhenDropped(t *testing.T) {
+// seconds and read the bucket as unreadable. Asked again, the new leader answers.
+func TestTheStreamInfoAUsageReadsIsAskedAgainWhenDropped(t *testing.T) {
 	t.Parallel()
-	for name, read := range map[string]func(context.Context, *natsobj.Backend) error{
-		"a usage reading": func(ctx context.Context, b *natsobj.Backend) error {
-			u, err := b.Usage(ctx)
-			if err == nil && (u.MaxBytes != testCeiling || u.Bytes <= 0) {
-				return fmt.Errorf("usage %+v, want some bytes of a %d ceiling", u, testCeiling)
-			}
-			return err
-		},
-		"a seal": func(ctx context.Context, b *natsobj.Backend) error {
-			if err := b.Seal(ctx); err != nil {
-				return err
-			}
-			if err := b.Put(ctx, objstore.KeyAt(time.Now()).Name(),
-				bytes.NewReader([]byte("x")), objstore.PutMeta{}); err == nil {
-				return errors.New("a put after the seal was stored")
-			}
-			return nil
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			srv, b, _ := accountBucket(t)
-			held := jsapitest.DropFirst(t, srv, jsapitest.StreamInfo(natsobj.Stream), 1)
-			if err := read(context.Background(), b); err != nil {
-				t.Fatalf("a read whose stream info the broker dropped once failed rather "+
-					"than asking again: %v", err)
-			}
-			if n := held.Count(); n != 1 {
-				t.Errorf("the broker held %d stream infos, want the 1 it dropped", n)
-			}
-		})
+	srv, b, _ := accountBucket(t)
+	held := jsapitest.DropFirst(t, srv, jsapitest.StreamInfo(natsobj.Stream), 1)
+	if u, err := b.Usage(context.Background()); err != nil || u.MaxBytes != testCeiling || u.Bytes <= 0 {
+		t.Fatalf("a usage whose stream info the broker dropped once reads %+v (%v), want some bytes of a %d ceiling: "+
+			"it isn't asked again", u, err, testCeiling)
+	}
+	if n := held.Count(); n != 1 {
+		t.Errorf("the broker held %d stream infos, want the 1 it dropped", n)
 	}
 }
 

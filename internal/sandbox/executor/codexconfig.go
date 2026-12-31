@@ -11,10 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
-
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // codexMCPStartupWait is how long Codex waits for a required MCP server to
@@ -230,6 +230,15 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
+	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
+	// on its sub-agents through it ([codexRun]), and the nested hook runs it
+	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
+	// box that switches it off refuses nothing: the script starts Codex
+	// without it, saying so ([Paths.CodexHooksOffBy]). BEFORE THE HOLD, which may
+	// give a dead run's back by it ([homeSettings.settle]).
+	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
+		return "", err
+	}
 	home, err := codexHomeConfig(ctx, box, paths)
 	if err != nil {
 		return "", err
@@ -251,14 +260,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = codexServersOff(home, req.MCPServers); err != nil {
 		return "", err
 	}
-	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
-	// on its sub-agents through it ([codexRun]), and the nested hook runs it
-	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
-	// box that switches it off refuses nothing: the script starts Codex
-	// without it, saying so ([Paths.CodexHooksOffBy]).
-	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
-		return "", err
-	}
 	guarded, err := codexGuard(ctx, box, req, paths, home)
 	if err != nil {
 		return "", err
@@ -269,7 +270,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
 	logCodexGitReplaced(ctx, req, handed)
-	said, err := writeCodexStart(ctx, box, paths, guarded)
+	said, err := writeCodexStart(ctx, box, paths, guarded, req.Memory != nil && codexStartInstructions(req.Memory.Files))
 	if err != nil {
 		return "", err
 	}
@@ -277,7 +278,12 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system), guarded.layers, handed)
+	system = homesettings.Instructions(system)
+	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
+	if err != nil {
+		return "", err
+	}
+	config, err := codexConfigOver(home, codexConfigTOML(served, system), guarded.layers, handed)
 	if err != nil {
 		return "", err
 	}
@@ -293,7 +299,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system), guarded.layers, handed); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(freshServers(f.MCPServers, served), system), guarded.layers, handed); err != nil {
 			return "", err
 		}
 	}
@@ -412,7 +418,7 @@ func codexSkillEntries(home string) []codexSkillEntry {
 	var config struct {
 		Skills *codexSkillsTable `toml:"skills"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded || config.Skills == nil {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded || config.Skills == nil {
 		return nil
 	}
 	if t := config.Skills; t.MaxContextTokens != nil && *t.MaxContextTokens == 0 ||
@@ -525,7 +531,7 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 			Only     *[]string `toml:"enabled_tools"`
 		} `toml:"mcp_servers"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded {
 		return nil
 	}
 	var said []string

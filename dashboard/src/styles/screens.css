@@ -1760,7 +1760,7 @@ a.prof-row:hover {
 }
 
 /* ---- Org builder --------------------------------------------------------
-   Org chart › Edit org (`routes/org/builder/`, at `#/company/org/edit`),
+   Company › Structure (`routes/org/builder/`, at `#/company/org`),
    the one screen that WRITES the org. Its recipes live here beside the
    chart's because it draws the same chart, and the two must read as one.
 
@@ -3623,6 +3623,25 @@ a.knowledge-reader-how:hover {
    child of the trigger. */
 .tool-row .crewlet-disclosure__trigger {
   gap: var(--spacing-2);
+}
+
+/* A line of what a module asks for (.int-asks, integrations.css) that opens: its text wraps
+   whole, in the page's own size and colour, since it is what somebody agrees to. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__trigger {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__title {
+  white-space: normal;
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__chevron {
+  flex: none;
+  margin-top: 0.2em;
+}
+/* What a line opens to stands under its words. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__panel {
+  padding-inline-start: calc(var(--spacing-2) * 2 + var(--spacing-1) + 2rem);
 }
 
 /* A phase whose text is arriving right now. The ring is what the seat page
@@ -6443,11 +6462,64 @@ ul.md-tasks > li > input[type="checkbox"] {
 .refusal-place:empty {
   display: none;
 }
-/* A DIALOG WHOSE BODY ONE CHILD FILLS keeps it filling: the place under it is
-   its own height, never a share of the body's (the kit stretches every child
-   of a filled body). */
-.crewlet-modal__body--fill > .refusal-place {
+/* WHAT A DIALOG'S PRESS CAME TO stands on its foot while the body scrolls under it,
+   over the body's own inset (the kit's `.crewlet-modal__body`), which a sticky
+   edge is measured from. IT IS ITS OWN HEIGHT, never a share of the body's: a
+   stacked body squeezes a child that scrolls by itself down to a line, and a
+   filled one stretches every child. IT STANDS ON THE STICKY STEP, as a table's
+   head does: the kit raises parts of a form, and they were painted over it.
+   PAST HALF OF THE WINDOW IT SCROLLS BY ITSELF, and sooner in a low one: a
+   dialog's edges, head and foot take 12rem, so half of a phone held sideways
+   would be the whole body, and 6rem stay for the field the reader is at. */
+.modal-outcome {
+  --modal-inset: var(--spacing-4);
+
   flex: none;
+  position: sticky;
+  z-index: var(--z-index-sticky);
+  bottom: calc(-1 * var(--modal-inset));
+  max-height: clamp(4rem, 100dvh - 18rem, 50dvh);
+  margin: 0 calc(-1 * var(--modal-inset)) calc(-1 * var(--modal-inset));
+  padding: var(--spacing-3) var(--modal-inset) var(--modal-inset);
+  overflow-y: auto;
+  background: var(--color-surface-overlay);
+}
+.crewlet-modal__body--sheet > .modal-outcome,
+.crewlet-modal--prompt .modal-outcome {
+  --modal-inset: var(--spacing-6);
+}
+/* A flush body has no inset to stand over: the place has its own. */
+.crewlet-modal__body--flush > .modal-outcome {
+  --modal-inset: var(--spacing-4);
+
+  bottom: 0;
+  margin: 0;
+}
+/* Nor has its first line, which the kit draws from the sheet's subtitle. */
+.crewlet-modal__body--flush > .crewlet-modal__lead {
+  padding: var(--spacing-3) var(--spacing-4) 0;
+}
+/* A prompt's foot has no band: over the place, or its focused button's ring is cut. */
+.crewlet-modal--prompt .crewlet-modal__footer {
+  position: relative;
+  z-index: var(--z-index-sticky);
+}
+/* No band on the foot while nothing is said, whatever would say it. */
+.modal-outcome:not(:has(> :not(:empty))) {
+  display: none;
+}
+/* A BODY WITH NOTHING IN IT IS NO BAND: the place for an answer is there before there is one,
+   so the kit draws the body, and between two rules it stood empty. */
+.crewlet-modal__body:has(> .modal-outcome--alone, > .int-dialog:empty):not(
+    :has(> .modal-outcome > :not(:empty))
+  ) {
+  display: none;
+}
+.crewlet-modal__body:has(> .modal-outcome--alone, > .int-dialog:empty):not(
+    :has(> .modal-outcome > :not(:empty))
+  )
+  + .crewlet-modal__footer {
+  border-top: none;
 }
 /* WHY A LIST OR A BOARD TAKES NO CHANGE FROM THIS READER, said once above it —
    quiet, because it is a standing fact about the reader rather than an answer

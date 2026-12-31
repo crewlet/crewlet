@@ -49,6 +49,9 @@ var (
 	collectorDecline = declinable{event: "object_collector", duty: "the object collector",
 		hazard: "its passes read the rows that name the files through a read the " +
 			"copy refuses, so it would hold the duty and collect nothing"}
+	filesMoveDecline = declinable{event: "files_move_duty", duty: "the move of the company's files",
+		hazard: "it reads which files there are through a read that the copy refuses, so it " +
+			"would hold the duty and let no store go"}
 	nodeRemovalsDecline = declinable{event: "node_removals_duty", duty: "the nodes' removals",
 		hazard: "deciding from it would take a node for one that no log has evicted, or for " +
 			"one that is evicted still"}
@@ -72,6 +75,9 @@ type declineReason struct {
 	level, resumed slog.Level
 	// brief is a copy's reason in one clause, for `trim_blocked`.
 	brief string
+	// since is it as said of this node, and ends what ends it, two clauses for a person who waits for the duty
+	// ([nodeRemovalsDuty.saysNobodyDoes]).
+	since, ends string
 	// detail and resumedDetail are the two lines' details.
 	detail, resumedDetail string
 	// again is how soon a turn declined for a reason that clears by itself
@@ -96,6 +102,8 @@ func copyDeclineReason(ctx context.Context, of declinable,
 		key: "copy:" + domain, attrs: []any{"domain", domain},
 		level: slog.LevelWarn, resumed: slog.LevelInfo,
 		brief: fmt.Sprintf("this node's copy of the %s log is out of service, so it does not run %s", domain, of.duty),
+		since: fmt.Sprintf("its copy of the %s log is out of service", domain),
+		ends:  "`crewlet retention status` there says what to do",
 		detail: fmt.Sprintf("this node's copy of %s is out of service, so it does "+
 			"not hold %s — %s; it gives the duty back if it holds it, a node whose "+
 			"copies serve takes it at its next tick, and this node takes it again "+
@@ -118,6 +126,8 @@ func unansweredDeclineReason(ctx context.Context, of declinable,
 	return declineReason{
 		key: "unanswered:" + domain, attrs: []any{"reason", "unanswered", "domain", domain},
 		level: slog.LevelDebug, resumed: slog.LevelDebug,
+		since: fmt.Sprintf("its copy of the %s log hasn't applied everything yet", domain),
+		ends:  "it goes on once that is done",
 		detail: fmt.Sprintf("this node's copy of %s has some of its log still to apply, so "+
 			"it does not hold %s — %s", domain, of.duty, of.hazard),
 		resumedDetail: fmt.Sprintf("this node's copy of %s has caught up with its log, so it "+
@@ -134,6 +144,8 @@ func evictedDeclineReason(of declinable, logs int) declineReason {
 	return declineReason{
 		key: "evicted", attrs: []any{"reason", "evicted", "logs", logs},
 		level: slog.LevelDebug, resumed: slog.LevelDebug,
+		since: "it is evicted itself",
+		ends:  "it goes on once a node runs that isn't",
 		detail: fmt.Sprintf("this node was evicted, and what it writes to the logs is "+
 			"dropped, so it does not hold %s", of.duty),
 		resumedDetail: fmt.Sprintf("no log has this node evicted any more, so it claims %s", of.duty),
@@ -259,6 +271,13 @@ func (d *dutyDecline) record(ctx context.Context, of declinable, reason declineR
 			slices.Concat(was.attrs, []any{"detail", was.resumedDetail})...)
 	}
 	return reason.key != ""
+}
+
+// now is why the duty declined on its last turn, the zero value where it didn't.
+func (d *dutyDecline) now() declineReason {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.out
 }
 
 // again is how soon the duty asks again after a turn declined for a reason

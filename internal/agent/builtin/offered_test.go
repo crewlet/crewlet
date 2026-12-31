@@ -564,8 +564,8 @@ func TestADescriptionSaysAToolsNameAsItIs(t *testing.T) {
 // EVERY DESCRIPTION NAMES ONLY TOOLS ITS CATALOGUE OFFERS, WHATEVER HALF IS
 // MISSING (ADR-0214): a seat's registry and an operator's catalogue take
 // halves any of which may be absent, its zero value omitting its tools, as a
-// company on Jira has no Worklet, one without a knowledge search no
-// search_knowledge, and a node in maintenance no writer. Built with every
+// company on Jira has no Worklet and one without a knowledge search no
+// search_knowledge. Built with every
 // half, then without each in turn, every tool's description, rendered among
 // what that build offers, and its arguments' schema name no tool it does not:
 // the universe is every tool either catalogue holds, and every name the

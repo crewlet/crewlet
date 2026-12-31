@@ -45,11 +45,11 @@ type CodeServer interface {
 }
 
 // ranNothing turns a code half's [gitlet.ErrNotServing] — a refusal before
-// anything was appended (a committer stopping, a node that publishes nothing,
-// or this node evicted, behind, below its floor, unable to decode a record or
-// read its log's usage) or a half with no reader — into a [declined] half: it
-// ran nothing, so the walk moves on with the same arguments, keeping the cause
-// for its account. Every other error is the operation's answer.
+// anything was appended (a committer stopping, or this node evicted, behind,
+// below its floor, unable to decode a record or read its log's usage) or a half
+// that isn't there — into a [declined] half: it ran nothing, so the walk moves on
+// with the same arguments, keeping the cause for its account. Every other error
+// is the operation's answer.
 func ranNothing(err error) error {
 	if errors.Is(err, gitlet.ErrNotServing) {
 		return declined{cause: err}

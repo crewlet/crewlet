@@ -334,8 +334,7 @@ func (t *getPage) Name() string { return GetPageTool }
 func (t *getPage) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the edit a version makes conditional named where the reader holds it, which
-// a surface serving the reads alone, as a node in maintenance does, does not
+// the edit a version makes conditional is named only where the reader holds it
 // (ADR-0214).
 func (t *getPage) DescriptionAmong(offered []string) string {
 	return "Read one page whole: its body, comments, revision history and place in the tree." +
@@ -571,12 +570,17 @@ func (t *writePage) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	// theirs rather than as nobody's (ADR-0040).
 	read := newForeignRead(turn, actor.Handle)
 	read.attribute([]provenance.Author{read.writer(actor.Handle, iam.ActorKind(actor.Kind))}, false)
-	return read.answer(ctx, WritePageTool, map[string]any{
-		"id": got.Page.ID, "container": got.Page.Container,
-		"title": got.Page.Title, "version": got.Page.Version,
+	out := map[string]any{
+		"id": got.Page.ID, "container": got.Page.Container, "title": got.Page.Title,
 		"revision": got.Revision, "outcome": outcomeOf(got.Outcome),
 		"position": positionOf(got.Outcome.Position),
-	}, "")
+	}
+	if got.Page.Version != 0 {
+		// NOT WHERE THE ANSWER IS THE PAGE'S ADDRESS ALONE, of a write that
+		// landed as another copy and is not applied here yet.
+		out["version"] = got.Page.Version
+	}
+	return read.answer(ctx, WritePageTool, out, "")
 }
 
 // pageWritten is the record a write to page id wrote, a save or a comment
@@ -914,11 +918,18 @@ func (t *savePage) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	// whose writers the page does not name (ADR-0040).
 	read := newForeignRead(turn, actor.Handle)
 	read.attribute(nil, true)
-	return read.answer(ctx, SavePageTool, map[string]any{
-		"id": got.Page.ID, "title": got.Page.Title, "status": string(got.Page.Status),
-		"version": got.Page.Version, "revision": revision,
+	out := map[string]any{
+		"id": got.Page.ID, "revision": revision,
 		"outcome": outcomeOf(outcome), "position": positionOf(at),
-	}, "")
+	}
+	if got.Page.Version != 0 {
+		// NOT WHERE THE ANSWER IS THE PAGE'S ID ALONE, of a write that landed
+		// as another copy and is not applied here yet: `version` is what the
+		// next save states, and only reading the page gives it.
+		out["title"], out["status"] = got.Page.Title, string(got.Page.Status)
+		out["version"] = got.Page.Version
+	}
+	return read.answer(ctx, SavePageTool, out, "")
 }
 
 // ---- comment_on_page --------------------------------------------------- //
@@ -1093,12 +1104,17 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 			commentNext(written.Outcome.Unvouched)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return posting(on, body)(pageReceipt(ctx, turn, actor, map[string]any{
-		"comment_id": comment.ID, "page": detail.Page.Title,
-		"mentioned": comment.Mentions, "revision": written.Revision,
+	out := map[string]any{
+		"comment_id": comment.ID, "page": detail.Page.Title, "revision": written.Revision,
 		"outcome":  outcomeOf(written.Outcome),
 		"position": positionOf(written.Outcome.Position),
-	}))
+	}
+	if comment.Author != "" {
+		// NOT WHERE ANOTHER COPY POSTED IT and it is not applied here yet: whom
+		// it named is that copy's to say.
+		out["mentioned"] = comment.Mentions
+	}
+	return posting(on, body)(pageReceipt(ctx, turn, actor, out))
 }
 
 // outcomeOf is a page write's outcome as its receipt states it, as every work

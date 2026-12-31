@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -101,9 +100,18 @@ func (s *SettingsInvalid) Why() string {
 	return strings.Join(lines, "\n")
 }
 
-// PersonOnly is a change refused for the settings in it that only a person changes ([config.SettingPerson]), asked for by
+// PersonOnly is a change refused for the settings in it that only a person changes ([config.SettingRule]), asked for by
 // somebody who may not.
 type PersonOnly struct{ Moves []config.SettingMove }
+
+// forPersons is moves refused so, nil where there is none like it among them, or trusted says that whoever asks may.
+func forPersons(moves []config.SettingMove, trusted bool) error {
+	persons := slices.DeleteFunc(slices.Clone(moves), func(m config.SettingMove) bool { return !m.Person })
+	if trusted || len(persons) == 0 {
+		return nil
+	}
+	return &PersonOnly{Moves: persons}
+}
 
 func (p *PersonOnly) Error() string {
 	return "engine: only a person changes " + words.And(settingsSaid(p.Moves))
@@ -163,13 +171,8 @@ func (s *SettingsFile) judge(by settingsReader, c SettingsChange) (settingsJudge
 	if err != nil {
 		return none, refusedSettings(err)
 	}
-	persons := slices.DeleteFunc(slices.Clone(changed.Moves),
-		func(m config.SettingMove) bool { return m.Class != config.SettingPerson })
-	switch {
-	case len(persons) > 0 && !c.Trusted:
-		return none, &PersonOnly{Moves: persons}
-	case len(changed.Moves) == 0:
-		return none, nil
+	if err = forPersons(changed.Moves, c.Trusted); err != nil || len(changed.Moves) == 0 {
+		return none, err
 	}
 	if err = s.Over(changed.Is); err != nil {
 		return none, refusedSettings(err)
@@ -275,14 +278,12 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, e.unchanged(ctx, err)
 	}
 	defer done()
-	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: c.Now, Force: c.Force, By: c.By})
+	t, err := e.takes(NodeOrder{Op: NodeRestart, Now: c.Now, Force: c.Force, By: c.By})
 	switch {
 	case err != nil:
 		return none, err
 	case t.before != nil && t.before.Reason == coord.AwayStop:
 		return none, ErrNodeStopping // A restart would have it come back, which this doesn't ask for.
-	case t.again:
-		t.order.Mode, t.entry.Mode = statelog.MaintenanceMode(t.before.Mode), t.before.Mode
 	}
 	judged, err := e.settingsFile.judge(e.settingsReader(), c)
 	if err != nil || len(judged.moves) == 0 {

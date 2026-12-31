@@ -1,6 +1,7 @@
 package seataccess_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -21,14 +22,11 @@ var robotsOffer = seataccess.Options{Lane: robots, Live: true,
 // On an offer that was read, the vendor's own facts decide: a raise to the
 // Admin Role asks, a move between ordinary roles does not. On an offer nobody
 // could read, a turn-on or a change of level asks, since which level
-// administers is unknown; turning off and changing nothing never ask. A lane
-// managed outside Crewlet never asks, since the engine grants nothing there.
-// Mutation: judge an unread offer as the vendor's facts, or ask of an external
-// lane, and a case here fails.
+// administers is unknown; turning off and changing nothing never ask.
+// Mutation: judge an unread offer as the vendor's facts, and a case here fails.
 func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 	t.Parallel()
-	unread := seataccess.UnreadOffers(nil, robotsKind, false)[robots]
-	external := seataccess.UnreadOffers(nil, robotsKind, true)[robots]
+	unread := seataccess.UnreadOffers(nil, robotsKind)[robots]
 	on := func(level string) seataccess.Desired {
 		return seataccess.Desired{Enabled: true, Level: level}
 	}
@@ -38,13 +36,12 @@ func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 		before, after seataccess.Desired
 		want          bool
 	}{
-		"read: a raise to admin":         {robotsOffer, on("role-std"), on("role-admin"), true},
-		"read: an ordinary move":         {robotsOffer, on("role-ro"), on("role-std"), false},
-		"unread: a turn-on":              {unread, off, on("role-std"), true},
-		"unread: a change of level":      {unread, on("role-ro"), on("role-std"), true},
-		"unread: a turn-off":             {unread, on("role-admin"), off, false},
-		"unread: the same level, again":  {unread, on("role-std"), on("role-std"), false},
-		"external: a turn-on at a level": {external, off, on("role-admin"), false},
+		"read: a raise to admin":        {robotsOffer, on("role-std"), on("role-admin"), true},
+		"read: an ordinary move":        {robotsOffer, on("role-ro"), on("role-std"), false},
+		"unread: a turn-on":             {unread, off, on("role-std"), true},
+		"unread: a change of level":     {unread, on("role-ro"), on("role-std"), true},
+		"unread: a turn-off":            {unread, on("role-admin"), off, false},
+		"unread: the same level, again": {unread, on("role-std"), on("role-std"), false},
 	} {
 		if got := seataccess.AsksStepUp(tc.opts, tc.before, tc.after); got != tc.want {
 			t.Errorf("%s: asks step-up = %v, want %v", name, got, tc.want)
@@ -108,22 +105,21 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{GoogleCloud: &config.GoogleCloud{Enabled: true,
-				Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}}},
+			Integrations: config.Integrations{SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
+				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: level, Projects: []string{"acme-prod"}}}}},
+				SSH: &config.RoleSSH{Enabled: &on, Level: level, Hosts: []string{"api-1"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(nil, kind, false)
+		return seataccess.UnreadOffers(nil, kind)
 	}
-	for _, to := range []string{config.GoogleCloudLevelOperator, config.GoogleCloudLevelViewer} {
-		if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelAdminister), at(to), unread); len(got) != 0 {
-			t.Errorf("Administer to %s = %+v, want no raise", to, got)
-		}
+	read, operate := at(config.SSHLevelRead), at(config.SSHLevelOperate)
+	if got := seataccess.RaisesBetween(operate, read, unread); len(got) != 0 {
+		t.Errorf("Operate to Read = %+v, want no raise", got)
 	}
-	if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelViewer), at(config.GoogleCloudLevelOperator), unread); len(got) != 1 {
-		t.Errorf("Viewer to Operator = %+v, want one raise", got)
+	if got := seataccess.RaisesBetween(read, operate, unread); len(got) != 1 {
+		t.Errorf("Read to Operate = %+v, want one raise", got)
 	}
 }
 
@@ -131,20 +127,26 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 //
 // An account turned off at the vendor is kept off with the role the document
 // names, so turning it back on restores that; an account at another role keeps
-// that role. Mutation: keep the observed state wholesale, and a case here
-// fails.
+// that role, and its permissions and scope as the vendor has them. An account
+// that is not there is off. Mutation: keep the observed state wholesale, or the
+// document's, and a case here fails.
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
-	got, err := seataccess.KeptAccess(robots, want,
+	got := seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: false})
-	if err != nil || got.Enabled || got.Level != "role-std" {
-		t.Errorf("kept off = %+v, %v; want off at the document's role", got, err)
+	if got.Enabled || got.Level != "role-std" {
+		t.Errorf("kept off = %+v; want off at the document's role", got)
 	}
-	got, err = seataccess.KeptAccess(robots, want,
-		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
-	if err != nil || !got.Enabled || got.Level != "role-ro" {
-		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
+	got = seataccess.KeptAccess(robots, want,
+		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro", Scope: []string{"eu"},
+			Permissions: seataccess.Permissions{"contents": config.PermissionRead}})
+	if !got.Enabled || got.Level != "role-ro" || !slices.Equal(got.Scope, []string{"eu"}) ||
+		got.Permissions["contents"] != config.PermissionRead {
+		t.Errorf("kept the vendor's role = %+v; want on at role-ro, on eu alone, reading contents", got)
+	}
+	if got = seataccess.KeptAccess(robots, want, seataccess.Observed{Enabled: true}); got.Enabled {
+		t.Errorf("kept an account that is not there = %+v; want off", got)
 	}
 }
 

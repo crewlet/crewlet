@@ -254,6 +254,7 @@ describe("turnFacts", () => {
       trouble: 0,
       clean: false,
       coverage: null,
+      emails: false,
       nodes: [],
       workItem: null,
       stage: "",

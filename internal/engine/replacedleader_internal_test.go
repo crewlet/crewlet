@@ -54,11 +54,6 @@ func aReplacedLeadersLog(t *testing.T) *runningLog {
 	put("before")
 	old := jsapitest.CopyOf(t, srv.NATS(), twoRecordLog, nats.Token(externaltest.Token))
 	put("since")
-	// A REFUSED WRITE has the log go by no word it has heard from the leader.
-	never := uint64(1 << 20)
-	if _, _, err := log.Append(t.Context(), "replaced.refused", "refused", &never, []byte("refused")); err == nil {
-		t.Fatal("premise: a write at a sequence that is no record's was taken")
-	}
 	old.Leads(t)
 	return &runningLog{domain: iamdomain.Domain{}, log: log}
 }

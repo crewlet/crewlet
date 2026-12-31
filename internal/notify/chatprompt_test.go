@@ -247,7 +247,7 @@ func TestAKnownColleagueIsAnnotated(t *testing.T) {
 		t.Fatalf("the annotation dropped the platform id:\n%s", got)
 	}
 	// A stranger stays a stranger, with the display name the third-party app gave.
-	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil, nil))
+	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil))
 	if !strings.Contains(plain, "posted by **ana**") {
 		t.Fatalf("an unknown sender rendered as %q", plain)
 	}
@@ -271,7 +271,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 		parties notify.Parties
 		label   string
 	}{
-		"a stranger": {notify.NewRegistry(nil, nil),
+		"a stranger": {notify.NewRegistry(nil),
 			"source=chat_thread trust=external authors=external]"},
 		"a colleague": {func() notify.Parties {
 			r := registry(t)
@@ -307,7 +307,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 func TestASenderWhoseIDIsTheirHandleIsNamedOnce(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil, "chat")
+	r := notify.NewRegistry(o, "chat")
 	got := chatPrompt.Build(chatNote(func(m map[string]string) {
 		m["user"] = "dana-founder"
 	}), r)
@@ -487,17 +487,9 @@ func TestTheChatIdentityIsTheAnchorTheIndicatorAndTheReplyUse(t *testing.T) {
 	}
 }
 
-// A chat backend has no supersede rule — every event it emits IS a message,
-// and a person typing four times has said four things.
-func TestEveryChatConstituentIsKept(t *testing.T) {
-	for _, kind := range []string{"posted", "post_edited", "anything"} {
-		if got := chatPrompt.DigestBody(kind, "the message"); got != "the message" {
-			t.Fatalf("%s collapsed to %q", kind, got)
-		}
-	}
-	// And nothing a chat backend emits wakes its own actor: the parser
-	// suppresses the echo, and no chat event is an OUTCOME the actor does
-	// not already know about.
+// Nothing a chat backend emits wakes its own actor: the parser suppresses the
+// echo, and no chat event is an OUTCOME the actor does not already know about.
+func TestNoChatEventWakesItsActor(t *testing.T) {
 	for _, kind := range []string{"posted", "post_edited", "reaction_added"} {
 		if chatPrompt.WakesActor(notify.Inbound{Source: chatPrompt.Backend, EventType: kind}) {
 			t.Fatalf("%s wakes its own actor", kind)

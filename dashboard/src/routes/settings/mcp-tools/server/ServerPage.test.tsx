@@ -28,7 +28,7 @@ import {
   SERVICE_OAUTH,
   mcpData,
   withOAuth,
-} from "../fixtures.ts";
+} from "../testkit.ts";
 import { ServerPage } from "./ServerPage.tsx";
 
 let detail: ServerDetail;
@@ -158,10 +158,9 @@ test("the last test says who ran it, the Advisor by its name", () => {
 
 // THE CONNECTION: an administrator reads the address the engine answers (its
 // credentials withheld) and every header by name from the engine's `values`,
-// whether it is stored and a way to replace it, never a value; a key an
-// integration fills has no Replace; a member reads how it connects and
-// signs in, and no name. Mutation: read the headers off the entry again, or
-// offer Replace on a bound key, and this is red.
+// whether it is stored and a way to replace it, never a value; a
+// member reads how it connects and signs in, and no name. Mutation: read the
+// headers off the entry again, and this is red.
 test("the connection names the address and the headers to an administrator alone, never a value", async () => {
   const value = {
     as: "header" as const,
@@ -177,13 +176,11 @@ test("the connection names the address and the headers to an administrator alone
         key: "Authorization",
         variable: "LINEAR_TOKEN",
         set: true,
-        bound_by: null,
         stored_at: "2026-11-01T11:00:00Z",
         stored_by: "jane.doe",
       },
-      { ...value, key: "X-Team", variable: "", set: true, bound_by: null },
-      { ...value, key: "X-Agent", variable: "", set: true, bound_by: "github" },
-      { ...value, key: "X-Region", variable: "MCP_LINEAR_X_REGION", set: false, bound_by: null },
+      { ...value, key: "X-Team", variable: "", set: true },
+      { ...value, key: "X-Region", variable: "MCP_LINEAR_X_REGION", set: false },
     ],
   };
   entry = { name: "linear", url: "https://mcp.linear.app/mcp", tool_prefix: "lin_" };
@@ -193,11 +190,9 @@ test("the connection names the address and the headers to an administrator alone
   expect(screen.getByText("Authorization")).toBeDefined();
   expect(screen.getByText("Reads ${LINEAR_TOKEN}")).toBeDefined();
   expect(screen.getByText("Set in the configuration")).toBeDefined();
-  expect(screen.getByText("Each agent's own, from github")).toBeDefined();
   expect(screen.getByRole("button", { name: "Replace Authorization" })).toBeDefined();
   expect(screen.getByText("by jane.doe")).toBeDefined();
   expect(screen.getByRole("button", { name: "Set X-Region" })).toBeDefined();
-  expect(screen.queryByRole("button", { name: /X-Agent/ })).toBeNull();
   expect(screen.getByText("120 s (the default)")).toBeDefined();
   cleanup();
 
@@ -251,7 +246,6 @@ test("the connection's sign-in card says where an OAuth sign-in is and offers wh
         stored_at: "2026-11-01T11:00:00Z",
         stored_by: "jane.doe",
         optional: false,
-        bound_by: null,
       },
     ],
   };
@@ -523,6 +517,24 @@ test("a call held for approval is answered on the server's overview, and its tab
   expect(screen.getByText("Waiting")).toBeDefined();
 });
 
+// WHAT A CALL WOULD SEND IS LEFT OUT where it can repeat an email that its
+// reader may not read, and a call without it for that is never said to be one
+// this node could not open. Mutation: draw a withheld call by its null alone.
+test("a held call whose email its reader may not read isn't said to be unopened", () => {
+  detail = LINEAR_DETAIL;
+  const unopened = "What it would send could not be opened on this node.";
+  for (const withheld of [true, false]) {
+    const call = { ...LINEAR_APPROVAL, args: null, emails: "written", args_withheld: withheld };
+    mountAt(
+      "",
+      mcpData("admin", () => {}, { approvals: [call] }),
+    );
+    expect(screen.getByText("Waiting for your approval")).toBeDefined();
+    expect(screen.queryAllByText(unopened)).toHaveLength(withheld ? 0 : 1);
+    cleanup();
+  }
+});
+
 // A CHANGED TOOL IS SAID ON THE TOOLS TAB: marked on its row and its tab, the
 // changes counted with a Review that opens the dialog, and a filter of them.
 test("a changed tool is marked on the tools tab, with a review of the changes", () => {
@@ -685,7 +697,7 @@ function changedAlarm(): McpData {
             detail: "linear: 2 tools changed",
             since: new Date(MCP_NOW).toISOString(),
             seat: "",
-            fix: { kind: "review", server: "linear", seat: "" },
+            fix: { kind: "review", server: "linear", seat: "", integration: "" },
           },
         ],
       },

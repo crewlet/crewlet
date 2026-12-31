@@ -19,7 +19,7 @@ import {
   type AssistantActionArgs,
 } from "~/contract/assistant.ts";
 import { pageContextFits } from "~/protocol/assistantWire.ts";
-import { crumbsFor } from "../crumbs.ts";
+import { crumbsFor, emailsKey } from "../crumbs.ts";
 import { on } from "./bus.ts";
 import {
   applyPageAction,
@@ -367,6 +367,22 @@ test("the page chip names the Worklet lens and its scope, and the last two crumb
     crumbsFor(["settings", "spend"], {}),
   );
   expect(spend?.title).toBe("Settings › Token spend");
+});
+
+// A TURN IS NAMED BY WHAT IT WAS ASKED, which for one that held an email is the
+// email's words: the person reads the name on the page, and Ask Crewlet, which
+// reads no email, is told the address's own segment.
+// Mutation: tell the label whatever it is of.
+test("a page named by an email's words is told by its address", () => {
+  const path = ["live", "turns", "t-77"];
+  const named = { "t-77": "Refund Jane" };
+  const told = (labels: Record<string, string>) => {
+    const crumbs = crumbsFor(path, labels);
+    expect(crumbs.at(-1)?.label).toBe("Refund Jane");
+    return framePageOf(path, new URLSearchParams(), crumbs)?.title;
+  };
+  expect(told(named)).toBe("Turns › Refund Jane");
+  expect(told({ ...named, [emailsKey("t-77")]: "1" })).toBe("Turns › t-77");
 });
 
 /**

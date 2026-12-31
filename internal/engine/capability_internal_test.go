@@ -323,10 +323,10 @@ roles: [{name: Site Reliability Engineer, handle: sre, integrations: {desk: {ena
 	}
 	if err := ledger.Put(ctx, seataccess.Record{Kind: "desk", Handle: "sre",
 		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"desk": {Observed: account,
-			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: "build", Name: "Pipelines"}}}}}}); err != nil {
+			Words: &seataccess.GrantWords{Level: &seataccess.Level{ID: "build", Name: "Pipelines"}}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Acme Robots: Pipelines.") {
+	if got := told(); !strings.Contains(got, `- Acme Robots: "Pipelines".`) {
 		t.Errorf("once a sync recorded the level's name the seat is told\n%s", got)
 	}
 

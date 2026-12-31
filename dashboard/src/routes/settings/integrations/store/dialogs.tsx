@@ -16,13 +16,8 @@ import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { href } from "~/app/router.tsx";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
-import { Answers, Asks, asksNothing, Managed, Reworded, Unlisted } from "./parts.tsx";
-
-/** An offer, and the store's word on who made it where the store lists it. */
-export interface Listed {
-  offer: ModuleOffer;
-  publisher: string | null;
-}
+import { Asks, asksNothing } from "./Asks.tsx";
+import { Answers, Managed, Reworded, Unlisted } from "./parts.tsx";
 
 /** Saves what the last check found, or checks it: one button for both. */
 function commit(write: SettingWrite, submit: () => void) {
@@ -30,20 +25,20 @@ function commit(write: SettingWrite, submit: () => void) {
 }
 
 export function InstallDialog({
-  listed: { offer, publisher },
+  offer,
   write,
   managedBy,
   onClose,
   onReload,
 }: {
-  listed: Listed;
+  offer: ModuleOffer;
   write: SettingWrite;
   /** Who manages the settings, or null where this reader changes them. */
   managedBy: readonly string[] | null;
   onClose: () => void;
   onReload: () => void;
 }) {
-  const { module: m, installed: was } = offer;
+  const { module: m, installed: was, publisher } = offer;
   const same = was?.digest === m.digest;
   const update = was !== null && newer(m.version, was.version);
   const verb = was === null ? "Install" : update ? "Update" : "Change";
@@ -63,6 +58,7 @@ export function InstallDialog({
   return (
     <Modal
       open
+      size="lg"
       onClose={onClose}
       dismissable={!write.busy}
       title={same ? m.title : title}
@@ -81,9 +77,19 @@ export function InstallDialog({
           </>
         )
       }
+      outcome={
+        <SettingWriteStatus
+          write={write}
+          onReload={onReload}
+          unchanged="It is installed already."
+        />
+      }
     >
       <div className="int-dialog">
-        {publisher === null && !same && <Unlisted />}
+        {/* WHAT IT IS FOR comes before what it may do: the question is opened from a
+            page of the store, and an address or a file opens it from nowhere. */}
+        {was === null && <p>{m.summary}</p>}
+        {!publisher && !same && <Unlisted unread={publisher === null} />}
         {was !== null && was.source !== m.source && !same && (
           <p>
             {was.source
@@ -91,18 +97,13 @@ export function InstallDialog({
               : "It takes the place of the one added as a file."}
           </p>
         )}
-        {!same && !nothingNew && <Asks asks={offer.new} also={was !== null} />}
+        {!same && !nothingNew && <Asks asks={offer.new} title={m.title} also={was !== null} />}
         {!same && was !== null && !nothingNew && (
           <p className="t-caption">The rest stays as you agreed to it.</p>
         )}
         {!same && <Reworded words={offer.reworded} />}
         <Answers offer={offer} />
         {!same && managedBy && <Managed by={managedBy} module={m} update={was !== null} />}
-        <SettingWriteStatus
-          write={write}
-          onReload={onReload}
-          unchanged="It is installed already."
-        />
       </div>
     </Modal>
   );
@@ -220,11 +221,14 @@ export function AddDialog({
 
 export function RemoveDialog({
   module: m,
+  nameOf,
   write,
   onClose,
   onReload,
 }: {
   module: ModuleRow;
+  /** What a connection is called on its own page. */
+  nameOf: (connection: string) => string;
   write: SettingWrite;
   onClose: () => void;
   onReload: () => void;
@@ -243,7 +247,7 @@ export function RemoveDialog({
             <Fragment key={name}>
               {i > 0 && (i === m.connections.length - 1 ? " and " : ", ")}
               <a className="t-link prose-link" href={href(["company", "integrations", name])}>
-                {name}
+                {nameOf(name)}
               </a>
             </Fragment>
           ))}{" "}
@@ -277,8 +281,9 @@ export function RemoveDialog({
           </Button>
         </>
       }
-    >
-      <SettingWriteStatus write={write} onReload={onReload} unchanged="It is removed already." />
-    </Modal>
+      outcome={
+        <SettingWriteStatus write={write} onReload={onReload} unchanged="It is removed already." />
+      }
+    />
   );
 }

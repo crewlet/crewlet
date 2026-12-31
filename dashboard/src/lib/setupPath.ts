@@ -1,6 +1,6 @@
 /**
  * A form key as a draft path: lowercase, dotted where the key separates a
- * surface from its field (`jira:url` reads `jira.url`), and in the page
+ * surface from its field (`ssh:servers` reads `ssh.servers`), and in the page
  * context's grammar.
  */
 export function setupPath(key: string): string {

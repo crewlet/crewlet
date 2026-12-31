@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/words"
@@ -213,6 +214,10 @@ var resources = []resource{
 	{Path: "/fleet/settings", Title: func(subject) (string, string) { return "Change the whole fleet's settings", "save" },
 		Summary: "Nothing restarts, and every node goes on working while the streams come to it.",
 		Goes:    func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "deletes")) }, Rows: settingRows("not set")},
+	{Path: "/objects/give-up", Title: func(s subject) (string, string) {
+		return "Give up the object store " + oneLineValue(s.query.Get("store")), "give up"
+	}, Goes: func(subject) wire.Phrase { return wire.Plain("This has the company's files go on without that store.") },
+		Says: func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "files")) }, Noted: gaveUpNote},
 	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
@@ -237,6 +242,8 @@ var resources = []resource{
 	{Path: "/worklet/items/{key}/relate", Action: "change the relations of"},
 	{Path: "/worklet/projects/{key}/tags", Action: "change the tags of"},
 	{Path: "/worklet/retention/ack", Action: "acknowledge", Noun: "a backup of a log",
+		Singleton: true},
+	{Path: "/worklet/retention/adopt-snapshot", Action: "put a node's own snapshot back for", Noun: "a log",
 		Singleton: true},
 	{Path: "/worklet/retention/reanchor", Action: "re-anchor", Noun: "a log", Singleton: true},
 	{Path: "/artifacts/checks", Action: "check", Noun: "an artifact's files", Singleton: true},
@@ -306,6 +313,15 @@ func nodeRemovalSays(s subject) wire.Phrase {
 	return wire.Plain(says + lost)
 }
 
+// gaveUpNote is what becomes of a store that somebody gave up, should it come back after all: the fleet empties its own, and a provider's is its
+// owner's to empty.
+func gaveUpNote(s subject) wire.Phrase {
+	if s.query.Get("store") == string(config.ObjectBackendNATS) {
+		return wire.Plain("If it comes back after all, what the company still lacks is copied from it a day later, and what is left there is deleted then.")
+	}
+	return wire.Plain("Nothing is deleted in that store. If it comes back after all, have the company's files go there again.")
+}
+
 // chatRoom is the room a chat destruction is about, as its card says it: its
 // name where a read of it answered one ("#general"), else in neutral words,
 // never by its id. A room the person may not read answers exactly as one
@@ -372,6 +388,10 @@ func erasedEmail(s subject) string {
 	switch {
 	case cards.Text(s.body["address"]) != "":
 		return "every email to and from one address"
+	case cards.Text(s.body["thread"]) != "":
+		return "every email of one conversation"
+	case cards.Text(s.body["id"]) != "":
+		return "one email"
 	case cards.Text(s.body["older_than"]) != "":
 		return "every email from before " + instant(cards.Text(s.body["older_than"])) + " that nobody waits for any more"
 	case s.body["waiting"] == true:

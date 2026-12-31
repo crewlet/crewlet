@@ -16,14 +16,30 @@
  */
 
 import { useState, type ReactElement } from "react";
-import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  within,
+} from "@testing-library/react";
 
 // uilet's PROVIDER, which is the one `app/App.tsx` mounts now. Our own
 // context is no longer supplied anywhere, so a form tested under it would
 // pass while writing its confirmation into a hook nothing is listening to.
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
-import { HELD, SetupForm, fieldsFor, gateOpen, neededField, shownField } from "./SetupForm.tsx";
+import {
+  HELD,
+  SetupForm,
+  answerIn,
+  exampleIn,
+  fieldsFor,
+  gateOpen,
+  neededField,
+  shownField,
+} from "./SetupForm.tsx";
 import { fillTemplate, vendorLink } from "./places.ts";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually, settled } from "~/test/settle.ts";
@@ -118,6 +134,7 @@ function sent(spy: ReturnType<typeof stubFetch>): RequestInit | undefined {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -189,6 +206,215 @@ test("the form is rendered from the requirement list", () => {
   expect(screen.getByText("Fallback seat")).toBeDefined();
   expect(screen.getByText("Owner tag key")).toBeDefined();
   expect(screen.getByText(/Accept Pager deliveries/)).toBeDefined();
+});
+
+// A VALUE IN THE WRONG FORM IS MARKED AS ITS FIELD IS LEFT, in the module's own
+// words, and typing over it takes the mark off. Mutation: judge at the save alone.
+test("a value in the wrong form is marked once its field is left, and can still be saved", async () => {
+  const id = req({
+    field: "org",
+    label: "Organization ID",
+    kind: "text",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [id] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Organization ID/);
+  const wrong = "Organization ID has to be three small letters.";
+  fireEvent.change(box, { target: { value: "acme" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.change(box, { target: { value: "acm" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.queryByText(wrong)).toBeNull();
+  // THE ENGINE ALONE REFUSES: with the mark there, the value is sent.
+  const spy = stubFetch(() => engineJson({ code: "invalid_input", message: "No." }, 400));
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
+});
+
+// WORDS THAT QUOTE A VALUE QUOTE NONE THAT CAN'T BE ONE: until what is typed is right they
+// say what they said before, and a link waits as it does for an empty box. Mutation: fill
+// them with whatever is typed.
+test("a hint keeps its example, and a link waits, until what is typed is right", () => {
+  const prefix = req({
+    field: "prefix",
+    label: "Start of the usernames",
+    config_path: "modules.cloud.settings.prefix",
+    default: "crewlet",
+    format: "small letters",
+    pattern: "(?:[a-z])+",
+    hint: [
+      { text: "Ada is {prefix}-ada, on " },
+      { text: "their page", url: "https://code.example.com/{prefix}" },
+      { text: "." },
+    ],
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [prefix] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Start of the usernames/);
+  fireEvent.change(box, { target: { value: "Our Bots!" } });
+  expect(document.body.textContent).toContain("Ada is crewlet-ada, on their page.");
+  expect(screen.queryByRole("link", { name: /their page/ })).toBeNull();
+  fireEvent.change(box, { target: { value: "ourbots" } });
+  expect(document.body.textContent).toContain("Ada is ourbots-ada, on ");
+  expect(screen.getByRole("link", { name: /their page/ }).getAttribute("href")).toBe(
+    "https://code.example.com/ourbots",
+  );
+});
+
+// WHAT A PERSON RUNS OR PASTES IS CALLED WHAT ITS ROW IS CALLED, and only a script has a
+// last line to paste. Mutation: say "block", or ask for the last line of a policy.
+test.each([
+  [
+    "sh",
+    "Setup script",
+    "The setup script changed",
+    "You changed Short name. Run the new setup script, then paste its new last line into Trust anchor.",
+  ],
+  [
+    "json",
+    "Trust policy",
+    "The trust policy changed",
+    "You changed Short name. Paste the new trust policy at Acme Cloud, then check Trust anchor.",
+  ],
+])("a change to what a %s text is written from says what to do", (language, label, title, said) => {
+  stubFetch(() => engineJson({ public: { text: "trust", language, live: true } }, 200));
+  const slug = req({ field: "slug", label: "Short name", config_path: "a.slug", connect: true });
+  const key = req({
+    field: "authority",
+    label,
+    kind: "secret",
+    config_path: "a.authority",
+    connect: true,
+    mintable: true,
+    present: true,
+    public: { text: "trust", language, drawn_from: ["slug"], live: true },
+  });
+  const anchor = req({
+    field: "anchor",
+    label: "Trust anchor",
+    config_path: "a.anchor",
+    connect: true,
+    present: true,
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Short name/), { target: { value: "acme" } });
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText(said)).toBeTruthy();
+});
+
+// NOBODY IS SENT TO RUN WHAT ISN'T THERE: with the answer emptied there is no script, and
+// only what it waits for is said. Mutation: say that it changed whether or not there is one.
+test("a script that waits for an answer is not said to have changed", async () => {
+  const script = { text: "trust", language: "sh", drawn_from: ["slug"], live: true };
+  stubFetch((_, init) =>
+    engineJson(
+      String(init?.body).includes('"acme"')
+        ? { public: script }
+        : { needs: "Type the Short name first." },
+      200,
+    ),
+  );
+  const asked = { config_path: "a.slug", connect: true, present: true };
+  const slug = req({ ...asked, field: "slug", label: "Short name", value: "acm" });
+  const key = req({
+    ...asked,
+    field: "authority",
+    label: "Setup script",
+    kind: "secret",
+    mintable: true,
+    public: script,
+  });
+  const anchor = req({
+    ...asked,
+    field: "anchor",
+    label: "Trust anchor",
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Short name/);
+  fireEvent.change(box, { target: { value: "" } });
+  await eventually(() => expect(screen.getByText("Type the Short name first.")).toBeTruthy());
+  expect(screen.queryByText("The setup script changed")).toBeNull();
+  fireEvent.change(box, { target: { value: "acme" } });
+  await eventually(() => expect(screen.getByText("The setup script changed")).toBeTruthy());
+  expect(screen.queryByText("Type the Short name first.")).toBeNull();
+});
+
+// A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
+// Save. Mutation: put the mark among the errors that a save left.
+test("a value in the wrong form is not counted among the answers not filled in", () => {
+  const org = req({
+    field: "org",
+    label: "Organization ID",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  const region = req({ field: "region", label: "Region", config_path: "modules.cloud.region" });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [org, region] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Organization ID/), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+  const box = screen.getByLabelText(/Organization ID/);
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText("Organization ID has to be three small letters.")).toBeTruthy();
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
 });
 
 // A MINTABLE SECRET HAS NO INPUT. Asking a person to invent a shared token is
@@ -380,70 +606,60 @@ test("untouched dots are not submitted", async () => {
   expect("admin_token" in body.values).toBe(false);
 });
 
-// A SHARED VALUE IS ASKED ONCE AND WRITTEN TO EVERY SURFACE.
-//
-// Atlassian is two config blocks and one product family: the account email
-// and the API token are the same Atlassian account, and asking for each of
-// them twice under two headings in one form is one question with two
-// inputs, which eventually holds two answers.
-test("a shared field appears once and is submitted to both surfaces", async () => {
-  const spy = stubFetch(
-    () => new Response(JSON.stringify({ revision_id: "r", wrote_secrets: [] }), { status: 201 }),
-  );
-  const atlassian = (key: string, own: string) => ({
-    ...tool,
-    key,
-    configured: true,
-    requirements: [
-      // Optional here, so the empty site addresses do not stop the write this is about.
-      req({ field: "url", label: own, kind: "url", connect: true, required: false }),
-      req({ field: "email", label: "Account email", kind: "text", connect: true, shared: true }),
-    ],
+// AN ADDRESS SOMEBODY EMPTIED IS NO ADDRESS. The kit's box draws the scheme in front of
+// what is typed, and reports `https://` for a box with nothing in it. Mutation: take what
+// the box reports as it comes.
+test.each([
+  ["the company's own", { present: true, value: "https://forge.example.com" }, [""]],
+  ["the one offered", { default: "https://forge.example.com" }, []],
+])("an optional address emptied of %s is sent empty", async (_, holds, tested) => {
+  const bodies: { values?: Record<string, string> }[] = [];
+  stubFetch((path, init) => {
+    if (String(init?.method ?? "GET").toUpperCase() === "GET") return engineJson({}, 200);
+    bodies.push(JSON.parse(String(init?.body)));
+    return path.endsWith("/verify")
+      ? engineJson({ outcome: "works", summary: "Forge has it." }, 200)
+      : engineJson({ revision_id: "r", wrote_secrets: [] }, 201);
   });
+  const url = req({
+    field: "url",
+    label: "Forge address",
+    kind: "url",
+    connect: true,
+    required: false,
+    ...holds,
+  });
+  const group = req({ field: "group", label: "Group", connect: true, checkable: true });
   render(
     <SetupForm
       sections={[
-        { name: "Jira", tool: atlassian("jira", "Jira site") },
-        { name: "Confluence", tool: atlassian("confluence", "Confluence site") },
+        {
+          name: "Forge",
+          tool: { ...tool, requirements: [url, { ...group, check_with: ["url"] }] },
+        },
       ]}
-      title="Atlassian"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-
-  // ONCE on screen, though both surfaces declare it.
-  expect(screen.getAllByText("Account email").length).toBe(1);
-  // And each surface still asks for its own address, which is not shared.
-  expect(screen.getByText("Jira site")).toBeTruthy();
-  expect(screen.getByText("Confluence site")).toBeTruthy();
-
-  fireEvent.change(screen.getByLabelText(/Account email/), {
-    target: { value: "ops@example.com" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
-
-  // WRITTEN TO BOTH. Submitting only what was on screen would leave the
-  // second block without the value the first one collected.
-  //
-  // COUNTED AS WRITES rather than as requests: the form also READS the
-  // company's sealed entry names when it opens, so waiting for two requests
-  // stopped waiting before the second block was written. See [sent].
-  const writes = () =>
-    spy.mock.calls.filter(([, init]) => String(init?.method ?? "GET").toUpperCase() !== "GET");
-  await eventually(() => expect(writes().length).toBe(2));
-  for (const [, init] of writes()) {
-    const body = JSON.parse(String(init?.body)) as { values: Record<string, string> };
-    expect(body.values.email).toBe("ops@example.com");
-  }
+  const box = screen.getByLabelText(/Forge address/) as HTMLInputElement;
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box.value).toBe("");
+  fireEvent.change(screen.getByLabelText("Group"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Test/ }));
+  await screen.findByText("Forge has it.");
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await eventually(() => expect(bodies).toHaveLength(2));
+  // A test is told of an emptied box only where the company holds something for it.
+  expect(bodies[0]!.values?.url).toBe(tested[0]);
+  expect(bodies[1]!.values?.url).toBe("");
 });
 
 // TWO SURFACES, ONE FIELD NAME, TWO DIFFERENT VALUES.
 //
-// Jira and Confluence both declare `url` and they are different addresses.
-// Keyed on the name alone the second section's value overwrote the first's,
-// so the Jira site input showed the Confluence address, and saving would
-// have written it into Jira's block.
+// Keyed on the name alone the second section's value overwrites the first's,
+// and saving writes it into the first's block.
 test("a field name shared by two surfaces holds two values", () => {
   const surface = (key: string, label: string, value: string) => ({
     ...tool,
@@ -454,13 +670,13 @@ test("a field name shared by two surfaces holds two values", () => {
   render(
     <SetupForm
       sections={[
-        { name: "Jira", tool: surface("jira", "Jira site", "https://acme.atlassian.net") },
+        { name: "Tasks", tool: surface("tasks", "Tasks site", "https://acme.example.com") },
         {
-          name: "Confluence",
-          tool: surface("confluence", "Confluence site", "https://acme.atlassian.net/wiki"),
+          name: "Pages",
+          tool: surface("pages", "Pages site", "https://acme.example.com/wiki"),
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -469,9 +685,9 @@ test("a field name shared by two surfaces holds two values", () => {
   // holding in the box. What this asserts is that the two boxes hold
   // DIFFERENT values, which is what one field name across two surfaces got
   // wrong.
-  expect((screen.getByLabelText("Jira site") as HTMLInputElement).value).toBe("acme.atlassian.net");
-  expect((screen.getByLabelText("Confluence site") as HTMLInputElement).value).toBe(
-    "acme.atlassian.net/wiki",
+  expect((screen.getByLabelText("Tasks site") as HTMLInputElement).value).toBe("acme.example.com");
+  expect((screen.getByLabelText("Pages site") as HTMLInputElement).value).toBe(
+    "acme.example.com/wiki",
   );
 });
 
@@ -529,18 +745,18 @@ test("a hidden field is submitted from its default and never rendered", async ()
 
 // A LINK THAT NEEDS AN ANSWER IS NOT A LINK UNTIL IT HAS ONE.
 //
-// Atlassian's API keys live at a per-organization address, so until somebody
-// has typed the organization id there is no page to open, and a link to the
-// console's front door sends them somewhere they then have to navigate out
-// of, which is worse than no link at all.
+// A vendor's keys may live at an address per organization, so until somebody
+// has typed its id there is no page to open, and a link to the console's front
+// door sends them somewhere they then have to navigate out of, which is worse
+// than no link at all.
 test("a templated vendor link waits for the field it needs", () => {
-  const url = "https://admin.atlassian.com/o/{org_id}/api-keys";
+  const url = "https://admin.example.com/o/{org_id}/api-keys";
   const at = (org_id = "") => vendorLink(url, (field) => ({ org_id })[field] ?? "");
   expect(at()).toBe("");
   expect(at("   ")).toBe("");
-  expect(at("f124-abc")).toBe("https://admin.atlassian.com/o/f124-abc/api-keys");
+  expect(at("f124-abc")).toBe("https://admin.example.com/o/f124-abc/api-keys");
   // AND AN ANSWER IS ESCAPED, because it lands in a path.
-  expect(at("a/b")).toBe("https://admin.atlassian.com/o/a%2Fb/api-keys");
+  expect(at("a/b")).toBe("https://admin.example.com/o/a%2Fb/api-keys");
   // A plain link is untouched.
   expect(vendorLink("https://example.com/keys", () => "")).toBe("https://example.com/keys");
 });
@@ -781,6 +997,55 @@ test("a save a gateway answered says who answered and places nothing under a fie
     "Something in front of the engine answered 400.",
   );
   expect(screen.queryByText(detail)).toBeNull();
+});
+
+// A SAVE THAT THE APP REFUSED SAYS WHERE IT IS PUT RIGHT with the button a finding has, and the
+// next refusal, of something else, takes it away. Mutations: leave the address out of the banner;
+// keep it as the next save begins.
+test("a save the app refused has a button to where it is put right", async () => {
+  const keys = "https://pager.example.com/keys";
+  let raced = false;
+  stubFetch(() =>
+    raced
+      ? engineJson({ error: "revision_advanced" }, 409)
+      : engineJson(
+          {
+            error: "invalid_input",
+            field: "token",
+            detail: "Pager does not work with this. It is a person's. Paste a robot's.",
+            action_url: keys,
+          },
+          400,
+        ),
+  );
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [req({ field: "token", label: "Token", kind: "secret", connect: true })],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "a-persons-token" } });
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  const banner = await screen.findByRole("alert");
+  expect(banner.textContent).toContain("It is a person's. Paste a robot's.");
+  expect(banner.textContent).not.toContain(keys);
+  const link = within(banner).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe(keys);
+
+  raced = true;
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  await screen.findByText(/changed while this was open/);
+  expect(screen.queryByRole("link", { name: /^Fix on Pager/ })).toBeNull();
 });
 
 // THE FORM SAYS WHAT CONNECTING DOES BEFORE IT ASKS FOR ANYTHING.
@@ -1215,20 +1480,20 @@ test("an app with no connect fields declared shows the whole form", () => {
     <SetupForm
       sections={[
         {
-          name: "Jira",
+          name: "Pager",
           tool: {
             ...tool,
             configured: false,
-            requirements: [req({ field: "url", label: "Jira site", kind: "url" })],
+            requirements: [req({ field: "url", label: "Pager site", kind: "url" })],
           },
         },
       ]}
-      title="Jira"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByText("Jira site")).toBeTruthy();
+  expect(screen.getByText("Pager site")).toBeTruthy();
 });
 
 // THE BUTTON SAYS WHAT PRESSING IT DOES. A form of connection fields under a
@@ -1343,6 +1608,7 @@ test("fillTemplate fills a placeholder from what the form holds", () => {
   const said = fillTemplate(
     'A monitor tagged "{handle_tag}:<seat handle>" wakes that seat.',
     () => "owner",
+    () => undefined,
   );
   expect(said).toBe('A monitor tagged "owner:<seat handle>" wakes that seat.');
 });
@@ -1350,19 +1616,36 @@ test("fillTemplate fills a placeholder from what the form holds", () => {
 // A blank optional field is not an absent setting: the engine reads the
 // default, so that is what the sentence has to quote.
 test("fillTemplate falls back to the default a blank field is read as", () => {
-  expect(fillTemplate("tag {handle_tag}", () => "crewlet")).toBe("tag crewlet");
+  expect(
+    fillTemplate(
+      "tag {handle_tag}",
+      () => "crewlet",
+      () => req({ field: "handle_tag", example: "acme" }),
+    ),
+  ).toBe("tag crewlet");
 });
 
-// Visibly unresolved rather than silently wrong: a template naming a field
-// with neither a value nor a default is an authoring mistake.
-test("fillTemplate leaves a placeholder nothing answers alone", () => {
-  expect(fillTemplate("tag {nothing}", () => "")).toBe("tag {nothing}");
+// A SENTENCE NAMES WHAT IS STILL TO COME, never the place it leaves for it: the example the
+// empty box shows, or what the field is called. Mutation: leave the place as it is written.
+test("a field nobody has answered is said by its example, or by its name", () => {
+  const fields = [
+    req({ field: "prefix", label: "Username prefix", example: "acme" }),
+    req({ field: "group", label: "Top-level group" }),
+    req({ field: "id", label: "ID of the team" }),
+  ];
+  expect(
+    fillTemplate(
+      "{prefix}-ada in {group}, by {id}; {nothing}",
+      () => "",
+      (field) => fields.find((r) => r.field === field),
+    ),
+  ).toBe("acme-ada in the top-level group, by the ID of the team; {nothing}");
 });
 
 test("a place takes a digit in its name, and what a choice settles", () => {
   const resolve = (field: string, settled?: string) =>
     ({ key2: "k", "region.files": "eu-files" })[settled ? `${field}.${settled}` : field] ?? "";
-  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve)).toBe(
+  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve, () => undefined)).toBe(
     "k at eu-files, {region.other}",
   );
   expect(vendorLink("https://example.com/{region.files}/{key2}", resolve)).toBe(
@@ -1371,49 +1654,59 @@ test("a place takes a digit in its name, and what a choice settles", () => {
   expect(vendorLink("https://example.com/{region.other}", resolve)).toBe("");
 });
 
-test("fillTemplate passes text with no placeholder through unchanged", () => {
-  expect(fillTemplate("plain words", () => "x")).toBe("plain words");
+// THE KIT'S BOX DRAWS THE SCHEME ITSELF, so an example that brings it read
+// "https://https://". Mutation: show the example as the module wrote it.
+test("an address's example is shown without the scheme its box draws", () => {
+  const url = req({ field: "url", kind: "url", example: "https://acme.example.com" });
+  expect(exampleIn(url)).toBe("acme.example.com");
+  expect(exampleIn({ ...url, kind: "text" })).toBe("https://acme.example.com");
 });
 
-// A `{field}` reference follows the FIELD IT NAMES, across surfaces. Jira's
-// site address cites `{org_id}`, which Atlassian asks once for the whole tool
-// and keeps under the bare name. Resolved against the referring section, the
-// lookup was `jira:org_id`, which nothing answers, so the link was dropped
-// however much had been typed.
-test("a link cites a shared field from another section", () => {
+// ONLY THE SCHEME THE BOX DRAWS ITSELF is nobody's answer: one somebody types goes on
+// under their hands, and other fields hold what they hold.
+test("a box that holds only its own scheme holds nothing", () => {
+  const url = req({ field: "url", kind: "url" });
+  expect(answerIn(url, "https://")).toBe("");
+  for (const held of ["http://", "https://a", "${SITE}", ""]) {
+    expect(answerIn(url, held)).toBe(held);
+  }
+  expect(answerIn({ ...url, kind: "text" }, "https://")).toBe("https://");
+});
+
+test("fillTemplate passes text with no placeholder through unchanged", () => {
+  expect(
+    fillTemplate(
+      "plain words",
+      () => "x",
+      () => undefined,
+    ),
+  ).toBe("plain words");
+});
+
+// A `{field}` reference follows the field it names, as the form holds it.
+test("a link cites another field of the form", () => {
   render(
     <SetupForm
       sections={[
         {
-          name: "Organization",
+          name: "Pager",
           tool: {
             ...tool,
-            key: "atlassian",
             requirements: [
               req({
                 field: "org_id",
                 label: "Organization id",
                 kind: "id",
-                shared: true,
                 present: true,
                 value: "org-42",
               }),
-            ],
-          },
-        },
-        {
-          name: "Jira",
-          tool: {
-            ...tool,
-            key: "jira",
-            requirements: [
               req({
                 field: "url",
-                label: "Jira site",
+                label: "Pager site",
                 kind: "url",
                 hint: [
                   { text: "Find it under " },
-                  { text: "App URLs", url: "https://admin.atlassian.com/o/{org_id}/product-urls" },
+                  { text: "App URLs", url: "https://admin.example.com/o/{org_id}/product-urls" },
                   { text: "." },
                 ],
               }),
@@ -1421,13 +1714,13 @@ test("a link cites a shared field from another section", () => {
           },
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   const link = screen.getByText("App URLs") as HTMLAnchorElement;
-  expect(link.href).toBe("https://admin.atlassian.com/o/org-42/product-urls");
+  expect(link.href).toBe("https://admin.example.com/o/org-42/product-urls");
 });
 
 // AND STAYS UNLINKED UNTIL THERE IS ONE, which is the rule the organization
@@ -1436,24 +1729,24 @@ test("a link cites a shared field from another section", () => {
 //
 // THE WORDS STAY. The name of the page is the useful half and is true
 // whether or not this form can open it yet; dropping it left the sentence
-// it ends ("Find the Jira site value under") stopping at nothing.
+// it ends ("Find the Pager site value under") stopping at nothing.
 test("a link citing an unanswered field keeps its words and loses its anchor", () => {
   render(
     <SetupForm
       sections={[
         {
-          name: "Jira",
+          name: "Pager",
           tool: {
             ...tool,
-            key: "jira",
+            key: "pager",
             requirements: [
               req({
                 field: "url",
-                label: "Jira site",
+                label: "Pager site",
                 kind: "url",
                 hint: [
-                  { text: "Find the Jira site value under " },
-                  { text: "App URLs", url: "https://admin.atlassian.com/o/{org_id}/product-urls" },
+                  { text: "Find the Pager site value under " },
+                  { text: "App URLs", url: "https://admin.example.com/o/{org_id}/product-urls" },
                   { text: "." },
                 ],
               }),
@@ -1461,63 +1754,13 @@ test("a link citing an unanswered field keeps its words and loses its anchor", (
           },
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.queryByRole("link", { name: "App URLs" })).toBeNull();
-  expect(screen.getByText(/Find the Jira site value under App URLs\./)).toBeTruthy();
-});
-
-// A value SEVERAL surfaces share renders after them, not inside the first.
-// Claimed by the first section, Atlassian's account email and API token sat
-// inside Jira and pushed the Confluence site below them, so the two site
-// addresses (one question asked twice) were split by two fields belonging to
-// neither.
-test("a value shared across surfaces renders after them", () => {
-  const shared = [
-    req({ field: "email", label: "Account email", shared: true, connect: true }),
-    req({ field: "token", label: "API token", kind: "secret", shared: true, connect: true }),
-  ];
-  render(
-    <SetupForm
-      sections={[
-        {
-          name: "Jira",
-          tool: {
-            ...tool,
-            key: "jira",
-            requirements: [
-              req({ field: "url", label: "Jira site", kind: "url", connect: true }),
-              ...shared,
-            ],
-          },
-        },
-        {
-          name: "Confluence",
-          tool: {
-            ...tool,
-            key: "confluence",
-            requirements: [
-              req({ field: "url", label: "Confluence site", kind: "url", connect: true }),
-              ...shared,
-            ],
-          },
-        },
-      ]}
-      title="Atlassian"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  const labels = screen.getAllByText(/^(Jira site|Confluence site|Account email|API token)$/);
-  expect(labels.map((l) => l.textContent)).toEqual([
-    "Jira site",
-    "Confluence site",
-    "Account email",
-    "API token",
-  ]);
+  expect(screen.getByText(/Find the Pager site value under App URLs\./)).toBeTruthy();
 });
 
 // A CREDENTIAL'S REFERENCE IS NOT THE CREDENTIAL. The engine sends `${NAME}`
@@ -1626,6 +1869,54 @@ test("typing after the dots submits only what was typed", async () => {
   expect(values.webhook_token).toBe("brand-new-token");
 });
 
+// THE TIP STANDS BY THE CREDENTIAL IT IS ABOUT: in the fold where the form's only one
+// is, and nowhere where nobody types one to keep there. Mutation: ask what the app has
+// rather than what is drawn.
+test("the secrets recommendation is where the credential is", () => {
+  const more = { field: "atlas_token", label: "Token for the map", kind: "secret" as const };
+  const form = (token: Partial<SetupRequirement>, ...others: SetupRequirement[]) => (
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [
+              req({ field: "team", label: "Team", connect: true }),
+              req({ ...more, required: false, ...token }),
+              ...others,
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const tip = () => screen.queryByText(/keep credentials in/);
+  const { unmount } = render(form({}));
+  expect(tip()?.closest("details")?.textContent).toContain("Token for the map");
+  unmount();
+
+  // Once, over the button, where there is one up front and one in the fold.
+  const second = req({ field: "key", label: "Second key", kind: "secret", required: false });
+  const upFront = render(form({ connect: true }, second));
+  expect(tip()).toBeTruthy();
+  expect(tip()?.closest("details")).toBeNull();
+  upFront.unmount();
+
+  for (const unseen of [
+    { asked_when: { field: "team", in: ["core"] } },
+    { connect: true, sealed_only: true },
+    { connect: true, mintable: true, public: { text: "ssh-ed25519 AAAA", language: "text" } },
+  ]) {
+    const { unmount: off } = render(form(unseen));
+    expect(tip()).toBeNull();
+    off();
+  }
+});
+
 // The recommendation is an alternative to what the form asked for, so it is
 // shown only where there is a credential to keep somewhere.
 test("the secrets recommendation appears only on a form with a credential", () => {
@@ -1677,7 +1968,7 @@ test("the secrets recommendation appears only on a form with a credential", () =
 
 // A LINK IS BUILT OUT OF VALUES, and a reference is a name. Once the
 // organization id lived in the sealed store, the API keys link was built out
-// of the literal text `${ATLASSIAN_ORG_ID}` and opened a console page for an
+// of the literal text `${ACME_ORG_ID}` and opened a console page for an
 // organization of that name.
 test("a link built from a referenced field uses what the reference reads", () => {
   render(
@@ -1687,15 +1978,14 @@ test("a link built from a referenced field uses what the reference reads", () =>
           name: "Organization",
           tool: {
             ...tool,
-            key: "atlassian",
+            key: "pager",
             requirements: [
               req({
                 field: "org_id",
                 label: "Organization id",
                 kind: "id",
-                shared: true,
                 present: true,
-                value: "${ATLASSIAN_ORG_ID}",
+                value: "${ACME_ORG_ID}",
                 resolved_value: "org-42",
               }),
               req({
@@ -1704,7 +1994,7 @@ test("a link built from a referenced field uses what the reference reads", () =>
                 kind: "secret",
                 hint: [
                   { text: "From your " },
-                  { text: "API keys", url: "https://admin.atlassian.com/o/{org_id}/api-keys" },
+                  { text: "API keys", url: "https://admin.example.com/o/{org_id}/api-keys" },
                   { text: "." },
                 ],
               }),
@@ -1712,13 +2002,13 @@ test("a link built from a referenced field uses what the reference reads", () =>
           },
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect((screen.getByText("API keys") as HTMLAnchorElement).href).toBe(
-    "https://admin.atlassian.com/o/org-42/api-keys",
+    "https://admin.example.com/o/org-42/api-keys",
   );
 });
 
@@ -1732,13 +2022,12 @@ test("a link built from an unresolved reference is not drawn", () => {
           name: "Organization",
           tool: {
             ...tool,
-            key: "atlassian",
+            key: "pager",
             requirements: [
               req({
                 field: "org_id",
                 label: "Organization id",
                 kind: "id",
-                shared: true,
                 present: true,
                 value: "${GONE}",
               }),
@@ -1748,7 +2037,7 @@ test("a link built from an unresolved reference is not drawn", () => {
                 kind: "secret",
                 hint: [
                   { text: "From your " },
-                  { text: "API keys", url: "https://admin.atlassian.com/o/{org_id}/api-keys" },
+                  { text: "API keys", url: "https://admin.example.com/o/{org_id}/api-keys" },
                   { text: "." },
                 ],
               }),
@@ -1756,7 +2045,7 @@ test("a link built from an unresolved reference is not drawn", () => {
           },
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1913,53 +2202,6 @@ test("saving a connected app does not say it connected", async () => {
     expect(screen.getAllByText(/Pager settings saved/).length).toBeGreaterThan(0),
   );
   expect(screen.queryAllByText(/Pager connected/)).toHaveLength(0);
-});
-
-// A SAVE THAT LEAVES THE FORGE RELAY REFUSING SAYS SO, naming the field, while
-// the form is in view. Mutation: drop the forge_held toast and this goes red.
-test("a save the Forge relay will refuse names the field that clears it", async () => {
-  const held =
-    "Forge relay events for Jira are refused until integrations.jira.url is replaced by cloud_id (with site_url)";
-  stubFetch(
-    () =>
-      new Response(JSON.stringify({ revision_id: "r", wrote_secrets: [], forge_held: held }), {
-        status: 201,
-      }),
-  );
-  render(
-    <ToastProvider>
-      <SetupForm
-        sections={[
-          {
-            name: "Pager",
-            tool: {
-              ...tool,
-              configured: true,
-              requirements: [
-                req({
-                  field: "route_to",
-                  label: "Fallback seat",
-                  kind: "handle",
-                  present: true,
-                  choices: [{ value: "sre-lead", label: "SRE Lead (sre-lead)" }],
-                }),
-              ],
-            },
-          },
-        ]}
-        title="Pager"
-        onClose={() => {}}
-        onDone={() => {}}
-      />
-    </ToastProvider>,
-  );
-  choose(screen.getByLabelText("Fallback seat"), /sre-lead/);
-  fireEvent.click(screen.getByRole("button", { name: /Save|Connect/ }));
-  await eventually(() =>
-    expect(
-      screen.getAllByText(/integrations\.jira\.url is replaced by cloud_id/).length,
-    ).toBeGreaterThan(0),
-  );
 });
 
 // A REFUSAL NEVER HIDES BEHIND THE FOLD.
@@ -2147,8 +2389,8 @@ test("an ungated field ignores the answers", () => {
 // A CHOICE'S SECOND LINE REACHES THE OPERATOR.
 //
 // The engine sends one per choice and it is routinely the ONLY thing telling
-// two of them apart: `internal/atlassian` offers Cloud and Data Center and
-// distinguishes them as "Crewlet reads your sites and creates each agent's
+// two of them apart: a vendor offered as Cloud and as Data Center is
+// distinguished as "Crewlet reads your sites and creates each agent's
 // account" against "Self-hosted. Give each product's address and its own
 // token." The form accepted that sentence and drew it nowhere, because a
 // native `<option>` holds one line, so an operator chose between two
@@ -2158,14 +2400,14 @@ test("a choice's hint is drawn beside it, not dropped", () => {
     <SetupForm
       sections={[
         {
-          name: "Atlassian",
+          name: "Pager",
           tool: {
             ...tool,
-            key: "atlassian",
+            key: "pager",
             requirements: [
               req({
                 field: "deployment",
-                label: "Which Atlassian",
+                label: "Which Pager",
                 kind: "choice",
                 choices: [
                   {
@@ -2184,12 +2426,12 @@ test("a choice's hint is drawn beside it, not dropped", () => {
           },
         },
       ]}
-      title="Atlassian"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  fireEvent.click(screen.getByLabelText(/Which Atlassian/));
+  fireEvent.click(screen.getByLabelText(/Which Pager/));
   const said = screen.getAllByRole("option").map((o) => o.textContent ?? "");
   expect(said.some((t) => t.includes("creates each agent's account"))).toBe(true);
   expect(said.some((t) => t.includes("Self-hosted"))).toBe(true);
@@ -2572,6 +2814,67 @@ test("a key check posts the typed value and the form's other values, and shows t
   expect(verdict.closest(".crewlet-status")?.classList.contains("crewlet-status--wrap")).toBe(true);
 });
 
+// ONE TEST, WHATEVER IS CHOSEN: under the answer that asks for no key it is the
+// connection's, waits for nothing that is not asked for, and gives way to the key's.
+test("an answer that asks for no key has a test of its own", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Harbor has it." });
+  const at = (field: string) => ({ field, config_path: `integrations.harbor.${field}` });
+  const reach = { field: "reach", in: ["whole"] };
+  const harbor: SetupToolState = {
+    ...tool,
+    key: "harbor",
+    requirements: [
+      req({ ...at("org"), label: "Organization", connect: true }),
+      req({
+        ...at("reach"),
+        label: "What reaches your agents",
+        kind: "choice",
+        connect: true,
+        required: false,
+        default: "apps",
+        choices: [
+          { value: "apps", label: "Each app's own" },
+          { value: "whole", label: "Everything" },
+        ],
+        checkable: true,
+        check_when: { field: "reach", in: ["apps"] },
+        check_with: ["org", "token"],
+      }),
+      req({
+        ...at("token"),
+        label: "Organization token",
+        kind: "secret",
+        connect: true,
+        asked_when: reach,
+        checkable: true,
+        check_with: ["org", "reach"],
+      }),
+    ],
+  };
+  render(
+    <SetupForm
+      sections={[{ name: "Harbor", tool: harbor }]}
+      title="Harbor"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const tests = () => screen.getAllByRole("button", { name: /^Test/ }).map((b) => b.textContent);
+  expect(tests()).toEqual(["Test connection"]);
+  fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  await screen.findByText("Harbor has it.");
+  expect(checks).toEqual([
+    {
+      path: "/setup/integrations/harbor/verify",
+      body: { field: "reach", value: "apps", values: { org: "acme" } },
+    },
+  ]);
+
+  choose(screen.getByLabelText(/What reaches your agents/), /Everything/);
+  expect(tests()).toEqual(["Test keys"]);
+});
+
 // AN AGENT'S KEY IS CHECKED AS THAT AGENT'S: its own form's credential belongs
 // to one agent, so the engine has to be told which one to read the rest from.
 test("a key check in an agent's own form names the seat", async () => {
@@ -2660,6 +2963,93 @@ test("a check the engine turns away says why and claims no verdict", async () =>
   expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
   // WHAT TO DO IS ITS OWN ACTION, where the hint used to be dropped.
   expect(screen.getByText("Store it first, or type the value itself.")).toBeTruthy();
+});
+
+// A VALUE REFUSED FOR ITS SHAPE IS MARKED UNDER ITS FIELD, by a Test as by a save, so that
+// pressing both does not say it twice. Mutation: draw the Test's as its result.
+test("a value the engine won't take is marked at its field once, whichever button was pressed", async () => {
+  const detail = "API key has to be 32 characters.";
+  stubFetch((_path, init) =>
+    String(init?.method ?? "GET").toUpperCase() === "GET"
+      ? new Response("[]", { status: 200 })
+      : engineJson(
+          { error: "invalid_input", detail, field: "api_key", path: "integrations.pager.api_key" },
+          400,
+        ),
+  );
+  renderCheckable();
+  const box = screen.getByLabelText("API key");
+  expect((await screen.findByText(detail)).closest(".int-setup-tested")).toBeNull();
+  expect(box.getAttribute("aria-invalid")).toBe("true");
+  expect(document.querySelector(".int-setup-tested .crewlet-status")).toBeNull();
+
+  fireEvent.change(box, { target: { value: "dd-key-2" } });
+  expect(screen.queryByText(detail)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Pager site"), { target: { value: "us.example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await screen.findByText(detail);
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await settled();
+  expect(screen.getAllByText(detail)).toHaveLength(1);
+});
+
+// WHAT A SAVE SAYS OF A KEY STANDS IN PLACE OF WHAT A TEST SAID OF IT, and the other way
+// round: a key put right at the app between the two would be refused and accepted at once.
+// Mutations: leave the Test's answer where a save refuses the key, and it stands twice;
+// leave the save's where a Test is pressed, and it stands beside the green one.
+test("a key refused by a save and by a Test is said once, by whichever was last", async () => {
+  const summary = "Its account has the level Developer, and this turns SRE on at Viewer.";
+  const action = "Give its account the level Viewer at Pager.";
+  let right = false;
+  stubFetch((path, init) => {
+    if (String(init?.method ?? "GET").toUpperCase() === "GET") {
+      return new Response("[]", { status: 200 });
+    }
+    if (path.endsWith("/verify")) {
+      return right
+        ? engineJson({ outcome: "works", summary: "Pager accepted the key." }, 200)
+        : engineJson({ outcome: "refused", summary, warnings: [{ action }] }, 200);
+    }
+    return engineJson(
+      {
+        error: "invalid_input",
+        detail: `${summary} ${action}`,
+        field: "api_key",
+        action_url: "https://pager.example.com/people",
+      },
+      400,
+    );
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const said = () => document.body.textContent!.split(summary).length - 1;
+  fireEvent.change(screen.getByLabelText("Pager site"), { target: { value: "us.example.com" } });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText(summary);
+
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)/ }));
+  await screen.findByRole("link", { name: /Fix on Pager/ });
+  expect(said()).toBe(1);
+  expect(document.querySelector(".int-setup-tested")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText(summary);
+  expect(said()).toBe(1);
+  expect(screen.queryByRole("link", { name: /Fix on Pager/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)/ }));
+  await screen.findByRole("link", { name: /Fix on Pager/ });
+  right = true;
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText("Pager accepted the key.");
+  expect(said()).toBe(0);
 });
 
 // A CHECK SOMETHING IN FRONT OF THE ENGINE ANSWERED did not run either, and
@@ -2831,38 +3221,7 @@ test("a field draws one line, with its link in it and the rest behind More", () 
   expect(help.textContent).toContain("Permission sets: IAMApplicationManager");
 });
 
-// THE ONE RISK IS SAID ONCE, ABOVE THE FIRST FIELD, in the warning tone, even
-// when two sections carry it. Mutation: drop the de-duplication.
-test("a tool's caution is a warning above the first field, said once", () => {
-  const cautioned: SetupToolState = {
-    ...checkable,
-    caution: {
-      title: "This key administers IAM for your whole Organization",
-      body: "Keep its expiry short and rotate it before it ends.",
-    },
-  };
-  render(
-    <SetupForm
-      sections={[
-        { name: "Organization", tool: { ...cautioned, key: "atlassian" } },
-        { name: "Jira", tool: { ...cautioned, key: "jira" } },
-      ]}
-      title="Atlassian"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  const titles = screen.getAllByText("This key administers IAM for your whole Organization");
-  expect(titles).toHaveLength(1);
-  const callout = titles[0]!.closest(".crewlet-callout") as HTMLElement;
-  expect(callout.className).toContain("warning");
-  const firstField = screen.getAllByLabelText("API key")[0]!;
-  expect(
-    callout.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-});
-
-/** A tool whose form carries Setup steps: three of them, a link and two grants. */
+/** A tool whose form carries Setup steps: three of them, with a link and a UI name. */
 function stepsTool(configured: boolean, finished = configured): SetupToolState {
   return {
     ...tool,
@@ -2882,8 +3241,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
       },
       {
         id: "step-2",
-        text: [{ text: "Attach one policy to it, with:" }],
-        grants: ["IAMApplicationManager", "ProjectReadOnly"],
+        text: [{ text: "Attach the policy " }, { ui: ["ProjectReadOnly"] }, { text: " to it." }],
         done: false,
       },
       { id: "step-3", text: [{ text: "Paste the keys here and test them." }], done: false },
@@ -2925,12 +3283,12 @@ function stepTexts(within_: HTMLElement): (string | null)[] {
 
 const STEP_TEXTS = [
   "Create an application on your IAM applications page (opens in a new tab).",
-  "Attach one policy to it, with:IAMApplicationManagerProjectReadOnly",
+  "Attach the policy ProjectReadOnly to it.",
   "Paste the keys here and test them.",
 ];
 
 // OPEN WHILE CONNECTING, beside the form in its own landmark, numbered with
-// links and grants, taking no focus. Mutation: default it to put away.
+// links and UI names, taking no focus. Mutation: default it to put away.
 test("the Setup steps stand open beside a form that is connecting", () => {
   render(stepsForm(false));
   const aside = screen.getByRole("complementary", { name: "Setup steps" });
@@ -3017,18 +3375,14 @@ test("a person's choice of the Setup steps outlasts the form that made it", () =
   expect(within(aside).getByRole("button", { name: "Setup steps" })).toBeTruthy();
 });
 
-// REPLACING A KEY says the reason first, keeps the caution, and puts the steps
-// away. Mutation: open the steps on a rotation.
-test("a key replacement says its reason first, keeps the caution and puts the steps away", () => {
+// REPLACING A KEY says the reason first and puts the steps away. Mutation: open the steps on a rotation.
+test("a key replacement says its reason first and puts the steps away", () => {
   render(
     <SetupForm
       sections={[
         {
           name: "GitLab",
-          tool: {
-            ...stepsTool(true),
-            caution: { title: "This key administers IAM", body: "Keep its expiry short." },
-          },
+          tool: stepsTool(true),
         },
       ]}
       title="GitLab"
@@ -3039,8 +3393,8 @@ test("a key replacement says its reason first, keeps the caution and puts the st
   );
   expect(screen.getByRole("heading", { name: "Replace the GitLab key" })).toBeTruthy();
   const reason = screen.getByText("GitLab refused the secret key.");
-  const caution = screen.getByText("This key administers IAM");
-  expect(reason.compareDocumentPosition(caution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const field = screen.getByLabelText("Access key");
+  expect(reason.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const aside = screen.getByRole("complementary", { name: "Setup steps" });
   expect(within(aside).queryAllByRole("listitem")).toHaveLength(0);
   expect(within(aside).getByRole("button", { name: "Setup steps" })).toBeTruthy();
@@ -3164,7 +3518,7 @@ function renderCheckable() {
 
 /** The term and detail of every pair a result draws, in order. */
 function pairs(): string[][] {
-  return Array.from(document.querySelectorAll(".int-key-check dl > div")).map((pair) => [
+  return Array.from(document.querySelectorAll(".int-setup-tested dl > div")).map((pair) => [
     pair.querySelector("dt")?.textContent ?? "",
     pair.querySelector("dd")?.textContent ?? "",
   ]);
@@ -3238,7 +3592,7 @@ test("a fact's value is plain text, never marked up", async () => {
   });
   renderCheckable();
   await screen.findByText("Acme refused it.");
-  const list = document.querySelector(".int-key-check dl") as HTMLElement;
+  const list = document.querySelector(".int-setup-tested dl") as HTMLElement;
   expect(list.querySelector("a, code")).toBeNull();
   expect(pairs()).toEqual([
     ["Acts as", "provisioner@heron-identity.iam.gserviceaccount.com"],
@@ -3274,6 +3628,32 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   );
 });
 
+// WHAT IS DONE AT THE APP IS A BUTTON THAT GOES THERE, as on a finding, and stands in the
+// callout of its own warning. Mutation: leave the address out of the callout.
+test("a warning that says where it is done has a button to there", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [
+      {
+        title: "Pager does not let the key read its log.",
+        action: "Add Log: Read.",
+        action_url: "https://pager.example.com/keys",
+      },
+      { title: "Some alerts are hidden.", action: "Look at Pager." },
+    ],
+  });
+  renderCheckable();
+  await screen.findByText("Not everything works.");
+  const [there, nowhere] = Array.from(
+    document.querySelectorAll<HTMLElement>(".int-verdict .crewlet-callout"),
+  );
+  const link = within(there!).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe("https://pager.example.com/keys");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(within(nowhere!).queryByRole("link")).toBeNull();
+});
+
 // AN ANSWER WITH NOTHING BEHIND IT DRAWS NOTHING BEHIND IT: an outage that said
 // only its status, and an unchecked field, leave no empty block under the
 // control. Mutation: always render the block and the query finds it.
@@ -3284,18 +3664,183 @@ test("a result with no facts or warnings draws only its status", async () => {
   expect(document.querySelector(".int-verdict")).toBeNull();
 });
 
-// A LONG RESULT NEVER MOVES THE CONTROL: the status sits beside the button and
-// everything else on a line below them. Mutation: nest the body in the status's
-// box and the block becomes the button's flex sibling on the first line.
-test("a result's facts and warnings stand on their own line below the control", async () => {
+// THE TEST STANDS WITH THE FORM'S BUTTONS and its result right above them, also where the
+// field it is told of is folded away. Mutation: draw the control under its field, and it is
+// inside the closed fold.
+test("the test of a folded field stands with the form's buttons, its result above them", async () => {
   stubCheck(keyWorks);
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...checkable,
+            requirements: checkable.requirements.map((r) => ({
+              ...r,
+              connect: r.field === "site",
+              required: r.field === "site",
+            })),
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Test key" });
+  const box = screen.getByLabelText(/^API key/);
+  expect(box.closest("details")?.open).toBe(false);
+  expect(button.closest("details")).toBeNull();
+  const actions = button.closest(".int-setup-actions") as HTMLElement;
+  expect(within(actions).getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+  fireEvent.change(box, { target: { value: "dd-key-1" } });
+  fireEvent.click(button);
+  const said = await screen.findByText(keyWorks.summary);
+  expect(said.closest(".int-setup-tested")?.nextElementSibling).toBe(actions);
+});
+
+// WHAT WORKS IN PART IS NOT GREEN: a key that is taken beside one that is refused read as
+// "Works" in the tone of one that does. Mutation: give it the tone of what works.
+test("a test that finds one key refused is a warning, not a success", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [{ title: "Pager refused the read key.", action: "Create a new one." }],
+  });
   renderCheckable();
-  await screen.findByText(keyWorks.summary);
-  const check = document.querySelector(".int-key-check") as HTMLElement;
-  expect(Array.from(check.children).map((c) => c.className.split(" ")[0])).toEqual([
-    "crewlet-btn",
-    "int-verdict-status",
-    "int-verdict",
+  const status = (await screen.findByText("Not everything works.")).closest(".crewlet-status");
+  expect(status?.querySelector(".crewlet-status-dot--warning")).toBeTruthy();
+  expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
+  expect(screen.getByText("Pager refused the read key.")).toBeTruthy();
+});
+
+/** The engine's answer while a module's program is not ready on the node that answers. */
+const notReady = () =>
+  engineJson({ error: "module_not_ready", reason: "it is still getting ready" }, 503, {
+    "Retry-After": "1",
+  });
+
+const waitsForPager = "Pager is still getting ready on this server";
+
+// A TEST THAT CAME BEFORE THE INTEGRATION WAS READY GOES ON BY ITSELF, once it is.
+// Mutation: say the refusal, as any other.
+test("a test waits for an integration that is getting ready", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (!path.endsWith("/verify")) return new Response("[]", { status: 200 });
+    return ++asked < 3 ? notReady() : new Response(JSON.stringify(keyWorks), { status: 200 });
+  });
+  renderCheckable();
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(screen.getByText(waitsForPager)).toBeTruthy();
+  expect(asked).toBe(1);
+  expect((screen.getByRole("button", { name: "Testing" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(1_001));
+  expect(asked).toBe(3);
+  expect(screen.getByText(keyWorks.summary)).toBeTruthy();
+  expect(screen.queryByText(waitsForPager)).toBeNull();
+});
+
+// NOBODY WAITS FOR THE ANSWER ABOUT A VALUE THAT IS GONE. Mutation: ask on, and it comes to
+// stand beside another one.
+test("typing over the key lets go of a test that waits", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (path.endsWith("/verify")) asked++;
+    return path.endsWith("/verify") ? notReady() : new Response("[]", { status: 200 });
+  });
+  renderCheckable();
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-2" } });
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(asked).toBe(1);
+  expect(screen.queryByText(waitsForPager)).toBeNull();
+  expect(screen.getByRole("button", { name: "Test key" })).toBeTruthy();
+});
+
+// A SAVE WAITS AS A TEST DOES, since what is saved is judged first. Mutation: say that
+// nothing was saved, for the person to try again.
+test("a save waits for an integration that is getting ready", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (!path.endsWith("/inputs")) return new Response("[]", { status: 200 });
+    return ++asked < 2 ? notReady() : new Response(JSON.stringify({}), { status: 200 });
+  });
+  const onDone = vi.fn();
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={onDone}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Pager site"), {
+    target: { value: "us.pager.example.com" },
+  });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-1" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)$/ }));
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(screen.getByText(waitsForPager)).toBeTruthy();
+  expect(onDone).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(onDone).toHaveBeenCalled();
+  expect(screen.queryByText(waitsForPager)).toBeNull();
+});
+
+// WHAT WAS SAID WORD FOR WORD IS FOLDED, since the answer says what it comes to. Mutation:
+// draw it as one more fact.
+test("a failure's own words wait behind a disclosure", async () => {
+  const said = 'Get "https://pager.example.com/v1/me": dial tcp: connection refused';
+  stubCheck({ outcome: "unreachable", summary: "Pager could not be reached.", said });
+  renderCheckable();
+  await screen.findByText("Pager could not be reached.");
+  const words = screen.getByText(said);
+  expect(words.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(words.closest("[hidden]")).toBeNull();
+});
+
+// A TOOL OF SEVERAL SURFACES HAS ONE TEST, which checks each that has what it needs and says
+// whose answer is whose. Mutation: draw one control for each.
+test("one test checks every surface of a tool that has what it needs", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Works." });
+  const surface = (key: string, name: string) => ({
+    name,
+    tool: {
+      ...checkable,
+      key,
+      requirements: checkable.requirements.map((r) => ({ ...r, label: `${name} ${r.label}` })),
+    },
+  });
+  render(
+    <SetupForm
+      sections={[surface("pager", "Pager"), surface("rota", "Rota"), surface("wall", "Wall")]}
+      title="Acme"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  for (const name of ["Pager", "Rota"]) {
+    fireEvent.change(screen.getByLabelText(`${name} API key`), { target: { value: "k" } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  expect(await screen.findAllByText("Works.")).toHaveLength(2);
+  expect(checks.map((c) => c.path)).toEqual([
+    "/setup/integrations/pager/verify",
+    "/setup/integrations/rota/verify",
+  ]);
+  expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+    "Pager",
+    "Rota",
   ]);
 });
 
@@ -3358,10 +3903,9 @@ function reasonOf(button: HTMLElement): string {
     .trim();
 }
 
-// ONE TEST FOR KEYS CHECKED TOGETHER, after the last of them, and none beside
-// the API key. Mutation: draw a control per checkable field and ignore
+// ONE TEST FOR KEYS CHECKED TOGETHER, after all of them. Mutation: draw a control per checkable field and ignore
 // check_with, and the control is named "Test key" and this goes red.
-test("keys checked together share one test, placed after the application key", () => {
+test("keys checked together share one test, placed after them", () => {
   stubCheck({ outcome: "works", summary: "unused" });
   renderTogether();
   const buttons = screen.getAllByRole("button", { name: /^Test key/ });
@@ -3392,6 +3936,47 @@ test("the shared test waits for both keys and says which are missing", () => {
   expect(reasonOf(button())).toBe("");
 });
 
+// A QUESTION THAT MAY BE LEFT OUT HOLDS NO TEST BACK, not even its own, and a box somebody
+// emptied is tested as empty. Mutations: wait for every box; leave an emptied one out of the
+// request, and the engine tests what is stored for it.
+test("a test of optional answers can be made with none of them given", async () => {
+  const { checks } = stubCheck({ outcome: "unchecked", summary: "Nothing to test yet." });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            configured: true,
+            requirements: [
+              req({ field: "team", label: "Team", required: false, value: "acme", present: true }),
+              req({
+                field: "projects",
+                label: "Projects",
+                required: false,
+                checkable: true,
+                connect: true,
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Test connection" });
+  expect(button.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.change(screen.getByLabelText(/^Team/), { target: { value: "" } });
+  fireEvent.click(button);
+  await screen.findByText("Nothing to test yet.");
+  expect(checks.map((c) => c.body)).toEqual([
+    { field: "projects", value: "", values: { team: "" } },
+  ]);
+});
+
 // ONE CLICK, ONE CHECK OF BOTH KEYS, ONE RESULT. Mutation: send only the
 // application key and the body loses the API key.
 test("the shared test checks both keys in one request and shows one result", async () => {
@@ -3419,7 +4004,7 @@ test("the shared test checks both keys in one request and shows one result", asy
       },
     },
   ]);
-  expect(document.querySelectorAll(".int-key-check .crewlet-status")).toHaveLength(1);
+  expect(document.querySelectorAll(".int-setup-tested .crewlet-status")).toHaveLength(1);
 });
 
 // A FAILURE NAMES THE KEY THAT FAILED, in the engine's words and the danger
@@ -3443,7 +4028,7 @@ test("a failed shared test names the failing key", async () => {
 });
 
 // A RESULT ABOUT BOTH KEYS IS STALE WHEN EITHER CHANGES, the API key's box
-// included, though the result is drawn under the application key. Mutation:
+// included, though the check is told of the application key. Mutation:
 // clear only the edited field's own result and the API key edit leaves it.
 test("editing either key clears the shared result", async () => {
   const detail = "Pager refused the API key.";
@@ -3465,7 +4050,49 @@ test("editing either key clears the shared result", async () => {
   expect(screen.queryByText(detail)).toBeNull();
 });
 
-// A HELD KEY STAYS WHEN ITS BOX IS LEFT EMPTY, said under the test control
+// A CHECK IS SENT ALL THAT IS TYPED, so its result goes with any of it, a field it can do
+// without too. Mutation: clear only the results of a check that waits for the field.
+test("editing an optional field clears the result of the check it was sent with", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [{ action: "Look." }],
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...checkable,
+            requirements: [
+              ...checkable.requirements,
+              req({
+                field: "read_key",
+                label: "Read key",
+                kind: "secret",
+                required: false,
+                connect: true,
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const optional = screen.getByLabelText(/^Read key/);
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k" } });
+  fireEvent.change(optional, { target: { value: "dead" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText("Not everything works.");
+  fireEvent.change(optional, { target: { value: "good" } });
+  expect(screen.queryByText("Not everything works.")).toBeNull();
+});
+
+// A HELD KEY STAYS WHEN ITS BOX IS LEFT EMPTY, said under the box
 // until something is typed. Mutation: drop the caption's condition on the
 // box being empty and it stays beside a typed key.
 test("an empty box over a held key says the stored key stays", () => {
@@ -3532,70 +4159,6 @@ test("an empty required field is marked on the form and nothing is sent", async 
   const banner = document.querySelector(".crewlet-callout--danger");
   expect(banner?.textContent).toMatch(/not filled in yet/);
   expect(field.closest(".crewlet-form-field")?.textContent).toMatch(/Fill this in/);
-});
-
-// A SURFACE THE COMPANY GIVES TO A CREWLET SERVICE IS LEFT OUT, said once, so
-// the validator's conflict is never the first a reader hears of it. Mutation:
-// keep held sections on the form and Confluence's field renders and is sent.
-test("a surface held by a Crewlet service is left off the form and said once", async () => {
-  const spy = stubFetch(
-    () => new Response(JSON.stringify({ revision_id: "r", wrote_secrets: [] }), { status: 201 }),
-  );
-  const org: SetupToolState = {
-    ...tool,
-    key: "atlassian",
-    requirements: [
-      req({
-        field: "org_id",
-        label: "Organization ID",
-        kind: "id",
-        connect: true,
-        config_path: "integrations.atlassian.org_id",
-      }),
-    ],
-  };
-  const confluence: SetupToolState = {
-    ...tool,
-    key: "confluence",
-    held_by: "doclet",
-    held_by_title: "Doclet",
-    held_as: "knowledge",
-    requirements: [
-      req({
-        field: "space",
-        label: "Confluence space",
-        connect: true,
-        config_path: "integrations.confluence.space",
-      }),
-      req({
-        field: "webhook_secret",
-        label: "Webhook secret",
-        kind: "secret",
-        mintable: true,
-        config_path: "integrations.confluence.webhook_secret",
-      }),
-    ],
-  };
-  render(
-    <SetupForm
-      sections={[
-        { name: "Atlassian", tool: org },
-        { name: "Confluence", tool: confluence },
-      ]}
-      title="Atlassian"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  expect(screen.queryByLabelText(/Confluence space/)).toBeNull();
-  expect(screen.getAllByText(/Doclet is this company.s knowledge base/)).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText(/Organization ID/), { target: { value: "org-1" } });
-  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
-  await eventually(() => expect(sent(spy)).toBeDefined());
-  const posts = spy.mock.calls.filter(([, init]) => String(init?.method ?? "GET") === "POST");
-  expect(posts.map(([input]) => new URL(String(input), "http://engine.test").pathname)).toEqual([
-    "/setup/integrations/atlassian/inputs",
-  ]);
 });
 
 // A REFUSAL LINE THAT NAMES A FIELD ON THE FORM IS SAID UNDER THAT FIELD, and
@@ -3685,41 +4248,28 @@ test("an empty connect form marks its required fields before anything is sent", 
   );
   const org: SetupToolState = {
     ...tool,
-    key: "atlassian",
+    key: "pager",
     requirements: [
       req({
         field: "org_id",
         label: "Organization ID",
         kind: "id",
         connect: true,
-        config_path: "integrations.atlassian.org_id",
+        config_path: "integrations.pager.org_id",
       }),
       req({
         field: "api_key",
         label: "Organization key",
         kind: "secret",
         connect: true,
-        config_path: "integrations.atlassian.api_key",
+        config_path: "integrations.pager.api_key",
       }),
     ],
   };
   render(
     <SetupForm
-      sections={[
-        { name: "Atlassian", tool: org },
-        {
-          name: "Jira",
-          tool: {
-            ...tool,
-            key: "jira",
-            held_by: "worklet",
-            held_by_title: "Worklet",
-            held_as: "tracker",
-            requirements: [],
-          },
-        },
-      ]}
-      title="Atlassian"
+      sections={[{ name: "Pager", tool: org }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,

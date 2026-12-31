@@ -49,12 +49,6 @@ export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
 export const NODE_OPS = ["restart", "drain", "stop", "start"] as const;
 
 /**
- * What a node can run as, `statelog.MaintenanceModes`: a restart or a start may name the
- * one that the next start runs as, for that start alone.
- */
-export const NODE_MODES = ["normal", "maintenance"] as const;
-
-/**
  * How long an order to a node may take before the dialog gives up on it: past
  * `engine.NodeOrderWait`, which bounds what the node answering spends on it, by the
  * command line's own margin. One that gave up first would report an order the node
@@ -110,8 +104,6 @@ export interface AwayNode {
   reason: string;
   /** One of [AWAY_STATES], likewise. */
   state: string;
-  /** What a restart's next start runs as, where it was asked to run as anything. */
-  mode?: string;
   /** Who asked, absent where nobody did: what runs the node stopped it. */
   by?: string;
   by_kind?: string;
@@ -143,8 +135,8 @@ export const REMOVAL_STEPS = ["moving", "stopping", "leaving", "out", "returning
 
 /**
  * What a removal can be told to go without, `coord.RemovalLosses`, each by its field below and the
- * request's own parameter: a role that no other node has, of a node that runs, and what nothing
- * else has a copy of, with one that is down and won't start again.
+ * request's own parameter: a role that no other node has, of a node that runs, and with one that is
+ * down and won't start again what nothing else has a copy of, or it had read and no log holds.
  */
 export const REMOVAL_LOSSES = ["without_roles", "without_copies"] as const;
 

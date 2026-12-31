@@ -302,11 +302,11 @@ type refusingPositions struct {
 // can tell the refusal it staged from a failure the fixture made by accident.
 var errPositionsRefused = errors.New("the coordination store refused the positions read")
 
-func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (r *refusingPositions) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if r.armed.Load() {
-		return nil, errPositionsRefused
+		return nil, nil, errPositionsRefused
 	}
-	return r.fleetRegister.Positions(ctx)
+	return r.fleetRegister.ReadablePositions(ctx)
 }
 
 func (r *refusingPositions) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
@@ -785,7 +785,7 @@ type listingWindow struct {
 	listed func() error
 }
 
-func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (l *listingWindow) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	if _, bounded := ctx.Deadline(); bounded && ctx.Value(joinUnderCase{}) != nil {
 		l.mu.Lock()
 		if l.listed == nil {
@@ -793,7 +793,7 @@ func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, e
 		}
 		l.mu.Unlock()
 	}
-	return l.fleetRegister.Positions(ctx)
+	return l.fleetRegister.NodeRecords(ctx, read)
 }
 
 // ended is the listing's window's Err, nil where the join listed nobody.
@@ -835,13 +835,14 @@ func holdHeartbeat(t *testing.T, s *stateLog) {
 func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name string
-		open func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
+		name    string
+		current bool
+		open    func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
 	}{
-		{"the restore", func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
+		{"the restore", false, func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
 			return s.restoreEstate(s.run)
 		}},
-		{"a rejoin that finds it current", func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
+		{"a rejoin that finds it current", true, func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
 			if _, err := back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
 				t.Fatalf("open the installed artefact: %v", err)
 			}
@@ -865,8 +866,23 @@ func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) 
 				t.Fatalf("install the artefact: %v", err)
 			}
 
+			// AND NO JOIN HELD THEM to what this node had read, so a beat does once they are open.
+			had := coord.StoodIn{StreamCreatedAt: running.runner.KeyedTo(), Generation: at.Generation, Seq: last + 1000,
+				StoredAt: running.runner.KeyedTo().Add(time.Millisecond)}
+			s.publishing.Lock()
+			running.unjudged.Store(true)
+			s.stood[running.domain.Name()] = had
+			s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
+			s.publishing.Unlock()
 			if err := c.open(t, e, back, s); err != nil {
 				t.Fatalf("%s over the installed artefact: %v", c.name, err)
+			}
+			waitUntil(t, 20*time.Second, "a beat to ask about what this node had read past the artefact", func() bool {
+				s.publishPositions(t.Context())
+				return !running.unjudged.Load()
+			})
+			if running.runner.LostRead() == nil {
+				t.Errorf("%s: nobody is asked about what this node had read past the artefact", c.name)
 			}
 			js, err := natsjs.New(q.Conn())
 			if err != nil {
@@ -1305,16 +1321,13 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 	// reports whether it started anything.
 	request := func(t *testing.T, h *harness) bool {
 		t.Helper()
-		h.s.requestRejoin(time.Now())
-		h.s.rejoinMu.Lock()
-		started := h.s.rejoining
-		h.s.rejoinMu.Unlock()
+		began := h.s.requestRejoin(time.Now())
 		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
 			h.s.rejoinMu.Lock()
 			defer h.s.rejoinMu.Unlock()
 			return !h.s.rejoining
 		})
-		return started
+		return began
 	}
 	pause := func(h *harness) (time.Duration, time.Time) {
 		h.s.rejoinMu.Lock()

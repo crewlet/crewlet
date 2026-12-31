@@ -181,6 +181,9 @@ executorkeep.BoxRelease setup_changed
 executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
+executorkeep.EmailHeld email
+executorkeep.EmailHeld site
+executorkeep.EmailHeld written
 executorkeep.Ending.blocked_on
 executorkeep.Ending.completed_work
 executorkeep.Ending.decision
@@ -215,7 +218,9 @@ executorkeep.LeftOutReason delivered
 executorkeep.LeftOutReason evicted
 executorkeep.LeftOutReason held_by_seat
 executorkeep.LeftOutReason holds_harness_files
+executorkeep.LeftOutReason holds_secret
 executorkeep.LeftOutReason in_checkout
+executorkeep.LeftOutReason invalid
 executorkeep.LeftOutReason never_carried
 executorkeep.LeftOutReason no_room
 executorkeep.LeftOutReason not_restored
@@ -223,16 +228,14 @@ executorkeep.LeftOutReason not_text
 executorkeep.LeftOutReason other_key
 executorkeep.LeftOutReason outside_home
 executorkeep.LeftOutReason over_set
+executorkeep.LeftOutReason overrules_launch
 executorkeep.LeftOutReason pending
 executorkeep.LeftOutReason place_unchecked
 executorkeep.LeftOutReason place_untimed
 executorkeep.LeftOutReason place_unusable
 executorkeep.LeftOutReason rebuilt
 executorkeep.LeftOutReason removal_held
-executorkeep.LeftOutReason setup_link
-executorkeep.LeftOutReason setup_too_large
 executorkeep.LeftOutReason setup_unknown
-executorkeep.LeftOutReason setup_unread
 executorkeep.LeftOutReason state_file
 executorkeep.LeftOutReason still_running
 executorkeep.LeftOutReason store_refused
@@ -362,6 +365,8 @@ statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
+statelog.PeerStands.row
+statelog.PeerStands.said_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
@@ -376,7 +381,15 @@ statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
-types.WorkBackend jira
+statelog.RowSaid.asks
+statelog.RowSaid.log_diverged
+statelog.RowSaid.stood
+statelog.RowStood.generation
+statelog.RowStood.seq
+statelog.RowStood.stored_at
+statelog.RowStood.stream_created_at
+types.Asked.order
+types.Asked.proposed
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id

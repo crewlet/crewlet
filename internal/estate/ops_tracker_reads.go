@@ -549,3 +549,12 @@ var opTurnPlaces = define("tracker.turn_places", opRead, trackerDomain, false,
 		}
 		return b.Tracker.TurnPlaces(ctx, a.Runs, a.Fresh)
 	}).perAsked()
+
+// opSameTree is which of a set of tasks are under the same top-level task as one task.
+var opSameTree = define("tracker.same_tree", opRead, trackerDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		if b.Tracker == nil {
+			return nil, errNoHalf
+		}
+		return b.Tracker.SameTree(ctx, q)
+	}).perAsked()

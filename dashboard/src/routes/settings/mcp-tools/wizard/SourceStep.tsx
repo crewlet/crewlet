@@ -5,7 +5,8 @@
  *
  * - CATALOGUE: what the company runs already stands apart in one "Added"
  *   list, a row each with its live state and Open, so it is never offered
- *   twice and never greyed out; what is left is the choice.
+ *   twice and never greyed out; what is left is the choice. An app with an
+ *   integration has no card, so a search names the store's too ([InTheStore]).
  * - ADDRESS: one field with its Check beside it and a few examples. While
  *   the engine checks it (`POST /mcp-probe`) the steps it walks say so; when
  *   it answers, one card says what it found: the server, its transport, the
@@ -47,11 +48,15 @@ import {
   UsersGlyph,
 } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { McpCatalogueEntry, McpMemberServerStatus, McpProbeAnswer } from "~/contract/mcp.ts";
+import type { StoreModule } from "~/contract/modules.ts";
 import { fmtDate } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { RestError } from "~/protocol/rest.ts";
+import { storeHref, useShelf } from "../../integrations/store/modules.ts";
+import { says, searched, type Hit } from "../../integrations/store/search.ts";
 import { probeAddress, readCatalogue } from "../api.ts";
 import { ServerMark } from "../parts.tsx";
 import { failureWords, SIGN_IN, STATE } from "../words.ts";
@@ -101,6 +106,39 @@ function entryCard(e: McpCatalogueEntry): ChoiceCardOption {
   };
 }
 
+/** The integrations a search found, each leading to its page in the store. */
+function InTheStore({ found }: { found: readonly Hit<StoreModule>[] }) {
+  if (found.length === 0) return null;
+  return (
+    <section className="mcp-field-group" aria-label="Integrations">
+      <Text as="p" variant="label">
+        Integrations
+      </Text>
+      <EntityList
+        label="Integrations"
+        items={found.map(({ it: m, by }) => ({
+          id: m.name,
+          name: `${m.title} has an integration`,
+          avatar: <ModuleLogo logo={m.logo} size="lg" />,
+          // The app's own words, since not every one brings tools; and the
+          // product it was found by, as the store says it.
+          fact: by ? `With ${by}. ${m.summary}` : m.summary,
+          action: (
+            <ButtonLink
+              size="small"
+              variant="ghost"
+              href={storeHref(m.name)}
+              aria-label={`Open ${m.title} in the store`}
+            >
+              Open
+            </ButtonLink>
+          ),
+        }))}
+      />
+    </section>
+  );
+}
+
 /**
  * Why a read of the catalogue was refused: the engine's sentence, or who
  * answered where the engine did not ([RestError.unanswered]).
@@ -120,6 +158,8 @@ export function SourceStep({
 }) {
   const catalogue = useRest("mcp-catalogue:", (signal) => readCatalogue("", signal));
   const curated = catalogue.data?.curated ?? [];
+  // Without the store's list the search is of the catalogue alone.
+  const shelf = useShelf(true).data?.modules ?? [];
   const pick = (entry: McpCatalogueEntry | undefined) => {
     if (entry) set(fromCatalogue(entry, draft));
   };
@@ -168,6 +208,7 @@ export function SourceStep({
             draft={draft}
             curated={curated}
             servers={servers}
+            shelf={shelf}
             onPick={(id) => pick(curated.find((e) => e.id === id))}
           />
         )
@@ -185,17 +226,42 @@ function Curated({
   draft,
   curated,
   servers,
+  shelf,
   onPick,
 }: {
   draft: Draft;
   curated: readonly McpCatalogueEntry[];
   servers: readonly McpMemberServerStatus[];
+  shelf: readonly StoreModule[];
   onPick: (id: string) => void;
 }) {
-  const added = servers.filter((s) => s.configured && s.catalogue);
-  const addedIds = new Set(added.map((s) => s.catalogue));
+  const [asked, setAsked] = useState("");
+  const running = servers.filter((s) => s.configured && s.catalogue);
+  const addedIds = new Set(running.map((s) => s.catalogue));
+  // ONE RULE FOR ALL THREE, the store's own ([searched]).
+  const added = running.filter((s) => says(s.title, asked));
+  const offered = searched(
+    curated.filter((e) => !addedIds.has(e.id)).map((e) => ({ ...e, summary: e.description })),
+    asked,
+  ).map(({ it }) => it);
+  const integrations = asked.trim()
+    ? searched(
+        shelf.map((m) => ({ ...m, products: m.newest?.asks.products })),
+        asked,
+      )
+    : [];
   return (
     <div className="mcp-stack">
+      <Input
+        type="search"
+        value={asked}
+        onChange={(e) => setAsked(e.target.value)}
+        onClear={() => setAsked("")}
+        clearLabel="Clear the search"
+        leading={<SearchGlyph size="sm" />}
+        placeholder="Search servers"
+        aria-label="Search the catalogue"
+      />
       {added.length > 0 ? (
         <section className="mcp-field-group" aria-label="Added">
           <Text as="p" variant="label">
@@ -225,21 +291,30 @@ function Curated({
       {/* THE TWO GROUPS IN ONE REGISTER, each under the form's own label:
           a card title over one and a micro-label over the other read as two
           kinds of thing. */}
-      <section className="mcp-field-group" aria-label="Available">
-        {added.length > 0 ? (
-          <Text as="p" variant="label">
-            Available
-          </Text>
-        ) : null}
-        <ChoiceCards
-          label="Server"
-          minCardWidth="sm"
-          density="compact"
-          value={draft.catalogue && !draft.catalogue.community ? draft.catalogue.id : null}
-          onChange={onPick}
-          options={curated.filter((e) => !addedIds.has(e.id)).map(entryCard)}
-        />
-      </section>
+      {offered.length > 0 ? (
+        <section className="mcp-field-group" aria-label="Available">
+          {added.length > 0 || integrations.length > 0 ? (
+            <Text as="p" variant="label">
+              Available
+            </Text>
+          ) : null}
+          <ChoiceCards
+            label="Server"
+            minCardWidth="sm"
+            density="compact"
+            value={draft.catalogue && !draft.catalogue.community ? draft.catalogue.id : null}
+            onChange={onPick}
+            options={offered.map(entryCard)}
+          />
+        </section>
+      ) : null}
+      <InTheStore found={integrations} />
+      {asked.trim() && added.length + offered.length + integrations.length === 0 ? (
+        <Text as="p" tone="secondary">
+          Nothing in the catalogue or the store matches {asked.trim()}. Add the server by its
+          address or as JSON.
+        </Text>
+      ) : null}
     </div>
   );
 }
@@ -249,7 +324,7 @@ function Curated({
 /** What the address check walks, in the order it says them while it runs. */
 const CHECKS = ["Reach the address", "Discover the server", "Read its sign-in metadata"] as const;
 
-const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.cloudflare.com/mcp"];
+const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.notion.com/mcp"];
 
 type Probe =
   | { kind: "idle" }
@@ -291,22 +366,20 @@ function AddressCheck({
             client: found.oauth?.client ?? "",
           }
         : null,
-      ...(entry?.integration
-        ? { signIn: "integration" as const, shared: false }
-        : found.auth === "oauth"
-          ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
-          : found.auth === "headers"
-            ? {
-                signIn: "headers" as const,
-                ...(draft.headers.length === 0
-                  ? {
-                      headers: entry
-                        ? fromCatalogue(entry, draft).headers
-                        : [newRow("Authorization", { required: true })],
-                    }
-                  : {}),
-              }
-            : { signIn: "none" as const }),
+      ...(found.auth === "oauth"
+        ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
+        : found.auth === "headers"
+          ? {
+              signIn: "headers" as const,
+              ...(draft.headers.length === 0
+                ? {
+                    headers: entry
+                      ? fromCatalogue(entry, draft).headers
+                      : [newRow("Authorization", { required: true })],
+                  }
+                : {}),
+            }
+          : { signIn: "none" as const }),
       ...(draft.name ? {} : { name: named || nameFromAddress(url) }),
     });
   };

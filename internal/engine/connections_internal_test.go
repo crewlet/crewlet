@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -89,7 +91,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, `integrations: {desk: {settings: {url: "`+deskServer(t)+`", key: "${DESK_KEY}"}}}`+"\n")
 	pass, ok := e.connectionPass("desk")
-	if !ok || !e.Converges("desk") {
+	if !ok {
 		t.Fatal("the connection has no pass")
 	}
 	run := func(in setup.PassInput) {
@@ -127,6 +129,17 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	down, ok := pass.(setup.Teardowner)
 	if !ok {
 		t.Fatal("a connection's pass cannot be undone")
+	}
+	// WHAT IS SEALED IS THE NEW CONNECTION'S once this one ended another way.
+	over := func(context.Context) error { return integration.ErrMoved }
+	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty, Still: over}); !errors.Is(err, integration.ErrMoved) {
+		t.Errorf("a teardown of a connection that ended says %v", err)
+	}
+	e.refreshSecrets(t.Context())
+	for name, want := range map[string]string{signer: secret, left: "pat-1"} {
+		if got, _ := e.LookupSecret(name); got != want {
+			t.Errorf("a teardown of a connection that ended left %s as %q, want %q", name, got, want)
+		}
 	}
 	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
 		t.Fatal(err)
@@ -194,13 +207,33 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	}
 }
 
+// THE LOOP IS TOLD WHAT RESTS ON WHAT, so it visits that first and none of them beside
+// another: a module's product on the company's connection to the module.
+func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, `integrations:
+  europe: {module: suite, settings: {key: k}}
+  ads_eu: {base: europe, product: suite_ads}
+`, moduletest.Suite()))
+	rests := map[integration.Kind]integration.Kind{}
+	for _, r := range slices.Concat(e.ownSurfaces(), e.connectionPasses(nil)) {
+		rests[r.Reconciler.Kind()] = r.RestsOn
+	}
+	if want := (map[integration.Kind]integration.Kind{
+		integration.KindSSH: "", "europe": "", "ads_eu": "europe",
+	}); !maps.Equal(rests, want) {
+		t.Errorf("the loop's surfaces rest on %v, want %v", rests, want)
+	}
+}
+
 // INSTALLED IS NOT CONNECTED: a module nobody connected has no pass. One whose
 // package this node has not read is not such a module: the company that has it
 // does not run here, so no connection is ever told to be none for it.
 func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	if _, ok := e.connectionPass("desk"); ok || e.Converges("desk") {
+	if _, ok := e.connectionPass("desk"); ok {
 		t.Error("a module nobody connected has a pass")
 	}
 	if _, err := e.connection("desk"); !errors.Is(err, connection.ErrNone) {

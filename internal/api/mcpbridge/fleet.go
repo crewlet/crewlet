@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -46,7 +47,7 @@ type FleetOptions struct {
 
 	// Keyring is the fleet's: every relayed request and frame is signed
 	// under it.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
 
 	// Answers is the node's answer budget the relay's OPENs and frames
 	// hold their weight of (internal/httprelay).
@@ -160,8 +161,8 @@ func (b *Bridge) admitRelayed(r *http.Request) httprelay.Verdict {
 // node that relayed it verified it first ([Bridge.routed]), so it is the fleet's
 // nodes disagreeing, never a stranger's token.
 var unverified = miss{kind: missUnexpected, reason: "the node this call reached verified its token and " +
-	"this node cannot: the token is signed under a key this node's secrets.keys does not hold (its id " +
-	"missing, or held with other material), or in a form this build does not read"}
+	"this node cannot: the token is signed under a key this node does not hold, or in a form this build " +
+	"does not read; " + keyring.Shut}
 
 // forward answers a call this node holds no open session for: the session's
 // holder answers it, here or relayed, or the call waits for one that can. The

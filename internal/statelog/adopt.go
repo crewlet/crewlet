@@ -231,9 +231,13 @@ type NoOffer struct {
 	// Busy is whether a donor had a usable artefact and could not send it now.
 	Busy bool
 
-	// Unfit is whether an artefact its manifest allowed did not survive the logs
-	// it is held against, the transfer or its inspection.
+	// Unfit is whether an artefact its manifest allowed, of a donor whose rows hold all this
+	// node's do, did not survive the logs it is held against, the transfer or its inspection.
 	Unfit bool
+
+	// Left is whether a peer holds a snapshot that a log left, and so offers none ([Offer.Left]):
+	// of no use to this node, but the fleet isn't one without a snapshot.
+	Left bool
 
 	// NotHeld is the logs of which some donor's rows were not shown to hold what this
 	// node's do ([OfferRequest.Holding], [OfferRequest.Lost]), sorted.
@@ -319,7 +323,8 @@ var ErrEstateNotRestored = errors.New("statelog: the live replicated database " 
 // nodeFault marks a join failure that is THIS NODE'S rather than the offer's
 // (its disk, its store, its trim-hold register), before anything was
 // installed. Unexported: a caller branches on the join's answer, which
-// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal.
+// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal,
+// and [Adopter.AdoptOwn] as that too.
 type nodeFault struct{ err error }
 
 func (f *nodeFault) Error() string { return f.err.Error() }
@@ -380,9 +385,24 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 	if err != nil {
 		return Adoption{}, fmt.Errorf("statelog: read this binary's schema: %w", err)
 	}
-	none := &NoOffer{Unready: declined}
-	for _, donor := range declined {
-		none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", donor))
+	none := &NoOffer{}
+	for _, answer := range declined {
+		none.Unready = append(none.Unready, answer.Donor)
+		if len(answer.Left) == 0 {
+			none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", answer.Donor))
+			continue
+		}
+		// NOT THIS NODE'S OWN, which says nothing of its peers: whether it ever took one would
+		// decide what this node says keeps it from theirs.
+		none.Left = none.Left || answer.Donor != a.deps.NodeID
+		left := fmt.Errorf("%s: it offers no snapshot, since %s no longer goes on from the one it holds",
+			answer.Donor, words.And(answer.Left))
+		none.refusals = append(none.refusals, left)
+		a.log.WarnContext(ctx, "statelog_adoption_refused",
+			"node", a.deps.NodeID, "donor", answer.Donor,
+			"error", left.Error(), "stage", "declined",
+			"detail", "the donor held its snapshot against the logs itself, and takes another "+
+				"as soon as its own rows can be copied")
 	}
 	weighed := a.weigh(ctx, offers, req, known)
 	for i, offer := range offers {
@@ -393,7 +413,9 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			if !none.notHeld(err) && (offer.before(req) || weighed[i].held) {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
-			none.Unfit = none.Unfit || weighed[i].held
+			// Not of this node's own either, which its donor offers where a log that left it
+			// didn't answer in time.
+			none.Unfit = none.Unfit || weighed[i].held && offer.Donor != a.deps.NodeID
 			if offer.Manifest.short(req) {
 				none.Short = append(none.Short, offer.Donor)
 			}
@@ -408,7 +430,10 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				"detail", "refused from the manifest and the logs, before any transfer")
 			continue
 		}
-		release, err := a.adopt(ctx, offer, req, weighed[i].places, began)
+		release, err := a.adopt(ctx, offer, req, weighed[i].places, began,
+			func(ctx context.Context, dest string) (Fetched, error) {
+				return FetchArtefact(ctx, a.deps.Conn, offer, dest, a.log)
+			})
 		if release != nil {
 			// THE ARTEFACT IS THE LIVE DATABASE. Checked before the
 			// cancellation below: a caller that gave up after the rename
@@ -459,12 +484,12 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 }
 
 // adopt runs steps 1 and 3 through 10 for one offer, recording each phase
-// under began. A non-nil keep means the rename happened, and is the release of
+// under began, fetch being how the artefact gets to a file. A non-nil keep means the rename happened, and is the release of
 // the pin on its tail, beside any failure; nil means nothing was installed and
 // the pin is released. A failure before the rename that is this node's own is
 // marked [ownFault], which is how [Adopter.Join] tells it from the offer's.
 func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, places map[string]Placement,
-	began time.Time) (keep func(), err error) {
+	began time.Time, fetch func(ctx context.Context, dest string) (Fetched, error)) (keep func(), err error) {
 
 	// 1. THE HOLD, BEFORE THE FETCH ([AdoptDeps.Hold]).
 	release, err := a.deps.Hold(ctx, heldFrom(offer.Manifest.Domains, places))
@@ -491,7 +516,7 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 
 	// 3. TRANSFER. The fetch marks a failure writing the copy as this node's;
 	// anything else is the donor's or the link's.
-	fetched, err := FetchArtefact(ctx, a.deps.Conn, offer, part, a.log)
+	fetched, err := fetch(ctx, part)
 	if err != nil {
 		return nil, err
 	}

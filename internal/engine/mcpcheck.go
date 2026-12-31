@@ -220,7 +220,7 @@ type mcpChecks struct {
 // newMCPChecks builds this node's half of the test channel over the fleet
 // keyring every state-log record is signed under, its guard counting the ids
 // it holds where held binds it.
-func newMCPChecks(ring recordseal.Keyring, held signedask.Meter) (*mcpChecks, error) {
+func newMCPChecks(ring recordseal.Source, held signedask.Meter) (*mcpChecks, error) {
 	wire, err := signedask.New[mcpCheckAsk, mcpCheckReply](mcpCheckChannel, ring, mcpCheckClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the MCP test channel's envelopes: %w", err)
@@ -611,12 +611,8 @@ func (e *Engine) testHere(ctx context.Context, ask mcpCheckAsk) *mcp.TestReport 
 		if role == nil {
 			return nil
 		}
-		// THE SEAT'S BLOCK FOR THE ENTRY UNDER TEST, a draft's included: its
-		// save binds the seat's own credential to it, and a draft is decided
-		// as that save, so it is tested with what the save will hand the seat.
-		block := c.Config.SeatToolEnv(server, role.Handle())
 		env, token := e.seatResolver(ctx, c, role, toolTokenLife)
-		report = e.testServer(ctx, server, role, block, env,
+		report = e.testServer(ctx, server, role, role.MCPEnv[server.Name], env,
 			&seatMint{kinds: e.mintedFor(c, role.Handle()), token: token}, tried, nil)
 	}
 	report = boundedReport(report, e.epochTools())

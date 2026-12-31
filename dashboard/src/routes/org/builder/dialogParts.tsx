@@ -24,7 +24,6 @@ import { plural } from "~/lib/format.ts";
 import type { SeatSetting } from "~/protocol/index.ts";
 import type { Acknowledgement } from "./model/changes.ts";
 import type { Segment } from "./model/document.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import type { PlacedProblem, ProblemLink } from "./model/problems.ts";
 import type { DraftWarnings } from "./model/warnings.ts";
 import { ConfigWarnings, engineWords } from "~/components/ConfigWarnings.tsx";
@@ -494,10 +493,7 @@ export function AvatarField({
   );
 }
 
-/** An account at a connected app, as a choice among the identities a contact has fields for. */
-export const accountChoice = (connection: string): string => `accounts.${connection}`;
-
-/** One contact identity for a human seat: which surface, where there are several, and the identity there. */
+/** A person's account at one connected app: which app, where there are several, and the account there. */
 export function ContactField({
   identity,
   accounts,
@@ -506,20 +502,17 @@ export function ContactField({
   onValue,
   error,
 }: {
-  /** One of [CONTACT_IDENTITIES], or an account's [accountChoice]. */
+  /** The connection the account is at. */
   identity: string;
-  /** The accounts the company's connected apps ask people for. */
+  /** The accounts the company's connected apps ask people for, one at the least. */
   accounts: readonly AppAccount[];
   value: string;
   onIdentity: (next: string) => void;
   onValue: (next: string) => void;
   error?: string;
 }) {
-  const choices = [
-    ...CONTACT_IDENTITIES.map((c) => ({ value: c.key as string, label: c.label })),
-    ...accounts.map((a) => ({ value: accountChoice(a.connection), label: a.label })),
-  ];
-  const hint = accounts.find((a) => accountChoice(a.connection) === identity)?.people?.hint;
+  const choices = accounts.map((a) => ({ value: a.connection, label: a.label }));
+  const hint = accounts.find((a) => a.connection === identity)?.people?.hint;
   return (
     <div className="builder-pair">
       {choices.length > 1 && (
@@ -595,25 +588,6 @@ export function WorkingNotes({ names }: { names: readonly string[] }) {
           ]}
         />
       )}
-    </Callout>
-  );
-}
-
-/**
- * Why the reducer refused an operation, kept on screen beside what caused it.
- *
- * ANNOUNCED, because nothing else says it. The dialog asks `recordIntent`
- * before it dispatches, so a refusal never reaches the reducer and the
- * builder's own polite region, which speaks for a recorded operation, never
- * hears about this one. Without the role a reader presses the dialog's one
- * button, the dialog stays open, and the only report is a paragraph they were
- * not looking at.
- */
-export function Refusal({ message }: { message: string | null }) {
-  if (!message) return null;
-  return (
-    <Callout variant="danger" role="alert">
-      {message}
     </Callout>
   );
 }

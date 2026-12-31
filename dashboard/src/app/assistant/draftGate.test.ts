@@ -310,7 +310,6 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/settings/SecretDialog.tsx":
     "modal: a sealed secret's value, a credential and never a draft",
   "routes/settings/TakeBackupDialog.tsx": "modal: a backup's note, in its dialog",
-  "routes/settings/NodeOrders.tsx": "modal: what a restarted node starts as, in its order's dialog",
   "routes/settings/mcp-tools/flows/SignInDialog.tsx":
     "modal: a sign-in's consent at the vendor; its one field is the callback address, read-only",
   "routes/settings/models/flows/RemoveDialog.tsx":
@@ -323,6 +322,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: a header or variable's new value, write-only, in its dialog",
   "routes/agents/ScheduleControls.tsx":
     "modal: a new schedule, or a schedule's owner, cron, task and who runs it, in its dialog",
+  "routes/agents/seat/mail/EraseDialog.tsx":
+    "modal: whose emails to erase, or from before which day, in a dialog Ask Crewlet is sent no part of",
   "routes/settings/DelegatedRuleDialog.tsx":
     "modal: a delegated-decision rule's kinds and delegates, in its sheet",
   "routes/chatlet/RoomAdmin.tsx":
@@ -345,6 +346,10 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: the name of a second connection to a module's app, in its dialog",
   "routes/settings/integrations/SshServers.tsx":
     "modal: an SSH server's fields and host keys, in its Add a server and Edit dialog",
+  "routes/settings/integrations/email/EmailSheet.tsx":
+    "modal: one part of the settings of agents' email, in its side sheet",
+  "routes/settings/integrations/email/dialogs.tsx":
+    "modal: why email is stopped, in the Stop email dialog",
   "components/SettingEditor.tsx":
     "saved per change: one setting's value, in the panel its pencil opens, written by that " +
     "panel's own Save",

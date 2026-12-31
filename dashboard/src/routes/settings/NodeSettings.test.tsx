@@ -298,7 +298,14 @@ describe("the changes put together", () => {
       s.path === "api.external_url" ? { ...s, value: location.origin } : s,
     );
     const answer = taken({
-      moves: [{ path: "api.external_url", class: "person", after: "https://new.example.com/ops/" }],
+      moves: [
+        {
+          path: "api.external_url",
+          class: "person",
+          person: true,
+          after: "https://new.example.com/ops/",
+        },
+      ],
     });
     await open(says, {
       replies: [

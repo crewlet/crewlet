@@ -28,17 +28,15 @@
  */
 
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ConfigRole, ConfigUnit, HumanContactKey } from "~/protocol/index.ts";
+import type { ConfigRole, ConfigUnit } from "~/protocol/index.ts";
 import { ConfigField } from "~/components/ConfigField.tsx";
 import { useBuilder, type AddKind, type BuilderApi } from "./BuilderContext.tsx";
 import {
-  accountChoice,
   AvatarField,
   ContactField,
   IDENTITY_HELP,
   NAME_HELP,
   ReadOnlyNote,
-  Refusal,
   UnitTypeField,
 } from "./dialogParts.tsx";
 import { locate, siblingsAt, suggestAvatar } from "./model/draft.ts";
@@ -51,7 +49,6 @@ import { COMPANY_KEY, mintKey, type NodeKey } from "./model/keys.ts";
 import type { Intent } from "./model/operations.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { scopeLimit } from "./model/scope.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { PlusGlyph } from "@crewlethq/icons/glyphs";
 import {
   Button,
@@ -62,6 +59,7 @@ import {
   type OrgLabelMark,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NodeGlyph, seatMark } from "~/ui/orgNodes.tsx";
 import { useServedLook } from "../structureLive.tsx";
 
@@ -147,7 +145,7 @@ interface AddForm {
   setAddress: (next: string) => void;
   /** Why `address` cannot be added, or `null`. */
   addressProblem: string | null;
-  /** Which of the person's accounts `contact` is, as [ContactField] offers them. */
+  /** The connection `contact` is an account at; empty where no app asks people for one. */
   identity: string;
   setIdentity: (next: string) => void;
   accounts: readonly AppAccount[];
@@ -187,8 +185,10 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
   const [named, setNamed] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const [type, setType] = useState("");
-  const [identity, setIdentity] = useState<string>(CONTACT_IDENTITIES[0]!.key);
   const accounts = appAccounts(state.draft.company, useConnectedModules(state.draft.company), {});
+  // THE FIRST ONE UNTIL CHOSEN: which apps there are is read after the form opens.
+  const [chosen, setIdentity] = useState<string | null>(null);
+  const identity = chosen ?? accounts[0]?.connection ?? "";
   const [contact, setContact] = useState("");
   // SUGGESTED ONCE, when the form opens: the first character no agent wears
   // and the next colour round, which the author may change before adding.
@@ -223,11 +223,8 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
       if (kind === "human") {
         data.kind = "human";
         const value = contact.trim();
-        const app = accounts.find((a) => accountChoice(a.connection) === identity);
-        if (contactLimit === null && value) {
-          data.contact = {};
-          if (app) data.contact.accounts = { [app.connection]: value };
-          else data.contact[identity as HumanContactKey] = value;
+        if (contactLimit === null && value && identity !== "") {
+          data.contact = { accounts: { [identity]: value } };
         }
       } else {
         data.avatar = { character: avatar.character, color: avatar.color };
@@ -291,20 +288,18 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
  * DRAWN THE SAME IN BOTH SHELLS. The ghost is a card of the chart rather than
  * a dialog, but what it asks is the same question with the same helps and the
  * same refusals: a form that shed a field or a warning when it moved into the
- * chart would be a second, quieter add.
+ * chart would be a second, quieter add. [AddNodeRefusal] is on each shell's own
+ * foot.
  */
 function AddNodeFields({ form }: { form: AddForm }) {
   const noun = form.kind === "unit" ? "unit" : "seat";
   return (
     <>
       {form.readOnly && <ReadOnlyNote />}
-      <Refusal
-        message={
-          form.missingParent
-            ? "That unit is no longer in the draft, so nothing can be added to it."
-            : form.refusal
-        }
-      />
+      <Refused>
+        {form.missingParent &&
+          "That unit is no longer in the draft, so nothing can be added to it."}
+      </Refused>
       <SegmentedControl<AddKind>
         label="What to add"
         semantics="radio"
@@ -326,17 +321,19 @@ function AddNodeFields({ form }: { form: AddForm }) {
       {form.kind === "human" &&
         (form.contactLimit === null ? (
           <>
-            <ContactField
-              identity={form.identity}
-              accounts={form.accounts}
-              value={form.contact}
-              onIdentity={form.setIdentity}
-              onValue={form.setContact}
-            />
+            {form.accounts.length > 0 && (
+              <ContactField
+                identity={form.identity}
+                accounts={form.accounts}
+                value={form.contact}
+                onIdentity={form.setIdentity}
+                onValue={form.setContact}
+              />
+            )}
             <p className="t-caption">
-              Optional: the account another system knows them by (a chat vendor’s, a code host’s or
-              the tracker’s), so an agent there can reach them. Without one they’re reached through
-              the dashboard only. Add it now or later in the seat’s editor.
+              {form.accounts.length > 0
+                ? "Optional: the account another system knows them by (a chat vendor’s, a code host’s or the tracker’s), so an agent there can reach them. Without one they’re reached through the dashboard only. Add it now or later in the seat’s editor."
+                : "They’re reached through the dashboard. Once you connect an app that knows them, add their account there in the seat’s editor."}
             </p>
           </>
         ) : (
@@ -347,6 +344,11 @@ function AddNodeFields({ form }: { form: AddForm }) {
         ))}
     </>
   );
+}
+
+/** What the press was refused with, over the buttons of either shell. */
+function AddNodeRefusal({ form }: { form: AddForm }) {
+  return <Refused>{form.refusal}</Refused>;
 }
 
 /**
@@ -458,14 +460,17 @@ export function AddNodeGhost({ parent, kind, onClose }: AddProps) {
           {label}
         </p>
         <AddNodeFields form={form} />
-        <div className="row bchart-add-foot">
-          <span className="spacer" />
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" disabled={form.blocked}>
-            {form.action}
-          </Button>
+        <div className="col gap-3 bchart-add-foot">
+          <AddNodeRefusal form={form} />
+          <div className="row">
+            <span className="spacer" />
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" disabled={form.blocked}>
+              {form.action}
+            </Button>
+          </div>
         </div>
       </form>
     </Popover>
@@ -510,6 +515,7 @@ export function AddNodeDialog({ parent, kind, onClose }: AddProps) {
           </Button>
         </>
       }
+      outcome={<AddNodeRefusal form={form} />}
     >
       <AddNodeFields form={form} />
     </Modal>

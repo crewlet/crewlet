@@ -274,15 +274,15 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		stream  string
-		noStore bool
-		reader  []string
-		fleet   func(f *fleetAnswers)
-		sealed  bool
-		unknown bool
+		onBroker bool
+		noStore  bool
+		reader   []string
+		fleet    func(f *fleetAnswers)
+		sealed   bool
+		unknown  bool
 	}{
 		"in a bucket, every reader reading it": {reader: sealed, sealed: true},
-		"on the broker":                        {stream: "crewlet-objects", reader: sealed},
+		"on the broker":                        {onBroker: true, reader: sealed},
 		"with no object store":                 {noStore: true, reader: sealed},
 		"a reader that does not read it":       {reader: readsWithout(sealed...), unknown: true},
 		"the nodes' registers unread": {reader: sealed, unknown: true,
@@ -303,7 +303,11 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 				tc.fleet(&answers)
 			}
 			e.backends.Fleet = answers
-			e.backends.objectsStream = tc.stream
+			in := aStore{bucketNamed("files"), memobj.New()}
+			if tc.onBroker {
+				in.is = config.StoreObjects{}
+			}
+			e.backends.Objects = filesIn(t, fleet, in)
 			e.router = &estate.Router{}
 			if tc.noStore {
 				e.objects = nil
@@ -355,6 +359,29 @@ func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 func TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	logReaderGate(t, executordomain.WorkedForEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WorkedForRead })
+}
+
+// AN END SAYS WHOSE WORDS CAME WITH THAT ONLY ONCE EVERY LOG READER READS IT, A GATE OF ITS OWN: nearly every end has
+// none to say, and says whom it worked for all the same.
+//
+// Mutation: answer the words by whom, or whom by the words, and a case goes red.
+func TestAnEndSaysWhoseWordsCameOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.WordsEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WordsRead })
+	alone := slices.DeleteFunc(executordomain.WordsEndNeeds(), func(name string) bool {
+		return slices.Contains(executordomain.WorkedForEndNeeds(), name)
+	})
+	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	for node, reads := range map[string][]string{"data-a": readsAll(), "data-b": readsWithout(alone...)} {
+		mediaRow(node, reads).join(t, fleet)
+		sayStamp(t, leases, node, data, sandbox.MediaStampVersion)
+	}
+	e := mediaNode(t, fleet, leases)
+	e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+	if policy := mediaPolicy(t, e); len(alone) == 0 || !policy.WorkedForRead || policy.WordsRead {
+		t.Errorf("beside a node that does not read %q the gates answer %+v, want an end that names whom and no words", alone, policy)
+	}
 }
 
 // logReaderGate holds the policy's answer got to the executor log's readers
@@ -438,7 +465,6 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		{"its position rows", coord.PositionClass, mediaNodeRecords.Positions},
 		{"its clock rows", coord.ClockClass, mediaNodeRecords.Clocks},
 		{"its capture stamp records", coord.CaptureStampClass, mediaNodeRecords.CaptureStamps},
-		{"its admissions", coord.AdmissionClass, mediaNodeRecords.Admissions},
 		{"its removals", coord.NodeRemovalClass, mediaNodeRecords.Removals},
 	} {
 		if of.read {
@@ -455,8 +481,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "28.7s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "28.9s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.9s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }
@@ -779,8 +805,8 @@ func (f fleetAnswers) Target(ctx context.Context) (coord.Activation, bool, error
 // the nodes' records in one, which is all its room is counted for.
 var errListedApart = errors.New("the gate listed one class of the register by itself")
 
-func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
-	return nil, errListedApart
+func (mediaFleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
+	return nil, nil, errListedApart
 }
 
 func (mediaFleet) NodeRemovals(context.Context) ([]coord.NodeRemoval, error) {

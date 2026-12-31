@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -85,7 +84,7 @@ func TestAValueIsSealedUnderAVariableOnlyItsKeyReads(t *testing.T) {
 }
 
 // A slot is refused where no value belongs: no server, a seat on a shared
-// server, no agent seat, an ungranted seat, a bound key, a bad key, a key
+// server, no agent seat, an ungranted seat, a bad key, a key
 // whose variable is past the longest name a secret is stored under.
 //
 // Mutation: drop heldVariable from placed, and the long key is placed.
@@ -97,8 +96,6 @@ func TestAValueIsRefusedWhereNoValueBelongs(t *testing.T) {
     roles:
       - {name: Bot, handle: bot}
 `)
-	cfg.MCPServers = append(cfg.MCPServers, MCPServer{Name: "jira", Transport: TransportStdio,
-		Command: "uvx", Args: []string{"mcp-atlassian"}, Shared: org.Off()})
 	for _, c := range []struct {
 		server, seat, key string
 		want              error
@@ -108,7 +105,6 @@ func TestAValueIsRefusedWhereNoValueBelongs(t *testing.T) {
 		{"tracker", "nobody", "TOKEN", ErrMCPValueNoSeat},
 		{"tracker", "lead", "TOKEN", ErrMCPValueNoSeat},
 		{"tracker", "bot", "TOKEN", ErrMCPValueNotGranted},
-		{"jira", "", "JIRA_API_TOKEN", ErrMCPValueBound},
 		{"linear", "", "Bad Key", ErrMCPValueKey},
 		{"linear", "", "", ErrMCPValueKey},
 		{"linear", "", strings.Repeat("K", secrets.MaxNameBytes), ErrMCPValueVariableLong},

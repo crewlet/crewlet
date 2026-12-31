@@ -21,7 +21,7 @@ import (
 // shop is a connection to a made-up module whose form is form, and whose one step
 // at the vendor says said.
 func shop(said string, form ...setup.Requirement) plan.Input {
-	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
+	return plan.Input{Vendors: vendors(), ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
 		Module:  &plan.Module{Name: "shop", Title: "Acme Shop"},
 		Prepare: []setup.Step{{ID: "setup-1", Text: vendortext.Plain(said)}}}}
 }
@@ -129,6 +129,11 @@ func TestAModulesSignInComesAfterItsConnection(t *testing.T) {
 		}
 		if s, _ := plan.Step(card, "token"); s.Kind != wire.PlanCrewlet || s.State == wire.PlanDone {
 			t.Errorf("%s: the sign-in is %+v", name, s)
+		}
+		waits := slices.Clone(c.form)
+		waits[len(waits)-1].Before = "Give the Client ID on Acme's page first"
+		if s, _ := plan.Step(plan.Build(shop("Register an app.", waits...)), "token"); s.Text != "Give the Client ID on Acme's page first." {
+			t.Errorf("%s: a sign-in nobody can make yet says %q", name, s.Text)
 		}
 		if s, there := plan.Step(card, "connection.redirect"); there && (len(s.Copy) != 1 || s.Copy[0].Value != back) {
 			t.Errorf("%s: the address to copy is %+v", name, s.Copy)
@@ -467,5 +472,70 @@ func TestAFileIsBoundOnlyToTheOneBoxThatTakesIt(t *testing.T) {
 		if s.Browser == nil || s.Browser.Upload != tc.want || s.Browser.Field != tc.want {
 			t.Errorf("%s: the step is worked at %+v, want its file in %q", name, s.Browser, tc.want)
 		}
+	}
+}
+
+// A PLAN ENDS WITH ONE QUESTION of what the company uses the app for, naming what it could be and
+// is not: once nothing else is left, asked once, and never on a plan that is about one agent.
+//
+// Mutations: ask while a step is still to do, or of a plan that was stopped; ask again after an
+// answer; ask where nothing is left to choose.
+func TestAPlanEndsWithWhatTheAppIsUsedFor(t *testing.T) {
+	t.Parallel()
+	tracker, chat := config.Use{As: "work tracker", Setting: "tracker.backend"}, config.Use{As: "chat", Setting: "chat.backend"}
+	key := func(stored string) setup.Requirement {
+		return setup.Requirement{Field: "key", Label: "API key", Kind: setup.KindSecret, Required: true, Connect: true,
+			Present: stored != "", Stored: stored}
+	}
+	of := func(held string, jobs ...config.Use) plan.Input {
+		in := shop("Open an account.", key(held))
+		in.Setup.Module.CanBe = jobs
+		in.Settings = wire.Link{Href: "#/company/integrations/shop?tab=settings", Label: "Acme Shop"}
+		return in
+	}
+	asks := func(in plan.Input) (wire.PlanStep, bool, string) {
+		card := plan.Build(in)
+		if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
+			t.Fatal(err)
+		}
+		s, ok := plan.Step(card, plan.UsesStep)
+		if ok && card.Steps[len(card.Steps)-1].ID != plan.UsesStep {
+			t.Errorf("it is not the last step: %s", states(card))
+		}
+		return s, ok, plan.Next(card, plan.Asked{})
+	}
+
+	s, ok, next := asks(of("k", tracker, chat))
+	if !ok || s.State != wire.PlanOptional || s.Open == nil || s.Open.Href != "#/company/integrations/shop?tab=settings" ||
+		s.Text != "It can be your company's work tracker or chat. Nothing changes until you choose." {
+		t.Errorf("the question is %+v", s)
+	}
+	for _, want := range []string{s.Title, s.Text, "one question", "PATCH /config", `"shop"`} {
+		if !strings.Contains(next, want) {
+			t.Errorf("the model is told %q, want %q in it", next, want)
+		}
+	}
+	if _, ok, next := asks(of("", tracker)); !ok || strings.Contains(next, "PATCH /config") {
+		t.Errorf("with a key still to give the question is there: %v, and the model is told %q", ok, next)
+	}
+	for left, change := range map[string]func(*wire.PlanCard){
+		"with a step that waits":   func(card *wire.PlanCard) { card.Steps[0].State = wire.PlanWaiting },
+		"once the plan is stopped": func(card *wire.PlanCard) { card.Stopped = true },
+	} {
+		card := plan.Build(of("k", tracker))
+		if change(&card); plan.Next(card, plan.Asked{}) != "" {
+			t.Errorf("%s the question is asked", left)
+		}
+	}
+	answered := of("k", tracker)
+	answered.State.Skipped = []string{plan.UsesStep}
+	if s, _, next := asks(answered); s.State != wire.PlanSkipped || next != "" {
+		t.Errorf("once skipped it is %s, and the model is told %q", s.State, next)
+	}
+	if _, ok, next := asks(of("k")); ok || next != "" {
+		t.Errorf("with nothing left to choose it is asked: %q", next)
+	}
+	if _, ok, _ := asks(forAgent(of("k", tracker), "sre", plan.Seat{})); ok {
+		t.Error("a plan for one agent's access asks what the company uses the app for")
 	}
 }

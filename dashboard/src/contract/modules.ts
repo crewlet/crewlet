@@ -33,6 +33,8 @@ interface ModuleSecret {
   label: string;
   /** One for each agent, and false for one of the company's. */
   agents: boolean;
+  /** One that can be left out, by itself or with another answer of the form. */
+  optional: boolean;
 }
 
 /** The account each person of the company has at the app, which their seat then says. */
@@ -69,15 +71,16 @@ type ModuleAsking = "" | "some" | "each";
 
 /**
  * A part of the engine a module answers for (`asks.AllJobs`): `chat` is the company's chat,
- * and `chat_thread` what was said in a thread there, as its program tells an agent;
+ * for one that chooses it, and `chat_thread` what was said in a thread there, as its program tells an agent;
  * `code_host` is the company's code, and `code_files` its files that say what runs where, for
  * the atlas; `tracker` is where the company keeps its work, for one that chooses it, and
  * `knowledge` its pages.
  */
-type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files" | "tracker" | "knowledge";
+export type ModuleJob =
+  "chat" | "chat_thread" | "code_host" | "code_files" | "tracker" | "knowledge";
 
 /** One tool an agent gets. */
-interface ModuleTool {
+export interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
@@ -108,10 +111,12 @@ interface ModulePermission {
   label: string;
 }
 
-/** A text the module writes for a person to run at the app, by the setting it answers. */
+/** A text the module writes for a person to run or paste at the app, by the setting it answers. */
 interface ModuleRun {
   name: string;
   label: string;
+  /** One to paste, such as a public key, and false for a script. */
+  text: boolean;
 }
 
 /** One way a person is sent to the app and back, by what its button says. */
@@ -126,6 +131,8 @@ interface ModuleSignIn {
   hint: VendorTextPart[];
   /** What the app asks them to allow, by its own names. */
   scopes: string[];
+  /** It does some of its work where nobody signed in. */
+  optional: boolean;
 }
 
 /** What a version of a module asks of the company that installs it. */
@@ -150,11 +157,16 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /**
+   * An agent gets one only once somebody gives it one, and works with the company's until then.
+   * Without `accounts`, in an update, each that nobody chose for moves to the company's.
+   */
+  accounts_chosen: boolean;
   /** What each agent can be given there, one by one. */
   permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
-  /** What a person runs there with their own rights, to set the app up. */
+  /** What a person runs or pastes there with their own rights, to set the app up. */
   runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];
@@ -214,6 +226,8 @@ export interface ModuleRewording {
 /** A module that was looked up or handed over, and what installing it would ask for. */
 export interface ModuleOffer {
   module: ModuleRow;
+  /** Who the store's list says made it: empty where it isn't listed, null where the node has no list. */
+  publisher: string | null;
   /** The version installed under the same name. */
   installed: ModuleRow | null;
   /** What it asks for that `installed` does not; everything where none is. */

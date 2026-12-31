@@ -334,7 +334,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -763,6 +765,11 @@ type Options struct {
 	// would mint cookies the next node rejects.
 	Bootstrap *config.Bootstrap
 
+	// Keys is what a sign-in with the issuer is sealed under while the person
+	// is there, and its request keys are derived from: the fleet's, since the
+	// person comes back to any node. REQUIRED beside Issuer.
+	Keys runtoken.Source
+
 	// SignIn is the company's sign-in policy as this node holds it, read on
 	// every sign-in: the second factor, the password floor, the lifetime and
 	// the step-up window (ADR-0152). REQUIRED.
@@ -915,7 +922,7 @@ type Service struct {
 	// invitation's request to it ([requestKeys]).
 	issuer   RelyingParty
 	flights  *flights
-	requests *requestKeys
+	requests *keyring.Derived[runtoken.Material, *requestKeys]
 	checks   IssuerChecks
 	claims   NoticeClaims
 	marks    NoticeMarks
@@ -975,6 +982,7 @@ func New(opts Options) (*Service, error) {
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
+		{"Keys", opts.Issuer != nil && opts.Keys == nil},
 		{"Checks", opts.Issuer != nil && opts.Checks == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 		{"Marks", opts.Marks == nil},
@@ -1008,15 +1016,11 @@ func New(opts Options) (*Service, error) {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
 	if s.issuer != nil {
-		material, err := opts.Bootstrap.Secrets.TokenMaterial()
+		sealer, err := newFlights(opts.Keys)
 		if err != nil {
 			return nil, err
 		}
-		sealer, err := newFlights(material)
-		if err != nil {
-			return nil, err
-		}
-		requests, err := newRequestKeys(material)
+		requests, err := keyring.Derive(opts.Keys, deriveRequestKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1081,7 +1085,7 @@ func (s *Service) countRefused(r *http.Request, in admission, attempt authevents
 // counts it. keys are the ones this node's keyring lacks, and detail is what the
 // person reads.
 //
-// NO RETRY-AFTER: the key comes back with a restart on a keyring that has it.
+// NO RETRY-AFTER: the key comes back with a restart on a file that opens it.
 func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, keys []string, detail string) {
 
@@ -1090,9 +1094,9 @@ func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
 	log.ErrorContext(r.Context(), "api_sign_in_key_missing",
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		"keys", keys, logging.Remote(auth.ClientOf(r)),
-		"hint", "Passwords are sealed under a key this node's keyring doesn't "+
-			"hold. Add the key back to secrets.keys. If it's gone, run "+
-			"crewlet iam check to see who it keeps out and what to do for each.")
+		"hint", "Passwords are sealed under a key this node doesn't hold: "+keyring.Shut+
+			". If the key is gone, run crewlet iam check to see who it keeps out and "+
+			"what to do for each.")
 	httpjson.UnavailableWith(w, httpjson.CodeIdentityUnavailable, 0,
 		httpjson.Detail{"detail": detail})
 }

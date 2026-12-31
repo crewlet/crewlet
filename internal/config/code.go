@@ -297,7 +297,7 @@ const (
 // Code is the company's code: which git host it runs (Gitlet or none) and on
 // Gitlet its push limits and declared repositories (docs/concepts/gitlet.md).
 //
-// THE BACKEND IS PART OF A NODE'S NATIVE RUNTIME, like tracker.backend: built
+// THE BACKEND IS PART OF A NODE'S NATIVE RUNTIME, unlike tracker.backend: built
 // once per process from the first company the node runs; a move between gitlet
 // and none takes effect at restart (native_backend_needs_restart) unless the node
 // has run no company. The LIMITS are the epoch's, read at every decision; turning
@@ -431,7 +431,7 @@ type CodeChecks struct {
 	// MaxTimeoutSeconds is how long the company lets a check run, whatever its
 	// file says: 0 is [CodeDefaultCheckMaxTimeout]; else [CodeMinCheckMaxTimeout]
 	// to [CodeCheckTimeoutCeiling].
-	MaxTimeoutSeconds int `yaml:"max_timeout_seconds,omitempty" json:"max_timeout_seconds,omitempty" js:"min=60;max=21600" desc:"How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600 — an hour, GitLab CI's and Azure Pipelines' default job timeout, and the longest a hung check holds one of its Gitlet node's check slots."`
+	MaxTimeoutSeconds int `yaml:"max_timeout_seconds,omitempty" json:"max_timeout_seconds,omitempty" js:"min=60;max=21600" desc:"How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600, an hour, and the longest a hung check holds one of its Gitlet node's check slots."`
 }
 
 // MaxTimeout is code.checks.max_timeout_seconds as a duration, THE ONE PLACE its
@@ -462,7 +462,7 @@ func (k CodeChecks) validate(path Path) error {
 		(s < int(CodeMinCheckMaxTimeout/time.Second) || s > int(CodeCheckTimeoutCeiling/time.Second)) {
 		p.add(at(path, "max_timeout_seconds"), ErrOutOfRange,
 			"%d is outside %d..%d seconds (a minute, under which no build finishes its own setup, to six "+
-				"hours, the longest any checks file may ask, GitHub Actions' per-job ceiling), or unset for "+
+				"hours, the longest any checks file may ask), or unset for "+
 				"the default %d", s, int(CodeMinCheckMaxTimeout/time.Second), int(CodeCheckTimeoutCeiling/time.Second),
 			int(CodeDefaultCheckMaxTimeout/time.Second))
 	}
@@ -1980,9 +1980,9 @@ func branchItem(repo, branch string) string {
 // `providers.sandbox.default_run_in` for every box inheriting it ([Company.SeatBoxes]).
 //
 // A `direct` box runs as the engine's own user, so it reads every repository a
-// Gitlet node's cache holds and, on ANY node, the Tier A keyring every run token
-// derives from: it can mint any live executor run's token and push as that seat,
-// whatever `visibility: unit` or a run's grants say.
+// Gitlet node's cache holds and, on ANY node, the keys in its file, which open the
+// one that every run token derives from: it can mint any live executor run's token and
+// push as that seat, whatever `visibility: unit` or a run's grants say.
 //
 // A WARNING, NOT A REFUSAL (M3-decisions U1 a): refusing would close none of those
 // reads while taking every single-node deployment its `direct` cell; the boundary
@@ -1993,7 +1993,7 @@ func (c *Company) directBoxWarnings() []Warning {
 		return nil
 	}
 	const reads = "a `direct` box runs as the engine's own user: it can read every repository cached on a " +
-		"Gitlet node and, on any node, the Tier A keyring that signs run tokens, so it can mint the token of " +
+		"Gitlet node and, on any node, its `secrets.keys`, which open what signs run tokens, so it can mint the token of " +
 		"ANY live executor run and push as that run's seat, and a repository's `visibility: unit` and a " +
 		"run's grants do not bind "
 	const remedy = "; run it in `container` to hold it to them"

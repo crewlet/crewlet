@@ -29,7 +29,7 @@ import (
 // ([pendingRooms]): one derived from the activation would carry its instant,
 // and once the ledger swept past it a create that never landed would read
 // `unknown` for good. A room is emptied, never removed: its transcript is the
-// only copy ([applyChartRooms]). A maintenance mode gets no [Engine.ChatStore].
+// only copy ([applyChartRooms]).
 func (e *Engine) applyUnitRooms(ctx context.Context, c *Company, run *followRun) {
 	rooms := e.ChatStore()
 	if rooms == nil || c == nil {
@@ -45,8 +45,8 @@ func (e *Engine) applyUnitRooms(ctx context.Context, c *Company, run *followRun)
 // gates and the notes are tested with a writer that records every call.
 //
 // Only on Chatlet ([Engine.chatRetentionPolicy]): the chat store is built once
-// per process, so without this gate a company moved to `chat.backend: vendor`
-// or `none` would keep writing unit rooms onto a log nothing reads and no
+// per process, so without this gate a company moved to a connected chat
+// or to `none` would keep writing unit rooms onto a log nothing reads and no
 // prune duty trims. Only with an activation, for [Engine.applyChart]'s reason:
 // the store refuses a zero instant ([chatlet.ErrNoActivation]), so reaching it
 // would log an ERROR per unit at every unactivated boot.

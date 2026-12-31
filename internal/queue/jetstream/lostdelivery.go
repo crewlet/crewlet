@@ -33,9 +33,10 @@ const (
 	// lookedFor is the most messages one look finds, several reads' worth; the next one
 	// goes on behind them.
 	lookedFor = 64
-	// emptyLooks is how many looks may find nothing while something is missing: the copy
-	// one reads may be behind the leader's after the same break. What is missing still is
-	// a redelivery, which no look finds.
+	// emptyLooks is how many looks may find nothing while something is missing, about a
+	// second apart: after the same break a leader that was replaced can still be believed
+	// for two (jsapi's package doc, "WHAT IS LEFT"). What is missing still is a
+	// redelivery, which no look finds.
 	emptyLooks = 3
 )
 

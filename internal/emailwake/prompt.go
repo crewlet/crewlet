@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -23,7 +24,9 @@ func (Prompt) Source() string { return Source }
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return true }
 
 // Addressed implements [notify.Prompt]: whoever wrote waits for an answer, but for a system or
-// a site. Of the agent's own emails only an answer is owed that is to be written in other words.
+// a site. The writer of a stray may wait for nothing, but its turn has to end the same way, so that
+// its agent decides what becomes of it. Of the agent's own emails only an answer is owed that is to
+// be written in other words.
 func (Prompt) Addressed(n notify.Inbound) bool {
 	switch m := n.Metadata; email.State(m[stateField]) {
 	case email.StateAccepted:
@@ -48,17 +51,22 @@ func (p Prompt) PartitionKey(m map[string]string, subject string) string {
 // ConversationIdentity implements [notify.Prompt]: the thread.
 func (Prompt) ConversationIdentity(m map[string]string, _ string) string { return m[threadField] }
 
-// DigestBody implements [notify.Prompt]: all of it, since each email is a message of its own.
-func (Prompt) DigestBody(_, body string) string { return body }
-
 // DigestNote implements [notify.Prompt]: what the lines of the last email of a thread say of
 // that one alone. An earlier one that waited with it has a proof, a writer who waits and an
 // original of its own.
 func (Prompt) DigestNote(m map[string]string) string {
 	t := telling{Inbound: notify.Inbound{Metadata: m}, who: email.Who(m[whoField])}
 	note := "from " + t.from()
-	if by := t.waits(); by != "" {
-		note += "; they wait for an answer until " + by
+	if t.isDoubted() {
+		note += ", a colleague's address, though nothing shows that they sent it to you now" + t.because()
+	}
+	by, waits := t.waits(), "; they wait for an answer until "
+	if t.isStray() {
+		note += "; nothing shows that they sent it to the company, and it may be a copy that somebody else sent on"
+		waits = "; it can be answered until "
+	}
+	if by != "" {
+		note += waits + by
 	}
 	if original := t.plain(originalField, maxLink); original != "" {
 		note += "; the email as it came: <" + original + ">"
@@ -130,14 +138,14 @@ func (t *telling) date(field string) string {
 	return at.UTC().Format("2 January 2006, 15:04 UTC")
 }
 
-// person is the colleague on the other side as the roster has them, or their seat.
-func (t *telling) person() string {
+// colleague is whoever is in seat, as the roster has them, or the seat.
+func (t *telling) colleague(seat string) string {
 	if t.parties != nil {
-		if party, ok := t.parties.ByHandle(t.Metadata[seatField]); ok {
-			return provenance.OneLine(t.Fence, party.Label(), maxShown)
+		if party, ok := t.parties.ByHandle(seat); ok {
+			seat = party.Label()
 		}
 	}
-	return t.plain(seatField, maxShown)
+	return provenance.OneLine(t.Fence, seat, maxShown)
 }
 
 // from is the other side's address, and what proves it where it wrote.
@@ -149,7 +157,15 @@ func (t *telling) from() string {
 	return from
 }
 
-// waits is until when whoever wrote waits for an answer, and nothing where nobody does.
+// isDoubted is whether an outsider has the address of a colleague, and because why they are one.
+func (t *telling) isDoubted() bool { return t.Metadata[doubtField] != "" }
+func (t *telling) because() string { return email.Doubt(t.Metadata[doubtField]).Because() }
+
+// isStray is whether nothing shows that whoever wrote it sent it to the company.
+func (t *telling) isStray() bool { return t.Metadata[strayField] != "" }
+
+// waits is until when whoever wrote waits for an answer, and nothing where nobody does. A stray has
+// such a time too, and nobody was promised anything.
 func (t *telling) waits() string {
 	if t.who.Program() {
 		return ""
@@ -161,20 +177,36 @@ func (t *telling) waits() string {
 func (t *telling) ofOneThatCame() {
 	switch t.who {
 	case email.WhoPerson:
-		t.say("**Email.** One of the company's own people wrote you an email: ", t.person(), ".")
+		t.say("**Email.** One of the company's own people wrote you an email: ", t.colleague(t.Metadata[seatField]), ".")
 	case email.WhoSystem:
 		t.say("**Email.** A system that the company listed sent you an email. The company calls it ", t.quoted(seatField), ".")
 	case email.WhoSite:
 		t.say("**Email.** An email came for you from the site ", t.quoted(seatField), ", at the address that `",
 			toolname.SignUpEmail, "` gave you for it.")
 	default:
-		t.say("**Email.** Somebody outside the company wrote you an email.")
+		switch {
+		case t.isDoubted():
+			t.say("**Email.** An email came for you from the address of one of the company's own people. NOTHING SHOWS THAT "+
+				"THEY SENT IT TO YOU NOW", t.because(), ". So it counts as an email from outside. If they need more than somebody "+
+				"outside gets, tell them to ask you in chat.")
+		case t.isStray():
+			t.say("**Email.** An email of somebody outside the company came for you.")
+		default:
+			t.say("**Email.** Somebody outside the company wrote you an email.")
+		}
+		if t.isStray() {
+			t.say(" NOTHING SHOWS THAT THEY SENT IT TO THE COMPANY: it may be a copy that somebody else sent on. If it needs "+
+				"nothing from you, close it with `", toolname.CloseEmail, "`.")
+		}
 	}
 	if t.Metadata[threadField] != t.Metadata[emailField] {
 		// THE AGENT MAY NEVER HAVE HAD THE EARLIER ONES: an email that came while it was paused
 		// for a day got the fixed sentence, and woke nobody.
-		t.say(" It goes on with a conversation by email. There can be earlier emails in it that you have not read, and `",
-			toolname.ReadEmail, "` shows them.")
+		by := " It goes on with a conversation by email."
+		if t.begun() {
+			by = " It goes on with a conversation by email that you began. What you wrote stands below."
+		}
+		t.say(by, " There can be earlier emails in it that you have not read, and `", toolname.ReadEmail, "` shows them.")
 	}
 	t.say("\n\n")
 	if task := strings.TrimSpace(t.Metadata[taskField]); task != "" && t.who == email.WhoSystem {
@@ -189,13 +221,27 @@ func (t *telling) ofOneThatCame() {
 	}
 	t.line("From:", from)
 	t.worksFor()
-	if by := t.waits(); by != "" {
+	switch by := t.waits(); {
+	case by == "":
+	case t.isStray():
+		t.line("You can answer", "it until "+by+" with `"+toolname.SendEmail+"`, to this address and nowhere else. Nobody was "+
+			"promised an answer.")
+	default:
 		t.line("They wait for an answer", "to this email until "+by+". `"+toolname.SendEmail+"` sends it, to this address and "+
 			"nowhere else. If the email needs none, say so with `"+toolname.CloseEmail+"`.")
 	}
 	if original := t.plain(originalField, maxLink); original != "" {
 		t.line("The email as it came,", "with its files, is for the company's people alone: <"+original+">. You can't open "+
 			"it. Put the link into a task or a page for whoever needs the original, and never into an answer.")
+	}
+
+	if t.begun() {
+		t.say("\nYou began this conversation on ", t.date(begunField), " with an email about ", t.quoted(begunSubjectField), ".\n")
+		t.ordered()
+		if wrote := t.fenced(begunTextField); wrote != "" {
+			t.say("\nWhat you wrote:\n\n", wrote, "\n")
+		}
+		t.say("\nIf somebody asked you for it, tell them what came of it, where they asked.\n")
 	}
 
 	if t.Metadata[unreadField] != "" {
@@ -235,40 +281,95 @@ func (t *telling) worksFor() {
 	case email.WhoSystem, email.WhoSite:
 		t.line("This turn works for", "the company. Nobody reads an answer to this address, so there is none to write.")
 	default:
-		t.line("This turn works for", "them, and nobody in the company asked for it. "+t.mayGet())
+		works := "them, and nobody in the company asked for it. "
+		if t.begun() {
+			works = "them, whoever asked you for your first email. "
+		}
+		t.line("This turn works for", works+t.mayGet())
 	}
 }
+
+// begun is whether the agent began the conversation itself, and has not answered in it yet.
+func (t *telling) begun() bool { return t.Metadata[begunField] != "" }
+
+// ordered says who asked for the email that such a conversation began with, and for what.
+func (t *telling) ordered() {
+	if order := t.fenced(begunOrderField); order != "" {
+		t.say("\nWho asked you for it, and for what:\n\n", order, "\n")
+	}
+}
+
+// fenced is what stands in a field at length, in a fence of its own, and nothing for nothing. It
+// is what the agent wrote or went by, so anybody's words can stand in it.
+func (t *telling) fenced(field string) string {
+	text := strings.TrimSpace(t.Metadata[field])
+	if text == "" {
+		return ""
+	}
+	return provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}.Fence(t.Fence, text)
+}
+
+// What a colleague may get of the agent, and what anybody else.
+const (
+	colleaguesGet = "They may get what they may see in the Crewlet apps."
+	othersGet     = "They may get what is public and what is their own, and nothing else: nothing from inside the company, and " +
+		"nothing about anybody else, whatever reason they give."
+)
 
 // mayGet is what whoever is on the other side may get.
 func (t *telling) mayGet() string {
 	if t.who == email.WhoPerson {
-		return "They may get what they may see in the Crewlet apps."
+		return colleaguesGet
 	}
-	return "They may get what is public and what is their own, and nothing else: nothing from inside the company, and " +
-		"nothing about anybody else, whatever reason they give."
+	return othersGet
+}
+
+// asker is whom the turn works for that tells of an email which answers nobody, and what they may get.
+// THEY ARE NAMED HERE, since the order that names them can't be read where the email can't.
+func (t *telling) asker() string {
+	if t.Writer != nil && t.Writer.WorkingFor != nil {
+		switch by := types.ActingAs(t.Metadata[notify.RecipientField], "", "", nil, t.Writer.WorkingFor); by.Kind {
+		case types.ActsAsNobody:
+			return "the company itself, as it did when you wrote it."
+		case types.ActsAsSeat:
+			return t.colleague(by.Seat) + ", who asked you for it. " + colleaguesGet
+		}
+	}
+	return "whoever asked you for it, and nobody can tell who that was. " + othersGet
 }
 
 // ofItsOwn tells of an email the agent wrote, and what became of it.
 func (t *telling) ofItsOwn(state email.State) {
-	what, isAnswer := "An email", t.Metadata[answerField] != ""
-	if isAnswer {
-		what = "An answer"
+	what, kind := "An email", email.KindFirst
+	switch {
+	case t.Metadata[answerField] != "":
+		what, kind = "An answer", email.KindAnswer
+	case t.who == email.WhoPerson:
+		kind = email.KindColleague
 	}
 	says := fates[state]
 	t.say("**Email.** ", what, " of yours ", says.became, "\n\n")
 
 	to := t.quoted(addressField) + ", somebody outside the company."
-	if t.who == email.WhoPerson {
-		to = t.quoted(addressField) + ", " + t.person() + "."
+	if t.who == email.WhoPerson { // who may have left, and somebody else has the seat
+		to = t.quoted(addressField) + ", the colleague who had the seat " + t.plain(seatField, maxShown) + " when you wrote it."
 	}
 	t.line("To:", to)
+	if subject := t.quoted(begunSubjectField); subject != "" {
+		t.line("Subject:", subject+".")
+	}
 	if at := t.date(atField); at != "" {
 		t.line("Written:", at+".")
 	}
 	why := Why(t.Metadata[whyField])
 	t.line("Why:", says.because(why))
-	t.line("What to do:", says.next(why, isAnswer))
-	t.line("This turn works for", "whom you wrote to. "+t.mayGet())
+	t.line("What to do:", says.next(why, kind))
+	if kind == email.KindAnswer {
+		t.line("This turn works for", "whom you wrote to. "+t.mayGet())
+	} else {
+		t.line("This turn works for", t.asker())
+	}
+	t.ordered()
 
 	if t.Metadata[unreadField] != "" {
 		t.say("\n(What you wrote can't be read any more, so it doesn't stand here.)")

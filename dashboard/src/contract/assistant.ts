@@ -230,6 +230,7 @@ export type AssistantTaintSource =
   | "turn_ending"
   | "server_output"
   | "delegated_request"
+  | "delegated_answer"
   | "atlas"
   | "web_page"
   | "browser_page"
@@ -845,7 +846,7 @@ interface AssistantPlanSeat {
   handle: string;
   name: string;
   lane: string;
-  /** The lane's vendor, by its own name ("Google Cloud"). */
+  /** The lane's vendor, by its own name ("SSH"). */
   lane_name: string;
   /** The level the person's words settle, by id and name; absent where none is settled yet. */
   level?: string;

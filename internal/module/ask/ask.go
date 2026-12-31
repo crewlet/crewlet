@@ -67,7 +67,7 @@ const (
 	DoTrip     Do = "trip"
 	DoTripBack Do = "trip_back"
 
-	// DoChatThread is what was said in a thread of the company's chat ([Asker.ChatThread]).
+	// DoChatThread is what was said in a thread people talk in there ([Asker.ChatThread]).
 	DoChatThread Do = "chat_thread"
 
 	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
@@ -125,6 +125,21 @@ func (d Do) Valid() bool { return slices.Contains(Dos, d) }
 // Runner runs a program: a [host.Host], or a test's own.
 type Runner interface {
 	Run(ctx context.Context, p host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error)
+
+	// Prepare waits until p can be run, or ctx ends.
+	Prepare(ctx context.Context, p host.Program) error
+}
+
+// Sender sends what a program asks for: a [call.Caller], or what answers from a recording.
+type Sender interface {
+	// Pass sends r, and answers whatever the vendor said ([call.Caller.Pass]).
+	Pass(ctx context.Context, r call.Passed) (*call.Answer, error)
+
+	// SignsForAgent reports whether what is called as signs with an agent's own.
+	SignsForAgent(as string) bool
+
+	// SignedIn is how the sign-in stands that fills a place, nil for none.
+	SignedIn(ctx context.Context, place string) (*call.SignIn, error)
 }
 
 // Keeper seals a value the program brought, under the definition's name for it:
@@ -145,7 +160,7 @@ type Options struct {
 
 	// Sender sends the program's requests, and Stored gives what stands in a
 	// place, both as for a definition's own ([call.Options]).
-	Sender *call.Caller
+	Sender Sender
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
 	// Addresses are this deployment's for an agent, nil where there are none.
@@ -170,8 +185,9 @@ type Options struct {
 // ErrNobody is that no agent is on whose account a program could look with.
 var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
 
-// errUnread is that agents are on whose accounts it could look with, and none was read yet.
-var errUnread = errors.New("no account of an agent that is on there could be read")
+// ErrUnread is that agents are on whose accounts it could look with, and none can be used now:
+// this node has read none yet, or each was turned off there.
+var ErrUnread = errors.New("no account of an agent that is on there can be used now")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -185,6 +201,10 @@ type Asker struct {
 func New(o Options) (*Asker, error) {
 	if o.Definition == nil || o.Definition.Program == nil {
 		return nil, errors.New("ask: the module has no program")
+	}
+	// A nil caller is a sender that is there, and none all the same.
+	if caller, is := o.Sender.(*call.Caller); is && caller == nil {
+		o.Sender = nil
 	}
 	if o.Connection == "" || o.Runner == nil || o.Sender == nil || o.Stored == nil {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
@@ -249,6 +269,9 @@ type allowed struct {
 	sent *atomic.Int64
 	busy *wait
 
+	// heard is what the run heard of the vendor, once it is over, and nil likewise.
+	heard *Heard
+
 	// unsaid finds what the question tells that is as good as a password for a while. The
 	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
 	unsaid *redact.Known
@@ -308,25 +331,51 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 	if err != nil {
 		return err
 	}
-	calls := &calls{asker: a, do: do, may: may, with: question.base().with, known: known}
+	base := question.base()
+	calls := &calls{asker: a, do: do, may: may, with: base.with, known: known}
+	calls.silence.ending = func() bool { return !a.now().Before(base.stops()) }
 	if err := a.run(ctx, do, calls, asked, answer); err != nil {
 		if calls.wrote.Load() {
 			return &Unfinished{Err: err}
 		}
 		return err
 	}
+	if may.heard != nil {
+		*may.heard = calls.silence.heard(calls.heard.Load())
+	}
 	return nil
 }
 
+// Ready waits until the program can be asked something on this node, which is once it has
+// been compiled here. Where ctx ends before that it is a [host.RunError] for [host.NotReady].
+func (a *Asker) Ready(ctx context.Context) error { return a.Runner.Prepare(ctx, a.Program) }
+
 func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
+	within := calls.may.within
+	if ends, bounded := ctx.Deadline(); bounded {
+		within = min(within, time.Until(ends).Round(time.Second))
+	}
 	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
 	defer cancel()
+	calls.silence.ended = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
+	calls.silence.end()
 	switch {
-	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
-		return a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
+	case host.Unready(err):
+		return err // It has not been asked, and this node says why.
+	case errors.Is(err, context.DeadlineExceeded):
+		// Its time is over, by its own bound or by its asker's.
+		slow := a.fault(host.TooSlow, "it had no answer to %q after %s", do, within)
+		slow.Err = context.DeadlineExceeded
+		if no := calls.silence.atEnd(); no != nil {
+			return &Unreached{Err: slow, No: no}
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		return slow
 	case err != nil:
-		return a.heard(ctx, do, &calls.may, err)
+		return a.heard(ctx, do, calls, err)
 	}
 	if err := jsonv2.Unmarshal(said, answer, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %s", do, calls.may.quiet(err.Error()))
@@ -340,16 +389,28 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 // heard is why a run came to nothing, in words that may be shown. What the program
 // wrote to its standard error is for the log alone, and all its words there are at
 // debug ([logging]).
-func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error {
+func (a *Asker) heard(ctx context.Context, do Do, calls *calls, err error) error {
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return err
 	}
+	may := &calls.may
 	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
 		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
 	why := may.quiet(run.Why)
 	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
-	return a.fault(run.Reason, "%s", Said(why))
+	fault := a.fault(run.Reason, "%s", Said(why))
+	no := calls.silence.behind(run.Why)
+	if no == nil && run.Reason == host.Failed && !errors.Is(ctx.Err(), context.Canceled) {
+		no = calls.silence.late
+	}
+	if no != nil {
+		return &Unreached{Err: fault, No: no}
+	}
+	if no = calls.silence.failed(run.Why); no != nil && run.Reason == host.Failed {
+		return &Failing{Err: fault, No: no}
+	}
+	return fault
 }
 
 // Said is a program's sentence as it may be shown: one line, without what nobody sees,
@@ -357,7 +418,7 @@ func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error
 func Said(s string) string { return said(s, maxSaid) }
 
 // fault is a run that came to nothing in a way only its asker sees.
-func (a *Asker) fault(r host.Reason, format string, args ...any) error {
+func (a *Asker) fault(r host.Reason, format string, args ...any) *host.RunError {
 	return &host.RunError{Module: a.Program.Module, Reason: r, Why: fmt.Sprintf(format, args...)}
 }
 
@@ -387,6 +448,13 @@ type Question struct {
 	// with stands for all of Company and Base as they are, each secret by its own text,
 	// and for nothing outside of this process.
 	with uint64
+}
+
+// stops is when a program stops waiting for what it asked, to have time left for its answer:
+// a tenth of its time before that is over, and five seconds at the most. The SDK ends its
+// handler's context then.
+func (q Question) stops() time.Time {
+	return q.Until.Add(-min(q.Until.Sub(q.Now)/10, 5*time.Second))
 }
 
 // Module is which one is asked.
@@ -463,7 +531,7 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	case len(may.agents) == 0 && all:
 		return may, nil, false, ErrNobody
 	case len(may.agents) == 0:
-		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, errUnread)
+		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, ErrUnread)
 	}
 	for _, handle := range may.agents {
 		agent, err := a.agent(ctx, handle)

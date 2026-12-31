@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
@@ -28,8 +29,8 @@ func adaThere() ([]deliver.Agent, bool) {
 }
 
 // loungeOf is the chat of a company that talks at the made-up one, by what its file says,
-// with a vendor and a program of the test's own.
-func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool)) *connection.Chat {
+// with a vendor and a program of the test's own, and with email where that is so.
+func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool), email ...bool) *connection.Chat {
 	t.Helper()
 	installed, connected := "lounge", "{lounge: {}}"
 	if strings.Contains(file, "\nname: acme\n") {
@@ -65,7 +66,7 @@ func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc
 	if err != nil {
 		t.Fatal(err)
 	}
-	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Agents: agents})
+	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Agents: agents, Email: slices.Contains(email, true)})
 }
 
 // AN AGENT AT WORK IS SHOWN BY ITS OWN ACCOUNT, where its answer goes and in the words that
@@ -170,6 +171,46 @@ func readsBack(t *testing.T, file string) {
 	}
 }
 
+// WHOM ANOTHER OF THE COMPANY'S AGENTS WROTE FOR IS TOLD OF NONE OF ITS MESSAGES, in a company with email: the app
+// doesn't know, and somebody outside it may have been. It is known by its account, however that is written. What a
+// person wrote, or somebody the company doesn't know, is theirs, and the agent's own stays its own. Without email
+// nobody outside gives an agent work, and nothing is marked.
+//
+// Mutations, each red: mark every message, or the agent's own; compare an account as it is written; mark without
+// email; or mark none.
+func TestWhomAnotherAgentWroteForIsNotTold(t *testing.T) {
+	t.Parallel()
+	thread := asktest.Program{string(ask.DoChatThread): func(context.Context, asktest.Question) (any, error) {
+		return ask.ChatThreadAnswer{Messages: []ask.ChatMessage{{ID: "2.0", By: "u-ben", Text: "Tom wants an answer."}, {ID: "2.1", By: "U-Ada", Text: "I look."},
+			{ID: "2.2", By: "u-7", Text: "Please do."}, {ID: "2.3", By: "U-Ben", Text: "And today."}, {ID: "2.4", Name: "Deploy bot", Text: "Done."}}}, nil
+	}}
+	agents := func() ([]deliver.Agent, bool) {
+		return []deliver.Agent{{Handle: "ben", IDs: []string{"b-1", "u-ben"}}, {Handle: "ada", IDs: []string{"u-ada"}}, {Handle: "cy"}}, true
+	}
+	file := strings.Replace(moduletest.Lounge, "people:\n", "people:\n  ignore_case: true\n", 1)
+	for name, tc := range map[string]struct {
+		email bool
+		want  []string
+	}{"with email": {true, []string{"2.0", "2.3"}}, "without": {false, nil}} {
+		got, ok := loungeOf(t, file, thread, http.NotFound, agents, tc.email).ReadThread(t.Context(), "ada", "C-1", "2.0")
+		if !ok || len(got.Messages) != 5 || got.WorkingForUnread || !got.Messages[1].Own {
+			t.Fatalf("%s: the thread reads as %+v (%v)", name, got, ok)
+		}
+		var untold []string
+		for _, m := range got.Messages {
+			if m.WorkingForUntold {
+				untold = append(untold, m.ID)
+			}
+			if m.WorkingFor != nil {
+				t.Errorf("%s: message %s is said to be written for %+v, and the app doesn't know", name, m.ID, m.WorkingFor)
+			}
+		}
+		if !slices.Equal(untold, tc.want) {
+			t.Errorf("%s: whom they were written for can't be told of %v, want %v", name, untold, tc.want)
+		}
+	}
+}
+
 // A THREAD THAT CANNOT BE READ IS NO EMPTY ONE, and nobody is asked for one before this node
 // knows which words there are the agent's own.
 //
@@ -195,5 +236,59 @@ func TestAThreadThatIsNotReadIsNoEmptyOne(t *testing.T) {
 		if ok || len(got.Messages) != 0 || asked != c.asked {
 			t.Errorf("%s: it reads as %+v (%v), asked %d times, want %d", name, got, ok, asked, c.asked)
 		}
+	}
+}
+
+// LINKS TO MESSAGES ARE DRAWN FOR EVERY WORKSPACE AN AGENT IS IN, each once: two agents may
+// be in two. An agent whose program kept nothing yet has none, and neither has an app nobody
+// talks on.
+//
+// Mutations: stop at the first agent that has one; give out the same one twice.
+func TestLinksToMessagesAreDrawnForEveryWorkspace(t *testing.T) {
+	t.Parallel()
+	connected := func(file string) *connection.Connection {
+		company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "lounge") +
+			"integrations: {lounge: {}}\nroles:\n" +
+			"  - {name: Ada, handle: ada, integrations: {lounge: {enabled: true}}}\n" +
+			"  - {name: Bo, handle: bo, integrations: {lounge: {enabled: true}}}\n" +
+			"  - {name: Cy, handle: cy, integrations: {lounge: {enabled: true}}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := connection.Of(company, "lounge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := connected(moduletest.LoungeLinked())
+	of := func(agent string) string { return c.SecretName("site", agent) }
+	at := func(workspace string) string { return "https://" + workspace + ".lounge.example.com/" }
+	for name, tt := range map[string]struct {
+		kept variables
+		want []string
+	}{
+		"nobody has one":     {variables{}, nil},
+		"one is new":         {variables{of("bo"): at("acme")}, []string{"acme"}},
+		"all in one":         {variables{of("ada"): at("acme"), of("bo"): at("acme"), of("cy"): at("acme")}, []string{"acme"}},
+		"in two":             {variables{of("ada"): at("acme"), of("bo"): at("acme-labs")}, []string{"acme", "acme-labs"}},
+		"one is elsewhere":   {variables{of("ada"): "https://evil.example.net/", of("bo"): at("acme")}, []string{"acme"}},
+		"no host's own name": {variables{of("ada"): at("evil.example.net/x")}, nil},
+	} {
+		var want []module.Form
+		for _, workspace := range tt.want {
+			host := workspace + ".lounge.example.com"
+			want = append(want, module.Form{Address: "https://" + host + "/archives/{channel}/{message}", Shown: "Message in " + host})
+		}
+		base, forms := c.Messages(tt.kept.read)
+		if !slices.Equal(forms, want) || (base == "") != (len(want) == 0) {
+			t.Errorf("%s: under %q they are\n%+v\nwant\n%+v", name, base, forms, want)
+		}
+	}
+	if base, forms := connected(moduletest.Desk).Messages(variables{}.read); base != "" || forms != nil {
+		t.Errorf("a desk that nobody talks on has %q %+v", base, forms)
 	}
 }

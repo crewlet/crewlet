@@ -235,9 +235,9 @@ func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		"unlisted":   {newGrantDesk(t), map[string]any{"permission": "Origin Rules Write"}, "`Origin Write`"},
-		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, Acme Robots, Agents"},
-		"held":       {held, map[string]any{"permission": "Origin Read"}, "already hold"},
+		"unlisted":   {newGrantDesk(t), map[string]any{"permission": "Origin Rules Write"}, `It offers "Origin Read", "Origin Write" and "DNS Write".`},
+		"off":        {off, map[string]any{"permission": "Origin Write"}, "Company › Integrations › Acme Robots › Agents"},
+		"held":       {held, map[string]any{"permission": "Origin Read"}, `you already hold "Origin Rules: Read" there`},
 		"too long":   {newGrantDesk(t), map[string]any{"permission": "Origin Write", "hours": 500}, "`hours`"},
 		"outside":    {newGrantDesk(t), map[string]any{"permission": "Origin Write", "scope": []any{"example.org"}}, "example.org"},
 		"both forms": {newGrantDesk(t), map[string]any{"permission": "Origin Write", "access": "grant-health"}, "not both"},
@@ -288,7 +288,8 @@ func TestAOneChangePermissionIsAskedForItsTargetAlone(t *testing.T) {
 	if !strings.Contains(d.Question, "for one change to user-uploads") || d.Rationale != why {
 		t.Errorf("question %q and rationale %q, want the target asked and the agent's change", d.Question, d.Rationale)
 	}
-	if !strings.Contains(trk.patched[0].Comment.Body, "lifecycle rules, which can delete objects") ||
+	if !strings.Contains(trk.patched[0].Comment.Body, `asks for "Bucket Settings: Edit" on every project`) ||
+		!strings.Contains(trk.patched[0].Comment.Body, `says of it: "It also changes lifecycle rules, which can delete objects.".`) ||
 		!strings.Contains(d.Options[0].Label, "expires in 1 hour)") {
 		t.Errorf("the ask %q with option %+v does not say what else it allows for its hour",
 			trk.patched[0].Comment.Body, d.Options[0])
@@ -297,9 +298,9 @@ func TestAOneChangePermissionIsAskedForItsTargetAlone(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		"no target":  {map[string]any{"permission": "Bucket Write"}, "`target`"},
+		"no target":  {map[string]any{"permission": "Bucket Write"}, `"Bucket Settings: Edit" is granted for one change; name `},
 		"a sentence": {map[string]any{"permission": "Bucket Write", "target": "the uploads bucket"}, "`target`"},
-		"past bound": {map[string]any{"permission": "Bucket Write", "target": "user-uploads", "hours": 5}, "at most 4 hours"},
+		"past bound": {map[string]any{"permission": "Bucket Write", "target": "user-uploads", "hours": 5}, `"Bucket Settings: Edit" is granted for one change, for at most 4 hours`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

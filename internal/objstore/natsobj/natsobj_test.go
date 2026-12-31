@@ -1978,6 +1978,41 @@ func TestABucketKeepsItsCopiesWhateverANodesFileSays(t *testing.T) {
 	}
 }
 
+// A BUCKET IS READ AS IT IS, without making one or changing it: what the company's files left behind is looked at that way, however little the bucket may
+// hold by then.
+//
+// Mutations: make one where there is none; give it this node's own reservation; refuse one that has none.
+func TestABucketIsReadAsItIs(t *testing.T) {
+	t.Parallel()
+	c := memberClient(t)
+	w := &bucketJS{JetStream: c}
+	if b, err := natsobj.Bind(t.Context(), w, natsobj.Config{}); !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Fatalf("Bind where there is no bucket = %v, %v, want %v", b, err, jetstream.ErrStreamNotFound)
+	}
+	is, err := c.CreateObjectStore(t.Context(), jetstream.ObjectStoreConfig{Bucket: natsobj.Bucket, Storage: jetstream.FileStorage, Replicas: 1})
+	if err != nil {
+		t.Fatalf("make a bucket: %v", err)
+	}
+	if _, err = is.PutBytes(t.Context(), "kept", []byte("left behind")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := natsobj.Bind(t.Context(), w, natsobj.Config{MaxBytes: testCeiling, Explicit: true})
+	if err != nil {
+		t.Fatalf("Bind = %v", err)
+	}
+	r, err := b.Get(deadline(t), "kept", 0, -1)
+	if err != nil {
+		t.Fatalf("read what is there: %v", err)
+	}
+	got, err := io.ReadAll(r)
+	if err = errors.Join(err, r.Close()); err != nil || string(got) != "left behind" {
+		t.Errorf("read %q, %v", got, err)
+	}
+	if sent := w.sent(); len(sent) != 0 {
+		t.Errorf("reading it sent %v", sent)
+	}
+}
+
 func open(t testing.TB, client jetstream.JetStream) *natsobj.Backend {
 	t.Helper()
 	return openWith(t, client, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
@@ -2329,6 +2364,38 @@ func TestABucketIsCreatedHoldingItsReservation(t *testing.T) {
 	}
 }
 
+// WHAT FILES TAKE OF THE BUCKET IS SAID BEFORE THEY GO IN, never less than the broker comes to count against its
+// ceiling, and not much more: a backup's files are given room by it, and refused where there is none.
+//
+// Mutations: leave out what is stored with each piece; or what names each object.
+func TestTheRoomForFilesIsWhatTheyComeToTake(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	var (
+		objects      int
+		stored, held int64
+	)
+	for _, size := range []int64{0, 1, natsobj.MessageBytes - 1, natsobj.MessageBytes, natsobj.MessageBytes + 1,
+		5 * natsobj.MessageBytes / 2, 16 * natsobj.MessageBytes} {
+		body := bytes.NewReader(patterned(int(size)))
+		if err := b.Put(t.Context(), objstore.KeyAt(time.Now()).Name(), body, objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		usage, err := b.Usage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := usage.Bytes - held
+		objects, stored, held = objects+1, stored+size, usage.Bytes
+		if room := natsobj.RoomFor(1, size); took > room || room-took > 1<<10+size/512 {
+			t.Errorf("an object of %d bytes takes %d of the bucket, and %d are said", size, took, room)
+		}
+	}
+	if room := natsobj.RoomFor(objects, stored); held > room {
+		t.Errorf("%d objects of %d bytes take %d of the bucket, and %d are said", objects, stored, held, room)
+	}
+}
+
 // NO RESERVATION IS REFUSED, before the broker is asked anything: a node that
 // created the bucket unbounded would hand it the remainder the fleet's
 // coordination records need.
@@ -2438,6 +2505,22 @@ func TestABucketThatExistsKeepsItsCeiling(t *testing.T) {
 	}
 }
 
+// A BUCKET THAT RESTS ISN'T SAID TO BE FULL, though it refuses a file for want of room: the company's go elsewhere by then, or it is about to be
+// given room again, and nobody else has any to make.
+//
+// Mutation: say that it is full.
+func TestABucketAtRestIsNotSaidToBeFull(t *testing.T) {
+	t.Parallel()
+	b, err := natsobj.Open(t.Context(), memberClient(t), natsobj.Config{MaxBytes: natsobj.AtRest, Replicas: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = b.Put(t.Context(), "files/x", bytes.NewReader(make([]byte, natsobj.AtRest)), objstore.PutMeta{})
+	if err == nil || errors.Is(err, objstore.ErrFull) || !strings.Contains(err.Error(), "keeps no room for files now") {
+		t.Errorf("a file that it has no room for is refused with %v, want one that is asked again", err)
+	}
+}
+
 // A FULL BUCKET LEAVES THE COORDINATION REMAINDER: a put past its reservation
 // is refused as ErrFull and stores nothing, and a coordination bucket on the
 // same broker still takes writes: the outage a ceiling-less bucket filling
@@ -2445,7 +2528,8 @@ func TestABucketThatExistsKeepsItsCeiling(t *testing.T) {
 func TestAFullBucketLeavesTheCoordinationRemainder(t *testing.T) {
 	t.Parallel()
 	c := memberClient(t)
-	const reservation = 4 * natsobj.MessageBytes
+	// Past [natsobj.AtRest], where a bucket that takes no more says something else.
+	const reservation = 2 * natsobj.AtRest
 	b, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: reservation, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -2456,7 +2540,7 @@ func TestAFullBucketLeavesTheCoordinationRemainder(t *testing.T) {
 	}
 	body := bytes.Repeat([]byte{7}, natsobj.MessageBytes)
 	var refused error
-	for range 8 {
+	for range 2 * reservation / natsobj.MessageBytes {
 		if _, err := store.Put(t.Context(), bytes.NewReader(body), int64(len(body)), objstore.PutMeta{}); err != nil {
 			refused = err
 			break
@@ -2490,42 +2574,5 @@ func TestAFullBucketLeavesTheCoordinationRemainder(t *testing.T) {
 	}
 	if _, err := kv.Put(t.Context(), "seat", bytes.Repeat([]byte{1}, 4096)); err != nil {
 		t.Fatalf("a coordination write was refused beside a full object bucket: %v", err)
-	}
-}
-
-// A SEALED BUCKET IS READ AND NEVER WRITTEN: the fence a move to another
-// store closes behind itself refuses every put, keeps every object readable,
-// and sealing it twice is no error.
-func TestASealedBucketRefusesPutsAndKeepsItsObjects(t *testing.T) {
-	t.Parallel()
-	c := memberClient(t)
-	b := open(t, c)
-	store, err := objstore.NewStore(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := []byte("kept after the move")
-	o, err := store.Put(t.Context(), bytes.NewReader(body), int64(len(body)), objstore.PutMeta{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := b.Seal(t.Context()); err != nil {
-			t.Fatalf("seal: %v", err)
-		}
-	}
-	if _, err := store.Put(t.Context(), bytes.NewReader(body), int64(len(body)), objstore.PutMeta{}); err == nil {
-		t.Fatal("a sealed bucket stored a put")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	rc, err := store.Open(ctx, o)
-	if err != nil {
-		t.Fatalf("a sealed bucket's object does not open: %v", err)
-	}
-	got, err := io.ReadAll(rc)
-	_ = rc.Close()
-	if err != nil || !bytes.Equal(got, body) {
-		t.Fatalf("a sealed bucket's object reads %q, %v", got, err)
 	}
 }

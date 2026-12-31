@@ -128,7 +128,7 @@ func TestABrokenKeyringFailsRatherThanDegrading(t *testing.T) {
 		ActiveKeyID: "k1",
 		Keys:        []config.SecretKey{{ID: "k1", Material: "not-base64!!"}},
 	}
-	if _, err := openCipher(boot); err == nil {
+	if _, err := keysIn(boot); err == nil {
 		t.Fatal("a keyring with unusable material was accepted")
 	}
 }
@@ -139,15 +139,11 @@ func TestABrokenKeyringFailsRatherThanDegrading(t *testing.T) {
 // it a nil to interpret.
 func TestNoKeyringConfiguredFailsTheBoot(t *testing.T) {
 	t.Parallel()
-	cipher, err := openCipher(&config.Bootstrap{})
-	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
-		t.Fatalf("openCipher(no keyring) = %v, want a refusal naming secrets.keys", err)
+	if _, err := keysIn(&config.Bootstrap{}); err == nil || !strings.Contains(err.Error(), "secrets.keys") {
+		t.Fatalf("keysIn(no keyring) = %v, want a refusal naming secrets.keys", err)
 	}
-	if cipher != nil {
-		t.Fatal("a cipher was built for a node with no keys")
-	}
-	if cipher, err = openCipher(nil); err == nil || cipher != nil {
-		t.Fatalf("openCipher(nil) = %v, %v, want a refusal", cipher, err)
+	if _, err := keysIn(nil); err == nil {
+		t.Fatal("keysIn(nil) = nil, want a refusal")
 	}
 }
 
@@ -202,10 +198,10 @@ func TestNoReferenceReachesTheEnginesOwnKeys(t *testing.T) {
 	if got, found := e.LookupSecret(key); found || got != "" {
 		t.Errorf("a lookup of the engine's key answered (%q, %t)", got, found)
 	}
-	if got := e.Resolve("${" + key + "}"); strings.Contains(got, "the-blind-index-key") {
+	if got := e.resolver().Value("${" + key + "}"); strings.Contains(got, "the-blind-index-key") {
 		t.Errorf("a reference to the engine's key expanded to %q", got)
 	}
-	if got := e.Resolve("${GL}"); got != "glpat-x" {
+	if got := e.resolver().Value("${GL}"); got != "glpat-x" {
 		t.Errorf("the operator's own ${GL} = %q, want its value", got)
 	}
 }

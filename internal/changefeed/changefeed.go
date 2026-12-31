@@ -129,9 +129,9 @@
 // through the same claim a delivery passes — the one reader of its frame — and
 // drops it; each wake a replay publishes is MARKED (`types.RawWebhook.Replayed`),
 // since a replay comes in a burst, so the notification service paces it by the
-// seat's rate valve rather than skipping it. The keyring is restart-only, so a
-// feed's start is when a key's arrival reaches a dead letter. An operator who
-// has decided its wake can be lost discards it
+// seat's rate valve rather than skipping it. It is as a feed starts that the
+// letters are looked at, so one whose key has come to the node since waits for
+// that. An operator who has decided its wake can be lost discards it
 // (the engine's operator surface, `crewlet feeds discard`). ADR-0012's
 // amendment records the decision.
 package changefeed
@@ -1109,7 +1109,7 @@ func keepID(src Source, rec Record) string {
 // replay re-derives every dead letter this feed's group holds, and reports whether it
 // got through them: before the feed's first delivery, and again where it did not
 // ([Feed.replayAgain]). ONCE A PROCESS, since what makes an entry readable is a newer
-// build or key, which needs a restart ([recordseal.Verifier] is built at boot).
+// build, or a key that the node's file didn't hold, and either comes with a restart.
 //
 // A FRAME is read ([DeadLetters]) only when acted on, then reopened
 // as a delivery is ([Records.Reopen]). A waking record publishes through the

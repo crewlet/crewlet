@@ -350,8 +350,8 @@ func TestAHandBackByPlace(t *testing.T) {
 	}
 }
 
-// WHAT ONE LOOK LEAVES THE NEXT ONE FINDS, for as long as each finds something, and a copy
-// behind the leader's is given a few looks more. A redelivery that is lost is never found,
+// WHAT ONE LOOK LEAVES THE NEXT ONE FINDS, for as long as each finds something, and one that
+// finds nothing is followed by a few more. A redelivery that is lost is never found,
 // and is not looked for without end: the log says how many.
 //
 // Mutations, each red: count every look against the few; list again what was listed; count

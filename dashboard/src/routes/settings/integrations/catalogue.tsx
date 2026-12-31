@@ -18,7 +18,6 @@ import {
   Card,
   EmptyState,
   EmptyValue,
-  InlineCode,
   overflowWords,
   shownBeforeOverflow,
   Skeleton,
@@ -28,6 +27,7 @@ import {
   TableNumberCell,
   TableStatusCell,
   TableTextCell,
+  TableTwoLineCell,
   Tag,
   Tooltip,
   type Tone,
@@ -47,7 +47,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { href, useNavigator } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import {
-  fmtDate,
+  fmtAt,
   fmtDateTime,
   inTime,
   plural,
@@ -63,12 +63,15 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
+import { useViewer } from "~/lib/viewer.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
+import type { SetupRequirement } from "~/contract/setup.ts";
 import {
   CATALOG,
   entryState,
+  moduleEntries,
   presentSurfaces,
   type Entry,
   type EntryState,
@@ -76,9 +79,14 @@ import {
 } from "./entries.ts";
 import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
+import { NotHere } from "./NotHere.tsx";
+import { useInstalled } from "./store/modules.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
-import { heldSurface, type HeldSurface } from "../SetupForm.tsx";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
+import { marked } from "~/ui/Problems.tsx";
+import { WordForWord } from "../VerdictResult.tsx";
+import { startedBy } from "./passStart.ts";
+import "~/styles/integrations.css";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
 // five-value union beside the one the design system publishes, which is the
@@ -112,7 +120,7 @@ export function appHeading(entry: Entry, size: number) {
  * state that RESOLVES ON ITS OWN within seconds and the row is the only place
  * that says how it resolved.
  */
-export const IN_FLIGHT = new Set(["awaiting_admin", "provisioning", "activating", "disconnecting"]);
+export const IN_FLIGHT = new Set(["awaiting_admin", "activating", "disconnecting"]);
 
 /**
  * COLOUR CARRIES STATE, NEVER IDENTITY (see reference/dashboard-design.md), so
@@ -131,13 +139,12 @@ export function phaseTone(phase: string): Tone {
     case "unconfigured":
       return "danger";
     // IN PROGRESS IS NOT NEUTRAL. Every one of these is an integration
-    // that does not work YET — setting up agents, waiting for the provider,
-    // waiting for a person, being taken away — and neutral is the tone this
+    // that does not work YET — the engine trying again, waiting for
+    // a person, being taken away — and neutral is the tone this
     // screen uses for a state nobody needs to come back to. Amber is the
     // word for incomplete: it says look again, without saying broken, which
     // is what critical and caution's red neighbour would say.
     case "awaiting_admin":
-    case "provisioning":
     case "activating":
     case "disconnecting":
       return "warning";
@@ -210,6 +217,22 @@ export function soonestOf(
   return best === "" ? null : best;
 }
 
+/** Whether an app sends events to the surface a row is of: not where the row has no path for any. */
+export const takesEvents = (row: IntegrationRow | undefined): boolean => row?.inbound_path !== null;
+
+const HOUR_MS = 3_600_000;
+
+/** How far back a count goes, in whole days, or hours where it is less than one day. */
+function within(since: string, now: number): string {
+  const hours = Math.max(1, Math.round((now - Date.parse(since)) / HOUR_MS));
+  const [n, unit] = hours < 24 ? [hours, "hour"] : [Math.round(hours / 24), "day"];
+  return n === 1 ? `in the last ${unit}` : `in the last ${plural(n, unit)}`;
+}
+
+/** When the loop last looked at an integration, or null where it has not yet. */
+export const lastCheckOf = (entry: Entry, rows: Map<string, IntegrationRow>): string | null =>
+  latestOf(presentSurfaces(entry, rows), (r) => r.reconcile?.last_attempt_at);
+
 /**
  * The facts one integration answers, in one order.
  *
@@ -230,6 +253,9 @@ export function soonestOf(
  * `skipped` and `coalesced` are already three-valued on the wire; they are
  * gated too, because a rule applied to one count and not its neighbours is one
  * somebody has to re-derive per column.
+ *
+ * AN APP THAT SENDS NOTHING HAS NEITHER COUNT ([takesEvents]): its zero would
+ * read as one that fell silent.
  */
 export function integrationFacts(
   entry: Entry,
@@ -237,20 +263,22 @@ export function integrationFacts(
   traffic: { known: boolean; since?: string | null },
 ): Fact[] {
   const present = presentSurfaces(entry, rows);
-  const last = latestOf(present, (r) => r.reconcile?.last_attempt_at);
+  const last = lastCheckOf(entry, rows);
   const next = soonestOf(present, (r) => r.reconcile?.next_attempt_at);
-  const covered = !traffic.known
-    ? "this node could not read its event log"
-    : traffic.since
-      ? `since ${fmtDate(traffic.since)}`
-      : undefined;
+  const covered = !traffic.known ? (
+    "this node could not read its event log"
+  ) : traffic.since ? (
+    // HOW LONG THE COUNT GOES BACK, never a day: a day before the app was
+    // connected reads as a connection that was silent since.
+    <Clocked text={(now) => within(traffic.since!, now)} />
+  ) : undefined;
   const counted = (pick: (row: IntegrationRow) => number | null | undefined): number | null =>
     traffic.known ? total(present, pick) : null;
   const coalesced = counted((r) => r.coalesced);
   // EVERY VALUE IS PLAIN TEXT at the value's size, so the line holds the
   // labels' size and the values' and nothing else. What the engine merged
   // into a pending wake rides on Delivered, the count it qualifies.
-  return [
+  const counts: Fact[] = [
     {
       label: "Delivered",
       value: (
@@ -273,6 +301,10 @@ export function integrationFacts(
       label: "Dropped",
       value: fmtCount(counted((r) => r.skipped)),
     },
+  ];
+  const silent = present.length > 0 && !present.some((p) => takesEvents(p.row));
+  return [
+    ...(silent ? [] : counts),
     {
       // THE LOOP'S OWN CLOCK, which is the one thing a card never says: it
       // reports what the last pass CONCLUDED and never when that was. A CHECK,
@@ -446,31 +478,8 @@ export function findingsNotShown(present: readonly Present[], listed: number): s
  * The surfaces a card's Disconnect takes away, in the order it takes them.
  *
  * A TEARDOWN IS A CONVERGE RUN BACKWARDS. A card's `surfaces` are declared in
- * DEPENDENCY order — Atlassian lists the Organization first because that is
- * where an agent's account is created, and the two products are what that
- * account then works in. Removing is the other direction: the products stop
- * using the accounts, and only then does the surface whose credential can
- * delete them go. Taking the organization first strands every account the
- * products still hold and leaves nothing able to remove them.
- *
- * So the order is the declared one reversed, and there is exactly ONE list to
- * keep right. The engine states the same dependency for the same reason and
- * in the same direction — see `integration.ConvergeOrder`.
- *
- * IT USED TO PARTITION ON `can_provision`, meaning to express "the
- * provisioning surface last". That field says whether a surface has a
- * reconcile PASS, which was never the question: the engine registers one for
- * Atlassian, Jira AND Confluence, so every Atlassian surface answers true, both
- * halves of the partition hold the same set, and the declared order shipped
- * unchanged — organization first, which is precisely the order the doc forbade.
- * The tests agreed only because their fixtures said `can_provision: false` for
- * the two products, which production never does.
- *
- * ONLY WHAT CAN ACTUALLY BE DISCONNECTED, which is what has a tool state. Those
- * come from `integration.Kinds`, the same set `DELETE /setup/integrations/{kind}`
- * accepts. This also asked the TRAFFIC rows — and the Forge relay has a traffic
- * row and is not a kind, so every Atlassian Cloud company put `forge` first in
- * the list and the dialog aborted on a 404 before touching anything at all.
+ * DEPENDENCY order, so the order is that one reversed, and there is exactly ONE
+ * list to keep right.
  *
  * Only surfaces this company actually has: a card lists what a tool can be
  * made of, and a delete against a surface nobody configured is a request with
@@ -588,10 +597,52 @@ export const ROTATE_FINDINGS: ReadonlySet<string> = new Set([
   "credential_rejected",
 ]);
 
-/** The credential findings the loop holds on a tool, across its surfaces. */
-export function credentialFindings(present: Present[]): ReconcileFinding[] {
+/** What answers a finding about what a connection signs in with, and its row on the form. */
+export interface CredentialFix {
+  by: "key" | "signin";
+  /** The row the finding names, absent where it is about the connection as a whole. */
+  row?: SetupRequirement;
+}
+
+/**
+ * What answers a finding about what the connection `key` signs in with, for every place that
+ * offers it: a new key, the form's sign-in, or null for nothing on this form.
+ *
+ * WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED, since there is nothing to paste. The engine
+ * names the form's row where it knows which it is about. A finding about the connection as a
+ * whole is about the one it can't do without: a required key, or else a required sign-in. One
+ * about an agent's own key, or the connection this one rests on, is not put right here, and a
+ * form that was not read says of neither.
+ */
+export function credentialFix(
+  key: string,
+  f: ReconcileFinding,
+  asked: readonly SetupRequirement[],
+): CredentialFix | null {
+  const connection = `integrations.${key}`;
+  const signIns = asked.filter((r) => r.kind === "consent");
+  const signIn = signIns.find((r) => f.subject === `${connection}.${r.field}`);
+  if (signIn) return { by: "signin", row: signIn };
+  const held = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
+  if (held) return { by: "key", row: held };
+  if (!ROTATE_FINDINGS.has(f.kind) || (f.subject && f.subject !== connection)) return null;
+  // ONE THAT CREWLET MADE has no box to paste another into.
+  if (asked.some((r) => r.kind === "secret" && r.required && r.present && !r.mintable)) {
+    return { by: "key" };
+  }
+  const needed = signIns.find((r) => r.required);
+  return needed ? { by: "signin", row: needed } : null;
+}
+
+/** The findings that a new key answers, across a tool's surfaces: what the page's head offers. */
+export function credentialFindings(
+  present: Present[],
+  asked: readonly SetupRequirement[],
+): ReconcileFinding[] {
   return present.flatMap((p) =>
-    (p.row.reconcile?.findings ?? []).filter((f) => ROTATE_FINDINGS.has(f.kind)),
+    (p.row.reconcile?.findings ?? []).filter(
+      (f) => ROTATE_FINDINGS.has(f.kind) && credentialFix(p.surface.key, f, asked)?.by === "key",
+    ),
   );
 }
 
@@ -620,8 +671,7 @@ export function credentialFindings(present: Present[]): ReconcileFinding[] {
  *     everything else a configured tool can owe, because it is the one that
  *     lapses on a date whether or not anybody looks.
  *  4. A FORM LEFT UNFINISHED is Continue: a requirement the engine counts as
- *     unanswered, or a surface of a partly-connected tool nobody configured
- *     (Atlassian with the organization and not the products).
+ *     unanswered, or a surface of a partly-connected tool nobody configured.
  *  5. Everything else is Manage.
  *
  * THE ROWS ARE THE FRESHER HALF, IN BOTH DIRECTIONS. The `integrations` rows
@@ -668,11 +718,7 @@ export function sectionsFor(
 
 /**
  * The roster a tool reports, once: one row per agent whatever the tool is
- * made of.
- *
- * A company with one agent saw THREE rows on Atlassian — Organization, Jira,
- * Confluence — because every surface reports its own roster and the card
- * listed them all. They are one person's one account. The surface that
+ * made of, where each of its surfaces reports its own. The surface that
  * PROVISIONS wins, because its answer is about the account rather than about a
  * credential slot; where none does, the first roster with anything in it is as
  * good as any, since they read the same seat's mcp_env.
@@ -694,23 +740,6 @@ export function rosterOf(tools: SetupToolState[]): SetupToolState | undefined {
  * THE ACCESS, NAMED: reading what a tool needs and connecting it are both
  * Admin's.
  */
-/**
- * The products of a tool that something else holds, when that is EVERY product
- * it reaches, or none. Atlassian's organization exists to give Jira and
- * Confluence their accounts, so with both held it would connect nothing: a
- * tool's own-named surface is its account where it has others, and a tool
- * with one surface is its own product.
- */
-export function heldProducts(
-  entry: Entry,
-  sections: { name: string; tool: SetupToolState }[],
-): HeldSurface[] {
-  const others = sections.filter((s) => s.tool.key !== entry.key);
-  const products = others.length > 0 ? others : sections;
-  if (products.length === 0 || !products.every((s) => s.tool.held_by)) return [];
-  return products.map(heldSurface);
-}
-
 export function formBlocked(sections: unknown[], guarded: boolean): string | undefined {
   if (sections.length > 0) return undefined;
   return guarded
@@ -819,7 +848,10 @@ export function useSetup(): {
 }
 
 /**
- * Why a disconnect this tool has already been asked for has not finished.
+ * Why a disconnect this tool has already been asked for has not finished, in a
+ * person's words where the engine has them. A fault nobody knows the meaning of
+ * is on the tool's page, word for word; what the settings refused is its paths,
+ * which the question marks.
  *
  * Empty when it is not disconnecting, or when it is and nothing has failed
  * yet — a teardown in flight is not a teardown stuck, and offering the way
@@ -830,11 +862,16 @@ export function stuckDisconnecting(entry: Entry, rows: Map<string, IntegrationRo
   for (const surface of entry.surfaces) {
     const reconcile = rows.get(surface.key)?.reconcile;
     if (reconcile?.disconnecting && reconcile.last_error) {
-      return reconcile.last_error;
+      if (reconcile.teardown_held_by === "settings") return reconcile.last_error;
+      return reconcile.last_problem || HELD_BY_A_FAULT;
     }
   }
   return "";
 }
+
+/** What is said of a disconnect held by a fault that the engine has no words for. */
+export const HELD_BY_A_FAULT =
+  "Something went wrong on the way, and Crewlet tries again by itself.";
 
 /**
  * What holds a disconnect [stuckDisconnecting] reports: `settings` where the
@@ -859,6 +896,20 @@ export function stuckOn(
 }
 
 /**
+ * What the button that disconnects says, "" for no button: a disconnect that is
+ * running has been asked for. A HELD ONE KEEPS IT, since its question holds the
+ * only way out where an app never answers again. So does an app with a surface
+ * nobody asked to disconnect yet.
+ */
+export function disconnectLabel(entry: Entry, rows: Map<string, IntegrationRow>): string {
+  const held = stuckOn(entry, rows);
+  if (held !== "") return held === "settings" ? "Disconnect again" : "Disconnect anyway";
+  const here = entry.surfaces.flatMap((s) => rows.get(s.key) ?? []);
+  const leaving = here.length > 0 && here.every((row) => row.reconcile?.disconnecting);
+  return leaving ? "" : "Disconnect";
+}
+
+/**
  * What actually arrived on one surface, newest first.
  *
  * FROM THE LISTING, never one payload per row. The event list returns a row's
@@ -867,15 +918,6 @@ export function stuckOn(
  * one of them is a click to the event's own page. The `#/model` screen fetched
  * a payload per row and paid sixty-one round trips for one screen.
  */
-/**
- * A delivery row's event, as the provider named it: the row's type without the
- * engine's own filing prefix, which says which edge it came in on — a webhook
- * route, the Forge relay, or a chat socket.
- */
-export function deliveryEvent(type: string): string {
-  return type.replace(/^(webhook|forge):/, "");
-}
-
 export function SurfaceDeliveries({ surface, name }: { surface: string; name: string }) {
   const nav = useNavigator();
   const now = useNow();
@@ -954,19 +996,8 @@ export function SurfaceDeliveries({ surface, name }: { surface: string; name: st
                 cell: (e) => <TableDateCell value={e.timestamp} now={now} />,
               },
               {
-                key: "event",
-                header: "Event",
-                shrink: true,
-                sortValue: (e) => e.type,
-                // `webhook:`, `forge:` and `socket:` are the engine's own
-                // filing prefixes — which edge a delivery came in on — and
-                // the provider's event name is what an operator is matching
-                // against their own console.
-                cell: (e) => <InlineCode whole>{deliveryEvent(e.type)}</InlineCode>,
-              },
-              {
                 key: "summary",
-                header: "What it said",
+                header: "What happened",
                 cell: (e) => <TableTextCell>{e.summary}</TableTextCell>,
               },
               {
@@ -1090,15 +1121,9 @@ const PASS_IDLE_POLL_MS = 60_000;
 /**
  * The passes this node has run for a tool, newest first.
  *
- * ONE READ PER KIND, because the route is keyed on one and a card is several:
- * Atlassian's organization, Jira and Confluence each converge separately and
- * each has a history of its own. They are merged on the clock rather than
- * drawn as three tables, because what an operator is reading is a history of
- * one TOOL and which surface it was is a column of it.
- *
- * ONLY WHAT IS A KIND. `forge` is a surface of the Atlassian card and is not
- * in `integration.Kinds`, so the route answers 404 for it — the caller passes
- * the keys the setup listing carries, which is that same set.
+ * ONE READ PER KIND, because the route is keyed on one and a card may be
+ * several. They are merged on the clock, because what an operator is reading is
+ * a history of one TOOL and which surface it was is a column of it.
  *
  * REST, LIKE [useSetup], AND FOR THE SAME REASONS: no query in the socket's
  * registry answers anything about a pass, and `/setup` is guarded in full —
@@ -1169,11 +1194,9 @@ const EMPTY_RUNS: SetupRun[] = [];
  * ONE pass, read fresh.
  *
  * WHY NOT THE ROW THAT WAS CLICKED: the listing is a snapshot of the moment it
- * answered, and it is capped at ten (`setupapi.MaxRunsListed`) against the
- * runner's own memory of thirty-two. This route answers a single pass —
- * including one the listing has already dropped, and including one that is
- * still going, which is what makes a running pass readable WHILE it runs
- * rather than by fetching every other pass's findings again beside it.
+ * answered. This route answers a single pass, including one that is still going,
+ * which is what makes a running pass readable WHILE it runs rather than by
+ * fetching every other pass's findings again beside it.
  *
  * `missing` is the engine's own 404 ([RestError.unanswered]: a gateway's says
  * nothing of the run) and is NOT an error to draw in red: a run
@@ -1191,8 +1214,9 @@ function useSetupRun(
   refused: RestError | null;
   loading: boolean;
 } {
-  // FOLLOWED TO ITS END, and only while it is going: the row that opened this
-  // may have been a pass that was running when the list answered.
+  // FOLLOWED TO ITS END: the row that opened this may have been a pass that was
+  // running when the list answered. Then at the list's own pace, since a later
+  // pass of the loop's that finds the same takes this row.
   const [running, setRunning] = useState(false);
   const answer = useRest(
     kind === "" || id === "" ? null : `${kind}/${id}`,
@@ -1201,7 +1225,7 @@ function useSetupRun(
         `/setup/integrations/${pathSegment(kind)}/runs/${pathSegment(id)}`,
         signal,
       ) as Promise<SetupRun>,
-    { pollMs: running ? PASS_POLL_MS : undefined },
+    { pollMs: running ? PASS_POLL_MS : PASS_IDLE_POLL_MS, refetchOnFocus: true },
   );
   const run = answer.data;
   const nowRunning = run?.state === "running";
@@ -1244,7 +1268,7 @@ function passState(run: SetupRun): { glyph: string; label: string; tone: Tone; t
         glyph: "✕",
         label: "failed",
         tone: "danger",
-        title: run.error || "The app refused this pass",
+        title: run.problem || run.error || "This pass failed",
       };
     case "done": {
       const phase = run.report?.phase ?? "";
@@ -1288,7 +1312,8 @@ function passMs(run: SetupRun): number | null {
 function concludedLine(run: SetupRun): string {
   // THE FAULT FIRST. A pass that could not run has no report to classify, and
   // the engine's sentence is the whole of what happened.
-  if (run.error) return run.error;
+  const fault = run.problem || run.error;
+  if (fault) return fault;
   if (run.report?.detail) return run.report.detail;
   if (run.state === "running") return "still running";
   const found = run.findings?.length ?? 0;
@@ -1312,6 +1337,8 @@ function concludedLine(run: SetupRun): string {
 export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] }) {
   const now = useNow();
   const { runs, scope, guarded, refused, loading } = useSetupRuns(kinds);
+  const org = useOrg();
+  const seat = useMemo(() => seatLookup(indexOrg(org)), [org]);
   // WHICH PASS IS OPEN, as the surface AND the id rather than the id alone:
   // the detail route is keyed on both, and a tool has several kinds — an id on
   // its own could not say which surface's pass it was once the listing that
@@ -1358,6 +1385,16 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
           },
         ]
       : []),
+    {
+      key: "by",
+      header: "Started by",
+      shrink: true,
+      sortValue: (run) => startedBy(run, seat).who,
+      cell: (run) => {
+        const { who, act } = startedBy(run, seat);
+        return <TableTwoLineCell value={who || act} detail={who ? act : undefined} />;
+      },
+    },
     {
       key: "state",
       header: "How it ended",
@@ -1410,7 +1447,18 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
     {
       key: "detail",
       header: "What it concluded",
-      cell: (run) => <TableTextCell>{concludedLine(run)}</TableTextCell>,
+      // SINCE WHEN, beside "Ran", where the loop's passes share the row: the last
+      // look alone would date what it found hours late.
+      cell: (run) =>
+        run.since ? (
+          <TableTwoLineCell
+            value={concludedLine(run)}
+            detail={`since ${fmtAt(run.since, now)}`}
+            titleWhenCut
+          />
+        ) : (
+          <TableTextCell>{concludedLine(run)}</TableTextCell>
+        ),
     },
   ];
 
@@ -1448,7 +1496,7 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
             : {
                 title: "No pass has run on this node",
                 icon: "rotate-cw",
-                hint: "Passes run on a schedule and when you connect.",
+                hint: "Passes run on a schedule and after a change. In a fleet, another node may be running them.",
               }
         }
         columns={columns}
@@ -1462,6 +1510,7 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
             kind={open.kind}
             id={open.id}
             name={named.get(open.kind) ?? open.kind}
+            seat={seat}
             now={now}
           />
         </Card.Footer>
@@ -1483,12 +1532,14 @@ function PassDetail({
   kind,
   id,
   name,
+  seat,
   now,
 }: {
   kind: string;
   id: string;
   /** The surface in the reader's words, from the catalogue. */
   name: string;
+  seat: ReturnType<typeof seatLookup>;
   now: number;
 }) {
   const { run, missing, guarded, refused, loading } = useSetupRun(kind, id);
@@ -1516,7 +1567,9 @@ function PassDetail({
   if (!run) return null;
 
   const state = passState(run);
+  const start = startedBy(run, seat);
   const findings = run.findings ?? [];
+  const fault = run.problem || run.error;
   return (
     <div className="int-row-note">
       <div className="int-row-note-text">
@@ -1525,30 +1578,43 @@ function PassDetail({
         </p>
         <span className="int-row-note-when">
           started {fmtDateTime(run.started_at)} ({relTime(run.started_at, now)})
+          {start.who ? ` by ${start.who}` : ""}
           {run.ended_at ? `, ended ${fmtDateTime(run.ended_at)}` : ""}
         </span>
-        {/* THE FAULT, WHERE THERE IS ONE. A pass that could not run has no
-            findings to show and the engine's sentence is the whole answer. */}
-        {run.error && <p className="int-note-problem">{run.error}</p>}
+        {run.since && (
+          <span className="int-row-note-when">
+            Each of Crewlet’s passes since {fmtDateTime(run.since)} found the same.
+          </span>
+        )}
+        {/* THE FAULT, WHERE THERE IS ONE, and never beside "nothing outstanding":
+            a pass that could not run looked at nothing. */}
+        {fault && <p className="int-note-problem">{fault}</p>}
+        {run.problem && run.error && <WordForWord said={run.error} />}
         {findings.length > 0 ? (
           <ul className="col int-findings">
             {findings.map((finding, at) => (
               <li key={`${finding.kind}:${finding.subject ?? ""}:${at}`} className="col gap-1">
                 <span className="int-note-problem">
-                  {finding.detail ||
-                    `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`}
+                  {marked(
+                    finding.detail ||
+                      `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`,
+                  )}
                 </span>
                 <FindingSubjects subjects={finding.subjects ?? []} />
-                {finding.remedy && <span className="int-note-remedy">{finding.remedy}</span>}
+                {finding.remedy && (
+                  <span className="int-note-remedy">{marked(finding.remedy)}</span>
+                )}
               </li>
             ))}
           </ul>
         ) : (
-          <span className="int-row-note-when">
-            {run.state === "running"
-              ? "Nothing outstanding so far."
-              : "This pass found nothing outstanding."}
-          </span>
+          !fault && (
+            <span className="int-row-note-when">
+              {run.state === "running"
+                ? "Nothing outstanding so far."
+                : "This pass found nothing outstanding."}
+            </span>
+          )
         )}
       </div>
     </div>
@@ -1631,9 +1697,8 @@ function LastDelivery({ surface, name, now }: { surface: string; name: string; n
  * One integration, beside whatever brought the reader to it.
  *
  * THE TOOL, NOT THE SURFACE, and by the SAME lookup the screen behind it uses:
- * a finding and a webhook route both name the surface (`jira`) while the card
- * is the tool (`atlassian`), so both addresses resolve here to the object the
- * page would have shown. A peek that resolved them differently would be a
+ * a finding and a webhook route both name the surface while the card is the
+ * tool, so both addresses resolve here to the object the page would have shown. A peek that resolved them differently would be a
  * second answer to "what is this", which is the one thing the frame's header
  * exists to stop.
  *
@@ -1658,16 +1723,19 @@ export function IntegrationPeek({ kind }: { kind: string }) {
     () => new Map((data?.integrations ?? []).map((row) => [row.key, row])),
     [data],
   );
-  const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
+  const entry = [...CATALOG, ...moduleEntries(rows)].find(
+    (e) => e.key === kind || e.surfaces.some((s) => s.key === kind),
+  );
+  const viewer = useViewer();
+  const modules = useInstalled(viewer.admin && kind !== "" && !entry && data !== null);
 
   if (!entry) {
+    // NOT HERE IS SAID ONCE THE ROWS ARE READ, which hold the modules' connections.
+    if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
-      <EmptyState
-        size="compact"
-        icon={<PlugGlyph size="xl" />}
-        title={`This build serves no integration called “${kind}”`}
-        description="See Company › Integrations for the ones available."
-      />
+      <QueryState error={error} refusal={refusal} loading={loading}>
+        <NotHere kind={kind} modules={modules} rows={rows} />
+      </QueryState>
     );
   }
 
@@ -1675,6 +1743,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const state = entryState(entry, rows, data?.tools);
   const findings = openFindings(present);
   const notShown = findingsNotShown(present, findings.length);
+  const delivering = entry.surfaces.filter((s) => takesEvents(rows.get(s.key)));
 
   return (
     <>
@@ -1717,9 +1786,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
               {/* WHAT THIS TOOL IS MADE OF, all of it. The card below shows a
                   surface only when something is wrong with it, which is right
                   for a reader scanning six integrations and wrong for one
-                  asking whether this is the integration they meant: a tool
-                  whose Jira is fine and whose Confluence is not is a different
-                  object from one with no Confluence at all. */}
+                  asking whether this is the integration they meant. */}
               <Card>
                 <Card.Header icon={<LayersGlyph size="sm" />} count={entry.surfaces.length}>
                   <Card.Title>Surfaces</Card.Title>
@@ -1783,15 +1850,17 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                           {present.length > 1 && <span className="t-caption">{surface}</span>}
                         </span>
                         <span className="int-note-problem">
-                          {finding.detail ||
-                            `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`}
+                          {marked(
+                            finding.detail ||
+                              `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`,
+                          )}
                         </span>
                         <FindingSubjects
                           subjects={finding.subjects ?? []}
                           omitted={finding.subjects_omitted}
                         />
                         {finding.remedy && (
-                          <span className="int-note-remedy">{finding.remedy}</span>
+                          <span className="int-note-remedy">{marked(finding.remedy)}</span>
                         )}
                       </li>
                     ))}
@@ -1808,19 +1877,15 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                 {notShown && <span className="t-caption">{notShown}</span>}
               </Card>
 
-              {/* IS ANYTHING ARRIVING, per surface — the question the facts
-                  above count and this one dates. `forge` is left out for the
-                  reason the screen leaves it out of its delivery panels: it is
-                  a relay, and its events are filed under the product they
-                  belong to, so a row for it could only ever be empty. */}
-              <Card>
-                <Card.Header icon={<InboxGlyph size="sm" />}>
-                  <Card.Title>Last delivery</Card.Title>
-                </Card.Header>
-                <ul className="int-rows">
-                  {entry.surfaces
-                    .filter((surface) => surface.key !== "forge")
-                    .map((surface) => (
+              {/* IS ANYTHING ARRIVING, per surface that is sent something: the
+                  question the facts above count and this one dates. */}
+              {delivering.length > 0 && (
+                <Card>
+                  <Card.Header icon={<InboxGlyph size="sm" />}>
+                    <Card.Title>Last delivery</Card.Title>
+                  </Card.Header>
+                  <ul className="int-rows">
+                    {delivering.map((surface) => (
                       <LastDelivery
                         key={surface.key}
                         surface={surface.key}
@@ -1828,8 +1893,9 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                         now={now}
                       />
                     ))}
-                </ul>
-              </Card>
+                  </ul>
+                </Card>
+              )}
             </>
           )}
         </QueryState>

@@ -96,8 +96,9 @@ var (
 		"since its snapshot of the bucket carries every byte the bucket holds. The repository's detail names " +
 		"the instant the purge committed."
 	purgeStoreUntil = fmt.Sprintf("the object store keeps them for %d hours after the purge commits, until "+
-		"the retired packs' sweep and the store's next collection take them, and a versioned S3 bucket for as "+
-		"long as its own rules keep a deleted object's noncurrent version.", int(gitlet.RetireGrace.Hours()))
+		"the retired packs' sweep and the store's next collection take them. A bucket that another company may "+
+		"keep files in holds them until it is collected again, and a versioned S3 bucket for as long as its own "+
+		"rules keep a deleted object's noncurrent version.", int(gitlet.RetireGrace.Hours()))
 )
 
 // codePurgeUnreachable is the purge.

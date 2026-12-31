@@ -82,7 +82,7 @@ func TestANodeWhoseLogLostARecordAdoptsAPeersSnapshot(t *testing.T) {
 	// AND ITS APPLIER READS ON from there.
 	mustEvict(t, e, "a write after the adoption", "op-after", "node-y")
 	s.publishPositions(t.Context())
-	if through := running.gapThrough.Load(); through > running.runner.Committed().Seq {
+	if through := running.gapNow().through; through > running.runner.Committed().Seq {
 		t.Errorf("the log still reads as having lost records through %d", through)
 	}
 }
@@ -151,7 +151,7 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 		if tc.found {
 			want = last - 1
 		}
-		if got := running.gapThrough.Load(); got != want {
+		if got := running.gapNow().through; got != want {
 			t.Errorf("%s: the gap a peer applied ends at %d, want %d", name, got, want)
 		}
 	}
@@ -249,7 +249,7 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 	}
 	// THE BEAT SAW ONE RECORD GONE, and the log has lost two more since.
 	holdHeartbeat(t, s)
-	running.gapThrough.Store(at.Seq + 1)
+	running.brought.Store(&logGap{from: at.Seq + 1, through: at.Seq + 1, peer: "node-y"})
 	need, err := s.replayable(t.Context(), logs)
 	if err != nil {
 		t.Fatalf("what the node needs: %v", err)
@@ -546,7 +546,7 @@ func TestCrossedLossesKeepTheRowsUntilAPeerHoldsBoth(t *testing.T) {
 	for range 2 {
 		s.publishPositions(t.Context())
 	}
-	if through := running.gapThrough.Load(); through != last-1 {
+	if through := running.gapNow().through; through != last-1 {
 		t.Fatalf("two beats found the records lost through %d, want %d", through, last-1)
 	}
 	outcome, need := joins()

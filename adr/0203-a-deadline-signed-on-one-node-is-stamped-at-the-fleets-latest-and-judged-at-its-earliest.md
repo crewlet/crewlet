@@ -110,8 +110,6 @@
   - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
   - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
   - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
-  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
-  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
   - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
   - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
   - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
@@ -127,9 +125,6 @@
   - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
   - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
   - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
-  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
-  - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
-  - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
   - `internal/advisor.TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime`
   - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
   - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
@@ -328,9 +323,8 @@ stated the instant is inherent to reading it, as checking it against now
 already is. A seat access lane's settling (`seataccess.Settling`) is one: the
 syncing node converts its vendor's guess on the pass's reading
 (`syncer.settlingOf`) from every step that wrote or may have, failed or
-not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
-Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
-past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf` and
+the sync) reads `seataccess.SettleClock`.
 A watch's end is another: the registering node converts the `until` an agent
 names on the reading it validated it against (`watch.Registration.End`,
 rounded up to the microsecond its row keeps), and the duty's holder judges it
@@ -407,19 +401,18 @@ clocks within 0.1 to 1 ms.
 
 **So a wake takes the instant its change's sequencer gave it**, and a
 thread's order does not rest on the band. A vendor's delivery wakes under the
-vendor's own instant (Jira's and Confluence's `timestamp`,
-the instant a module's file names, and on GitHub and GitLab a comment's, a
-note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
-retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
-instant, one ahead of the receipt is the receipt, and a payload with none is
-the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
+vendor's own instant, which a module's file names (`at`), held at receipt to
+[receipt − the vendor's retry window, receipt] (`notify.Sequenced`), or to how
+far back the vendor is asked to send again (`missed.horizon`) where that is
+longer: a retry keeps its instant, one ahead of the receipt is the receipt, and
+a payload with none is the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
 19.0, and two replies within one fall back to arrival order, which the
 dispatch's stable sort keeps. A domain's change wakes
 under its log's broker instant (`changefeed.Record.StoredAt`), the instant
 its rows order by, which the change feed reads off the record it relays and
 every redelivery reads alike. The band applies only to events minted on
-several nodes with no sequencer: a2a, the scheduler, and a code host's event
-that adds to no thread.
+several nodes with no sequencer: a2a, the scheduler, and a delivery whose
+vendor gives no instant.
 
 **A producer that publishes one value more than once seals its instant from
 the same mint as it builds it**: a held park notice, a coalesced record, the

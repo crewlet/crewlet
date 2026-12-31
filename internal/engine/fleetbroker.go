@@ -69,7 +69,7 @@ type brokerWire = signedask.Channel[brokerRequest, brokerReply]
 // keyring every state-log record is signed under. The keyring is required on
 // every node, so this fails only on a bootstrap [config.Bootstrap.Validate]
 // would already have refused.
-func newBrokerWire(ring recordseal.Keyring) (*brokerWire, error) {
+func newBrokerWire(ring recordseal.Source) (*brokerWire, error) {
 	wire, err := signedask.New[brokerRequest, brokerReply](fleetBrokerChannel, ring, fleetBrokerClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the fleet broker's envelopes: %w", err)
@@ -80,8 +80,8 @@ func newBrokerWire(ring recordseal.Keyring) (*brokerWire, error) {
 // errNoBrokerWire is a broker-membership gesture on a node built without its
 // envelopes: it can neither ask a member nor answer one.
 var errNoBrokerWire = errors.New("engine: no envelopes for the fleet broker's " +
-	"membership — every request and reply on its subjects is signed under the fleet " +
-	"keyring (Tier A secrets.keys)")
+	"membership — every request and reply on its subjects is signed under the fleet's " +
+	"keys")
 
 // fleetBrokerSubject is the one subject a member answers the fleet's broker
 // questions on. The node id is escaped as a subject token: an id may carry a

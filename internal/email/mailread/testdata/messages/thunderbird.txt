@@ -5,7 +5,7 @@ Hello,
 
 my answers are below. I have also looked at the numbers of last year, and they are the ones that the finance team uses, so please take those.
 
-On 12/2/26 17:03, Data Desk wrote:
+> On 12/2/26 17:03, Data Desk wrote:
 > Which format do you need?
 
 CSV, with a semicolon between the fields.

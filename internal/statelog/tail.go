@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -74,12 +75,18 @@ func WalkRemedy(fault error) string {
 	var unopened *UnopenedRecord
 	switch {
 	case errors.As(fault, &unopened) && errors.Is(fault, ErrRecordUnverified):
-		return fmt.Sprintf("The record at %d is signed under the key %q, which this node's `secrets.keys` doesn't "+
-			"hold, so nobody here can say what it is, and the discard flag doesn't accept it either. Add that key "+
-			"to this node's configuration, restart it and re-run", unopened.Seq, unopened.KeyID)
+		return fmt.Sprintf("The record at %d is signed under the key %q, which this node doesn't hold, so nobody "+
+			"here can say what it is, and the discard flag doesn't accept it either. The node's warning "+
+			"`fleet_key_shut` names the key that its `secrets.keys` needs: add it, restart the node and re-run",
+			unopened.Seq, unopened.KeyID)
 	case unopened != nil:
 		return fmt.Sprintf("The record at %d isn't signed by this fleet, so nobody can say what it is, and asking "+
 			"again reads the same. Look at who can write to the broker", unopened.Seq)
+	}
+	var row *coord.UnreadableRow
+	if errors.As(fault, &row) {
+		return fmt.Sprintf("%s's row in the positions register can't be read, and asking again reads the same. %s", row.Node,
+			rowsReadAgain([]string{row.Node}))
 	}
 	var missing *MissingRecord
 	if !errors.As(fault, &missing) {
@@ -88,7 +95,7 @@ func WalkRemedy(fault error) string {
 	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
 		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
 		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
-		" and start it again), which gives up what only this node's rows hold", missing.Stream, missing.Seq)
+		" and start it again), which gives up what only this node's rows hold. "+AsksOnce, missing.Stream, missing.Seq)
 }
 
 // UnheldTail walks a log back from last to first and answers its newest record
@@ -355,9 +362,10 @@ type SkippedRecords struct {
 	AtLeast bool
 
 	// Evicted is how many evicted nodes wrote there, and NewestEvicted the newest. Each eviction gave them
-	// up already, so nobody is asked: the answer names them.
-	Evicted       int
-	NewestEvicted *TailRecord
+	// up already, those from before it too, so nobody is asked: the answer names them, and EvictedWriters, sorted.
+	Evicted        int
+	NewestEvicted  *TailRecord
+	EvictedWriters []string
 
 	// Through is where the count began, the newest record it looked at.
 	Through uint64
@@ -393,10 +401,34 @@ func (s SkippedRecords) count() string {
 func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
 	s.Newest, s.NewestEvicted = newerOf(s.Newest, other.Newest), newerOf(s.NewestEvicted, other.NewestEvicted)
 	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
-	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
+	s.Writers = eachOnce(s.Writers, other.Writers)
+	s.EvictedWriters = eachOnce(s.EvictedWriters, other.EvictedWriters)
 	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
 	s.OpenerGone, s.Unstood = max(s.OpenerGone, other.OpenerGone), max(s.Unstood, other.Unstood)
 	return s
+}
+
+// eachOnce is the names of both, sorted.
+func eachOnce(a, b []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
+}
+
+// adds counts rec, which lies below every one that s has, but for one past [skippedCounted].
+func (s *SkippedRecords) adds(rec *TailRecord) {
+	if s.enough(rec.Seq) {
+		return
+	}
+	if s.Newest == nil {
+		s.Newest = rec
+	}
+	s.Records++
+	s.Writers = eachOnce(s.Writers, []string{rec.Writer})
+}
+
+// enough is whether a count that has come down to seq is past [skippedCounted], and says then that it is no more than a least.
+func (s *SkippedRecords) enough(seq uint64) bool {
+	s.AtLeast = s.AtLeast || s.Newest != nil && s.Newest.Seq-seq > skippedCounted
+	return s.AtLeast
 }
 
 // skippedCounted is how many records past the newest one lost a refusal counts: that something is
@@ -492,10 +524,15 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 // skips is which records a reanchor from these facts into opens makes void with nobody asked, up
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
+	return in.skipsOver(opens, in.opensOver())
+}
+
+// skipsOver is [ReanchorInputs.skips], with whether the next generation is opened over the one these rows go on in.
+func (in ReanchorInputs) skipsOver(opens uint32, over bool) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	over := which == ReanchorReplaced && in.Followed.Differs()
+	over = over && which == ReanchorReplaced
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
-		which != ReanchorAbandoned && which != ReanchorPassed && !over {
+		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}
@@ -536,6 +573,9 @@ func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
 			if out.Evicted++; out.NewestEvicted == nil {
 				out.NewestEvicted = rec
 			}
+			if !slices.Contains(out.EvictedWriters, rec.Writer) {
+				out.EvictedWriters = append(out.EvictedWriters, rec.Writer)
+			}
 			return false, nil
 		case out.Newest == nil:
 			out.Newest = rec
@@ -547,6 +587,7 @@ func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
 		return false, nil
 	})
 	slices.Sort(out.Writers)
+	slices.Sort(out.EvictedWriters)
 	out.AtLeast = out.AtLeast || err != nil
 	return out, err
 }

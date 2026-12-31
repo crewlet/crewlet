@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // ErrNotFound is a name the backend holds nothing under.
@@ -136,6 +138,10 @@ var ErrNoClock = errors.New("objstore: the backend answered without a time of it
 // The caller asks about each name instead — an answer the order was not kept
 // in would have every name past the first stray read as absent.
 var ErrUnordered = errors.New("objstore: the backend cannot list a range of names in order")
+
+// ErrEnough is what the visitor of a ranged listing ([Ranged]) answers once it wants no more names, which ends the
+// listing as the end of its range does: with [ErrUndated] where it left an entry out before that, and nil otherwise.
+var ErrEnough = errors.New("objstore: enough of a listing")
 
 // ErrNoBatch is a batch deletion ([BatchDeleter]) the store refused as a
 // request, having removed nothing: an S3-compatible gateway that does not offer
@@ -356,9 +362,10 @@ type Ranged interface {
 
 	// ListRange hands visit every object whose name sorts, as bytes, after
 	// after and at or before through — after "" from the first — in that
-	// order, each once, stopping at the first error visit returns. What it
-	// hands on is what [Backend.List] would, an entry it cannot date
-	// included: left out, and the listing then fails with [ErrUndated]. A
+	// order, each once, stopping at the first error visit returns, which it
+	// answers unless that is [ErrEnough]. What it hands on is what
+	// [Backend.List] would, an entry it cannot date included: left out, and
+	// the listing then fails with [ErrUndated]. A
 	// store this backend cannot list in order answers [ErrUnordered], before
 	// it has visited anything.
 	ListRange(ctx context.Context, after, through string, visit func(Info) error) error
@@ -406,6 +413,36 @@ type Served interface {
 	// GetServed is [Backend.Get] for a reader paced outside the engine, held
 	// to every promise Get makes.
 	GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
+}
+
+// Marked is a [Backend] that the nodes of more than one company may reach: an S3
+// bucket, which a copy of a company opens by the settings that came with it. A
+// collector leaves marks in it for any other's to find (internal/objstore/collect).
+//
+// AN OPTIONAL HALF OF THE CONTRACT, as [Ranged] is, and declared here for
+// [Ranged]'s reason: the suite certifies it (objstoretest). The broker's bucket
+// is in the fleet's own broker, where nobody else's collector gets to.
+type Marked interface {
+	Backend
+
+	// Mark leaves one under id, minted for it.
+	Mark(ctx context.Context, id uuid.UUID) error
+
+	// Marks hands visit every one that is there, whoever left it, in no
+	// particular order, stopping at the first error visit returns. A mark is
+	// no object: where [Backend.List] hands it on, its name reads as no key.
+	Marks(ctx context.Context, visit func(Mark) error) error
+
+	// Unmark takes the one under id away. Taking away what is not there is
+	// not an error.
+	Unmark(ctx context.Context, id uuid.UUID) error
+}
+
+// Mark is one of them: what it was left under, and when, on the backend's own
+// clock ([Backend.Clock]).
+type Mark struct {
+	ID   uuid.UUID
+	Left time.Time
 }
 
 // CheckRead refuses the reads every backend refuses: a negative offset, an

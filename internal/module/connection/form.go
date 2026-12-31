@@ -58,7 +58,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	for i := range party.Settings {
 		s := &party.Settings[i]
 		if s.Run != nil {
-			out = append(out, c.toRun(s.Run, wording, read))
+			out = append(out, c.toRun(s, provedWith(s, checked, tests), wording, read))
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
@@ -80,6 +80,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
+			if s.Kind != module.SettingList { // a list's shape is each line's
+				r.Pattern = s.Shape.InBrowser()
+			}
 		}
 		if s.Run != nil {
 			r.PrintedBy = s.Run.Key
@@ -109,6 +112,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		answer := answers[s.Name]
 		if s.Kind == module.SettingSecret {
 			r.SecretName = c.SecretName(s.Name, agent)
+			if agent == "" {
+				r.SentTo = c.addresses()
+			}
 			if agent != "" {
 				// NOTHING IN THE DOCUMENT SAYS IT IS THERE, so the store does.
 				r.SealedOnly, answer = true, nil
@@ -133,7 +139,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			if id {
 				out = append(out, setup.Requirement{
 					Field: RedirectField, Label: "Redirect URI", Kind: setup.KindRedirect, Connect: r.Connect,
-					Hint: vendortext.Plain("Add it to the app that you register at " + c.Module.Title + "."),
+					Hint: vendortext.Plain("Add it to the OAuth client that you make at " + c.Module.Title + "."),
 				})
 			}
 			if secret && !r.Checkable {
@@ -145,11 +151,69 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	if k := c.Module.SignIn(); agent == "" && k != nil {
 		// THE ENGINE HOLDS IT, and no form does: whether somebody signed in is what a
 		// look finds, so it keeps nothing else here waiting ([setup.Kind.AtVendor]).
-		out = append(out, setup.Requirement{
+		r := setup.Requirement{
 			Field: k.Name, Label: k.Label, Kind: setup.KindConsent, Connect: !k.SignIn.Optional,
 			Required: !k.SignIn.Optional, Hint: wording(k.SignIn.Hint),
-		})
+		}
+		if read != nil {
+			if first, _ := c.beforeSignIn(read); first != "" {
+				r.Before = first + " first"
+			}
+		}
+		out = append(out, r)
 	}
+	return out
+}
+
+// addresses are the company's settings that name a host the module's requests go to. A program
+// may send any of the company's credentials to each of them, so none is told apart here.
+func (c *Connection) addresses() []string {
+	var out []string
+	for _, s := range c.Module.Company.Settings {
+		if s.Kind == module.SettingURL && c.goesTo("company."+s.Name) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// goesTo reports whether the module's requests go to a host that place names.
+func (c *Connection) goesTo(place string) bool {
+	return slices.ContainsFunc(c.Module.Hosts, func(h module.Host) bool { return slices.Contains(h.Places(), place) })
+}
+
+// KeysAt is the handle of each agent with a secret of its own stored here that goes to the
+// address in a setting of at's, sorted. at is c itself or the connection that c rests on. One
+// that is turned off is among them, since what it had is ended at that address.
+func (c *Connection) KeysAt(at *Connection, setting string, read Lookup) []string {
+	place := "company." + setting
+	if at.Name != c.Name {
+		place = "base." + setting
+	}
+	if !c.goesTo(place) {
+		return nil
+	}
+	var secrets []string
+	for _, s := range (vendor{c}).forAgents().Settings {
+		if s.Kind == module.SettingSecret {
+			secrets = append(secrets, s.Name)
+		}
+	}
+	for _, k := range (vendor{c}).forAgents().Keeps {
+		if k.Secret && k.Stored() {
+			secrets = append(secrets, k.Name)
+		}
+	}
+	var out []string
+	for handle := range c.agents() {
+		if slices.ContainsFunc(secrets, func(name string) bool {
+			held, _ := read(c.SecretName(name, handle))
+			return held != ""
+		}) {
+			out = append(out, handle)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -180,14 +244,16 @@ var keyShapes = map[module.Make]setup.Shape{
 // toRun is the row of a text that a person runs: that of the key it carries. THE KEY IS
 // MADE AS THE FORM OPENS, before anything is saved, since the text can't be written
 // without. It is sealed under the name a pass keeps it by ([Connection.make]), which then
-// makes no other. The form has the text drawn ([Connection.Draw]), so none is here.
-func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+// makes no other. The form has the text drawn ([Connection.Draw]), so none is here. proved
+// is what the form says of its proof ([provedWith]).
+func (c *Connection) toRun(of *module.Setting, proved string, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+	run := of.Run
 	_, keep := c.Module.Find("company." + run.Key)
 	r := setup.Requirement{
 		Field: run.Key, Label: run.Label, Kind: setup.KindSecret, ConfigPath: c.path("settings", run.Key),
 		SecretName: c.SecretName(run.Key, ""), SealedOnly: true, Mintable: true, MintFirst: true, Shape: keyShapes[keep.Make],
 		Connect: true, Required: true, Hint: wording(run.Hint), More: wording(run.More),
-		CheckNote: "It is tested with what the text prints.", Blocks: integration.FindingCredentialMissing,
+		CheckNote: proved, Blocks: integration.FindingCredentialMissing,
 	}
 	if read == nil {
 		return r
@@ -197,6 +263,29 @@ func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendor
 		r.Public = &setup.PublicView{Language: string(run.Language), DrawnFrom: run.From, Live: true}
 	}
 	return r
+}
+
+// provedWith says what shows that the text which answers s did its work: the last line that a
+// script printed, and for a text that is only pasted whatever a Test is told that the text
+// was not itself written from.
+func provedWith(s *module.Setting, checked []*module.Setting, tests []trial) string {
+	switch {
+	case !slices.ContainsFunc(checked, func(o *module.Setting) bool { return o.Name == s.Name }):
+		return "Nothing proves it before it is used."
+	case len(tests) == 0:
+		return "Crewlet tries it when you save."
+	case s.Run.Language.Prints():
+		return "It is tested with the last line that the script prints."
+	}
+	var with []words.Said
+	for _, o := range checked {
+		told := !o.Optional && o.Kind != module.SettingToggle && !slices.Contains(s.Run.From, o.Name) &&
+			slices.ContainsFunc(tests, func(t trial) bool { return t.takes(o) })
+		if told || o.Name == s.Name {
+			with = append(with, words.Said("the "+(setup.Requirement{Field: o.Name, Label: o.Label}).Noun()))
+		}
+	}
+	return "It is tested with " + words.And(with) + "."
 }
 
 // hidden is what a save of the form writes without asking: what the connection is to,
@@ -361,36 +450,97 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	return needs
 }
 
-// tested is where agent's form has its Test, or the company's, of the settings
-// checked that its check is made with: beside the last secret, since a person has
+// trial is one Test of a form: the setting that carries it, and the answer to another
+// setting under which it does, nil for always.
+type trial struct {
+	on   *module.Setting
+	when *module.Only
+}
+
+// takes reports that s is asked for under an answer that t is the Test under.
+func (t trial) takes(s *module.Setting) bool {
+	return s.Only == nil || t.when != nil && s.Only.Setting == t.when.Setting &&
+		slices.ContainsFunc(t.when.Is, func(answer string) bool { return slices.Contains(s.Only.Is, answer) })
+}
+
+// tested is what agent's form has its Test of, or the company's, of the settings
+// checked that its check is made with: the last secret, since a person has
 // everything typed by then. A secret a choice brings up is not always asked, so it
-// has one only where every secret is such, and then each choice's last does. A
-// check made with no secret is tested beside a setting by the same rule, and one
-// that would use up a value nobody saved is tested nowhere.
-func (c *Connection) tested(agent string, checked []*module.Setting) []*module.Setting {
-	if party, _ := c.party(agent); c.Module.UsesUp(party.Check) {
+// has one only where every secret is such, and then each choice's last does, and
+// [untold] has the choices that bring up none. A check made with no secret
+// is tested with a setting by the same rule, and one that would use up a value nobody
+// saved is tested nowhere.
+//
+// WHAT MAY BE LEFT OUT COMES LAST: a Test waits for its own field, and one that is told of
+// an optional field could not be made before that is filled in too.
+func (c *Connection) tested(agent string, checked []*module.Setting) []trial {
+	party, _ := c.party(agent)
+	if c.Module.UsesUp(party.Check) {
 		return nil
 	}
-	of := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
-	if len(of) == 0 {
-		of = checked
+	needed := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool {
+		return s.Optional || s.Kind == module.SettingToggle
+	})
+	secrets := func(of []*module.Setting) []*module.Setting {
+		return slices.DeleteFunc(slices.Clone(of), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
 	}
-	var out []*module.Setting
+	of := checked
+	for _, better := range [][]*module.Setting{secrets(needed), needed, secrets(checked)} {
+		if len(better) > 0 {
+			of = better
+			break
+		}
+	}
+	var out []trial
 	for _, s := range slices.Backward(of) {
 		if s.Only == nil {
-			return []*module.Setting{s}
+			return []trial{{on: s}}
 		}
-		if !slices.ContainsFunc(out, func(o *module.Setting) bool { return reflect.DeepEqual(o.Only, s.Only) }) {
-			out = append(out, s)
+		if !slices.ContainsFunc(out, func(t trial) bool { return reflect.DeepEqual(t.when, s.Only) }) {
+			out = append(out, trial{on: s, when: s.Only})
+		}
+	}
+	return append(out, untold(party, needed, out)...)
+}
+
+// untold is the Test under each answer that brings up none of those in told, which all rest on
+// one setting of party's: on the last of needed that is asked for under it. A name that is
+// typed wrong is found out there too, with no secret to press it beside.
+func untold(party *module.Party, needed []*module.Setting, told []trial) []trial {
+	if len(told) == 0 || slices.ContainsFunc(told, func(t trial) bool { return t.when.Setting != told[0].when.Setting }) {
+		return nil
+	}
+	by := slices.IndexFunc(party.Settings, func(s module.Setting) bool { return s.Name == told[0].when.Setting })
+	if by < 0 {
+		return nil
+	}
+	var out []trial
+	for _, answer := range party.Settings[by].Answers() {
+		if slices.ContainsFunc(told, func(t trial) bool { return slices.Contains(t.when.Is, answer) }) {
+			continue
+		}
+		under := trial{when: &module.Only{Setting: told[0].when.Setting, Is: []string{answer}}}
+		for _, s := range slices.Backward(needed) {
+			if !under.takes(s) {
+				continue
+			}
+			if at := slices.IndexFunc(out, func(t trial) bool { return t.on == s }); at >= 0 {
+				out[at].when.Is = append(out[at].when.Is, answer)
+			} else {
+				under.on = s
+				out = append(out, under)
+			}
+			break
 		}
 	}
 	return out
 }
 
 // testable puts the check's Test on r where tests has it, with what else has to be
-// typed first, and says of another secret of the check what it is tested with. A form
-// without a Test is tried by the pass after its save.
-func testable(r *setup.Requirement, checked, tests []*module.Setting) {
+// typed first and, where r is asked for under more than the Test's answers, which those
+// are. It says of another secret of the check what it is tested with. A form without a
+// Test is tried by the pass after its save.
+func testable(r *setup.Requirement, checked []*module.Setting, tests []trial) {
 	i := slices.IndexFunc(checked, func(s *module.Setting) bool { return s.Name == r.Field })
 	if i < 0 {
 		return
@@ -398,19 +548,22 @@ func testable(r *setup.Requirement, checked, tests []*module.Setting) {
 	if len(tests) == 0 && r.Kind == setup.KindSecret {
 		r.CheckNote = "Crewlet tries it when you save."
 	}
-	for _, on := range tests {
-		if on.Only != nil && !reflect.DeepEqual(on.Only, checked[i].Only) {
-			continue
-		}
-		if on != checked[i] {
+	for _, t := range tests {
+		if t.on != checked[i] {
+			if t.when != nil && !reflect.DeepEqual(t.when, checked[i].Only) {
+				continue
+			}
 			if r.Kind == setup.KindSecret {
-				r.CheckNote = "It is tested with the " + (setup.Requirement{Field: on.Name, Label: on.Label}).Noun() + "."
+				r.CheckNote = "It is tested with the " + (setup.Requirement{Field: t.on.Name, Label: t.on.Label}).Noun() + "."
 			}
 			return
 		}
 		r.Checkable, r.CheckNote = true, ""
+		if t.when != nil && !reflect.DeepEqual(t.when, t.on.Only) {
+			r.CheckWhen = &setup.Gate{Field: t.when.Setting, In: t.when.Is}
+		}
 		for _, s := range checked {
-			if s != on && !s.Optional && s.Kind != module.SettingToggle && (s.Only == nil || reflect.DeepEqual(s.Only, on.Only)) {
+			if s != t.on && !s.Optional && s.Kind != module.SettingToggle && t.takes(s) {
 				r.CheckWith = append(r.CheckWith, s.Name)
 			}
 		}
@@ -439,18 +592,18 @@ func (c *Connection) signs(place string) bool {
 	})
 }
 
-// Guide is the module's introduction and what a person does before the company's form: at the
-// vendor, and for a product first the setup of what it rests on, without which nothing of
-// this works.
-func (c *Connection) Guide() setup.Guide {
-	g := setup.Guide{Summary: c.Module.Summary}
+// Guide is what a person does before the company's form: at the vendor, and for a product
+// first the setup of what it rests on, without which nothing of this works. It has no
+// summary: the module's own is on the page that the form is part of.
+func (c *Connection) Guide(read Lookup) setup.Guide {
+	var g setup.Guide
 	if c.Base != nil {
 		title := c.Base.Module.Title
 		g.Prepare = []setup.Step{{ID: "base", Title: "Set up " + title + " first", Where: setup.Here,
 			Needs: integration.Kind(c.Base.Name),
 			Text:  vendortext.Plain(c.Module.Title + " works with what " + title + " is set up with.")}}
 	}
-	g.Prepare = append(g.Prepare, c.Steps("", nil)...)
+	g.Prepare = append(g.Prepare, c.Steps("", read)...)
 	return g
 }
 
@@ -541,13 +694,13 @@ func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) ven
 // wording is what the definition's texts say on agent's form, or on the
 // company's. What the form itself asks stays there as `{name}`, which it fills
 // as it is typed, with what a choice stands for (`{name.further}`) beside each of
-// its choices. The rest an agent's texts may name is known by now, or is not
-// answered yet and called what the company's form calls it.
+// its choices. The rest that a text may name is known by now, as what a product rests
+// on is, or is not answered yet and called what its own form calls it.
 func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) vendortext.Text {
 	value := func(place string, link bool) (string, bool) {
 		half, name, _ := strings.Cut(place, ".")
 		setting, _ := c.Module.Find(place)
-		if agent == "" || half == "agent" && setting != nil {
+		if agent == "" && half != "base" || half == "agent" && setting != nil {
 			return "{" + name + "}", true
 		}
 		if said, of := c.Module.LevelWords(name, c.agents()[agent].want.Level); of && half == "agent" {
@@ -564,7 +717,11 @@ func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) ve
 		case setting == nil:
 			return "", false
 		}
-		return "the company's " + (setup.Requirement{Field: setting.Name, Label: setting.Label}).Noun(), true
+		noun := (setup.Requirement{Field: setting.Name, Label: setting.Label}).Noun()
+		if half == "base" {
+			return "the " + noun + " of " + c.Base.Module.Title, true
+		}
+		return "the company's " + noun, true
 	}
 	return func(text vendortext.Text) vendortext.Text { return module.Words(text, value) }
 }
@@ -597,6 +754,27 @@ func (c *Connection) Sealed(agent string) []string {
 		}
 	}
 	return names
+}
+
+// Left is what of those values stays, by name, when the connection goes and nothing is
+// taken back at the vendor: works is what the vendor still takes, a secret that nobody
+// is shown ([Connection.Kept]) among it, and found is what was only read or answered there.
+func (c *Connection) Left(agent string, read Lookup) (works, found []string) {
+	party, _ := c.party(agent)
+	for _, keep := range party.Keeps {
+		if !keep.Stored() {
+			continue
+		}
+		name := c.SecretName(keep.Name, agent)
+		switch value, _ := read(name); {
+		case value == "":
+		case keep.Secret || keep.Make != "":
+			works = append(works, name)
+		default:
+			found = append(found, name)
+		}
+	}
+	return works, found
 }
 
 // Kept is what of those values a person may want to see. A secret that the module's

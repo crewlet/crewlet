@@ -89,7 +89,7 @@ refused naming the file and the line.
 A **store** dataset reads what the collection holds at the time (rows are
 written after publish); a value not of its column's type is no value. Write the
 schema with `set_artifact_schema` and rows with `write_artifact_data`;
-integration data (GitHub, Jira, Confluence) reaches a board this way, written by an
+a connected app's data (GitHub's, Stripe's) reaches a board this way, written by an
 agent.
 
 An engine dataset may declare `"refresh": {"every_seconds": N}`, 60 to 86,400.

@@ -123,6 +123,64 @@ func (c Clock) AskedAt() (floor, ceiling time.Time) {
 // a [CalendarDeadline].
 func (c Clock) CalendarAt() time.Time { return c.latest() }
 
+// NumberPast is the next number of a counter whose holders keep the number they were given: the
+// fleet's time in milliseconds, or last + 1 where that is not above it. Rows that lost a move, with
+// a restored copy or a log's lost end, would count the lost number out again. measured is what
+// [Clock.MeasuresNumbers] said AT THE SAME READING: asked beside it, a beat between the two makes it a lie.
+//
+// THE FLEET'S TIME, OR THE EARLIER OF TWO CLOCKS. While this node's is not measured, as in its first
+// beats, or no closer than objstore.AssumedClockSkew, it is held to stamped: what another clock said
+// just now, as the broker's on a record this node wrote, zero for none. NEVER THE LATER: a number out
+// of a clock years ahead stays in the rows, and after a loss nothing would come out above it for
+// years, where one that is behind costs no more than counting up by one, as with no stamp at all.
+// With no fleet to measure against ([New] with no offset) and no stamp it is this process's own. A
+// tighter cap ([Clock.WithinAtMost]) doesn't apply: a little off misses only what was given out in that little. A DOOR.
+func (c Clock) NumberPast(last uint64, stamped time.Time) (next uint64, measured bool) {
+	c.most = 0
+	t, _, measured := c.read()
+	switch {
+	case measured:
+	case !stamped.IsZero():
+		if stamped.Before(t) {
+			t = stamped
+		}
+	case c.offset != nil:
+		return last + 1, false
+	}
+	return max(last+1, uint64(max(t.UnixMilli(), 0))), measured || c.offset == nil
+}
+
+// MeasuresNumbers reports whether [Clock.NumberPast] reads the fleet's time now: a measure is there, or
+// this process has no fleet to measure against.
+func (c Clock) MeasuresNumbers() bool {
+	c.most = 0
+	_, _, measured := c.read()
+	return measured || c.offset == nil
+}
+
+// AwaitNumbers waits until [Clock.MeasuresNumbers], and reports false where ctx ended first or nothing
+// will say when a measure is taken: a pinned clock, or one without [Clock.WithMeasured].
+func (c Clock) AwaitNumbers(ctx context.Context) bool {
+	for {
+		// The signal taken BEFORE the read, as [Clock.HappenedBy] takes it.
+		var next <-chan struct{}
+		if c.next != nil && !c.pinned {
+			next = c.next()
+		}
+		if c.MeasuresNumbers() {
+			return true
+		}
+		if next == nil {
+			return false
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
 // Outside is ONE reading of c to judge what somebody outside the engine dates on a
 // clock of their own, as a token's issuer does: neither stamped nor handed on, only
 // taken or refused here (package doc, "Converting at receipt").

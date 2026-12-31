@@ -37,6 +37,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 		ownServing bool
 		live       []string
 		rows       []coord.NodePositions
+		unread     []coord.NodePositions
 		want       []string
 	}{
 		"every live data node, whether or not its row names an artefact": {
@@ -88,6 +89,14 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 				At: now.Add(-3 * time.Hour)}},
 			want: []string{"joiner", "unstamped"},
 		},
+		// WHAT A ROW THAT CAN'T BE READ NAMES NOBODY KNOWS: a newer build that drains is waited for, a dead node isn't.
+		"a row that can't be read and that the register took just now, not an old one": {
+			ownServing: true,
+			live:       []string{"joiner"},
+			unread: []coord.NodePositions{{NodeID: "newer", StoredAt: stored(now.Add(-5 * time.Second))},
+				{NodeID: "gone", StoredAt: stored(now.Add(-(donorRowFresh + time.Second)))}},
+			want: []string{"joiner", "newer"},
+		},
 		"not a fresh row naming no artefact": {
 			ownServing: true,
 			live:       []string{"joiner"},
@@ -111,7 +120,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 			for _, id := range tc.live {
 				live = append(live, statelog.Presence{NodeID: id})
 			}
-			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows)
+			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows, tc.unread)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("joinDonors = %v, want %v", got, tc.want)
 			}
@@ -245,7 +254,8 @@ func joinBroker(t *testing.T) *server.Server {
 //
 // Mutation: read every no-offer as nobody donating, and an ordinary reanchor
 // raises an alarm on every other node; count any decline as a snapshot to come,
-// and a node whose donor cannot take one waits in silence.
+// and a node whose donor cannot take one waits in silence; or say of a snapshot that
+// a log left that this node couldn't install it.
 func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	t.Parallel()
 	const domain, other, days, untouched = "tracker", "knowledge_base", "usage", "chat"
@@ -302,12 +312,21 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		"an artefact that did not survive": {&statelog.NoOffer{Unfit: true},
 			[]coord.NodePositions{holder("")}, statelog.StopNotInstalled},
 		"one that did not, and a donor at its limit": {&statelog.NoOffer{Unfit: true, Busy: true}, nil, ""},
+		// ITS DONOR'S ROWS HOLD ALL THIS NODE'S DO, so its next would do where another's never will.
+		"one that did not, beside a donor that lacks this node's records": {
+			&statelog.NoOffer{Unfit: true, NotHeld: []string{domain}}, nil, statelog.StopNotInstalled},
+		// A SNAPSHOT THAT A LOG LEFT IS OFFERED TO NOBODY, so it hides neither that there is none nor what keeps this
+		// node from another's.
+		"one that a log left": {&statelog.NoOffer{Left: true}, nil, statelog.StopNoDonor},
+		"one that a log left, beside a donor that lacks this node's records": {
+			&statelog.NoOffer{Left: true, NotHeld: []string{domain}}, nil, statelog.StopUndecided},
 
-		"the peer's loop has not said":     {unready("holder"), []coord.NodePositions{holder("")}, ""},
-		"it is catching up":                {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
-		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
-		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
-		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		"the peer's loop has not said":      {unready("holder"), []coord.NodePositions{holder("")}, ""},
+		"it is catching up":                 {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
+		"it is starting":                    {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
+		"a beat hasn't judged its new rows": {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnjudged)}, ""},
+		"it counted nobody to donate to":    {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
+		"it holds one too young to retake":  {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
 		"a later reanchor passed it, and it adopts by itself": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipGenerationPassed)}, ""},
 		// OF ANOTHER LOG: the reanchor that brought it here dropped the reason it
@@ -316,6 +335,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder(statelog.SkipAheadOfLog)}, statelog.StopNoDonor},
 		"another of its logs diverged": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipLogDiverged)}, statelog.StopNoDonor},
+		"another of its logs ends before what it had read": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipReadBefore)}, statelog.StopNoDonor},
 		"another of its logs was built again": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipRecreated)}, statelog.StopNoDonor},
 		"its copies fail": {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
@@ -333,8 +354,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 11 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 11 judged here", got)
+	if got := len(statelog.SkipReasons); got != 13 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 13 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)
@@ -361,6 +382,20 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			Need: map[string]uint64{domain: tc.needs}, Generations: needed, StreamCreatedAt: map[string]time.Time{domain: live}}}
 		if got := below.unanswered(unready("holder")); got != tc.want {
 			t.Errorf("a node behind, %s: ended %q, want %q", name, got, tc.want)
+		}
+	}
+	// THE USAGE LOG GIVES UP WHAT IT LOST once a few asks found no peer with a snapshot. One that a log left is one.
+	behind := joinNeed{behind: []string{days}}
+	for _, tc := range []struct {
+		none *statelog.NoOffer
+		want joinOutcome
+	}{
+		{&statelog.NoOffer{Left: true}, joinUnfit},
+		{&statelog.NoOffer{Left: true, NotHeld: []string{days}}, joinKeptOut},
+		{&statelog.NoOffer{}, joinNoDonor},
+	} {
+		if got := behind.unanswered(tc.none); got != tc.want {
+			t.Errorf("a node behind, answered by %+v: ended %q, want %q", tc.none, got, tc.want)
 		}
 	}
 }

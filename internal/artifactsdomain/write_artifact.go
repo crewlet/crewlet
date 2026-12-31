@@ -59,6 +59,7 @@ func (w *Writer) Create(ctx context.Context, c Call, in CreateInput) (Published,
 		Artifact: id.String(), Kind: in.Kind, Title: in.Title,
 		Description: in.Description, Icon: in.Icon, Owner: in.Owner,
 		OwnerKind: in.OwnerKind, SourceKey: in.SourceKey, Folder: in.Folder,
+		TitleFromOutside: c.FromOutside,
 		Version: VersionPayload{
 			Number: 1, VersionID: versionID.String(), Label: first.Label,
 			Contract: first.Contract, Capabilities: canonicalCapabilities(first.Capabilities),
@@ -482,6 +483,7 @@ func (w *Writer) Patch(ctx context.Context, c Call, id artifacts.ID, p Patch) (W
 			if err != nil || !changed {
 				return statelog.Decision{}, err
 			}
+			payload.TitleFromOutside = c.FromOutside && payload.Title != nil
 			return w.decision(stamp, c, subject, OpPatch, scope, opID, payload, at)
 		}))
 	return w.written(ctx, id, opID, res, err)

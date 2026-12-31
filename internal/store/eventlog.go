@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/named"
 
@@ -133,6 +134,10 @@ type EventRecord struct {
 	// reason: a log narrowed to one meet filters its live rows by it, and
 	// dropped every stored row that did not say it. A copy of the tag, too.
 	MeetID string `json:"meet_id,omitempty"`
+
+	// Emails is what the row's turn held of its agent's emails, off the tag
+	// again ([EventRecord.EmailsHeld] is by the conversation too).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// Node is the node that PUBLISHED the event — the envelope's origin
 	// (events.Event.Node), which is where the work it describes ran — and
@@ -269,6 +274,13 @@ type ListQuery struct {
 	Category string
 	TraceID  string
 	Actor    string
+
+	// HideEmailActors has Actor find the rows of turns that held emails by who
+	// they are shown as without their words, which is their source
+	// ([EventRecord.WithoutEmailWords]): the agent's own are found by its role,
+	// and none by who wrote an email, which a reader who may not read those
+	// emails is not told by a filter either.
+	HideEmailActors bool
 
 	// MeetID selects the events of one meet, by the meet id every meet event
 	// carries: the promoted `meet_id` column and its partial index. It is
@@ -945,7 +957,14 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 	addEq("source", q.Source)
 	addEq("category", q.Category)
 	addEq("trace_id", q.TraceID)
-	addEq("actor", q.Actor)
+	if q.Actor != "" && q.HideEmailActors {
+		// TWO HALVES, each naming the column it goes by, so that each seeks its index.
+		emails := emailsExpr(col)
+		where = append(where, "("+col("actor")+" = ? AND NOT "+emails+" OR "+col("source")+" = ? AND "+emails+")")
+		args = append(args, q.Actor, q.Actor)
+	} else {
+		addEq("actor", q.Actor)
+	}
 	addEq("agent_id", q.AgentID)
 	addEq("turn_id", q.TurnID)
 	addIndexed("work_key", q.WorkKey)
@@ -1738,6 +1757,7 @@ func finishRecord(rec *EventRecord, micros int64, tagJSON string) {
 	rec.Tags = tags
 	rec.AgentID = tags["agent_id"]
 	rec.MeetID = tags["meet_id"]
+	rec.Emails = executorkeep.EmailHeld(tags[EmailsTagKey])
 	rec.Failed = types.Failed(rec.Type, false, tags["failed"] == "true")
 }
 

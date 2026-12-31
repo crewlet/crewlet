@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -41,13 +42,16 @@ func (h holding) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	if h.holdsOn {
 		ctx = context.WithoutCancel(ctx)
 	}
-	h.asked <- struct{}{}
-	select {
-	case <-h.answers:
-	case <-ctx.Done():
-		return nil, errSilent
+	// WHETHER ANYBODY LISTENS IS NO MATTER: a test hears of the questions it counts, and there can be more.
+	for asked := h.asked; ; asked = nil {
+		select {
+		case asked <- struct{}{}:
+		case <-h.answers:
+			return h.Resolver.LookupTXT(ctx, name)
+		case <-ctx.Done():
+			return nil, errSilent
+		}
 	}
-	return h.Resolver.LookupTXT(ctx, name)
 }
 
 // proves begins a proof by a script, which came has the end of.
@@ -313,7 +317,10 @@ func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {
 	}
 }
 
-// A SERVER THAT CLOSES LEAVES NOTHING BEHIND, and takes nothing any more.
+// A SERVER THAT CLOSES LEAVES NOTHING BEHIND, and takes nothing any more. What it was given is over all
+// the same, as a login at the company's relay, which lets in only so many at once.
+//
+// Mutation: leave a relay's connection open where no process had anything of it.
 func TestAClosedServerIsOver(t *testing.T) {
 	h := held()
 	s := played(t, Options{Names: h})
@@ -343,6 +350,14 @@ func TestAClosedServerIsOver(t *testing.T) {
 	}
 	if n, err := mine.Read(make([]byte, 1)); n > 0 || err == nil {
 		t.Errorf("its connection is still open (%d bytes, %v)", n, err)
+	}
+	near, relay := net.Pipe()
+	if _, err := s.Carry(t.Context(), near, smtptalk.Delivery{}); !errors.Is(err, ErrClosed) {
+		t.Errorf("an email for the relay comes to %v", err)
+	}
+	_ = relay.SetReadDeadline(time.Now()) // An end is there by now, or there is none.
+	if _, err := relay.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the relay's connection is still open (%v)", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Error(err)

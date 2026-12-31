@@ -286,6 +286,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -313,10 +314,10 @@ type Reply interface {
 // requests it sends and the replies it answers with, and the opposite halves
 // of both.
 //
-// ONE VALUE FOR BOTH HALVES, built once from the node's keyring and handed to
+// ONE VALUE FOR BOTH HALVES, built once over the fleet's keyring and handed to
 // the asking and the serving side alike, because a node is usually both, and a
 // node that could sign a request it could not verify the answer to would
-// believe nothing it was told. Immutable and safe for concurrent use; the ids a
+// believe nothing it was told. Safe for concurrent use; the ids a
 // serving node has taken live in its [Guard], not here.
 type Channel[Q Request, R Reply] struct {
 	name           string
@@ -352,9 +353,8 @@ func allowed(apart time.Duration) string {
 	return fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
 }
 
-// New builds a node's half of the channel name from the fleet keyring (Tier A
-// `secrets.keys` and `secrets.active_key_id`, the ring every state-log record
-// is signed under), allowing the sending and the taking node's clocks to stand
+// New builds a node's half of the channel name from the fleet's keys (the ring
+// every state-log record is signed under), allowing the sending and the taking node's clocks to stand
 // up to apart: a request is admitted until its deadline plus apart by the
 // taking node's clock, and its id remembered as long (package doc, "A
 // signature can be replayed, so it is bound"). It refuses a keyring that names
@@ -363,7 +363,7 @@ func allowed(apart time.Duration) string {
 // time, for ever. And it refuses a negative apart, which would refuse a
 // request before its own deadline and is a wiring fault in the channel that
 // states it.
-func New[Q Request, R Reply](name string, ring recordseal.Keyring, apart time.Duration) (*Channel[Q, R], error) {
+func New[Q Request, R Reply](name string, ring recordseal.Source, apart time.Duration) (*Channel[Q, R], error) {
 	if name == "" {
 		return nil, errors.New("signedask: a channel needs a name: it is the key domain " +
 			"its envelopes are signed under")
@@ -494,7 +494,7 @@ func (c *Channel[Q, R]) AdmitTo(sealed []byte, seen *Guard, now time.Time,
 	case recordseal.KeyUnknown:
 		out.Disposition = KeyUnknown
 		out.Why = fmt.Sprintf("the request is signed under a key this node does not hold "+
-			"(it holds %s) — add the key to secrets.keys", words.And(c.HeldKeys()))
+			"(it holds %s); %s", words.And(c.HeldKeys()), keyring.Shut)
 		var claimed Q
 		if err := json.Unmarshal(body, &claimed); err == nil {
 			out.Request = claimed
@@ -556,7 +556,7 @@ func (c *Channel[Q, R]) OpenReply(sealed []byte, asked string) (rep R, why strin
 		return zero, "its reply is not signed by this fleet", nil
 	case recordseal.KeyUnknown:
 		return zero, fmt.Sprintf("its reply is signed under a key this node does not "+
-			"hold (it holds %s) — add the key to secrets.keys", words.And(c.repliesOpened.KeyIDs())), nil
+			"hold (it holds %s); %s", words.And(c.repliesOpened.KeyIDs()), keyring.Shut), nil
 	}
 	if err := json.Unmarshal(body, &rep); err != nil {
 		return zero, "", fmt.Errorf("signedask: decode the reply: %w", err)

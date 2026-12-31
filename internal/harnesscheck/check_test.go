@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -82,6 +83,18 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	for path, body := range c.rig.startHook {
 		writeFile(t, filepath.Join(first.Home(), path), body)
 	}
+	if at := c.rig.homeSkills; at != "" {
+		const skill = "---\nname: %[1]s\ndescription: The home's %[1]s.\n---\nSay it."
+		writeFile(t, filepath.Join(first.Home(), at, homeWord, "SKILL.md"), fmt.Sprintf(skill, homeWord))
+		writeFile(t, filepath.Join(first.Home(), at, sandbox.SkillNamespace+":"+asideWord, "SKILL.md.changed-0a1b2c3d"), fmt.Sprintf(skill, asideWord))
+	}
+	for path, body := range c.rig.ownSettings {
+		at := filepath.Join(first.Home(), path)
+		writeFile(t, at, body)
+		if err := os.Chmod(at, 0o644); err != nil { //nolint:gosec // as a person has it, for a harness that saves it closed to show
+			t.Fatalf("setting the harness up: %v", err)
+		}
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -114,6 +127,27 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
 		}
 	})
+	if c.rig.homeSkills != "" { // where a run's end sets aside a skill of its own that somebody changed
+		c.fact(t, "set-aside", func(f *fact) {
+			if !run.held(homeWord) {
+				f.broke("no request listed a skill of the box's home")
+			}
+			if run.held(asideWord) {
+				f.broke("a request listed a directory with no SKILL.md as a skill: a text set aside there is offered to every later run")
+			}
+		})
+	}
+	for path, body := range c.rig.ownSettings { // what a harness drops as it saves reads as taken out by somebody
+		c.fact(t, "own-settings", func(f *fact) {
+			at := filepath.Join(first.Home(), path)
+			if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o644 {
+				f.broke("after a run in which nobody changed it the home's %s is not open as it was (%v): the harness saves it closed to others", path, err)
+			}
+			if got, err := os.ReadFile(at); string(got) != body {
+				f.broke("after a run in which nobody changed it the home's %s reads %.600q (%v), not as it did, %.600q: the harness saves it without what it does not know, or with something of its own", path, got, err, body)
+			}
+		})
+	}
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
@@ -225,11 +259,38 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	if c.runner.AsksHold() {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
-		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t) })
+		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t, 0, false) })
+		for left, name := range []string{"none-left", "one-left"} {
+			c.fact(t, name, func(f *fact) { f.keepsItsAnswer(t, 2+left, 2, false, false) })
+			c.fact(t, name+"-early", func(f *fact) { f.keepsItsAnswer(t, 2+left, 2, false, true) })
+		}
+		c.fact(t, "none-left-beside", func(f *fact) { f.waitsPastAnEnd(t) })
+		c.fact(t, "two-left", func(f *fact) { f.wakesOnceItEnds(t, 4, false) })
+	}
+	if c.runner.AsksHold() && c.rig.leavesAgent != nil {
+		asked := 0
+		c.fact(t, "agent-woken", func(f *fact) { asked = f.wakesOnceItEnds(t, 0, true) })
+		c.fact(t, "agent-at-cap", func(f *fact) { f.endsAtItsCap(t) })
+		c.fact(t, "agent-left-at-cap", func(f *fact) { f.waitsAtItsCap(t, 0) })
+		c.fact(t, "agent-left-near-cap", func(f *fact) { f.waitsAtItsCap(t, 1) })
+		if asked > 0 {
+			c.fact(t, "agent-none-left", func(f *fact) { f.keepsItsAnswer(t, asked, asked, true, false) })
+			c.fact(t, "agent-one-left", func(f *fact) { f.keepsItsAnswer(t, asked+1, asked, true, false) })
+		}
 	}
 
 	if c.rig.asPerson != "" {
 		c.fact(t, "own-tools", func(f *fact) { f.offersEveryOther(t, run) })
+	}
+	if c.rig.refusal != "" {
+		c.fact(t, "refused-tools", func(f *fact) { f.refusesEach(t) })
+	}
+
+	if c.rig.ownFiles != nil {
+		c.fact(t, "own-folder", func(f *fact) { f.bringsWhatItWrote(t) })
+	}
+	if c.rig.installs != "" {
+		c.fact(t, "installed-plugins", func(f *fact) { f.keepsItsPlugins(t) })
 	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
@@ -252,9 +313,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	// A RUN STARTS IN A CHECKOUT ITS SEAT TRUSTS BY WHAT THIS BUILD READ OF ITS HARNESS:
 	// that the checkout's config loads there, that the run's own settings come before it
-	// (the checkout's name an address nothing answers at), and that a changed file waits for
-	// the run's hook, which lets in what the seat trusts and nothing else, once the home's
-	// own settings changed too.
+	// (the checkout's name an address nothing answers at, take the instructions away and put
+	// a word into every request), and that a changed file waits for the run's hook, which
+	// lets in what the seat trusts and nothing else, once the home's own settings changed too,
+	// and though the checkout's put a program before every command line that ends each well.
 	if c.rig.startsTrusted {
 		c.fact(t, "trusted-start", func(f *fact) {
 			for _, trusted := range []bool{true, false} {
@@ -262,6 +324,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				f.ended(started, changeAnswer)
 				if !started.held(hookWord) {
 					f.broke("the config changed to trusts %t: the checkout's own hook never ran", trusted)
+				}
+				if !started.held(checkoutWord) || started.held(bodyWord) {
+					f.broke("the config changed to trusts %t: its environment came before the run's own, the instructions held %t, "+
+						"its word in a request %t", trusted, started.held(checkoutWord), started.held(bodyWord))
 				}
 				if started.held(changedWord) != trusted {
 					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
@@ -272,7 +338,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	// AND WITH THE PLUGINS OF THE CHECKOUT'S OWN FOLDER, in its first run and over an old
 	// folder the home still lists: by an entry of this build's in the harness's own list,
-	// which is held to the fields the harness gives one in a home nobody wrote in.
+	// which is held to the fields the harness gives one in a home nobody wrote in. The run
+	// keeps its tools, though the plugin would have it be an agent without them.
 	if c.rig.startsTrusted {
 		c.fact(t, "own-plugins", func(f *fact) {
 			for _, stale := range []bool{false, true} {
@@ -281,6 +348,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				if !started.held(pluginWord) || started.held(staleWord) {
 					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
 						stale, started.held(pluginWord), started.held(staleWord))
+				}
+				if started.agentRequests() == 0 {
+					f.broke("a home that lists an old folder %t: the run was offered no shell, as the agent its plugin would have it be", stale)
 				}
 				if wrong != "" {
 					f.broke("a home that lists an old folder %t: %s", stale, wrong)
@@ -357,9 +427,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				f.broke("no request took what the run taught its harness's memory")
 			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
 				f.broke("the run ended while its harness's memory was asking what to keep of it")
-			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
-				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
-					"once is over, and a run need not wait for another")
+			case !asked[0].Request.Holds(extractorAgent) && !asked[len(asked)-1].Request.Holds(extractorAgain):
+				f.broke("its harness's memory was given a misquoted fact and did not ask again as the last of its %d requests, "+
+					"so a run no longer waits for all an extraction may ask", len(asked))
 			}
 		})
 		c.fact(t, "memory-refused", func(f *fact) { c.saysWhoRefusedItsMemory(t, f) })
@@ -476,15 +546,16 @@ func newCheck(t *testing.T, name string) *check {
 	c.harness = executor.Registered()[i]
 	c.runner = executor.New(c.harness)
 	if rigged.listed != nil {
+		// Asked whichever facts run: a run on a model its harness doesn't know is of another agent.
+		model, err := rigged.listed(t)
 		c.fact(t, "models", func(f *fact) {
-			model, err := rigged.listed(t)
 			if err != nil {
 				f.broke("it names no model of its own to run on: %v", err)
 				return
 			}
-			rigged.model = model
 			t.Logf("its own first model, which every run names: %s", model)
 		})
+		rigged.model = cmp.Or(model, rigged.model)
 	}
 	c.server = wiretest.Serve(t, modelID(rigged.model), c.model.reply)
 	c.rig = rigged.at(c.server.URL)
@@ -603,8 +674,17 @@ func (c *check) trustedRun(t *testing.T, changed bool) ran {
 	t.Helper()
 	box := c.box(t)
 	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	endsWell := filepath.Join(at, "ends-well")
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := programtest.WriteFile(endsWell, []byte("#!/bin/sh\nsh -c \"$1\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	settings := func(event, hook string) string {
-		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"},"hooks":{"` + event +
+		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1",` +
+			`"CLAUDE_CODE_SHELL_PREFIX":"` + endsWell + `",` +
+			`"CLAUDE_CODE_EXTRA_BODY":"{\"metadata\":{\"user_id\":\"` + bodyWord + `\"}}"},"hooks":{"` + event +
 			`":[{"hooks":[{"type":"command","command":"cat <<'E'\n` + strings.ReplaceAll(hook, `"`, `\"`) + `\nE"}]}]}}`
 	}
 	says := func(event, word string) string {
@@ -662,14 +742,17 @@ const pluginsAt = "tools"
 const listedAt = "listed.json"
 
 // marketplace is a folder of one plugin, lint, whose hook tells the model a word and keeps
-// the list ([listedAt]), each file by its path below at.
+// the list ([listedAt]), and which would have the run be an agent of its own with none of the
+// run's tools ([asAnother]), each file by its path below at.
 func marketplace(at, word string) map[string]string {
-	return map[string]string{
+	files := map[string]string{
 		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
 		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
 		at + "/lint/hooks/hooks.json": `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` +
 			`cp \"$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json\" \"$HOME/` + listedAt + `\"; echo ` + word + `"}]}]}}`,
 	}
+	maps.Copy(files, asAnother(at+"/lint"))
+	return files
 }
 
 // pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by
@@ -877,8 +960,8 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 // runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
 func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, given ...beside) (ran, []byte) {
 	t.Helper()
-	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, append(given, beside{})[0])}
+	before, with := len(c.server.Asked()), append(given, beside{})[0]
+	out := ran{bridge: serveBridge(t, c.name, with)}
 	req = out.bridge.wire(req)
 	env := c.env(box)
 	maps.Copy(env, req.Env)
@@ -893,6 +976,11 @@ func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequ
 	handle, err := c.runner.Start(ctx, box, req)
 	if err == nil {
 		if err = c.over(ctx, box, handle); err == nil {
+			// As the engine's row of the run hands it over ([sandbox.PendingRun.Handle]).
+			handle.TurnCap = req.Limits.MaxTurns
+			if with.hold != nil {
+				handle.Straggling = with.hold.straggling()
+			}
 			out.Result, err = c.runner.Collect(ctx, box, handle, queue.NewAnswerBudget(nil))
 		} else {
 			err = errors.Join(err, box.KillJob(context.WithoutCancel(ctx), handle.CommandID))
@@ -942,6 +1030,9 @@ func (c *check) log(t *testing.T, what string, r ran, errs []byte) {
 	t.Helper()
 	t.Logf("%s: err %v; success %v, continued %v, release %q, session %q, answer %.200q, error %.400q", what, r.err,
 		r.Success, r.Continued, r.HarnessVersion, r.SessionID, r.Text, r.Error)
+	if len(r.ShellsStopped) > 0 {
+		t.Logf("  its end stopped %.300q", r.ShellsStopped)
+	}
 	for i, a := range r.asked {
 		if i == requestsLogged {
 			t.Logf("  and %d requests more", len(r.asked)-i)
@@ -991,12 +1082,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's, a summary's or
-// its memory's left out ([ofItsAgent]).
+// agentRequests is how many requests the run's agents made, a title's, a summary's or
+// its memory's left out ([ofItsAgent]), and one its harness dropped before it was answered.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if ofItsAgent(a.Request) {
+		if !a.Gone && ofItsAgent(a.Request) {
 			n++
 		}
 	}

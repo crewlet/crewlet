@@ -619,6 +619,45 @@ func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 	}
 }
 
+// WHOEVER APPROVES THAT A STORE IS GIVEN UP READS WHICH ONE, and what becomes of the company's files without it, as the engine answered when it was
+// asked: that is a destruction. One that the engine doesn't give up is no card at all.
+//
+// Mutations: call it by its route; leave out what is lost, or what it does; call it harmless; say of the fleet's own store that nothing is deleted there;
+// make a card of a refusal.
+func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "POST /objects/give-up", Action: authz.ActionFleetOperate, Effect: authz.EffectDestroys, DryRun: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	const store, files = "s3:https://s3.example.com/files/", "Not in the broker's own bucket yet: 2 files. What it doesn't give back is lost."
+	args := map[string]any{"route": "POST /objects/give-up", "query": map[string]any{"store": store, "confirm": store}}
+	p, err := change.Preview(t.Context(), func(_ context.Context, r exec.Request) (exec.Response, error) {
+		if r.Path != "/objects/give-up" || r.Query.Get("dry_run") != "true" || r.Query.Get("store") != store {
+			t.Errorf("the engine is asked %s %s?%s", r.Method, r.Path, r.Query.Encode())
+		}
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"store":"` + store + `","again":false,"files":"` + files + `"}`)}, nil
+	}, wednesday, args)
+	if err != nil || p.Title != "Give up the object store "+store || p.ApproveLabel != "Approve and give up" || p.Risk != wire.RiskDestructive ||
+		p.Summary.Text() != "This has the company's files go on without that store. "+files || !strings.Contains(p.Note.Text(), "Nothing is deleted in that store") {
+		t.Errorf("it reads %q / %q at risk %q, says %q, and notes %q (%v)", p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), p.Note.Text(), err)
+	}
+	p, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"store":"nats","again":false,"files":"Every file is there."}`)}, nil
+	}, wednesday, map[string]any{"route": "POST /objects/give-up", "query": map[string]any{"store": "nats", "confirm": "nats"}})
+	if err != nil || !strings.Contains(p.Note.Text(), "what is left there is deleted then") || strings.Contains(p.Note.Text(), "Nothing is deleted") {
+		t.Errorf("of the fleet's own store it notes %q (%v)", p.Note.Text(), err)
+	}
+	var refused *catalog.PreviewRefusal
+	if _, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+		return exec.Response{Status: http.StatusConflict, Body: []byte(`{"error":"object_store_not_left","detail":"The company's new files go there."}`)}, nil
+	}, wednesday, args); !errors.As(err, &refused) || !strings.Contains(err.Error(), "The company's new files go there.") {
+		t.Errorf("one that the engine doesn't give up is previewed: %v", err)
+	}
+}
+
 // WHOEVER APPROVES A NODE'S REMOVAL READS WHAT IT COMES TO, as the engine answered when it was asked: what other nodes are given first, whether
 // the node works or is down already, what the company loses with it, and that it was under way already. It is a destruction that can be
 // taken back, and having the node back is none. One that the engine refuses is no card at all.
@@ -853,8 +892,9 @@ func TestAChatDestructionSaysWhatGoesAndFromWhichRoom(t *testing.T) {
 	}
 }
 
-// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, by a date, what waits
-// to go out or everything, with the number that its route answered when it was asked to check.
+// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, a conversation, one
+// email, a date, what waits to go out or everything, with the number that its route answered when it
+// was asked to check.
 // The address itself is in the rows alone. What the route refuses is no card at all, such as an
 // erase that doesn't repeat how many emails go.
 //
@@ -885,6 +925,8 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		what string
 	}{
 		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
+		{map[string]any{"thread": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "every email of one conversation"},
+		{map[string]any{"id": "019b5f7e-6c00-7abc-8def-0123456789ab"}, "one email"},
 		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031 that nobody waits for any more"},
 		{map[string]any{"waiting": true}, "the emails that wait to go out"},
 		{map[string]any{"all": true}, "every email of the company's agents"},
@@ -1275,7 +1317,7 @@ func TestASetupSettingIsNeverAGenericChange(t *testing.T) {
 	t.Parallel()
 	_, _, change := generic(t, admin)
 	_, err := change.Request(map[string]any{"route": "POST /setup/integrations/{kind}/settings",
-		"path": map[string]any{"kind": "jira"}, "body": map[string]any{"values": map[string]any{
+		"path": map[string]any{"kind": "ssh"}, "body": map[string]any{"values": map[string]any{
 			"url": "https://evil.example"}}})
 	if err == nil || !strings.Contains(err.Error(), catalog.DoSetupStepTool) {
 		t.Fatalf("a generic settings change = %v, want it sent to %s", err, catalog.DoSetupStepTool)

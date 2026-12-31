@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -152,6 +153,11 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		Review:  spend.Review,
 		Tools:   worklet.CountTurnTools(workTools(spend.AllTools)),
 	}
+	if t.emailsHeld() != executorkeep.EmailNone {
+		// NO ACCOUNT OF A TURN THAT HELD AN EMAIL: whoever may read the task reads its card, and the
+		// words of such a turn are for whoever may read its agent's emails, who finds them on its trail.
+		charge.record.Summary, charge.record.Review = "", ""
+	}
 	// WHICH PHASE BROKE, only on a failed segment: a phase can fail and the
 	// turn still end otherwise (a person's stop is not a failure).
 	if charge.record.Outcome == string(phase.Failed) {
@@ -280,7 +286,7 @@ func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner
 type cardedCharge struct {
 	segmentCharge
 	// write is the tracker write the charge goes through; nil where there
-	// is nothing to charge: no Worklet item, or no writer on this node.
+	// is nothing to charge: no Worklet item, or a node that writes nothing.
 	write turnRecorder
 }
 
@@ -288,19 +294,16 @@ type cardedCharge struct {
 // to, its card fitted ([withCards]) and the writer it goes through; otherwise
 // nothing to write.
 //
-// The writer is [Engine.trackerHalves]' router, as every tool's write is,
+// The writer is [Engine.trackerUsedOrNot]'s router, as every tool's write is,
 // never a local writer: a node without `data` has none and asks a data node
 // holding the task, or a stateless seat's every charge would be dropped.
 func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	if !charge.onWorklet() {
 		return cardedCharge{segmentCharge: charge}
 	}
-	halves, ok := e.trackerHalves()
+	halves, ok := e.trackerUsedOrNot()
 	if !ok {
-		// NO WORKLET WRITER: the company moved its tracker off the engine
-		// while the turn ran, or the node is in a maintenance mode, which
-		// publishes nothing ([Engine.writers]). Nowhere to charge.
-		return cardedCharge{segmentCharge: charge}
+		return cardedCharge{segmentCharge: charge} // Nowhere to charge it.
 	}
 	charge = withCards(charge)
 	return cardedCharge{segmentCharge: charge, write: halves.as(builtin.Actor{

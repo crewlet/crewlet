@@ -93,7 +93,7 @@ func TestALostPassLeavesNothingInAReading(t *testing.T) {
 		answered <- reading{got, err}
 	}()
 	// THE FIRST PASS HAS TO GO FURTHER THAN ITS COPY DOES, which it learns once it has delivered
-	// all of it: a member is away, and the leader says that more is stored. The second doesn't.
+	// all of it: the leader says that more is stored. The second doesn't.
 	for _, further := range []bool{true, false} {
 		index, err := infos.Next(ctx)
 		if err != nil {
@@ -102,7 +102,6 @@ func TestALostPassLeavesNothingInAReading(t *testing.T) {
 		if err := index.Changed(func(info *server.StreamInfo) {
 			if further {
 				info.State.LastSeq++
-				info.Cluster = awayCluster()
 			}
 		}); err != nil {
 			t.Fatal(err)

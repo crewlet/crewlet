@@ -97,7 +97,6 @@ func TestALogIsReadPastAReplacedLeader(t *testing.T) {
 			put("before")
 			old := cutOff(t, ns, probeDomain().Name)
 			put("since")
-			log.proof.End() // what it heard from the leader as it was opened
 			old.Leads(t)
 			if got, err := read(t, log); err != nil || got != 2 {
 				t.Errorf("%s = %d, %v; want 2, stored since the leader that answered first was replaced", name, got, err)

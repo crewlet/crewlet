@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
 
@@ -21,7 +20,7 @@ import (
 //
 // `provision` runs the pass with a sink and the public base, which lets it
 // mint a credential and register a webhook. `check` runs the SAME pass with
-// neither, which makes it read-only.
+// no sink, which makes it read-only (check.go).
 //
 // Both write their outcome to the fleet status through the reconcile loop's
 // fold, so a pass run by hand never disagrees with the next tick. Refusals
@@ -42,34 +41,6 @@ type Status interface {
 	ForgetIntegration(ctx context.Context, kind integration.Kind) error
 }
 
-// provisionRequest is the body of POST /setup/integrations/{kind}/provision;
-// the check route reads none.
-//
-// It carried `seats` and `dry_run` and neither reached anything: no pass read
-// either field, so a caller asking for a dry run got a real one that created
-// accounts and minted tokens. See [setup.PassInput] for why they are gone
-// rather than stubbed.
-type provisionRequest struct {
-	// Recreate re-registers hooks with a fresh secret. DESTRUCTIVE across
-	// deployments ([setup.PassInput.Recreate]), so a pass takes it only
-	// when the caller sends it — and no dashboard screen does.
-	//
-	// The pass is handed it spelled as this field is ([recreateSwitch]).
-	Recreate bool `json:"recreate_webhooks"`
-	// OperatorCredential is the transient third-party app administrator credential
-	// a pass may need. Never stored, never logged, and zeroed as soon as
-	// the pass returns.
-	OperatorCredential string `json:"operator_credential"`
-}
-
-// recreateSwitch is how this route spells the switch for a fresh webhook
-// secret: the JSON name of [provisionRequest.Recreate], which is what a caller
-// of this route sent. A pass is handed it as the switch itself
-// ([provision.FreshSwitch]), so a refusal of the switch — over a secret the
-// company document holds as a literal — names the field this caller can
-// change rather than the command line's `-recreate-webhooks`.
-const recreateSwitch provision.FreshSwitch = "recreate_webhooks"
-
 // provision serves POST /setup/integrations/{kind}/provision.
 //
 // `secrets.write` ON TOP OF THE ROUTE'S VERB, asked before the body is read:
@@ -79,115 +50,67 @@ func (s *Service) provision(w http.ResponseWriter, r *http.Request) {
 	if !s.mayWriteCredentials(w, r) {
 		return
 	}
-	s.runPass(w, r, false)
-}
-
-// check serves POST /setup/integrations/{kind}/check.
-func (s *Service) check(w http.ResponseWriter, r *http.Request) {
-	s.runPass(w, r, true)
-}
-
-// runPass is both routes: the only difference is whether the pass is handed
-// the two things that let it write.
-func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool) {
-	kind := integration.Kind(r.PathValue("kind"))
-	if !s.passes.Serves(kind) {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeNotProvisionable, map[string]string{
-			"detail": "this build runs no provisioning pass for " + string(kind),
-			"hint": "its setup is the values on this surface; anything at the " +
-				"third-party app is done there or with the crewlet command line",
+	kind, state, ok := s.passOf(w, r)
+	if !ok {
+		return
+	}
+	// A PASS DOES NOT COLLECT INPUTS. Every value it needs is already in
+	// the document, so an incomplete configuration is refused with the
+	// list rather than run half way.
+	if missing := setup.Outstanding(state.Requirements); len(missing) > 0 {
+		names := make([]string, 0, len(missing))
+		for _, m := range missing {
+			names = append(names, m.Field)
+		}
+		httpjson.FailWithFields(w, http.StatusConflict,
+			httpjson.CodeRequirementsOutstanding, httpjson.Detail{
+				// THE FIELD NAMES, AS A LIST. A client puts each
+				// one beside the input it belongs to, which is
+				// what a sentence naming them cannot be used for.
+				"fields": names,
+				"hint": "supply these first; a pass writes at the third-party app and " +
+					"must not run against a half-configured integration",
+			})
+		return
+	}
+	in := s.readOnlyInput(setup.CauseProvision, attributionOf(r))
+	if in.WebhookBase == "" {
+		// A WRITING PASS WITH NO ADDRESS IS REFUSED BY NAME, rather
+		// than run to register nothing and report success.
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeNoExternalURL, map[string]string{
+			"config_path": s.webhookBaseKey,
+			"hint": "set `" + s.webhookBaseKey + "` in this node's Tier A " +
+				"file to the HTTPS address a vendor reaches this " +
+				"deployment on, and restart it; without one the pass can " +
+				"register no webhook",
 		})
 		return
 	}
-	fc, ok := s.companyFor(w, r, "no company configuration is active")
-	if !ok {
+	sink, err := s.sink(attributionOf(r))
+	if err != nil {
+		// A FAULT IN THIS NODE'S WIRING, never a deployment's posture:
+		// every node holds the keyring a sink seals under, so a sink
+		// that cannot be built is a process assembled without its
+		// secret store, which no wait and no setting clears. The
+		// detail goes to the log; the caller learns only that it
+		// failed.
+		log.ErrorContext(r.Context(), "setup_pass_not_started",
+			"integration", kind, "error", err.Error(),
+			"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	company := fc.company
-	state, ok := s.state(company, fc.roster, kind)
-	if !ok {
-		refuseKind(w, company, kind)
-		return
-	}
+	in.Sink = sink
 
-	var req provisionRequest
-	if !readOnly {
-		body, err := httpjson.ReadBody(w, r, MaxBody)
-		if err != nil {
-			httpjson.Refuse(w, err)
-			return
-		}
-		if len(body) > 0 {
-			if err := decode(body, &req); err != nil {
-				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
-					map[string]string{"detail": plainjson.Unreadable("the body", err)})
-				return
-			}
-		}
-		// A PASS DOES NOT COLLECT INPUTS. Every value it needs is either
-		// already in the document or asked for here as a transient
-		// credential, so an incomplete configuration is refused with the
-		// list rather than run half way.
-		if missing := setup.Outstanding(state.Requirements); len(missing) > 0 {
-			names := make([]string, 0, len(missing))
-			for _, m := range missing {
-				names = append(names, m.Field)
-			}
-			httpjson.FailWithFields(w, http.StatusConflict,
-				httpjson.CodeRequirementsOutstanding, httpjson.Detail{
-					// THE FIELD NAMES, AS A LIST. A client puts each
-					// one beside the input it belongs to, which is
-					// what a sentence naming them cannot be used for.
-					"fields": names,
-					"hint": "supply these first; a pass writes at the third-party app and " +
-						"must not run against a half-configured integration",
-				})
-			return
-		}
-	}
-
-	in := s.readOnlyInput()
-	in.Operator = req.OperatorCredential
-	if req.Recreate {
-		in.Recreate = recreateSwitch
-	}
-	if !readOnly {
-		if in.WebhookBase == "" {
-			// A WRITING PASS WITH NO ADDRESS IS REFUSED BY NAME, rather
-			// than run to register nothing and report success.
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeNoExternalURL, map[string]string{
-				"config_path": s.webhookBaseKey,
-				"hint": "set `" + s.webhookBaseKey + "` in this node's Tier A " +
-					"file to the HTTPS address a vendor reaches this " +
-					"deployment on, and restart it; without one the pass can " +
-					"register no webhook",
-			})
-			return
-		}
-		sink, err := s.sink(attributionOf(r))
-		if err != nil {
-			// A FAULT IN THIS NODE'S WIRING, never a deployment's posture:
-			// every node holds the keyring a sink seals under, so a sink
-			// that cannot be built is a process assembled without its
-			// secret store, which no wait and no setting clears. The
-			// detail goes to the log; the caller learns only that it
-			// failed.
-			log.ErrorContext(r.Context(), "setup_pass_not_started",
-				"integration", kind, "error", err.Error(),
-				"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
-			return
-		}
-		in.Sink = sink
-		in.By = attributionOf(r)
-	}
-
-	run, err := s.runHeld(r.Context(), kind, in)
-	// THE TRANSIENT CREDENTIAL IS DROPPED THE MOMENT THE PASS RETURNS.
-	// It can create accounts at the third-party app, and the difference between a
-	// one-time grant and a standing power is exactly how long it is held.
-	in.Operator = ""
-	req.OperatorCredential = ""
+	// DETACHED FROM THE CALLER: a pass WRITES AT THE VENDOR (it creates
+	// accounts, mints tokens and registers webhooks). Run on a request's own
+	// context, a browser tab closing or a reverse proxy hitting its read timeout
+	// cancels it mid-way, and what is left behind is an account created with no
+	// credential sealed, or a credential sealed with no pointer written. The next
+	// pass then either duplicates the account or reports a half-finished
+	// integration nobody asked for. Nothing about the operator's connection
+	// should decide that.
+	run, err := s.runHeld(context.WithoutCancel(r.Context()), kind, in, nil)
 	var unread leaseUnread
 	switch {
 	case errors.As(err, &unread):
@@ -222,32 +145,66 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		log.ErrorContext(r.Context(), "setup_pass_failed",
 			"integration", kind, "run", run.ID, "error", err.Error(),
 			"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-		httpjson.FailWithFields(w, http.StatusBadGateway,
-			httpjson.CodeVendorRefused, httpjson.Detail{
-				// THE WHOLE RUN, with its findings and attempts: a
-				// refusal detail is typed JSON rather than text, so
-				// the Findings tab renders the same record it would
-				// have read from the runs route.
-				"run": run,
-				// The run carries the third-party app's own sentence, which is what an
-				// operator needs. It is safe here because the one refusal that
-				// could quote a config value no longer does.
-				"hint": "the third-party app refused this pass; nothing it had already done " +
-					"is undone, and re-running is safe",
-			})
+		if refuseUnready(w, err) {
+			return
+		}
+		status, code, detail := passFault(err)
+		// THE WHOLE RUN, with its findings and attempts: a
+		// refusal detail is typed JSON rather than text, so
+		// the Findings tab renders the same record it would
+		// have read from the runs route. It carries the fault's own
+		// words, which quote no config value.
+		detail["run"] = run
+		detail["hint"] = "nothing this pass had already done is undone, and re-running is safe"
+		httpjson.FailWithFields(w, status, code, detail)
 		return
 	}
 	log.InfoContext(r.Context(), "setup_pass_ran",
-		"integration", kind, "run", run.ID, "read_only", readOnly,
+		"integration", kind, "run", run.ID, "read_only", false,
 		"findings", len(run.Findings),
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.Write(w, http.StatusOK, run)
 }
 
+// passOf is the integration a request asks for a pass of, as it stands, refusing
+// one this build runs no pass for and one the company does not have.
+func (s *Service) passOf(w http.ResponseWriter, r *http.Request) (integration.Kind, ToolState, bool) {
+	kind := integration.Kind(r.PathValue("kind"))
+	if !s.passes.Serves(kind) {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeNotProvisionable, map[string]string{
+			"detail": "this build runs no provisioning pass for " + string(kind),
+			"hint":   "its setup is the values on this surface; anything at the third-party app is done there",
+		})
+		return kind, ToolState{}, false
+	}
+	fc, ok := s.companyFor(w, r, "no company configuration is active")
+	if !ok {
+		return kind, ToolState{}, false
+	}
+	state, ok := s.state(r.Context(), fc.company, fc.roster, kind)
+	if !ok {
+		refuseKind(w, fc.company, kind)
+	}
+	return kind, state, ok
+}
+
+// passFault is what a pass that ended on err is answered with. NONE SAYS THAT THE APP
+// REFUSED: what it refuses is a finding of a pass that ran, and a person told so of an app
+// nobody reached goes to look for what is wrong with a key that works.
+func passFault(err error) (int, httpjson.Code, httpjson.Detail) {
+	if plain, ok := errors.AsType[*integration.Plain](err); ok && plain.Away() {
+		return http.StatusBadGateway, httpjson.CodeVendorUnreached, httpjson.Detail{"detail": plain.Says + " Try again."}
+	}
+	return http.StatusInternalServerError, httpjson.CodePassFailed, httpjson.Detail{}
+}
+
 // readOnlyInput is the input every pass starts from, and all a read-only one
-// gets: the address and the key it is read from, and nothing that writes.
-func (s *Service) readOnlyInput() setup.PassInput {
+// gets: who started it and by what, the address and the key it is read from, and
+// nothing that writes.
+func (s *Service) readOnlyInput(cause setup.Cause, by iam.Actor) setup.PassInput {
 	return setup.PassInput{
+		Cause: cause,
+		By:    by,
 		// THE ADDRESS EVERY RUN GETS, INCLUDING A READ-ONLY ONE. A vendor
 		// reads an empty base as "no public base URL" and reports
 		// ingress_blocked, and `check` persists its findings through the
@@ -276,24 +233,19 @@ func (e leaseUnread) Unwrap() error { return e.err }
 
 // runHeld runs one pass of kind under the surface's lease and records what it
 // found through the loop's fold: the check and provision routes' pass, and the
-// check every access sync ends in ([Service.recheck]), are one machine.
+// check every access sync ends in ([Service.recheck]), are one machine. ctx is
+// never a request's own, which ends with whoever asked.
+//
+// since, where it is set, answers since when a look is the pass asked for: where the
+// status has one that began then or later, no pass runs ([errLookedSince]). It is
+// called once, as the pass's turn comes.
 //
 // It answers the run and the pass's own error; [errSurfaceHeld] or a
-// [leaseUnread] where no pass ran; and [setup.ErrNoPass] for a kind this build
-// runs none for.
-func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.PassInput) (*setup.Run, error) {
-	// DETACHED FROM THE CALLER, then guarded, then bounded, in that order.
-	//
-	// A pass WRITES AT THE VENDOR: it creates accounts, mints tokens and
-	// registers webhooks. Run on a request's own context, a browser tab
-	// closing or a reverse proxy hitting its read timeout cancels it
-	// mid-way, and what is left behind is an account created with no
-	// credential sealed, or a credential sealed with no pointer written.
-	// The next pass then either duplicates the account or reports a
-	// half-finished integration nobody asked for. Nothing about the
-	// operator's connection should decide that.
-	detached := context.WithoutCancel(ctx)
-
+// [leaseUnread] where no pass ran; [errStopping] where this node's stop cut it
+// off; and [setup.ErrNoPass] for a kind this build runs none for.
+func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.PassInput,
+	since func() time.Time,
+) (*setup.Run, error) {
 	// THE GUARD IS TAKEN HERE AND HELD PAST THE RECORD: [setup.Runner.Execute]
 	// used to take it and give it back the moment the pass returned, leaving
 	// `s.record` below (the write carrying the phase, the findings and the
@@ -304,7 +256,7 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	// The context it returns carries [setup.PassDeadline], measured from the
 	// moment the lease was actually acquired rather than from here, so the
 	// margin inside [setup.LeaseTTL] is the whole minute.
-	bounded, release, held, err := s.passes.Hold(detached, kind)
+	bounded, release, held, err := s.passes.Hold(ctx, kind)
 	switch {
 	case err != nil:
 		return nil, leaseUnread{err: err}
@@ -313,10 +265,27 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	}
 	defer release()
 
+	// READ BEFORE THE PASS, whose outcome is written over this status or not
+	// at all: one read after it may be of a connection made meanwhile, which
+	// this pass never saw.
+	was, unread := s.currentState(bounded, kind)
+	switch {
+	case since == nil:
+	case unread != nil: // whether it was looked at since, nobody can say
+		return nil, leaseUnread{err: unread}
+	case !was.LastAttemptAt.Before(since()):
+		return nil, errLookedSince
+	}
+
 	run, err := s.passes.Execute(bounded, kind, in, uuid.NewString())
-	in.Operator = ""
 	if errors.Is(err, setup.ErrNoPass) {
 		return nil, err
+	}
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), setup.RecordDeadline)
+	defer cancelRecord()
+	if errors.Is(context.Cause(bounded), errStopping) {
+		s.cutOff(recordCtx, kind, was, unread)
+		return nil, errStopping
 	}
 
 	// THE STATUS IS WRITTEN WHETHER OR NOT THE PASS SUCCEEDED, through the
@@ -324,22 +293,36 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	// integration, and hiding it here would leave the screen showing the
 	// last good answer under a fresh timestamp.
 	//
-	// ON THE DETACHED CONTEXT, not the caller's. The pass was detached so a
-	// closing tab could not cancel a vendor write, and recording it on the
-	// request undid exactly half of that: the vendor work landed and was
-	// durable, and the record of it was cancelled with the connection.
-	// Bounded by [setup.RecordDeadline], which is the margin this lease
-	// deliberately keeps behind the pass: detaching removed the only
-	// cancellation this write had.
-	recordCtx, cancelRecord := context.WithTimeout(detached, setup.RecordDeadline)
-	defer cancelRecord()
-	s.record(recordCtx, kind, run, err)
+	// ON A CONTEXT OF ITS OWN, not the pass's, which may be over by now: the
+	// work at the vendor is durable, and the record of it has to be. Bounded by
+	// [setup.RecordDeadline], the margin this lease deliberately keeps behind
+	// the pass.
+	s.record(recordCtx, kind, was, unread, run, err)
 	return run, err
 }
 
+// cutOff leaves an integration whose check this node's stop cut off due at once,
+// so the loop of a node that is up makes the look a person asked for. What the
+// pass made of being cut off is no fact about the app, and is not recorded. One
+// never looked at (no row) is due already.
+func (s *Service) cutOff(ctx context.Context, kind integration.Kind, was integration.State, unread error) {
+	if unread != nil || was.Kind == "" {
+		return
+	}
+	was.NextAttemptAt = time.Time{}
+	if err := s.status.SaveIntegration(ctx, was); err != nil {
+		log.WarnContext(ctx, "setup_check_not_handed_on", "integration", kind, "error", err,
+			"detail", "the reconcile loop looks at the integration when it was due before")
+	}
+}
+
 // recheckAfter is the follow-up every access sync carries ([AccessSync.Then]).
-func (s *Service) recheckAfter(kind integration.Kind) func(context.Context) {
-	return func(ctx context.Context) { s.recheck(ctx, kind) }
+func (s *Service) recheckAfter(req AccessSync) func(context.Context) {
+	cause := setup.CauseAccess
+	if req.AfterSave && len(req.Asks) == 0 { // with one, somebody is back from the vendor
+		cause = setup.CauseSave
+	}
+	return func(ctx context.Context) { s.recheck(ctx, req.Kind, s.readOnlyInput(cause, req.By)) }
 }
 
 // recheck is what pressing Check now does, done by the engine once a sync of
@@ -351,11 +334,11 @@ func (s *Service) recheckAfter(kind integration.Kind) func(context.Context) {
 // answered when the sync started, and the tab reads the record this writes.
 // A surface another writer holds is left to that writer, whose own pass
 // records; a kind this build runs no pass for has nothing to look at.
-func (s *Service) recheck(ctx context.Context, kind integration.Kind) {
+func (s *Service) recheck(ctx context.Context, kind integration.Kind, in setup.PassInput) {
 	if !s.passes.Serves(kind) {
 		return
 	}
-	run, err := s.runHeld(ctx, kind, s.readOnlyInput())
+	run, err := s.runHeld(ctx, kind, in, nil)
 	switch {
 	case errors.Is(err, errSurfaceHeld):
 		log.InfoContext(ctx, "setup_access_recheck_deferred", "integration", kind,
@@ -413,23 +396,15 @@ func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, mod
 	}
 }
 
-// MaxRunsListed bounds the run listing.
-//
-// TEN, against the runner's own 32-run memory: this is a "what happened
-// recently here" list beside a Findings tab, and a pass is a heavy record —
-// every finding it observed, each with its own remedy. Ten is more history
-// than an operator scrolls and small enough that the list is one screen.
-const MaxRunsListed = 10
-
 // runs serves GET /setup/integrations/{kind}/runs.
 //
 // THE ROUTE THAT MADE THE OTHER ONE REACHABLE. `runs/{id}` could answer one
 // pass and nothing could name an id, so it was reachable only by a caller that
 // had just started a pass itself — an operator opening a Findings tab had no
-// way in. The listing is deliberately THIS NODE's: a pass is executed by
-// whichever node held the surface's lease and remembered in that node's own
-// process, so the answer says so rather than implying a fleet history it does
-// not have.
+// way in. The loop's passes are in it as well as those a person started. The
+// listing is deliberately THIS NODE's: a pass is executed by whichever node held
+// the surface's lease and remembered in that node's own process, so the answer
+// says so rather than implying a fleet history it does not have.
 func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 	kind := integration.Kind(r.PathValue("kind"))
 	if !kind.Valid() && !s.passes.Serves(kind) {
@@ -438,11 +413,11 @@ func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	recent := s.passes.Recent(kind, MaxRunsListed)
+	recent := s.passes.Recent(kind)
 	if recent == nil {
 		// AN EMPTY LIST, never null: a client rendering `runs.length`
 		// should not have to guard the field as well.
-		recent = []*setup.Run{}
+		recent = []setup.Run{}
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"runs": recent,
@@ -455,8 +430,8 @@ func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 
 // runByID serves GET /setup/integrations/{kind}/runs/{id}.
 func (s *Service) runByID(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.passes.Get(r.PathValue("id"))
-	if !ok || run.Kind != integration.Kind(r.PathValue("kind")) {
+	run, ok := s.passes.Get(integration.Kind(r.PathValue("kind")), r.PathValue("id"))
+	if !ok {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeRunNotFound, map[string]string{
 			"hint": "a run is remembered by the node that executed it, and only " +
 				"for the last few passes",
@@ -484,30 +459,35 @@ func (s *Service) currentState(
 	return state, err
 }
 
-// record folds a pass's outcome into the fleet's integration status.
-func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.Run, passErr error) {
+// record folds a pass's outcome into the fleet's integration status, over
+// current: the row this integration had as the pass began, so attempts and
+// settled-at carry across rather than resetting because a person pressed a
+// button. unread is why it could not be read.
+func (s *Service) record(
+	ctx context.Context, kind integration.Kind, current integration.State, unread error,
+	run *setup.Run, passErr error,
+) {
 	if run == nil {
 		return
 	}
 	now := s.now()
-	// The row this integration already has, so attempts and settled-at
-	// carry across rather than resetting because a person pressed a
-	// button.
-	current, err := s.currentState(ctx, kind)
-	if err != nil {
+	if unread != nil {
 		// NOTHING IS WRITTEN. See [Service.currentState]: without the
 		// prior row this would save a state built from an empty one,
 		// erasing the attempts, the cadence and the address the surface
 		// had. The pass itself happened and its work is durable; what is
 		// lost is the record of it, which the loop's next tick rebuilds.
 		log.WarnContext(ctx, "setup_status_unreadable",
-			"integration", kind, "error", err,
+			"integration", kind, "error", unread,
 			"detail", "the pass ran; its outcome is not recorded, and the "+
 				"loop's next tick reports it")
 		return
 	}
 	integration.LogWhole(ctx, kind, run.Findings, passErr)
-	next, forget := integration.Observe(current, kind, run.Findings, passErr, now)
+	// AS OF WHEN THE PASS BEGAN, which is what the loop writes of its own: a look can't
+	// have seen what changed at the app after that, and a check asks for one that began
+	// since ([CheckAsked]).
+	next, forget := integration.Observe(current, kind, run.Findings, passErr, run.StartedAt)
 	next.Module = s.passes.Module(kind)
 	// THE ADDRESS THIS PASS RAN AGAINST, and only where this pass is what
 	// keeps that address current — the same three-way rule the loop applies,
@@ -523,9 +503,8 @@ func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.
 	}
 	// The SAME cadence the loop computes, so the next tick is due when the
 	// loop would have made it due. A pass by hand changes what is true, not
-	// how often the engine looks.
-	next.NextAttemptAt = now.Add(integration.Schedule{}.WithDefaults().
-		Next(next.Report, next.Attempts))
+	// how often the engine looks ([integration.Observe]).
+	next.Again(s.nextLook(next, now))
 	if err := s.status.RecordPass(ctx, next); err != nil {
 		// The pass happened and its work at the third-party app is durable. What is
 		// lost is the record, so the loop re-runs a pass with nothing left

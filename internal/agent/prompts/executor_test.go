@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // contains fails unless every want appears in got, naming the first that does
@@ -353,7 +354,8 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 		t.Error("the note changed the prompt beyond its own line")
 	}
 	section, _ := slice(BuildExecutor(lead(), in), KeyYourMemory)
-	if at := strings.Index(section, memoryKept); at < 0 || strings.Trim(section[at+len(memoryKept):], "\n") != "" {
+	const kept = memoryKept + spanEmails // the reference is offered the email tools
+	if at := strings.Index(section, kept); at < 0 || strings.Trim(section[at+len(kept):], "\n") != "" {
 		t.Errorf("with no note, your_memory is %q, want what the memory is last", section)
 	}
 	in.Memory.Elsewhere = elsewhere
@@ -433,8 +435,12 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 // the seat judges what of one person's material it passes to another, naming
 // its memory only where a harness or its vendor keeps one.
 //
-// Mutation: drop the rule from any variant, or name a memory where none is
-// kept, and a case goes red.
+// AND WITH EMAIL, WHAT OF IT A TURN DOESN'T SEE: the engine keeps a session that
+// holds an email from a turn that may not see it, and a seat that isn't told so
+// would say that there was none.
+//
+// Mutation: drop either rule from any variant, name a memory where none is
+// kept, or speak of email where the run is offered none, and a case goes red.
 func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -446,12 +452,21 @@ func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
 		"a vendor that keeps its own": {SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
 			"Your sessions and memory " + spanPeople},
 	} {
-		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
-		if !ok {
-			t.Fatalf("%s: no your_memory section", name)
-		}
-		if n := strings.Count(section, spanPeople); n != 1 || !strings.Contains(section, tc.rule) {
-			t.Errorf("%s: your_memory says the rule %d times, want once as %q:\n%s", name, n, tc.rule, section)
+		for _, offered := range [][]string{nil, {toolname.SendEmail, toolname.CloseEmail}} {
+			section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory, OfferedTools: offered}), KeyYourMemory)
+			if !ok {
+				t.Fatalf("%s: no your_memory section", name)
+			}
+			rule := tc.rule
+			if offered != nil {
+				rule += spanEmails
+			}
+			if n := strings.Count(section, spanPeople); n != 1 || !strings.Contains(section, rule) {
+				t.Errorf("%s: your_memory says the rule %d times, want once as %q:\n%s", name, n, rule, section)
+			}
+			if told := strings.Contains(section, "email"); told != (offered != nil) {
+				t.Errorf("%s: offered %v, your_memory speaks of email: %v\n%s", name, offered, told, section)
+			}
 		}
 	}
 }

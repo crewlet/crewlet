@@ -32,6 +32,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "MutationRecord.WorkingFor", Path: []string{"working_for"}},
 	{Name: "RecordEnvelope.Op take", Path: []string{"op"}, Equals: string(OpTake)},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "WorkingFor.WordsOf", Path: []string{"working_for", "words_of"}},
 	{Name: "ReceiptTake.As handed_back", Op: string(OpTake),
 		Path: []string{"mutation", "as"}, Equals: string(TakenHandedBack)},
 	{Name: "ReceiptTake.As stopped", Op: string(OpTake),

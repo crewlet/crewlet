@@ -7,10 +7,13 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -52,8 +55,19 @@ type fakeReanchorNode struct {
 	// reanchorLacking is why the status says a reanchor takes -force on a log each
 	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
 	reanchorLacking string
-	reanchorOwnCopy bool
-	report          *statelog.Report
+
+	// reanchorElsewhere is why it says that another node comes first.
+	reanchorElsewhere string
+
+	// reanchorLeavesOut is what it says of later records that build on a loss.
+	reanchorLeavesOut string
+	// reanchorGivesBack is what it says a loss gives back.
+	reanchorGivesBack string
+	reanchorOwnCopy   bool
+
+	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
+	reanchorSnapshot *engine.OwnSnapshot
+	report           *statelog.Report
 
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
@@ -106,8 +120,20 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		if n.reanchorLacking != "" {
 			body["lacking"] = n.reanchorLacking
 		}
+		if n.reanchorElsewhere != "" {
+			body["read_elsewhere"] = n.reanchorElsewhere
+		}
+		if n.reanchorLeavesOut != "" {
+			body["leaves_out"] = n.reanchorLeavesOut
+		}
+		if n.reanchorGivesBack != "" {
+			body["gives_back"] = n.reanchorGivesBack
+		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
+		}
+		if n.reanchorSnapshot != nil {
+			body["own_snapshot"] = n.reanchorSnapshot
 		}
 		reply(w, body)
 	})
@@ -131,6 +157,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		}
 		if n.reanchorEvicted > 0 {
 			answer["void_of_evicted"], answer["newest_void"] = n.reanchorEvicted, discardedRecord()
+			answer["void_writers"] = []string{"node-c", "node-d"}
 		}
 		maps.Copy(answer, n.reanchorMore)
 		if n.reanchorOver > 0 {
@@ -284,10 +311,46 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 		t.Errorf("the command isn't offered after the logs:\n%s", said)
 	}
 
+	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
+	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
+	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
+	node.reanchorGivesBack = "Go through who lost access lately"
+	said = prompt()
+	at := -1
+	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
+		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		next := strings.Index(said, want)
+		if next <= at {
+			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
+		}
+		at = next
+	}
+
+	// NOR IS ANYBODY THE FURTHEST BESIDE A ROW THAT CAN'T BE READ, and it says how that node's reads again.
+	lost := node.report.Domains[0].LostRecords
+	node.report.Domains[0].LostRecords = append(slices.Clone(lost), statelog.RowsReach{NodeID: "node-d", Rows: statelog.RowsUnread})
+	said = prompt()
+	if !regexp.MustCompile(`node-d +\? +unknown, its row can't be read\n`).MatchString(said) {
+		t.Errorf("the prompt doesn't show that nobody knows how far node-d's rows reach:\n%s", said)
+	}
+	if !strings.Contains(said, "may reach further than every other here. Start it") || !strings.Contains(said, "gone for good, evict it") {
+		t.Errorf("the prompt doesn't say how node-d's row reads again:\n%s", said)
+	}
+	node.report.Domains[0].LostRecords = lost
+
 	// NO COMMAND WHERE NONE GETS THROUGH.
 	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
 	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
+	}
+	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
+	for _, refused := range []string{node.reanchorCase, "-"} {
+		node.reanchorCase = refused
+		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") {
+			t.Errorf("a refusal that sends to evict leaves out what else goes:\n%s", said)
+		}
 	}
 }
 
@@ -438,10 +501,59 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	}
 }
 
+// WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to take a snapshot, or
+// whoever runs it goes looking for the nodes that would have to take this one's snapshot.
+//
+// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
+func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
+	t.Parallel()
+	node := newFakeReanchorNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	node.reanchorCase, node.reanchorCursor = string(statelog.ReanchorServed), 30
+	node.reanchorMore = map[string]any{"served_by": []string{"node-b", "node-c"}, "read_before": statelog.HeldRecord{
+		StreamCreatedAt: time.Unix(1700000000, 0), Seq: 41, StoredAt: time.Unix(1700000041, 0)}}
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+	if err == nil || !strings.Contains(stdout, "ANOTHER NODE SERVES IT AS IT IS") || !strings.Contains(stdout, "after sequence 30") ||
+		strings.Contains(stdout, "adopts a snapshot") {
+		t.Errorf("unconfirmed it answers %v and says:\n%s", err, stdout)
+	}
+	confirmed := []string{"retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard"}
+	stdout, _, err = cli(t, confirmed...)
+	if err != nil || !strings.Contains(stdout, "node-b and node-c serve it now") || !strings.Contains(stdout, "No generation was opened") ||
+		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") || strings.Contains(stdout, "NO NODE CAN WRITE") {
+		t.Errorf("confirmed it answers %v and says:\n%s", err, stdout)
+	}
+	if strings.Contains(stdout, "email") {
+		t.Errorf("it speaks of email, which wasn't stopped:\n%s", stdout)
+	}
+	// Forced past a node's rows, it isn't done: the answer says who can write, and what is still to be run.
+	node.reanchorMore["writes_wait_on"] = []string{"node-d"}
+	if stdout, _, err = cli(t, append(confirmed, "-force")...); err != nil || !strings.Contains(stdout, "NO NODE CAN WRITE TO CREWLET_TRACKER_LOG YET") ||
+		!strings.Contains(stdout, "on node-b, or stop it, "+statelog.MoveAside) || !strings.Contains(stdout, "crewlet retention evict node-d -confirm node-d\n") {
+		t.Errorf("forced past node-d it answers %v and says:\n%s", err, stdout)
+	}
+	delete(node.reanchorMore, "writes_wait_on")
+	const unread = "node-x's row in the positions register can't be read, so nobody can say how far it had read"
+	if strings.Contains(stdout, unread) {
+		t.Errorf("it speaks of a row that can't be read, and there is none:\n%s", stdout)
+	}
+	node.reanchorMore["rows_unread"] = []string{"node-x"}
+	if stdout, _, err = cli(t, append(confirmed, "-force")...); err != nil || !strings.Contains(stdout, unread) {
+		t.Errorf("past a row that can't be read it answers %v and says:\n%s", err, stdout)
+	}
+	delete(node.reanchorMore, "rows_unread")
+	delete(node.reanchorMore, "read_before")
+	node.reanchorMore["email_stopped"] = true
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||
+		!strings.Contains(stdout, "take and send no email until") {
+		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
+	}
+}
+
 // A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
 // words of a restore, and how much the evicted nodes had written there.
 //
-// Mutations: call it written after the restore; leave the evicted ones' count out, or their newest.
+// Mutations: call it written after the restore; leave the evicted ones' count out, their names, or their newest.
 func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 	t.Parallel()
 	for _, which := range []string{"abandoned", "recreated"} {
@@ -455,7 +567,9 @@ func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 		stdout, _, err = cli(t, "retention", "reanchor", base,
 			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
 		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
-			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes, which evicting them gave up; the newest was ") ||
+			!strings.Contains(stdout, "op-b-1") ||
+			!strings.Contains(stdout, `It also skips 3 records by evicted nodes ("node-c" and "node-d"). Evicting them gave up all `+
+				"that only they had, what they wrote before the eviction too; the newest was ") ||
 			strings.Contains(stdout, "after the restore") {
 			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
 		}
@@ -478,7 +592,7 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 		"in the open one": {says: []string{"in the generation that was open already"}, not: "email"},
 		"in the next one": {over: 2, holders: []string{"node-b", "node-c"},
 			says: []string{"through every record of generation 2",
-				"If node-b or node-c comes back from generation 2 now, it takes this node's rows"}, not: "open already"},
+				"If node-b or node-c comes back now, it takes this node's rows"}, not: "open already"},
 		"in the next one, with nobody seen there": {over: 2,
 			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
 				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},

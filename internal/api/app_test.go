@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -214,6 +213,10 @@ type emailState engine.EmailState
 
 func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState(s), nil
+}
+
+func (s emailState) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
+	return s.Budgets, nil
 }
 
 // EmailIsOff is off where a case has a reason why.
@@ -547,14 +550,8 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Claims == nil {
 		opts.Inbound.Claims = fleet
 	}
-	if opts.Inbound.Secrets == nil {
-		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
-	}
 	if opts.Inbound.SettingsAt == nil {
 		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
-	}
-	if opts.Inbound.CloudIDs == nil {
-		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
 	}
 	if opts.Config == nil {
 		opts.Config = noRoutes{}
@@ -599,9 +596,6 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.Backup == nil {
 		opts.Backup = &fakeBackup{}
-	}
-	if opts.Objects == nil {
-		opts.Objects = &fakeMigrator{}
 	}
 	if opts.Nodes == nil {
 		opts.Nodes = &fakeNodeGate{}
@@ -657,7 +651,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.SettingsAt",
 		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "NodeRemovals", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {

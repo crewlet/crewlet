@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -18,9 +19,9 @@ import (
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 func TestSchemaGenerates(t *testing.T) {
@@ -163,7 +164,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// set internal/browser holds and the admission rule reads.
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
-		{"Chat", "backend", strs(ChatBackends)},
 		{"Chat", "typing_status", strs(WorkingStatuses)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
@@ -1102,17 +1102,20 @@ units:
 			name: "a week ceiling seven days already reach", tier: TierCompany,
 			yaml: "name: Acme\ntoken_budget: {day: 100, week: 700}\n",
 		},
-		// EVERY VENDOR BLOCK IS SERVED NOW, so what these cases pin is
-		// the other direction: neither layer may refuse a config the
-		// engine boots on. The schema because it would underline a
-		// working file, the validator because the engine runs it.
+		// THE OTHER DIRECTION: neither layer may refuse a config the engine
+		// boots on. The schema because it would underline a working file, the
+		// validator because the engine runs it.
 		//
-		// The knowledge base, and its own read scope beside it — a scope
-		// with no backend is a validator rule a JSON Schema cannot
-		// express, because it turns on a block's mere presence.
+		// A connected app as the knowledge base, with its read scope, and one
+		// as the tracker: the names are the company's own, so no enum holds
+		// them.
 		{
-			name: "a confluence knowledge base", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", token: t, webhook_secret: s}\nknowledge:\n  scope: [HANDBOOK]\n",
+			name: "a knowledge base in a connected app", tier: TierCompany,
+			yaml: "name: Acme\n" + onVendorChat + "knowledge: {backend: lounge, scope: [HANDBOOK]}\n",
+		},
+		{
+			name: "a tracker in a connected app", tier: TierCompany,
+			yaml: "name: Acme\n" + onVendorChat + "tracker: {backend: lounge}\n",
 		},
 		// GITLET, a branch rule gating its merges with every field of its gate:
 		// neither layer may refuse it.
@@ -1143,22 +1146,6 @@ units:
 			yaml: "name: Acme\nroles:\n  - {name: Dev, handle: dev}\ncode:\n  backend: gitlet\n  repos:\n" +
 				"    - name: web\n      owner: {seat: dev}\n      protect:\n        - {branch: main, checks: [unit, unit]}\n",
 		},
-		// The Atlassian tracker, which IS served: a Cloud site named by its
-		// cloud id, delivering through the Forge app. Neither layer may
-		// refuse it — the schema because it would underline a working file,
-		// the validator because the engine boots on it.
-		{
-			name: "a jira cloud site behind a forge app", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  jira: {cloud_id: acme-cloud, token: \"${T}\"}\n  forge_app_id: acme-forge\n",
-		},
-		// The url-or-cloud-id rule is a validator one: a JSON Schema can
-		// express "one of these two" only by restructuring the object, and
-		// the restructured shape gives an author a worse message than the
-		// error does.
-		{
-			name: "a jira block naming its instance twice", tier: TierCompany, validatorOnly: true,
-			yaml: "name: Acme\nintegrations:\n  jira: {url: \"https://jira.example.com\", cloud_id: acme-cloud, token: t, webhook_secret: s}\n",
-		},
 		{
 			// validatorOnly, and for one reason: the schema cannot express
 			// "this setting needs that backend" — the rule turns on a value
@@ -1184,9 +1171,9 @@ units:
 				"    default_channel_private: true\n",
 		},
 		{
-			name: "a chat backend that is a product name", tier: TierCompany,
-			editorCatches: true,
-			yaml:          "name: Acme\nchat: {backend: lounge}\n",
+			// NO LIST AN EDITOR COULD HOLD: a chat may be a connection, by its name.
+			name: "a chat backend the company is not connected to", tier: TierCompany, validatorOnly: true,
+			yaml: "name: Acme\nchat: {backend: lounge}\n",
 		},
 		// A UNIT CHANNEL IS AN ADDRESS, and the pattern is on the field, so
 		// an editor catches the `#` an author renders it with before the
@@ -1430,26 +1417,24 @@ func TestALengthBoundLeavesAReferenceBesideItUnbounded(t *testing.T) {
 	}
 }
 
-// A KEYRING KEY'S ID IS BOUNDED WHERE A SEALED STREAM CAN NAME IT, in the
-// validator and in the artifact alike: a sealed stream's header names its key
-// in one length byte (secrets.MaxStreamKeyIDBytes), and an id past it refused
-// the whole keyring at a node's first capture of an executor session, after
-// `crewlet validate` and the boot had both passed it.
+// A KEYRING KEY'S ID IS BOUNDED, in the validator and in the artifact alike: the
+// record of the fleet's keys names it in each seal, and an id that it has no room
+// for would be refused by a start that `crewlet validate` had passed.
 //
 // Mutation: drop the length check from Secrets.validate and a 256-character
 // id validates; drop the tag's maxlen and the artifact admits it.
-func TestAKeyringKeyIDIsBoundedWhereASealedStreamCanNameIt(t *testing.T) {
+func TestAKeyringKeysIDIsBounded(t *testing.T) {
 	t.Parallel()
 	keyring := func(id string) *Secrets {
 		return &Secrets{ActiveKeyID: id, Keys: []SecretKey{{ID: id, Material: TestKeyMaterial}}}
 	}
-	if err := keyring(strings.Repeat("k", secrets.MaxStreamKeyIDBytes)).validate(Path{"secrets"}); err != nil {
-		t.Fatalf("an id of %d characters was refused: %v", secrets.MaxStreamKeyIDBytes, err)
+	if err := keyring(strings.Repeat("k", MaxSecretKeyID)).validate(Path{"secrets"}); err != nil {
+		t.Fatalf("an id of %d characters was refused: %v", MaxSecretKeyID, err)
 	}
-	err := keyring(strings.Repeat("k", secrets.MaxStreamKeyIDBytes+1)).validate(Path{"secrets"})
+	err := keyring(strings.Repeat("k", MaxSecretKeyID+1)).validate(Path{"secrets"})
 	if err == nil || !strings.Contains(err.Error(), "secrets.keys[0].id") {
 		t.Fatalf("an id of %d characters: %v, want a refusal naming secrets.keys[0].id",
-			secrets.MaxStreamKeyIDBytes+1, err)
+			MaxSecretKeyID+1, err)
 	}
 	defs, _ := schemaDoc(t, TierBootstrap)["$defs"].(map[string]any)
 	key, _ := defs["SecretKey"].(map[string]any)
@@ -1462,9 +1447,8 @@ func TestAKeyringKeyIDIsBoundedWhereASealedStreamCanNameIt(t *testing.T) {
 			bound = own["maxLength"]
 		}
 	}
-	if got, _ := bound.(float64); int(got) != secrets.MaxStreamKeyIDBytes {
-		t.Errorf("the schema bounds a key id at %v and a sealed stream names at most %d",
-			bound, secrets.MaxStreamKeyIDBytes)
+	if got, _ := bound.(float64); int(got) != MaxSecretKeyID {
+		t.Errorf("the schema bounds a key id at %v and the validator at %d", bound, MaxSecretKeyID)
 	}
 }
 
@@ -1593,8 +1577,26 @@ func validateTier(tier Tier, doc string, env map[string]string) error {
 		_, err := ParseBootstrap([]byte(doc), NewResolver(MapSource(env)))
 		return err
 	}
-	_, err := ParseCompany([]byte(doc))
-	return err
+	company, err := ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		return err
+	}
+	if err := company.AttachModules(context.Background(), ableApp{}); err != nil {
+		return err
+	}
+	return company.Validate()
+}
+
+// ableApp is the made-up chat as an app that keeps work and pages too, so a document may
+// name its connection for each.
+type ableApp struct{ loungePackage }
+
+func (a ableApp) Definition(ctx context.Context, name string, m Module) (*module.Definition, error) {
+	d, err := a.loungePackage.Definition(ctx, name, m)
+	if err == nil {
+		d.Jobs.Tracker, d.Jobs.Knowledge = &module.Tracker{}, &module.Knowledge{}
+	}
+	return d, err
 }
 
 func schemaDoc(t *testing.T, tier Tier) map[string]any {

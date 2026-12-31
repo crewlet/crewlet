@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -74,12 +75,12 @@ type Change struct {
 
 	// Items are what the change names: scope entries, a permission's name,
 	// tool names, a setup step's name.
-	Items []string `json:"items,omitempty"`
+	Items []string `json:"items,omitempty" untrusted:"name"`
 
 	// From and To are the values either side, as a person reads them: level
 	// names, a permission's grant, a tool state.
-	From string `json:"from,omitempty"`
-	To   string `json:"to,omitempty"`
+	From string `json:"from,omitempty" untrusted:"name"`
+	To   string `json:"to,omitempty" untrusted:"name"`
 
 	// Line is what the seat is told, at most [MaxLineBytes].
 	Line string `json:"line"`
@@ -143,18 +144,19 @@ func DiffFor(old, now Snapshot, audience Audience) []Change {
 	old, now = old.at(level), now.at(level)
 	var out []Change
 	out = append(out, integrationChanges(old, now, v)...)
-	out = append(out, serverChanges(old.MCP, now.MCP, v)...)
-	out = append(out, foldedChange(ChangeServerAdded, ChangeServerRemoved, "Tool servers",
-		old.MCP, now.MCP, old.MCPMore, now.MCPMore, old.MCPDigest, now.MCPDigest,
-		"tool servers changed past the ones "+v.told+" by name.")...)
-	out = append(out, policyChanges(old.Policies, now.Policies)...)
-	out = append(out, foldedChange(ChangePolicyAdded, ChangePolicyRemoved, "Policy",
-		old.Policies, now.Policies, old.PoliciesMore, now.PoliciesMore, old.PoliciesDigest, now.PoliciesDigest,
-		"the company's policies changed past the ones "+v.told+" here; "+v.your+" system prompt holds them all.")...)
-	out = append(out, setupChanges(old.Setup, now.Setup)...)
-	out = append(out, foldedChange(ChangeSetupStepModified, ChangeSetupStepModified, "Box setup",
-		old.Setup, now.Setup, old.SetupMore, now.SetupMore, old.SetupDigest, now.SetupDigest,
-		"steps changed past the ones "+v.told+" by name.")...)
+	out = append(out, serverChanges(old, now, capsAt(level).tools, v)...)
+	out = append(out, foldedChange(Change{Kind: ChangeServerAdded, Vendor: "Tool servers"}, ChangeServerRemoved,
+		tally{len(old.MCP) + old.MCPMore, old.MCPDigest}, tally{len(now.MCP) + now.MCPMore, now.MCPDigest},
+		"they changed", "")...)
+	out = append(out, policyChanges(old, now)...)
+	out = append(out, foldedChange(Change{Kind: ChangePolicyAdded, Vendor: "Policy"}, ChangePolicyRemoved,
+		tally{len(old.Policies) + old.PoliciesMore, old.PoliciesDigest},
+		tally{len(now.Policies) + now.PoliciesMore, now.PoliciesDigest},
+		"the company's policies changed", "; "+v.your+" system prompt holds them all")...)
+	out = append(out, setupChanges(old, now)...)
+	out = append(out, foldedChange(Change{Kind: ChangeSetupStepModified, Vendor: "Box setup"}, ChangeSetupStepModified,
+		tally{len(old.Setup) + old.SetupMore, old.SetupDigest}, tally{len(now.Setup) + now.SetupMore, now.SetupDigest},
+		"its steps changed", "")...)
 	out = append(out, boxChanges(old, now, v)...)
 	for i := range out {
 		out[i].Line = textcut.Within(out[i].Line, MaxLineBytes)
@@ -226,46 +228,83 @@ func integrationChanges(old, now Snapshot, v voice) []Change {
 // grantChanges is each grant the credential gained or lost beside its level,
 // told once. A grant whose lapse moved is the same grant.
 func grantChanges(base Change, was, is Integration, v voice) []Change {
-	key := func(line string) string { k, _, _ := strings.Cut(line, " until "); return k }
-	had := map[string]bool{}
-	for _, line := range was.Grants {
-		had[key(line)] = true
-	}
-	has := map[string]bool{}
+	had, has := grantNames(was.Grants), grantNames(is.Grants)
+	added := lacking(has, had, was.GrantsMore)
 	var out []Change
 	for _, line := range is.Grants {
-		has[key(line)] = true
-		if had[key(line)] {
+		if !slices.Contains(added, grantNamed(line)) {
 			continue
 		}
 		c := base
-		c.Kind, c.Items = ChangeGrantAdded, []string{key(line)}
+		c.Kind, c.Items = ChangeGrantAdded, []string{grantNamed(line)}
 		c.Line = fmt.Sprintf("%s: %s Crewlet grant now adds %s beside %s level.", base.Vendor, v.your, line, v.your)
 		out = append(out, c)
 	}
-	for _, line := range was.Grants {
-		if has[key(line)] {
-			continue
-		}
+	for _, name := range lacking(had, has, is.GrantsMore) {
 		c := base
-		c.Kind, c.Items = ChangeGrantRemoved, []string{key(line)}
-		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, key(line), v.your)
+		c.Kind, c.Items = ChangeGrantRemoved, []string{name}
+		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, name, v.your)
 		out = append(out, c)
 	}
-	return out
+	base.Kind = ChangeGrantAdded
+	now := len(is.Grants) + is.GrantsMore
+	return append(out, foldedChange(base, ChangeGrantRemoved,
+		tally{len(was.Grants) + was.GrantsMore, was.GrantsDigest}, tally{now, is.GrantsDigest},
+		fmt.Sprintf("what %s Crewlet grant adds beside %s level changed", v.your, v.your),
+		fmt.Sprintf("; %s %s there", v.hold, count(now, "permission")))...)
+}
+
+// lacking is what a names that b is known not to hold, sorted. b is a sorted list with
+// more entries folded behind those it shows: A NAME THAT WOULD STAND THERE MAY BE HELD
+// STILL, pushed past the fold by another, so it is told neither as gone nor as new, and
+// [foldedChange] says that the list changed.
+func lacking(a, b []string, more int) []string {
+	return slices.DeleteFunc(minus(a, b), func(name string) bool {
+		return more > 0 && (len(b) == 0 || name > b[len(b)-1])
+	})
+}
+
+// grantNames is the grants lines name, sorted.
+func grantNames(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, grantNamed(line))
+	}
+	return sortedSet(out)
+}
+
+// grantNamed is a grant's line ([Integration.Grants]) up to when it lapses: which
+// permission, and where. A name that holds " until " is in quotes, which are passed over.
+func grantNamed(line string) string {
+	for i := 0; i < len(line); i++ {
+		if strings.HasPrefix(line[i:], " until ") {
+			return line[:i]
+		}
+		if quoted, err := strconv.QuotedPrefix(line[i:]); err == nil && line[i] == '"' {
+			i += len(quoted) - 1
+		}
+	}
+	return line
 }
 
 // grantedAt is " at <level>, in <scope>" for a lane just granted.
 func grantedAt(in Integration) string {
 	var b strings.Builder
 	if in.LevelName != "" {
-		b.WriteString(" at " + in.LevelName)
+		b.WriteString(" at " + in.levelSaid())
 	}
-	if len(in.Scope) > 0 {
+	where := scopeList(in.Scope, in.ScopeLabels)
+	switch {
+	case len(in.Scope) > 0 && in.ScopeMore > 0:
+		where += fmt.Sprintf(", and %d more", in.ScopeMore)
+	case in.ScopeMore > 0:
+		where = fmt.Sprintf("%d scope entries", in.ScopeMore)
+	}
+	if where != "" {
 		if b.Len() > 0 {
 			b.WriteString(",")
 		}
-		b.WriteString(" in " + scopeList(in.Scope, in.ScopeLabels))
+		b.WriteString(" in " + where)
 	}
 	return b.String()
 }
@@ -279,10 +318,8 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.From, c.To = ChangeLevel, nameOr(was.LevelName, was.Level), nameOr(is.LevelName, is.Level)
 		c.Line = fmt.Sprintf("%s: %s Crewlet grant now sets %s level to %s (was %s).",
-			vendor, v.your, v.your, c.To, c.From)
-		if is.LevelNote != "" {
-			c.Line += " " + is.LevelNote
-		}
+			vendor, v.your, v.your, is.levelSaid(), was.levelSaid())
+		c.Line += is.noteSaid(vendor)
 		out = append(out, c)
 	}
 	names := maps.Clone(is.PermissionNames)
@@ -330,14 +367,14 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		}
 		out = append(out, c)
 	}
-	if added := minus(is.Scope, was.Scope); len(added) > 0 {
+	if added := lacking(is.Scope, was.Scope, was.ScopeMore); len(added) > 0 {
 		c := base
 		c.Kind, c.Items = ChangeScopeAdded, added
 		c.Line = vendor + ": " + v.your + " Crewlet grant now lets " + v.you + " work in " +
 			scopeList(added, is.ScopeLabels) + "."
 		out = append(out, c)
 	}
-	if removed := minus(was.Scope, is.Scope); len(removed) > 0 {
+	if removed := lacking(was.Scope, is.Scope, is.ScopeMore); len(removed) > 0 {
 		c := base
 		c.Kind, c.Items = ChangeScopeRemoved, removed
 		c.Line = vendor + ": " + v.your + " Crewlet grant no longer lets " + v.you + " work in " +
@@ -367,16 +404,12 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		}
 		out = append(out, c)
 	}
-	if slices.Equal(was.Scope, is.Scope) && (was.ScopeMore != is.ScopeMore || was.ScopeDigest != is.ScopeDigest) {
-		c := base
-		c.Kind = ChangeScopeAdded
-		if is.ScopeMore < was.ScopeMore {
-			c.Kind = ChangeScopeRemoved
-		}
-		c.Line = fmt.Sprintf("%s: %s Crewlet grant's scope changed past the %d entries %s by "+
-			"name; %s %d.", vendor, v.your, len(is.Scope), v.told, v.hold, len(is.Scope)+is.ScopeMore)
-		out = append(out, c)
-	}
+	scope := base
+	scope.Kind = ChangeScopeAdded
+	holds := len(is.Scope) + is.ScopeMore
+	out = append(out, foldedChange(scope, ChangeScopeRemoved,
+		tally{len(was.Scope) + was.ScopeMore, was.ScopeDigest}, tally{holds, is.ScopeDigest},
+		v.your+" Crewlet grant's scope changed", fmt.Sprintf("; %s %d", v.hold, holds))...)
 	if was.Tool != is.Tool {
 		c := base
 		c.Kind, c.From, c.To = ChangeToolState, was.Tool, is.Tool
@@ -386,36 +419,54 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 	return out
 }
 
-func serverChanges(old, now []ToolServer, v voice) []Change {
-	before := map[string]ToolServer{}
-	for _, s := range old {
-		before[s.Server] = s
-	}
+// serverChanges is each tool server the seat gained or lost, and what moved among the
+// tools of each it kept, whose lists fold at tools.
+func serverChanges(old, now Snapshot, tools int, v voice) []Change {
+	name := func(s ToolServer) string { return s.Server }
+	had, has := namesOf(old.MCP, name), namesOf(now.MCP, name)
 	var out []Change
-	for _, s := range now {
-		was, had := before[s.Server]
-		delete(before, s.Server)
-		if !had {
-			out = append(out, Change{Kind: ChangeServerAdded, Vendor: s.Server,
-				Line: "New tool server: " + s.Server + "."})
-			continue
-		}
-		if c, ok := toolLevelChange(was, s, v); ok {
-			out = append(out, c)
-		}
+	for _, server := range lacking(has, had, old.MCPMore) {
+		out = append(out, Change{Kind: ChangeServerAdded, Vendor: server, Line: "New tool server: " + server + "."})
 	}
-	for _, name := range slices.Sorted(maps.Keys(before)) {
-		out = append(out, Change{Kind: ChangeServerRemoved, Vendor: name,
-			Line: "Tool server removed: " + name + "."})
+	for _, server := range lacking(had, has, now.MCPMore) {
+		out = append(out, Change{Kind: ChangeServerRemoved, Vendor: server, Line: "Tool server removed: " + server + "."})
+	}
+	for _, is := range now.MCP {
+		if i := slices.Index(had, is.Server); i >= 0 {
+			out = append(out, toolLevelChanges(old.MCP[i], is, tools, v)...)
+		}
 	}
 	slices.SortStableFunc(out, func(a, b Change) int { return strings.Compare(a.Vendor, b.Vendor) })
 	return out
 }
 
-// toolLevelChange is what moved among one server's tools: the tools that now
-// need an approval, those now offered no more, and those that now run without
-// one.
-func toolLevelChange(was, is ToolServer, v voice) (Change, bool) {
+// namesOf is what each entry of a sorted list is known by, in its order.
+func namesOf[T any](list []T, name func(T) string) []string {
+	out := make([]string, 0, len(list))
+	for _, entry := range list {
+		out = append(out, name(entry))
+	}
+	return out
+}
+
+// toolLevelChanges is what moved among one server's tools: the tools that now need an
+// approval, those now offered no more, and those that now run without one, each as far as
+// what the lists show settles it.
+func toolLevelChanges(was, is ToolServer, most int, v voice) []Change {
+	const allow, approve = string(config.MCPToolAllow), string(config.MCPToolApprove)
+	var asks, gone, runs []string
+	for _, tool := range sortedSet(slices.Concat(was.Allow, was.Approve, is.Allow, is.Approve)) {
+		before, after := was.levelsOf(tool, most), is.levelsOf(tool, most)
+		switch {
+		case after[0] == approve && !slices.Contains(before, approve):
+			asks = append(asks, tool)
+		case after[0] == allow && !slices.Contains(before, allow):
+			runs = append(runs, tool)
+		case (before[0] == allow || before[0] == approve) &&
+			!slices.Contains(after, allow) && !slices.Contains(after, approve):
+			gone = append(gone, tool)
+		}
+	}
 	var parts, items []string
 	add := func(tools []string, one, many string) {
 		if len(tools) == 0 {
@@ -428,38 +479,63 @@ func toolLevelChange(was, is ToolServer, v voice) (Change, bool) {
 		}
 		parts = append(parts, fmt.Sprintf("%s %s (%s)", count(len(tools), "tool"), what, listSome(tools)))
 	}
-	add(minus(is.Approve, was.Approve), "now needs a person's approval before each call",
-		"now need a person's approval before each call")
-	gone := minus(union(was.Allow, was.Approve), union(is.Allow, is.Approve))
+	add(asks, "now needs a person's approval before each call", "now need a person's approval before each call")
 	add(gone, "is no longer offered to "+v.you, "are no longer offered to "+v.you)
-	add(minus(is.Allow, was.Allow), "now runs without an approval", "now run without an approval")
+	add(runs, "now runs without an approval", "now run without an approval")
 	if was.Default != is.Default {
 		parts = append(parts, "every other tool "+defaultWords(is.Default, v))
 	}
-	if len(parts) == 0 && (was.More != is.More || was.ToolsDigest != is.ToolsDigest) {
-		parts = append(parts, "tools past the ones "+v.told+" by name changed level")
+	var out []Change
+	if len(parts) > 0 {
+		out = append(out, Change{Kind: ChangeToolLevel, Vendor: is.Server, Items: sortedSet(items),
+			Line: is.Server + ": " + strings.Join(parts, "; ") + "."})
 	}
-	if len(parts) == 0 {
-		return Change{}, false
-	}
-	return Change{Kind: ChangeToolLevel, Vendor: is.Server, Items: sortedSet(items),
-		Line: is.Server + ": " + strings.Join(parts, "; ") + "."}, true
+	return append(out, foldedChange(Change{Kind: ChangeToolLevel, Vendor: is.Server}, ChangeToolLevel,
+		tally{was.tools(), was.ToolsDigest}, tally{is.tools(), is.ToolsDigest}, "some of its tools changed level", "")...)
 }
 
-// foldedChange is one general change line for a list whose shown entries are
-// the same and whose folded rest moved: the kind grown where it holds more,
-// shrunk where fewer.
-func foldedChange[T any](grown, shrunk ChangeKind, vendor string, was, is []T,
-	wasMore, isMore int, wasDigest, isDigest string, words string) []Change {
+// levelsOf is each level tool may be at: the one s shows it at, the stricter where two of
+// its lists do, or else "", for a tool s names at none, and each level whose list, folded
+// at most, may hold it past what it shows.
+func (s ToolServer) levelsOf(tool string, most int) []string {
+	lists := []struct {
+		level config.MCPToolLevel
+		tools []string
+	}{{config.MCPToolBlocked, s.Blocked}, {config.MCPToolApprove, s.Approve}, {config.MCPToolAllow, s.Allow}}
+	may := []string{""}
+	for _, list := range lists {
+		if slices.Contains(list.tools, tool) {
+			return []string{string(list.level)}
+		}
+		// A LIST SHORTER THAN ITS CAP IS WHOLE, whatever the server's others fold.
+		if len(list.tools) >= most && len(lacking([]string{tool}, list.tools, s.More)) == 0 {
+			may = append(may, string(list.level))
+		}
+	}
+	return may
+}
 
-	if len(was) != len(is) || (wasMore == isMore && wasDigest == isDigest) {
+// tools is how many tools s names, shown or folded.
+func (s ToolServer) tools() int { return len(s.Allow) + len(s.Approve) + len(s.Blocked) + s.More }
+
+// tally is how many entries a list holds, and the digest of them all where it is folded.
+type tally struct {
+	count  int
+	digest string
+}
+
+// foldedChange is the one line for a list that moved where either side is folded, which
+// says that the names told beside it might not be all. c is the change where the list
+// holds no fewer entries than before, and shrunk its kind where it does.
+func foldedChange(c Change, shrunk ChangeKind, was, is tally, changed, rest string) []Change {
+	if was.digest == is.digest {
 		return nil
 	}
-	kind := grown
-	if isMore < wasMore {
-		kind = shrunk
+	if is.count < was.count {
+		c.Kind = shrunk
 	}
-	return []Change{{Kind: kind, Vendor: vendor, Line: vendor + ": " + words}}
+	c.Line = c.Vendor + ": " + changed + ", and some of that might be missing here" + rest + "."
+	return []Change{c}
 }
 
 // defaultWords is what a server's default level means for its unnamed tools.
@@ -475,25 +551,17 @@ func defaultWords(level string, v voice) string {
 	return "now runs at the level its server marks it with"
 }
 
-func policyChanges(old, now []Policy) []Change {
+func policyChanges(old, now Snapshot) []Change {
+	digest := func(p Policy) string { return p.Digest }
+	had, has := namesOf(old.Policies, digest), namesOf(now.Policies, digest)
 	var out []Change
-	had := map[string]bool{}
-	for _, p := range old {
-		had[p.Digest] = true
+	for _, added := range lacking(has, had, old.PoliciesMore) {
+		out = append(out, Change{Kind: ChangePolicyAdded, Vendor: "Policy",
+			Line: quoted("Policy added: ", now.Policies[slices.Index(has, added)].Text)})
 	}
-	has := map[string]bool{}
-	for _, p := range now {
-		has[p.Digest] = true
-		if !had[p.Digest] {
-			out = append(out, Change{Kind: ChangePolicyAdded, Vendor: "Policy",
-				Line: quoted("Policy added: ", p.Text)})
-		}
-	}
-	for _, p := range old {
-		if !has[p.Digest] {
-			out = append(out, Change{Kind: ChangePolicyRemoved, Vendor: "Policy",
-				Line: quoted("Policy removed: ", p.Text)})
-		}
+	for _, removed := range lacking(had, has, now.PoliciesMore) {
+		out = append(out, Change{Kind: ChangePolicyRemoved, Vendor: "Policy",
+			Line: quoted("Policy removed: ", old.Policies[slices.Index(had, removed)].Text)})
 	}
 	return out
 }
@@ -505,30 +573,27 @@ func quoted(prefix, text string) string {
 	return prefix + `"` + textcut.Within(strings.Join(strings.Fields(text), " "), room) + `"`
 }
 
-func setupChanges(old, now []SetupStep) []Change {
+func setupChanges(old, now Snapshot) []Change {
 	key := func(s SetupStep) string { return s.From + "\x00" + s.Name }
-	before := map[string]SetupStep{}
-	for _, s := range old {
-		before[key(s)] = s
-	}
+	had, has := namesOf(old.Setup, key), namesOf(now.Setup, key)
+	added := lacking(has, had, old.SetupMore)
 	var out []Change
-	for _, s := range now {
-		was, had := before[key(s)]
-		delete(before, key(s))
-		switch {
-		case !had:
-			out = append(out, Change{Kind: ChangeSetupStepAdded, Vendor: "Box setup",
-				Items: []string{s.Name}, Line: "Box setup added: " + s.Name + "."})
-		case was.Brief != s.Brief:
-			out = append(out, Change{Kind: ChangeSetupStepModified, Vendor: "Box setup",
-				Items: []string{s.Name}, Line: "Box setup changed: " + s.Name + "."})
+	for i, s := range now.Setup {
+		c := Change{Vendor: "Box setup", Items: []string{s.Name}}
+		switch before := slices.Index(had, has[i]); {
+		case slices.Contains(added, has[i]):
+			c.Kind, c.Line = ChangeSetupStepAdded, "Box setup added: "+s.Name+"."
+		case before >= 0 && old.Setup[before].Brief != s.Brief:
+			c.Kind, c.Line = ChangeSetupStepModified, "Box setup changed: "+s.Name+"."
+		default:
+			continue
 		}
+		out = append(out, c)
 	}
-	for _, s := range old {
-		if _, gone := before[key(s)]; gone {
-			out = append(out, Change{Kind: ChangeSetupStepRemoved, Vendor: "Box setup",
-				Items: []string{s.Name}, Line: "Box setup removed: " + s.Name + "."})
-		}
+	for _, removed := range lacking(had, has, now.SetupMore) {
+		s := old.Setup[slices.Index(had, removed)]
+		out = append(out, Change{Kind: ChangeSetupStepRemoved, Vendor: "Box setup",
+			Items: []string{s.Name}, Line: "Box setup removed: " + s.Name + "."})
 	}
 	return out
 }
@@ -536,14 +601,7 @@ func setupChanges(old, now []SetupStep) []Change {
 // toolSentence says what a tool state means for the seat, as a clause; first
 // is whether it opens a change line, which a state the seat can use says too.
 func toolSentence(state seataccess.ToolState, first bool, v voice) string {
-	switch state {
-	case seataccess.ToolServerOff:
-		return v.your + " tool server is off, so its tools are unavailable."
-	case seataccess.ToolNoServer:
-		return "no tool server is set up for it, so it has no tools yet."
-	case seataccess.ToolWaiting:
-		return v.your + " credential is not set up yet, so its tools are unavailable."
-	case seataccess.ToolOff:
+	if state == seataccess.ToolOff {
 		return "its tools are unavailable."
 	}
 	if first {
@@ -567,15 +625,16 @@ func pendingEntry(entry string) (string, config.PermissionLevel) {
 	return key, config.PermissionLevel(access)
 }
 
-// scopeList is entries by their ids, each with its label where it has one.
+// scopeList is entries by their ids, each with its label where it has one, which
+// somebody at the vendor wrote.
 func scopeList(entries []string, labels map[string]string) string {
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if label := labels[e]; label != "" {
-			out = append(out, e+` "`+label+`"`)
-		} else {
-			out = append(out, e)
+		said := seataccess.SaidID(e)
+		if label := seataccess.SaidName(labels[e]); label != "" {
+			said += " " + label
 		}
+		out = append(out, said)
 	}
 	return strings.Join(out, ", ")
 }
@@ -613,8 +672,6 @@ func minus(a, b []string) []string {
 	return out
 }
 
-func union(a, b []string) []string { return sortedSet(append(slices.Clone(a), b...)) }
-
 func unionKeys(a, b map[string]string) map[string]bool {
 	out := map[string]bool{}
 	for k := range a {
@@ -640,14 +697,14 @@ const (
 )
 
 // voice is one audience's words for the seat a line is about.
-type voice struct{ you, your, have, can, hold, told string }
+type voice struct{ you, your, have, can, hold string }
 
 // voices are each audience's words.
 var voices = map[Audience]voice{
 	ForSeat: {you: "you", your: "your", have: "you now have", can: "you can",
-		hold: "you now hold", told: "you are told"},
+		hold: "you now hold"},
 	ForPerson: {you: "it", your: "its", have: "it now has", can: "it can",
-		hold: "it now holds", told: "it is told"},
+		hold: "it now holds"},
 }
 
 // Valid reports whether a is an audience this build words lines for.

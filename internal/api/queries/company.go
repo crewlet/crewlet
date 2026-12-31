@@ -4,19 +4,17 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
@@ -90,15 +88,14 @@ func (s Sources) ConfiguredSchedules() []schedule.Row {
 // integrations answers how each external surface is wired, and what has come
 // through it.
 //
-// IT NEVER INFERS HEALTH: an idle Jira and a 401-ing Jira are identical in
-// the event store (verification runs before a row is written). It answers
-// what is configured, whether this node has the credential, and how many
-// deliveries arrived. `routes` is a property of the BUILD: a webhook route
-// stores deliveries once its block is present, but waking a seat needs a
-// parser, and four apps lack it. THREE-VALUED like secret_present: null is
-// "this node cannot say", which is not false.
+// IT NEVER INFERS HEALTH: an idle app and a 401-ing one are identical in the
+// event store (verification runs before a row is written). It answers what is
+// configured, whether this node has the credential, and how many deliveries
+// arrived. `routes` is whether something here turns its deliveries into work for
+// a seat, THREE-VALUED like secret_present: null is "this node cannot say",
+// which is not false.
 func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
-	company, roster := s.Company()
+	company, _ := s.Company()
 	if company == nil {
 		return map[string]any{"integrations": []any{}}, nil
 	}
@@ -129,19 +126,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	if verifiableKnown {
 		verifiable = s.Verifiable(ctx)
 		verifiableKnown = verifiable != nil
-	}
-	// And what a route refuses although its material resolved. A nil map
-	// reads as nothing held: a hold is stated, never inferred.
-	var held map[string]string
-	if s.Held != nil {
-		held = s.Held(ctx)
-	}
-	if reason := forgeHeld(held["forge"], reconciled); reason != "" {
-		held = maps.Clone(held)
-		if held == nil {
-			held = map[string]string{}
-		}
-		held["forge"] = reason
 	}
 
 	// THE INSTALLED MODULES AND THE CONNECTIONS TO THEM, nil for one whose
@@ -176,24 +160,16 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			"skipped":   countOrNil(seen.skipped, kind),
 			"coalesced": countOrNil(seen.coalesced, kind),
 		}
-		// WHERE A DELIVERY ARRIVES, and null where none ever does: a
-		// surface that ingests nothing (Atlassian's organization) given
-		// `/webhooks/<kind>` would advertise a path webhooks.go does not
-		// register for an operator to check their settings page against.
-		// See [integration.Kind.Ingests].
-		// A connection's module says itself what it takes.
-		inbound, sources := "", deliversAs(kind)
-		if c, installed := modules[kind]; installed {
-			sources = nil
-			if c != nil && c.Module.Webhook != nil {
-				inbound, sources = cmp.Or(c.Inbound(""), c.Inbound("{handle}")), []string{kind}
-			}
-		} else if integration.Kind(kind).Ingests() {
-			inbound = inboundPath(kind)
-		}
-		row["inbound_path"] = nil
-		if inbound != "" {
-			row["inbound_path"] = inbound
+		// WHERE A DELIVERY ARRIVES, and null where none ever does, as at a
+		// surface of the engine's own: a path no route is registered for is
+		// one an operator would check a settings page against. LEFT OUT where
+		// this node has not read the connection's module, so cannot say.
+		c, connection := modules[kind]
+		takes := c != nil && c.Module.Webhook != nil
+		if takes {
+			row["inbound_path"] = cmp.Or(c.Inbound(""), c.Inbound("{handle}"))
+		} else if c != nil || !connection {
+			row["inbound_path"] = nil
 		}
 		// Rendered as a relative time, so an absent one has to be absent
 		// rather than the zero instant — which would print as 1970.
@@ -208,10 +184,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			row["last_at"] = nil
 		}
 		var routes, secretUsable, endpointCurrent *bool
-		if known && len(sources) > 0 {
-			routes = boolPtr(slices.ContainsFunc(sources, func(source string) bool {
-				return slices.Contains(routed, source)
-			}))
+		if known && takes {
+			routes = boolPtr(slices.Contains(routed, kind))
 		}
 		row["routes"] = routes
 		// THREE-VALUED, and the third value is the point: null means this
@@ -233,12 +207,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			secretUsable = boolPtr(slices.Contains(verifiable, kind))
 		}
 		row["secret_usable"] = secretUsable
-		// WHY EVERY DELIVERY IS REFUSED where the secret is not the reason,
-		// in the route's own words; null where nothing is held.
-		row["held"] = nil
-		if reason := held[kind]; reason != "" {
-			row["held"] = reason
-		}
 		// THREE-VALUED again: null means nothing checks this surface from
 		// here, an absent entry means the loop has not reached it yet, a
 		// present one is a real finding. A ROW IS NOT A REPORT: the setup
@@ -273,78 +241,23 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		row["endpoint_current"] = endpointCurrent
 		status := integration.SurfaceStatus{
 			Key: kind, Enabled: enabled, Known: reconcileKnown,
+			Unused:       c != nil && c.Unused(),
 			SecretUsable: secretUsable, Routes: routes, EndpointCurrent: endpointCurrent,
-			Held: held[kind],
 		}
 		if state, checked := reconciled[kind]; reconcileKnown && checked {
 			status.State = &state
 		}
-		if s.Converges != nil {
-			status.Converges = boolPtr(s.Converges(integration.Kind(kind)))
-		}
 		surfaces[kind] = status
-		// Every row carries seats, so the view never reads undefined.
-		// An empty list is a real answer — nobody holds credentials of
-		// their own for this surface — and it is not the same as absent.
-		row["seats"] = seatsFor(roster, kind)
 		for key, value := range detail {
 			row[key] = value
 		}
 		out = append(out, row)
 	}
 
-	if in.Jira != nil {
-		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
-			map[string]any{"url": in.Jira.BaseURL()})
-	}
-	if in.Confluence != nil {
-		// TWO ROUTES, so the row names both. Data Center signs on
-		// /webhooks/confluence; Cloud carries a token on
-		// /webhooks/confluence/{event}, one hook per event. secret_present
-		// answers for EITHER credential, because the question is whether a
-		// delivery from this surface could be verified at all.
-		add("confluence", true,
-			boolPtr(in.Confluence.WebhookSecret != "" || in.Confluence.WebhookToken != ""),
-			map[string]any{
-				"url":        in.Confluence.BaseURL(),
-				"cloud_path": "/webhooks/confluence/{event}",
-			})
-	}
-	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE: nothing arrives from Google, so
-		// there is no delivery secret. The identity project, which holds
-		// every agent's account, is what the row names.
-		var project string
-		if in.GoogleCloud.Provisioning != nil {
-			project = in.GoogleCloud.Provisioning.IdentityProject
-		}
-		add("google_cloud", in.GoogleCloud.Enabled, nil, map[string]any{"identity_project": project})
-	}
 	if in.SSH != nil {
 		// NOTHING INBOUND: the engine dials out to each registered server,
 		// and the row says how many there are.
 		add("ssh", in.SSH.Enabled, nil, map[string]any{"hosts": len(in.SSH.Hosts)})
-	}
-	if in.Atlassian != nil {
-		// THE ORGANIZATION, not a third product: where the account itself is
-		// created, which no site API can do. It reconciles identities,
-		// ingests nothing, and has no inbound address, but needs a status row
-		// like any surface. PRESENCE IS THE CONFIGURATION: the block has no
-		// `enabled` switch. NO DELIVERY SECRET: the organization key is a
-		// PROVISIONING credential, and `secret` means the value a delivery is
-		// verified with; passed as the key, the row drew "secret unresolved"
-		// and "routes nowhere" over a working organization.
-		add("atlassian", true, nil,
-			map[string]any{
-				"deployment": in.Atlassian.DeploymentOrDefault(),
-				"org_id":     in.Atlassian.OrgID,
-			})
-	}
-	if in.ForgeAppID != "" {
-		// The app id is the JWT AUDIENCE rather than a secret — it is in
-		// every manifest the operator installs — so its presence is the
-		// whole configuration and there is no separate credential.
-		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
 	for name, c := range modules {
 		if _, connected := in.Connections[name]; !connected {
@@ -360,10 +273,10 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		var secret *bool
 		if c != nil && c.Module.Webhook != nil {
-			if written, inDocument := deliverySecretWritten(c); inDocument {
+			if written, asked := deliverySecretWritten(c); asked {
 				secret = boolPtr(written)
-			} else if verifiableKnown {
-				secret = boolPtr(slices.Contains(verifiable, name))
+			} else if slices.Contains(verifiable, name) {
+				secret = boolPtr(true)
 			}
 		}
 		add(name, true, secret, detail)
@@ -427,65 +340,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 }
 
 // deliverySecretWritten reports whether the document has an answer for the
-// secret c's deliveries are proven with. inDocument is false where that secret
-// never stands there: one the engine makes or a vendor brings, and an agent's
-// own, are sealed, so only the node can say whether it holds one. So it is
-// with an agent's address beside the company's, which delivers without it.
-func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+// secret c's deliveries are proven with. NOBODY IS ASKED for one that the engine
+// makes, a vendor brings or an agent has, nor for the company's beside agents'
+// addresses, which deliver without it: a node that holds none has nothing to say.
+func deliverySecretWritten(c *connection.Connection) (written, asked bool) {
 	hook := c.Module.Webhook
 	place := hook.Proof.Secret[module.AddressCompany]
-	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
+	if setting, _ := c.Module.Find(place); setting == nil {
 		return false, false
 	}
 	anything := func(string) (string, bool) { return "set", true }
 	_, written, err := c.Text(anything, "", place)
-	return written && err == nil, true
-}
-
-// deliversAs names the sources a verified delivery at this surface arrives
-// under. For six of the nine rows it is the surface itself, and the other
-// three are the whole reason it exists rather than a `slices.Contains`.
-//
-// The question `routes` answers is whether a verified delivery would WAKE A
-// SEAT, and only a registered parser can. A surface is therefore asked about
-// the source its deliveries are published as, which is not always its own
-// name.
-func deliversAs(kind string) []string {
-	switch {
-	case kind == "forge":
-		// AN INGRESS PATH, NOT A SOURCE. A Cloud event relayed by the
-		// Forge app is republished as the PRODUCT it belongs to — jira or
-		// confluence, from forgeEvents — and parsed by that product's
-		// parser. So no parser is ever registered under "forge", and the
-		// relay answered `routes: false` on every Cloud deployment for
-		// ever. The dashboard groups it under the Atlassian row, so a
-		// tenant whose relay was feeding both products correctly carried a
-		// permanent "Forge relay — routes nowhere" beside them.
-		return []string{"jira", "confluence"}
-	case !integration.Kind(kind).Ingests():
-		// Nothing arrives, so there is nothing to route and `false` —
-		// "verified deliveries reach nobody" — is a fault report about a
-		// question this surface is not asked. See [integration.Kind.Ingests].
-		return nil
-	default:
-		return []string{kind}
-	}
-}
-
-// inboundPath is where a third-party app's deliveries arrive, so an operator can check
-// what they pasted into the third-party app's settings page against what this engine
-// actually serves. Static per integration: these are the routes webhooks.go
-// registers, and a disagreement between the two is a route nothing reaches.
-//
-// Asked only of a surface that INGESTS, which is what lets the default stand:
-// a kind reaching it has a `/webhooks/<kind>` route unless it is named above.
-func inboundPath(kind string) string {
-	switch kind {
-	case "forge":
-		return "/webhooks/forge"
-	default:
-		return "/webhooks/" + kind
-	}
+	written = written && err == nil
+	return written, written || !hook.Has(module.AddressAgent)
 }
 
 // traffic is what the event store can say about inbound deliveries, and about
@@ -493,7 +360,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from Jira" — is about recent history rather than about this pod's uptime.
+// from it" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -501,15 +368,7 @@ func inboundPath(kind string) string {
 type traffic struct {
 	known bool
 
-	// count and last are per INGRESS — the route a delivery arrived at,
-	// which is the row's own `inbound_path` — and not per integration. The
-	// two differ on the Forge relay alone: it hands Jira and Confluence
-	// events on under its own token, and they are filed under the product
-	// they belong to. Counted by that product, the relay's row read 0 and
-	// "never" on every Cloud tenant whose relay was carrying everything;
-	// counted under both, the Atlassian card — which sums its surfaces —
-	// would count every relayed event twice. By ingress, each delivery is
-	// counted once, at the place it arrived, and the card's sum is exact.
+	// count and last are per integration a delivery arrived at.
 	count map[string]int
 	last  map[string]time.Time
 
@@ -546,7 +405,7 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 		Category: events.WebhookCategory, Limit: MaxEventPage,
 	})
 	if err != nil {
-		log.WarnContext(ctx, "integration_counts_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_counts_unreadable", "error", err)
 		return traffic{}
 	}
 	at := listing.At
@@ -563,13 +422,9 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 		if row.Time.Before(out.since) || !row.Time.Before(at) {
 			continue
 		}
-		// The ROUTE the delivery arrived at, never its source: the Forge
-		// relay files the Jira and Confluence events it carries under
-		// their product, and counted there the relay itself would read 0.
-		ingress := row.Tags["route"]
-		out.count[ingress]++
-		if row.Time.After(out.last[ingress]) {
-			out.last[ingress] = row.Time
+		out.count[row.Source]++
+		if row.Time.After(out.last[row.Source]) {
+			out.last[row.Source] = row.Time
 		}
 	}
 	s.countOutcomes(ctx, &out, listing)
@@ -627,53 +482,13 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 	counted, coverage, err := s.Events.NotificationOutcomes(ctx,
 		store.OutcomeQuery{Since: out.since, FloorAt: listing.FloorAt, At: listing.At})
 	if err != nil {
-		log.WarnContext(ctx, "integration_outcomes_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_outcomes_unreadable", "error", err)
 		out.skipped, out.coalesced = nil, nil
 		return
 	}
 	merged := out.coverage.And(coverage)
 	out.coverage = &merged
 	out.skipped, out.coalesced = counted.Skipped, counted.Coalesced
-}
-
-// seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach Jira" is followed at once by
-// "which ones". A seat carries a surface by its OWN field for it (a
-// per-seat project or space); one with none is served by the company-wide account.
-//
-// THE WALK IS THE COMPANY'S OWN ORG, not the document's `roles:`, which holds
-// only the seats of NO unit and so answered an empty list for a company whose
-// agents all sit in units.
-func seatsFor(roster *org.Organization, kind string) []string {
-	out := []string{}
-	if roster == nil {
-		return out
-	}
-	for r := range roster.AllRoles() {
-		var carries bool
-		switch kind {
-		case "jira":
-			// A seat's own PROJECT, which is vendor-neutral now: the same
-			// key names a Worklet project and a Jira one, and this answer
-			// is about which seats carry an identity of their own rather
-			// than about which product serves it.
-			carries = r.Project != ""
-		case "confluence":
-			// The seat's own SPACE, vendor-neutral for the same reason
-			// the project is: one key names a Doclet container and a
-			// Confluence one.
-			carries = r.Space != ""
-		}
-		// THE HANDLE, as this list has always promised, never the
-		// name: a name is prose two seats may share, so a list of names
-		// could not say WHICH two seats carried a project of their own, and
-		// a reader could not follow one to its page.
-		if carries {
-			out = append(out, r.Handle())
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -781,29 +596,6 @@ func (s Sources) reconcileStatuses(ctx context.Context) (map[string]integration.
 	return keyedStates(ctx, s.ReconcileStatuses)
 }
 
-// forgeHeld is the Forge relay's hold: static, the holds config names (every
-// node reads the same config), and the Jira and Confluence passes'
-// ingress_blocked findings from the shared status store, where a url-named
-// site's failed lookup is reported. THE SHARED FINDING WINS over any node's
-// own lookup: it is the fleet's view, while a node's cache decides only its
-// own route, and a node that never asked the site would show nothing.
-func forgeHeld(static string, reconciled map[string]integration.State) string {
-	reasons := static
-	for _, product := range []string{"jira", "confluence"} {
-		for _, f := range reconciled[product].Findings {
-			if f.Kind != integration.FindingIngressBlocked || f.Title != config.ForgeHoldTitle ||
-				strings.Contains(reasons, f.Detail) {
-				continue
-			}
-			if reasons != "" {
-				reasons += "; "
-			}
-			reasons += f.Detail
-		}
-	}
-	return reasons
-}
-
 // keyedStates is what read answers keyed by surface, and false where it cannot
 // say (nil, or answering nil).
 func keyedStates(ctx context.Context,
@@ -843,7 +635,7 @@ func reconcileRow(state integration.State) map[string]any {
 		// client. A screen that mapped six phase values to five labels
 		// would be a second place that has to know what they mean, and it
 		// could not label a phase a newer node wrote at all.
-		"phase_label": report.Phase.Label(),
+		"phase_label": state.Label(),
 		"actor":       string(report.Actor),
 		"detail":      report.Detail,
 		"action_url":  report.ActionURL,
@@ -851,9 +643,15 @@ func reconcileRow(state integration.State) map[string]any {
 		// needs to know a disconnect was asked for even on a build whose
 		// phase vocabulary it does not share.
 		"disconnecting": state.TearingDown(),
-		"outcome":       string(state.Outcome),
-		"attempts":      state.Attempts,
-		"last_error":    state.LastError,
+		// WHAT WAS CHOSEN WITH IT, so asking for it again asks for the same.
+		"remove_seats": state.RemoveSeats,
+		"outcome":      string(state.Outcome),
+		"attempts":     state.Attempts,
+		"last_error":   state.LastError,
+		"last_problem": state.LastProblem,
+		// THE APP GAVE NO ANSWER, as a value: a screen that read it out of the
+		// fault's words would lose it with the next wording.
+		"unreached": state.Unreached,
 		// WHAT A FAILED DISCONNECT WAS HELD BY (`vendor` or `settings`), ""
 		// where none failed, so a screen names the real cause.
 		"teardown_held_by": string(state.TeardownHeldBy),

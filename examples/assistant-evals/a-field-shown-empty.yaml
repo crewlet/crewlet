@@ -5,8 +5,8 @@ person:
   apps: [admin]
 page:
   screen: integrations
-  title: Integrations › Google Cloud
-  params: {kind: gcp}
+  title: Integrations › Acme Cloud
+  params: {kind: acme_cloud}
   query: {}
   resources: []
   selection: null
@@ -17,7 +17,7 @@ page:
   action_revisions: {page.read: screen}
   view:
     nodes:
-      - {role: heading, name: Google Cloud, level: 1}
+      - {role: heading, name: Acme Cloud, level: 1}
       - {role: field, name: Project ID, field: text, filled: false, required: true, error: Enter the project's ID}
       - {role: field, name: Service account key, field: secret, filled: true, required: true}
       - {role: button, name: Connect}

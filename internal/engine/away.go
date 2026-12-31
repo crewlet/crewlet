@@ -61,6 +61,9 @@ type awayKept struct {
 	stopped bool
 	// roles is what the node does, as each of its entries says it.
 	roles string
+	// files is how far the node is with where the company's files are, asked at each write of an
+	// entry that says so too: while its engine runs. Nil where nobody can say.
+	files func() *coord.FilesStatus
 	// owed is until when the process before this one was to be back.
 	owed fleettime.Deadline
 
@@ -142,7 +145,7 @@ func asStopped(n *coord.NodeAway) *coord.NodeAway {
 	case n == nil || n.State == coord.AwayStarting || n.State == coord.AwayJoining:
 		return nil
 	case n.Reason == coord.AwayRestart:
-		n.Reason, n.Mode, n.Waits = coord.AwayStop, "", ""
+		n.Reason, n.Waits = coord.AwayStop, ""
 		n.By, n.ByKind, n.OperatorID = "", "", ""
 	}
 	return n
@@ -344,9 +347,13 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHo
 }
 
 // renewed is entry as it is written now: standing for another ttl, and naming what the node
-// does, and the work a drain still waits for, or how long its engine has been starting.
+// does, how far its engine is with the company's files, and the work a drain still waits for,
+// or how long its engine has been starting.
 func (a *awayKept) renewed(entry coord.NodeAway, now fleettime.Clock) coord.NodeAway {
-	entry.Until, entry.Roles, entry.InFlight = now.DeadlineIn(a.ttl), a.roles, 0
+	entry.Until, entry.Roles, entry.Files, entry.InFlight = now.DeadlineIn(a.ttl), a.roles, nil, 0
+	if a.files != nil && entry.Runs() && entry.Failed == nil {
+		entry.Files = a.files()
+	}
 	switch entry.State {
 	case coord.AwayDraining:
 		entry.InFlight = a.atWork()
@@ -416,7 +423,7 @@ func (a *awayKept) leave(ctx context.Context) error {
 			until = owed
 		}
 		entry := a.renewed(*says, now)
-		entry.State, entry.Until, entry.InFlight, entry.Waits = coord.AwayGone, until, 0, ""
+		entry.State, entry.Until, entry.InFlight, entry.Files, entry.Waits = coord.AwayGone, until, 0, nil, ""
 		return away.With(entry, now)
 	})
 }
@@ -520,7 +527,7 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 func (e *Engine) answerForNode(ctx context.Context) error {
 	e.away = newAwayKept(e.id, e.incarnation, e.backends.Fleet, e.FleetTime, e.leaseTTL,
 		func() int { return e.node.Unfinished() }, e.HoldsPresence)
-	e.away.roles = e.profile.Roles.String()
+	e.away.roles, e.away.files = e.profile.Roles.String(), e.filesStatus
 	ran, err := e.starts.HasRun()
 	if err != nil {
 		log.WarnContext(ctx, "start_history_unread", "error", err.Error(),
@@ -557,12 +564,8 @@ func (e *Engine) isAtWork() {
 }
 
 // takeOrders has a node that has started take orders of its own. In this order, or an
-// order taken here would lose its mode or its entry to the start it followed.
+// order taken here would lose its entry to the start it followed.
 func (e *Engine) takeOrders(ctx context.Context) {
-	if err := e.starts.AskMode(""); err != nil {
-		log.WarnContext(ctx, "start_mode_not_forgotten", "error", err.Error(),
-			"detail", "the mode this start was asked to run in is kept, so the next start runs in it too")
-	}
 	if err := e.starts.Started(); err != nil {
 		log.WarnContext(ctx, "start_not_recorded", "error", err.Error(),
 			"detail", "that this node has run isn't kept, so it ends where its engine can't start again, "+

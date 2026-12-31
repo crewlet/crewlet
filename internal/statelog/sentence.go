@@ -170,6 +170,8 @@ var writeConditions = map[Reason]conditionWords{
 		"kept, so it didn't take effect", remake},
 	ReasonOvertaken: {"this change was made from an older copy of the " +
 		"records, so it didn't take effect", remake},
+	ReasonRowLost: {"this change builds on records that are no longer kept, " +
+		"so it didn't take effect", remake},
 	ReasonLogFull: {"there's no room left to save this kind of change",
 		makeRoom},
 	ReasonRecordTooLarge: {"this change is too large to save in one go",
@@ -239,9 +241,6 @@ var readConditions = map[ReadRefusal]conditionWords{
 		"fleet's, so it can't answer", checkNode},
 	RefuseTooStale: {answering + " is further behind than this request " +
 		"accepts", "Try another node."},
-	RefuseMaintenance: {"the fleet is in maintenance, so " + answering +
-		" can't confirm it has the latest changes", "Try again once " +
-		"maintenance is over."},
 }
 
 // unknownWrite and unknownRead are a code this build does not name — one a

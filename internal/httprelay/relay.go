@@ -43,7 +43,7 @@ type Options struct {
 	Owner string
 
 	// Keyring is the fleet's, every message is signed under.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
 
 	// Admit is what this process can do for a request addressed to it,
 	// asked before its handler runs: [Serve] runs it, and the other two

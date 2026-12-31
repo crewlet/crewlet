@@ -10,9 +10,10 @@
  *
  * A ROW SAYS WHAT NOTHING HERE CAN DO ON ITS OWN: a vendor that refused, a
  * step only a person can take, an account somebody changed at the vendor by
- * hand, each with the one choice it offers. Its details are one list at one
- * size (option A): the account, the access it holds, its key, its tool and its
- * last sync, with only the actions the seat can take now.
+ * hand, each with the one choice it offers. Its details are what a person
+ * chooses for the agent (`Choices.tsx`), then one list at one size: the
+ * account, the access it holds, its key, its tool and its last sync, with only
+ * the actions the seat can take now.
  *
  * WHERE THE OPERATOR WRITES THE DOCUMENT, access settings live on each
  * agent's Seat object, so the tab says so in one line and draws nothing that
@@ -32,13 +33,8 @@ import {
   ButtonLink,
   Callout,
   DescriptionList,
-  EmptyValue,
-  IconButton,
   Inline,
   InlineCode,
-  Link,
-  ListOverflow,
-  Select,
   SelectionBar,
   Spinner,
   Switch,
@@ -46,9 +42,7 @@ import {
   VisuallyHidden,
   type DataGridColumn,
   type DataGridRowTone,
-  type SelectOption,
 } from "@crewlethq/ui";
-import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import type {
   AccessAnswer,
   AccessDesired,
@@ -59,6 +53,8 @@ import type {
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { useAssistantDraft, useDraftState, writeTo } from "~/app/assistant/draft.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { useLeaveGuard, type Route } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { asSentence, fmtDate } from "~/lib/format.ts";
 import { reveal } from "~/lib/scroller.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -84,40 +80,28 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
+import { AccessChoices, AccessHeld, hasChoices, OffCell, ScopeHeld } from "./Choices.tsx";
 import { IdentityChoice, IdentityLine } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
   availableActions,
-  boxSettingsFact,
+  boxSettings,
   ceilingNote,
   choosesAccess,
   clockValue,
   credentialNote,
+  disconnectHold,
   emptyScopeHint,
   FORGETS,
   identityIn,
-  joinLevels,
   lanesOf,
-  levelIds,
   levelName,
-  managedOutside,
-  MANAGED_OUTSIDE,
-  menuName,
-  levelsHeading,
-  levelSummary,
-  noToolRemedy,
   offSentence,
-  permissionCount,
-  permissionWords,
-  productOnlyNote,
-  providedExternally,
-  refusedLevel,
-  refusedScope,
+  goneWords,
+  openChoice,
   sameDesired,
   scopeApplies,
-  scopeLabel,
-  scopeQuiet,
   scopeUnavailable,
   scopeWords,
   statusOf,
@@ -132,10 +116,11 @@ import {
   withGrant,
   withoutGrant,
   type Lane,
+  type OpenChoice,
   type SeatAction,
   type Status,
 } from "./logic.ts";
-import { IDENTITY_NAMES, laneWords, RETIRED } from "./words.ts";
+import { accessThere, IDENTITY_NAMES, laneWords, RETIRED } from "./words.ts";
 import { AddGrantDialog, GrantsCell } from "./Grants.tsx";
 import { ago } from "~/lib/ago.ts";
 
@@ -157,7 +142,7 @@ export interface AgentsAccessProps {
   /** Draw this agent alone, as its own page does. */
   only?: string | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
-  setupFor?: ((handle: string) => AgentSetup | null) | undefined;
+  setupFor?: ((handle: string, unsaved?: string) => AgentSetup | null) | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
   /**
@@ -167,6 +152,8 @@ export interface AgentsAccessProps {
    * asking for the same sheet again is a move the page hears.
    */
   settle?: ((drop: readonly ("seat" | "do")[]) => void) | undefined;
+  /** Whether a move stays on this tab, and so asks nothing; without it every move leaves. */
+  stays?: ((to: Route) => boolean) | undefined;
 }
 
 /** One agent's own setup, as its row draws it. */
@@ -203,9 +190,6 @@ function noAgentWords(handle: string, integration: string): string {
   return `${integration} has no agent "${handle}", so the link opened nothing.`;
 }
 
-/** What an off agent's Access, scope and grants cells read, as one dash. */
-const OFF_WORDS = "None while off";
-
 /** A row whose agent is off and still in the company: its access cells hold nothing to show. */
 function offRow(seat: AccessSeat, want: AccessDesired): boolean {
   return !want.enabled && !seat.departed;
@@ -225,26 +209,6 @@ const UNSAVED_WORDS = {
   label: "Unsaved changes",
 };
 
-function levelOptions(lane: Lane): SelectOption[] {
-  // WHERE THE LIST COMES FROM is the menu's own heading; the empty level
-  // (product access only) carries the vendor's note on what it then sees. A
-  // multi-select has no empty row: choosing nothing is that level. A level the
-  // connection cannot grant yet is offered disabled, saying why.
-  const group = levelsHeading(lane);
-  return lane.levels
-    .filter((l) => !(lane.multiple && l.id === ""))
-    .map((l) => ({
-      value: l.id,
-      label: menuName(l),
-      ...(l.unavailable
-        ? { description: l.unavailable, disabled: true }
-        : l.note
-          ? { description: l.note }
-          : {}),
-      group,
-    }));
-}
-
 /**
  * `memo`, with stable props from its pages: an unchanged re-read of the
  * readings around it draws no row again.
@@ -262,6 +226,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   setupFor,
   arrive,
   settle,
+  stays,
 }: AgentsAccessProps) {
   const [draft, setDraft] = useDraftState<AccessDraft>({});
   // WHICH ROWS ARE OPEN, by row key: the grid's expansion is controlled.
@@ -277,6 +242,18 @@ export const AgentsAccess = memo(function AgentsAccess({
   // seat's draft changes.
   const [refusal, setRefusal] = useState<PlacedRefusal | null>(null);
   const uid = useId();
+  // A CHOICE THE READER IS LED TO, once its row is drawn open.
+  const [sought, setSought] = useState<{ key: string; field: OpenChoice["field"] } | null>(null);
+  const choiceId = (key: string, field: OpenChoice["field"]) => `${uid}-choice-${key}-${field}`;
+  useEffect(() => {
+    if (!sought) return;
+    setSought(null);
+    const place = document.getElementById(choiceId(sought.key, sought.field));
+    const control = place?.querySelector<HTMLElement>("button:not(:disabled), a[href]");
+    if (!control) return;
+    reveal(control);
+    control.focus({ preventScroll: true });
+  });
   const refusalId = (seat: AccessSeat, lane: Lane) => `${uid}-refused-${seat.handle}-${lane.key}`;
   /** The refusal about this seat's lane and one of these controls, or undefined. */
   const refusalAt = (seat: AccessSeat, lane: Lane, ...fields: PlacedRefusal["field"][]) =>
@@ -315,22 +292,49 @@ export const AgentsAccess = memo(function AgentsAccess({
   const granted = lanes.some((l) => l.grants !== undefined);
   // A HELD TAB says why on each control; a read-only one draws no control at all.
   // A HOLD stops everything; a read-only document stops only what writes it.
-  const locked = held !== undefined || readOnly !== undefined || data.syncing;
+  // AN INTEGRATION BEING DISCONNECTED changes nothing but what takes an account away.
+  const leaving = disconnectHold(data);
+  const locked =
+    held !== undefined || readOnly !== undefined || leaving !== undefined || data.syncing;
 
   const desiredOf = (seat: AccessSeat, lane: string): AccessDesired => wantOf(draft, seat, lane);
 
   let changes = 0;
+  const unsaved = new Set<string>();
   // A DRAFT THE ENGINE WOULD REFUSE is held at the review, with its reason.
-  let refused: string | undefined;
+  let refused: { seat: AccessSeat; lane: Lane; choice: OpenChoice } | undefined;
   for (const seat of data.seats)
     for (const lane of lanes) {
       const d = draft[seat.handle]?.[lane.key];
       const saved = seat.lanes[lane.key];
       if (d && saved && !sameDesired(lane, d, saved.desired)) {
         changes++;
-        refused ??= refusedLevel(lane, d) ?? refusedScope(lane, d, seat.name) ?? undefined;
+        unsaved.add(seat.handle);
+        const choice = openChoice(lane, d, seat.name);
+        if (choice) refused ??= { seat, lane, choice };
       }
     }
+  const lead = refused;
+
+  // WHAT IS CHOSEN AND NOT SAVED is this tab's alone, so a move off it asks first. A save
+  // that lands while the question stands leaves nothing to ask about.
+  const [leavingTo, setLeavingTo] = useState<null | (() => void)>(null);
+  useLeaveGuard(
+    changes > 0
+      ? (to, go) => {
+          if (stays?.(to)) return false;
+          setLeavingTo(() => go);
+          return true;
+        }
+      : null,
+  );
+  if (leavingTo && changes === 0) setLeavingTo(null);
+  /** One agent's own setup, its form held while the agent has a change that would be lost to it. */
+  const setupOf = (seat: AccessSeat) =>
+    setupFor?.(
+      seat.handle,
+      unsaved.has(seat.handle) ? `Save ${seat.name}'s changes first.` : undefined,
+    ) ?? null;
 
   /**
    * One control's change to one seat's lane, made by the tab's update path
@@ -343,6 +347,29 @@ export const AgentsAccess = memo(function AgentsAccess({
     setDraft(to);
   };
 
+  /** Open a row, or shut it. */
+  const toggle = (row: AccessRow) =>
+    setOpened((was) => {
+      const next = new Set(was);
+      if (!next.delete(row.key)) next.add(row.key);
+      return next;
+    });
+
+  /** Open one agent's row at a choice still to be made there, and put the reader on it. */
+  const leadTo = (seat: AccessSeat, lane: Lane, choice: OpenChoice) => {
+    const key = keyOf(seat, lane);
+    setOpened((was) => new Set(was).add(key));
+    setSought({ key, field: choice.field });
+  };
+
+  /** The switch: an agent turned on with something still to choose opens its row there. */
+  const turn = (seat: AccessSeat, lane: Lane, on: boolean) => {
+    change(seat, lane, (d) => withEnabled(d, seat, lane, on));
+    const next = wantOf(withEnabled(draft, seat, lane, on), seat, lane.key);
+    const open = openChoice(lane, next, seat.name);
+    if (open) leadTo(seat, lane, open);
+  };
+
   // WHAT IS OPEN, for Ask Crewlet, to a reader who may change it here: every
   // control's value as the draft stands, each set through the update path its
   // control calls (`assistantDraft.ts`). A held or read-only tab has no draft
@@ -352,7 +379,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const part =
     held === undefined && readOnly === undefined && lanes.length > 0 && seats.length > 0
       ? accessDraftPart(
-          { kind, name, syncing: data.syncing, lanes, seats },
+          { kind, name, syncing: data.syncing, disconnecting: data.disconnecting, lanes, seats },
           draft,
           writeTo(setDraft, {
             also: (next) => {
@@ -420,8 +447,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // ONE ROW PER AGENT AND PRODUCT: Atlassian's agents have two, every other
-  // integration's one. The agent is named on its first.
+  // ONE ROW PER AGENT AND PRODUCT, where an integration has several. The agent
+  // is named on its first.
   const rows: AccessRow[] = seats.flatMap((seat) =>
     lanes.flatMap((lane, i) => {
       const saved = seat.lanes[lane.key];
@@ -451,29 +478,31 @@ export const AgentsAccess = memo(function AgentsAccess({
   const identityHeld = (row: AccessRow) =>
     held ??
     readOnly ??
+    leaving ??
     (data.syncing
       ? "A sync of this integration is running"
       : pending[row.key] !== undefined
         ? "Waiting for the last change"
         : undefined);
+  // AN AGENT THAT IS OFF KEEPS ITS SCOPE, shown only where an entry of it is gone: it can't be
+  // turned on again with that one. Read off what is saved too, so taking it off keeps the place.
+  const showsGone = ({ lane, want, saved }: AccessRow) =>
+    [want.scope, saved.desired.scope].some((held) => goneWords(lane, held) !== null);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
-    !offRow(seat, want) &&
-    !managedOutside(lane) &&
+    !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
+  const editsScope = (row: AccessRow) =>
+    Boolean(laneWords(row.lane).scope) &&
+    Boolean(row.lane.scoped) &&
+    (!offRow(row.seat, row.want) || showsGone(row)) &&
+    scopeApplies(row.lane) &&
     !readOnly &&
-    lane.levels.length === 0 &&
-    Boolean(lane.permissions);
-  const editsScope = ({ seat, lane, want }: AccessRow) =>
-    Boolean(laneWords(lane).scope) &&
-    Boolean(lane.scoped) &&
-    !managedOutside(lane) &&
-    !offRow(seat, want) &&
-    scopeApplies(lane, want) &&
-    !readOnly &&
-    !scopeUnavailable(lane, want.scope);
+    !scopeUnavailable(row.lane, row.want.scope);
+  const choicesShown = (row: AccessRow) =>
+    (!offRow(row.seat, row.want) || showsGone(row)) && hasChoices(row.lane);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
     lane.grants !== undefined && !offRow(seat, want);
   const detailActions = (row: AccessRow) =>
-    availableActions(row.lane, row.saved, held !== undefined, data.syncing);
+    availableActions(row.lane, row.saved, held !== undefined, data.syncing, leaving !== undefined);
   const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
     const out = new Set<SeatLinkAction>();
     if (!shut(row.seat)) {
@@ -491,6 +520,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const reason =
       held ??
       readOnly ??
+      leaving ??
       (row.seat.departed
         ? `${row.seat.name} has left the company`
         : `This agent's row does not offer it now`);
@@ -563,7 +593,9 @@ export const AgentsAccess = memo(function AgentsAccess({
       }
     }
     if (arrived && focusedFor.current !== arrived) {
-      const el = box.current?.querySelector<HTMLElement>('[role="row"][aria-current="true"]');
+      const el = box.current
+        ?.querySelector('[role="row"] [aria-current="true"]')
+        ?.closest<HTMLElement>('[role="row"]');
       if (!el || !rows.some((r) => r.key === arrived.key)) return;
       focusedFor.current = arrived;
       reveal(el);
@@ -586,7 +618,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const marked = (row: AccessRow) => arrived?.key === row.key && wantSeat === row.seat.handle;
 
   // ONE ORDER OVER WHAT THE CLIENT HOLDS WHOLE: every agent is in the answer,
-  // so Agent and Status sort here. Not across two products (Atlassian), whose
+  // so Agent and Status sort here. Not across two products, whose
   // rows for one agent must stay together under its name.
   const sortable = lanes.length === 1 && !only;
   const whoWord = only ? "Product" : "Agent";
@@ -633,196 +665,53 @@ export const AgentsAccess = memo(function AgentsAccess({
               label={<VisuallyHidden>{`${seat.name} on ${lane.name}`}</VisuallyHidden>}
               checked={want.enabled}
               disabled={locked || seat.departed}
-              title={held}
-              onCheckedChange={(checked) =>
-                change(seat, lane, (d) => withEnabled(d, seat, lane, checked))
-              }
+              title={held ?? leaving}
+              onCheckedChange={(checked) => turn(seat, lane, checked)}
             />
           )}
         </>
       ),
     },
+    // WHAT IS CHOSEN, in words: the choices themselves stand in the opened row
+    // (`Choices.tsx`), which every width has. The level is what agents are
+    // compared by first, so it is the last to give way.
     access: {
       key: "access",
       header: "Access",
-      floor: "9rem",
-      drop: 2,
-      cell: (row) => {
-        const { seat, lane, want } = row;
-        // AN OFF AGENT HOLDS NO ACCESS, so its row says none rather than the
-        // level it would get once on, which read as access it has now.
-        if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
-        return (
-          <>
-            {editsPermissions(row) ? (
-              <Inline gap={1}>
-                <span title={permissionWords(lane, want.permissions)}>
-                  {permissionCount(lane, want.permissions)}
-                </span>
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<PencilGlyph size="sm" />}
-                  label={`Edit ${seat.name}'s ${lane.name} permissions`}
-                  title={permissionWords(lane, want.permissions)}
-                  disabled={shut(seat)}
-                  aria-describedby={
-                    refusalAt(seat, lane, "permissions") ? refusalId(seat, lane) : undefined
-                  }
-                  onClick={() => setEditing({ seat, lane })}
-                />
-              </Inline>
-            ) : managedOutside(lane) ? (
-              <span className="agent-access-quiet">{MANAGED_OUTSIDE}</span>
-            ) : readOnly ? (
-              <span className="agent-access-quiet">
-                {lane.permissions
-                  ? permissionCount(lane, want.permissions)
-                  : levelName(lane, want.level)}
-              </span>
-            ) : lane.multiple && lane.levels.length > 0 ? (
-              <Select
-                size="sm"
-                width="full"
-                multiple
-                ariaLabel={`${seat.name}'s ${lane.name} permissions`}
-                {...refusedProps(seat, lane, "level")}
-                value={levelIds(want.level)}
-                options={levelOptions(lane)}
-                disabled={locked || seat.departed}
-                placeholder={levelName(lane, "")}
-                onChange={(v) => {
-                  const level = joinLevels(lane, (Array.isArray(v) ? v : [v]).map(String));
-                  change(seat, lane, (d) => withLevel(d, seat, lane, level));
-                }}
-                renderMultiLabel={(sel) =>
-                  levelSummary(lane, sel.map((x) => String(x.value)).join(" "))
-                }
-              />
-            ) : lane.levels.length > 0 ? (
-              <Select
-                size="sm"
-                width="full"
-                ariaLabel={`${seat.name}'s ${lane.name} access`}
-                {...refusedProps(seat, lane, "level")}
-                value={want.level ?? ""}
-                options={levelOptions(lane)}
-                placeholder="Choose one"
-                disabled={locked || seat.departed}
-                onChange={(v) => change(seat, lane, (d) => withLevel(d, seat, lane, String(v)))}
-              />
-            ) : null}
-          </>
-        );
-      },
+      floor: "6rem",
+      drop: 3,
+      cell: ({ seat, lane, want }) =>
+        offRow(seat, want) ? <OffCell /> : <AccessHeld lane={lane} want={want} />,
     },
     scope: {
       key: "scope",
       header: scopeWord,
       label: scopeWord,
-      // ROOM FOR THE LONGEST EMPTY WORDS ("All installed repositories") AND
-      // THE CONTROL BESIDE THEM, on one line.
-      floor: "14rem",
-      drop: 1,
-      cell: (row) => {
-        const { seat, lane, want } = row;
-        const words = laneWords(lane).scope;
-        if (!words || !lane.scoped || managedOutside(lane)) return null;
-        if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
-        if (!scopeApplies(lane, want)) return null;
-        const label = `${seat.name}'s ${lane.name} ${words.noun.toLowerCase()}`;
-        const held = want.scope ?? [];
-        // THE CHOICE, READ-ONLY, ON ONE LINE: the first entry as a chip and
-        // the rest as a count that names them, or the lane's words for none.
-        const names = held.map((id) => scopeLabel(lane, id));
-        const rest = names.slice(1);
-        // EACH NAME WITH ITS IDS, the chip's on hover and the rest's in the count's.
-        const titled = held.map((id, i) =>
-          [names[i], scopeQuiet(lane, id)].filter(Boolean).join(" · "),
-        );
-        const shown =
-          names.length === 0 ? (
-            <span className="agent-access-quiet">{words.empty}</span>
-          ) : (
-            <>
-              {/* AN INLINE OF ITS OWN, whose minimum width is none where a
-                  flex item's is its content, so a long name ends in an
-                  ellipsis and the count and the control keep their line. */}
-              <Inline>
-                <Tag appearance="outline" size="xs" title={titled[0]}>
-                  {names[0]}
-                </Tag>
-              </Inline>
-              {rest.length > 0 && (
-                <ListOverflow
-                  size="xs"
-                  noun={{ one: words.singular, other: words.noun.toLowerCase() }}
-                  items={rest.map((name, i) => (
-                    <Tag key={`${i}:${name}`} appearance="outline" size="xs" title={titled[i + 1]}>
-                      {name}
-                    </Tag>
-                  ))}
-                />
-              )}
-            </>
-          );
-        // CHANGED IN A DIALOG, as permissions are: a pencil where entries are
-        // chosen, a plus where none is yet.
-        if (editsScope(row))
-          return (
-            <Inline gap={1}>
-              {shown}
-              <IconButton
-                size="sm"
-                variant="ghost"
-                icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
-                label={`${held.length > 0 ? "Edit" : "Choose"} ${label}`}
-                disabled={shut(seat)}
-                aria-describedby={
-                  refusalAt(seat, lane, "scope") ? refusalId(seat, lane) : undefined
-                }
-                onClick={() => setScoping({ seat, lane })}
-              />
-            </Inline>
-          );
-        const unavailable = scopeUnavailable(lane, want.scope);
-        if (readOnly || !unavailable) return <Inline gap={1}>{shown}</Inline>;
-        return (
-          <span className="agent-access-quiet">
-            {unavailable.words}
-            {unavailable.link && (
-              <>
-                {". "}
-                <Link href={unavailable.link.href} external size="inherit">
-                  {unavailable.link.label}
-                </Link>
-              </>
-            )}
-          </span>
-        );
-      },
+      floor: "9rem",
+      drop: 2,
+      cell: ({ seat, lane, want }) =>
+        !lane.scoped || !laneWords(lane).scope ? null : offRow(seat, want) ? (
+          <OffCell />
+        ) : (
+          // THE COUNT GOES UNDER THE NAME where the column has no room for both.
+          // On one line the count kept its width and the name was cut to nothing.
+          <Inline gap={1} wrap>
+            <ScopeHeld lane={lane} want={want} />
+          </Inline>
+        ),
     },
     grants: {
       key: "grants",
       header: "Grants",
       label: "Grants beside the level",
-      floor: "12rem",
-      drop: 2,
-      cell: (row) => {
-        const { seat, lane, want } = row;
-        return lane.grants === undefined ? null : !grantsShown(row) ? (
-          <EmptyValue label={OFF_WORDS} />
+      floor: "8rem",
+      drop: 1,
+      cell: ({ seat, lane, want }) =>
+        lane.grants === undefined ? null : offRow(seat, want) ? (
+          <OffCell />
         ) : (
-          <GrantsCell
-            seat={seat}
-            lane={lane}
-            want={want}
-            disabled={shut(seat)}
-            onRemove={(i) => change(seat, lane, (d) => withoutGrant(d, seat, lane, i))}
-            onAdd={() => setGranting({ seat, lane })}
-          />
-        );
-      },
+          <GrantsCell seat={seat} lane={lane} want={want} disabled />
+        ),
     },
     status: {
       key: "status",
@@ -862,21 +751,11 @@ export const AgentsAccess = memo(function AgentsAccess({
     );
   }
 
-  const withoutTool = seats.filter((s) =>
-    Object.values(s.lanes).some((l) => l.tool === "no_server"),
-  );
-
   return (
     <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
-      {withoutTool.length > 0 && (
-        <Callout
-          variant="warning"
-          title={`No ${name} tool for ${only ? "this agent" : "its agents"}`}
-        >
-          {`${withoutTool.map((s) => s.name).join(", ")} ${withoutTool.length === 1 ? "has" : "have"} an account at ${name} and nothing to use it with: ${noToolRemedy(lanes[0]!)}`}
-        </Callout>
-      )}
+      {/* SAID ON THE TAB, not in a control's tooltip alone, which a touch never shows. */}
+      {leaving && <p className="t-caption">{leaving}</p>}
 
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
@@ -888,16 +767,16 @@ export const AgentsAccess = memo(function AgentsAccess({
         columns={order.map((key) => columns[key]!)}
         rowTone={(row) => toneOf(row.status)}
         isSelected={marked}
+        // A PRESS ON THE ROW DOES WHAT ITS ARROW DOES: a level in words shows no
+        // other sign of where it is changed.
+        onRowActivate={toggle}
         expansion={{
           isExpanded: (row) => opened.has(row.key),
-          onToggle: (row) =>
-            setOpened((was) => {
-              const next = new Set(was);
-              if (!next.delete(row.key)) next.add(row.key);
-              return next;
-            }),
+          onToggle: toggle,
           label: (row, isOpen) =>
-            `${isOpen ? "Hide" : "Show"} ${row.seat.name}'s ${row.lane.name} details`,
+            `${isOpen ? "Hide" : "Show"} ${row.seat.name}'s ${row.lane.name} ${
+              choicesShown(row) ? "access and details" : "details"
+            }`,
           // EVERY ROW OPENS: an off agent's own box says what turning it on does.
           canExpand: () => true,
           render: (row) => {
@@ -932,7 +811,33 @@ export const AgentsAccess = memo(function AgentsAccess({
                     <IdentityLine said={identity.said} />
                   ) : undefined
                 }
-                setup={row.seat.departed ? null : (setupFor?.(row.seat.handle) ?? null)}
+                on={row.want.enabled}
+                choices={
+                  choicesShown(row) && (
+                    <AccessChoices
+                      seat={row.seat}
+                      lane={row.lane}
+                      want={row.want}
+                      readOnly={readOnly !== undefined}
+                      shut={shut(row.seat)}
+                      scopeOnly={offRow(row.seat, row.want)}
+                      editsPermissions={editsPermissions(row)}
+                      editsScope={editsScope(row)}
+                      refused={(field) => refusedProps(row.seat, row.lane, field)}
+                      choiceId={(field) => choiceId(row.key, field)}
+                      onLevel={(to) =>
+                        change(row.seat, row.lane, (d) => withLevel(d, row.seat, row.lane, to))
+                      }
+                      onPermissions={() => setEditing({ seat: row.seat, lane: row.lane })}
+                      onScope={() => setScoping({ seat: row.seat, lane: row.lane })}
+                      onGrant={() => setGranting({ seat: row.seat, lane: row.lane })}
+                      onRemoveGrant={(i) =>
+                        change(row.seat, row.lane, (d) => withoutGrant(d, row.seat, row.lane, i))
+                      }
+                    />
+                  )
+                }
+                setup={row.seat.departed ? null : setupOf(row.seat)}
                 actions={detailActions(row)}
                 pending={pending[row.key]}
                 onAction={(a) => onAction(row, a)}
@@ -951,9 +856,10 @@ export const AgentsAccess = memo(function AgentsAccess({
                 seat: row.seat,
                 saved: row.saved,
                 syncing: data.syncing,
-                held,
+                // WHAT IS LEFT OF AN AGENT THAT LEFT can still be removed.
+                held: held ?? (row.seat.departed ? undefined : leaving),
                 readOnly: readOnly !== undefined,
-                setup: setupFor?.(row.seat.handle)?.open ?? null,
+                setup: setupOf(row.seat)?.open ?? null,
                 pending: pending[row.key],
                 kept: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
@@ -961,7 +867,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                 onFollow: () => dropLink(row.key),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
-          const hint = emptyScopeHint(row.lane, row.want) ?? productOnlyNote(row.lane, row.want);
+          const hint = emptyScopeHint(row.lane, row.want);
           const placed = refusalAt(row.seat, row.lane, "level", "permissions", "scope");
           const ceiling = row.seat.departed
             ? null
@@ -970,11 +876,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             <div className="agent-access-under">
               {message}
               {placed && (
-                <p
-                  id={refusalId(row.seat, row.lane)}
-                  className="t-caption agent-access-refused"
-                  role="alert"
-                >
+                <p id={refusalId(row.seat, row.lane)} className="agent-access-refused" role="alert">
                   {placed.words}
                 </p>
               )}
@@ -1001,13 +903,25 @@ export const AgentsAccess = memo(function AgentsAccess({
             setRefusal(null);
           }}
           labels={UNSAVED_WORDS}
+          className="agent-access-bar"
         >
+          {/* WHAT HOLDS THE REVIEW, SAID AND LED TO: the reason was in a tooltip alone. */}
+          {lead && (
+            <Button
+              size="small"
+              variant="ghost"
+              className="agent-access-lead"
+              onClick={() => leadTo(lead.seat, lead.lane, lead.choice)}
+            >
+              {lead.choice.words}
+            </Button>
+          )}
           <Button
             size="small"
             variant="primary"
-            disabledReason={refused}
+            disabledReason={leaving ?? lead?.choice.words}
             onClick={() => {
-              if (!refused) setReview(true);
+              if (!lead) setReview(true);
             }}
           >
             Review changes
@@ -1036,9 +950,11 @@ export const AgentsAccess = memo(function AgentsAccess({
           // one about a seat the table does not show is said in the banner.
           onRefused={(r) => {
             setReview(false);
-            if (rows.some((row) => row.seat.handle === r.seat && row.lane.key === r.lane))
+            const at = rows.find((row) => row.seat.handle === r.seat && row.lane.key === r.lane);
+            if (at) {
               setRefusal(r);
-            else setSaid(r.words);
+              setOpened((was) => new Set(was).add(at.key));
+            } else setSaid(r.words);
           }}
         />
       )}
@@ -1104,6 +1020,19 @@ export const AgentsAccess = memo(function AgentsAccess({
           }}
         />
       )}
+      <ConfirmModal
+        open={leavingTo !== null}
+        destructive
+        title="Leave without saving?"
+        message={`What you changed for ${name} isn’t saved.`}
+        cancelLabel="Keep editing"
+        confirmLabel="Leave"
+        onClose={() => setLeavingTo(null)}
+        onConfirm={() => {
+          setLeavingTo(null);
+          leavingTo?.();
+        }}
+      />
     </div>
   );
 });
@@ -1211,14 +1140,24 @@ function laneMessage({
       </Callout>
     );
   } else if (saved.sync?.outcome === "failed" && saved.sync.error) {
+    // WHAT CREWLET ACTS ON is a fault on the way, which nobody refused.
+    const ours = saved.sync.error.actor === "crewlet";
+    // NOBODY AT THE APP WAS ASKED: it refused nothing, and a retry ends the same.
+    const unasked = saved.sync.error.unasked;
     body = (
       <Callout
-        variant="danger"
-        title={`${lane.name} refused the last sync`}
+        variant={ours ? "info" : unasked ? "warning" : "danger"}
+        title={
+          ours
+            ? "The last sync did not finish"
+            : unasked
+              ? `Choose ${seat.name}'s access at ${lane.name}`
+              : `${lane.name} refused the last sync`
+        }
         action={
           <span className="agent-access-actions">
             {setup}
-            {!busy && press("retry", "Retry")}
+            {!busy && !unasked && press("retry", "Retry")}
             {at(saved.sync.error.action_url)}
             {keep &&
               saved.desired.level !== o.level &&
@@ -1396,15 +1335,17 @@ const ACTION_WORDS: Record<SeatAction, string> = {
 };
 
 /**
- * A seat's details, as a full-width row of the table: five pairs at one size,
- * and only the actions it can take now; a seat that is off reads as one
- * sentence.
+ * A seat's details, as a full-width row of the table: what is chosen for it,
+ * then five pairs at one size, and only the actions it can take now; a seat
+ * that is off reads as one sentence.
  */
 function Details({
   lane,
   seat,
   saved,
   identity,
+  on,
+  choices,
   setup,
   actions,
   pending,
@@ -1415,6 +1356,10 @@ function Details({
   saved: AccessSeatLane;
   /** Who the vendor sees for the agent, heading its box, where the lane says. */
   identity: ReactNode;
+  /** The agent is on in the draft, whatever is saved. */
+  on: boolean;
+  /** What is chosen for the agent there, and its controls. */
+  choices: ReactNode;
   setup: AgentSetup | null;
   actions: SeatAction[];
   pending: Pending;
@@ -1422,10 +1367,9 @@ function Details({
 }) {
   const o = saved.observed;
   const signsIn = lane.signed_in;
-  const outside = managedOutside(lane);
   const shares = identityIn(lane, saved.desired) === "company";
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
-  const settings = boxSettingsFact(lane, saved);
+  const settings = boxSettings(saved);
   const buttons =
     actions.length > 0 || setup?.open ? (
       <span className="agent-access-detail-actions">
@@ -1447,8 +1391,12 @@ function Details({
   return (
     <div className="agent-access-details">
       {identity}
+      {choices}
       {seat.departed || !saved.desired.enabled ? (
-        <p className="agent-access-off">{offSentence(lane, saved, seat.departed)}</p>
+        // TURNED ON AND NOT SAVED: the sentence about being off is no longer so.
+        <p className="agent-access-off">
+          {on && !seat.departed ? laneWords(lane).turnOn : offSentence(lane, saved, seat.departed)}
+        </p>
       ) : (
         <DescriptionList
           uniform
@@ -1470,18 +1418,16 @@ function Details({
                       ? IDENTITY_NAMES.company
                       : o.exists
                         ? (o.account ?? "Created")
-                        : outside
-                          ? (o.account ?? MANAGED_OUTSIDE)
-                          : "Not created yet",
+                        : "Not created yet",
                   ] as const,
                 ]),
             ...(choosesAccess(lane)
               ? [
                   [
-                    laneWords(lane).access,
+                    accessThere(lane),
                     shares
                       ? accessWords(lane, { ...o, level: saved.desired.level })
-                      : o.exists || outside
+                      : o.exists
                         ? accessWords(lane, o)
                         : "Not granted yet",
                   ] as const,
@@ -1497,8 +1443,6 @@ function Details({
                         <span className="mono">{o.credential.variable}</span>
                         <Clocked text={(now) => credentialNote(lane, o, now)} />
                       </span>
-                    ) : providedExternally(lane, o) ? (
-                      "Provided externally"
                     ) : saved?.identity?.holds === "company" ? (
                       "The company's, held by Crewlet"
                     ) : (
@@ -1511,9 +1455,8 @@ function Details({
               ? [
                   [
                     "Set by Crewlet",
-                    <span key="box">
-                      <span className="mono">{settings.settings}</span>
-                      {settings.note && <>. {settings.note}</>}
+                    <span key="box" className="mono">
+                      {settings}
                     </span>,
                   ] as const,
                 ]

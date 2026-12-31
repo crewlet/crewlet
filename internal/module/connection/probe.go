@@ -3,15 +3,17 @@ package connection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -36,7 +38,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // named, stored or not, by making the module's check with it.
 func (c *Connection) Probe(agent string, read Lookup, by Means) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(t trial) bool { return t.on.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, by)
@@ -152,6 +154,23 @@ func (c *Connection) typedOver(half string, value func(string) string, read Look
 	}
 }
 
+// readyWait is how long somebody at a form hears nothing while this node compiles the
+// program that answers them, which takes two to five seconds and once on each node. After
+// that the form says what it waits for, and asks again (a [host.RunError] for [host.NotReady]).
+// The check has the rest of its ten seconds.
+const readyWait = 2 * time.Second
+
+// ready waits until asker's program can be asked, for a person who waits too. A program that
+// never can be is for the question itself, which meets the same and has the words for it.
+func ready(ctx context.Context, asker *ask.Asker) error {
+	ctx, cancel := context.WithTimeout(ctx, readyWait)
+	defer cancel()
+	if err := asker.Ready(ctx); host.Unready(err) {
+		return err
+	}
+	return nil
+}
+
 // try makes the check of agent's form, or of the company's, with what value has.
 //
 // THE COMPANY'S FORM IS NEVER TRIED WITH WHO SIGNED IN THERE. What is typed may name another
@@ -178,16 +197,17 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	if err != nil {
 		return setup.Verdict{}, err
 	}
-	who := c.agents()[agent]
 	if party.Check.Asks() {
 		asker, fault := by.Asker(c, sender, typedIn)
+		if fault == nil {
+			fault = ready(ctx, asker)
+		}
 		if fault != nil {
 			return setup.Verdict{}, fault
 		}
 		if agent != "" {
-			member := ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(who.want)}
-			all, no := asker.Accounts(ctx, []ask.Member{member})
-			return c.triedAs(all[agent], no, who.want)
+			seen, no := asker.Account(ctx, ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(c.agents()[agent].want)})
+			return c.triedAs(agent, seen, no, value, read)
 		}
 		return c.tried(asker.Company(ctx, nil))
 	}
@@ -197,7 +217,7 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	}
 	if !party.Check.Level.IsZero() {
 		held, _ := c.Module.Agent.Access.Held(party.Check.Level.Values(answer.Doc))
-		if no, other := c.other(seataccess.Desired{Level: held.Value}, who.want); other {
+		if no, other := c.other(agent, seataccess.Desired{Level: held.Value}); other {
 			return no, nil
 		}
 	}
@@ -242,8 +262,8 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 		return setup.Verdict{}, setup.Unusable("Sign in to " + app + " again for the company first.")
 	}
 	said := setup.SaidBy(app, no.Says)
-	if no.Status == 0 && (no.Outcome == module.Down || no.Outcome == module.Wrong) {
-		return setup.Judge(setup.Failure{App: app, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, ""), nil
+	if no.Unanswered() {
+		return c.outOfReach(no, no.Error()), nil
 	}
 	switch no.Outcome {
 	case module.Refused:
@@ -258,6 +278,89 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	default:
 		return setup.Unreachable(app+" could not answer, so it could not say whether this works.", said), nil
 	}
+}
+
+// outOfReach is a vendor that gave no answer, whose silence somebody told as said.
+func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
+	v := setup.Unanswered(c.Module.Title, no.Err)
+	v.Said = said
+	return v
+}
+
+// plainly is a look's fault with what it comes to in a person's words, where the vendor's
+// silence is all of it, or an error of the vendor's own.
+func (c *Connection) plainly(err error) error {
+	no, _ := silence(err)
+	bad := failing(err)
+	switch {
+	case host.Unready(err):
+		return &integration.Plain{Says: c.Module.Title + " is still getting ready on this server.", Err: err}
+	case bad != nil:
+		app := c.Module.Title
+		if bad.OfBase {
+			app = c.Base.Module.Title
+		}
+		return &integration.Plain{Says: fmt.Sprintf("%s answered with an error of its own (%d).", app, bad.Status), Err: err, Failing: true}
+	case no == nil:
+		return err
+	case errors.Is(no.Err, context.DeadlineExceeded):
+		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err, Unreached: true}
+	}
+	return &integration.Plain{Says: setup.Silence(c.Module.Title, no.Err), Err: err, Unreached: true}
+}
+
+// told is a fault with what it comes to in a person's words, where the vendor or the module's
+// program is at fault. The engine's own stays as it is.
+func (c *Connection) told(err error) error {
+	err = c.plainly(err)
+	if _, plain := errors.AsType[*integration.Plain](err); plain {
+		return err
+	}
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		return &integration.Plain{Says: "The " + c.Module.Title + " module failed: " + unstopped(run.Why) + ".", Err: err}
+	}
+	no, ok := errors.AsType[*call.Error](err)
+	if !ok || no.Outcome != module.Busy {
+		return err
+	}
+	app := c.Module.Title
+	if no.OfBase {
+		app = c.Base.Module.Title
+	}
+	return &integration.Plain{Says: quoting(app+" asks to wait", no.Says) + ".", Err: err}
+}
+
+// why is how a finding tells that a run came to nothing: that the vendor is out of reach, or
+// the run's own word.
+func (c *Connection) why(err error, run *host.RunError) string {
+	if plain, ok := errors.AsType[*integration.Plain](c.plainly(err)); ok {
+		return plain.Says
+	}
+	return run.Why
+}
+
+// silence is the request behind err that the vendor never answered, the engine's own or the
+// module's program's, with how whoever made it tells that. It is nil for any other fault.
+func silence(err error) (*call.Error, string) {
+	if away, ok := errors.AsType[*ask.Unreached](err); ok {
+		return away.No, away.Said()
+	}
+	if no, ok := errors.AsType[*call.Error](err); ok && no.Unanswered() {
+		return no, no.Error()
+	}
+	return nil, ""
+}
+
+// failing is the vendor's error of its own behind err, answered to the engine or to the
+// module's program, and nil for any other fault.
+func failing(err error) *call.Error {
+	if bad, ok := errors.AsType[*ask.Failing](err); ok {
+		return bad.No
+	}
+	if no, ok := errors.AsType[*call.Error](err); ok && no.Status != 0 && no.Outcome == module.Down {
+		return no
+	}
+	return nil
 }
 
 // expiry is when the credentials a check was made with end, where its answer

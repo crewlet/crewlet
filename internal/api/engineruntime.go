@@ -224,10 +224,11 @@ type delegatedRuntime interface {
 	DelegatedCode() queries.DelegatedCode
 }
 
-// linkRuntime is a runtime that knows how links to the company's modules' apps
-// are drawn.
+// linkRuntime is a runtime that knows how the company's modules' apps, and links
+// to them, are drawn.
 type linkRuntime interface {
 	ModuleLinks(ctx context.Context) []queries.LinkHost
+	ModuleApps(ctx context.Context) map[string]queries.ModuleApp
 }
 
 var _ linkRuntime = engineRuntime{}
@@ -240,8 +241,17 @@ func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
 		for _, f := range l.Forms {
 			forms = append(forms, queries.LinkForm(f))
 		}
-		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
-			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+		out = append(out, queries.LinkHost{URL: l.Base, Owners: l.Owners,
+			App: queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+	}
+	return out
+}
+
+// ModuleApps is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleApps(ctx context.Context) map[string]queries.ModuleApp {
+	out := map[string]queries.ModuleApp{}
+	for word, app := range r.engine.ModuleApps(ctx) {
+		out[word] = queries.ModuleApp(app)
 	}
 	return out
 }
@@ -554,7 +564,6 @@ func (r engineRuntime) Snapshot(ctx context.Context) RuntimeState {
 		// a list of what the document names would claim more than this
 		// process can do.
 		VerifiableSources: r.engine.VerifiableSources(),
-		IngressHolds:      r.engine.IngressHolds(),
 		// The watchdog's own reading, so a node degrading towards its
 		// self-terminate threshold is visible before it hits it.
 		StallLag: r.engine.StallLag(),

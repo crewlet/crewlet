@@ -87,26 +87,27 @@ func TestAnAppSaysWhetherCaseTellsAccountsApart(t *testing.T) {
 		o := knownAt("U-Dana")
 		o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: "Tracker", IgnoreCase: ignore}}
 		o.Normalize()
-		r := notify.NewRegistry(o, nil)
+		r := notify.NewRegistry(o)
 		r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 		r.SetAccounts(notify.Accounts{"tracker": {"backend-engineer": {IDs: []string{"U-Ana"}}}})
 		for id, want := range map[string]string{"U-Dana": "dana-founder", "U-Ana": "backend-engineer"} {
-			if party, _ := r.ByExternalID("tracker", id); party.Handle != want || !r.Knows("tracker", id) {
+			if party, _ := r.ByExternalID("tracker", id); party.Handle != want {
 				t.Errorf("%s: %s is %q", name, id, party.Handle)
 			}
-			if _, other := r.ByExternalID("tracker", strings.ToUpper(id)); other != ignore || r.Knows("tracker", strings.ToUpper(id)) != ignore {
+			if _, other := r.ByExternalID("tracker", strings.ToUpper(id)); other != ignore {
 				t.Errorf("%s: %s is known in another case: %v", name, id, other)
 			}
 		}
 		o.Roles[2].Contact.Accounts = nil
-		if rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{}); rec.Withdrawn != 1 || r.Knows("tracker", "U-Dana") {
+		known := func(id string) bool { _, ok := r.ByExternalID("tracker", id); return ok }
+		if rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{}); rec.Withdrawn != 1 || known("U-Dana") {
 			t.Errorf("%s: with the account gone from the seat, Dana is known by it: %+v", name, rec)
 		}
 		// Whoever keeps an account here writes it as the app does, and takes it back so.
-		if err := r.Register("tracker", "U-Lee", "dana-founder"); err != nil || !r.Knows("tracker", "U-Lee") {
+		if err := r.Register("tracker", "U-Lee", "dana-founder"); err != nil || !known("U-Lee") {
 			t.Errorf("%s: an account registered as the app writes it is not known by that: %v", name, err)
 		}
-		if !r.Unregister("tracker", "U-Lee", "dana-founder") || r.Knows("tracker", "U-Lee") {
+		if !r.Unregister("tracker", "U-Lee", "dana-founder") || known("U-Lee") {
 			t.Errorf("%s: an account taken back as the app writes it stays", name)
 		}
 	}
@@ -120,7 +121,7 @@ func TestAnAccountIsKnownAtItsConnectionAlone(t *testing.T) {
 	o.Roles[2].Contact.Accounts = map[string]string{"tracker_bot": "u-dana"}
 	o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: "Tracker"}, "tracker_bot": {Title: "Tracker bot"}}
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if _, ok := r.ByExternalID("tracker_bot", "u-dana"); !ok {
 		t.Error("Dana is not known where the account is")
@@ -130,6 +131,16 @@ func TestAnAccountIsKnownAtItsConnectionAlone(t *testing.T) {
 	}
 }
 
+// noTriage is the file where nobody is chosen for an issue that is changed and that nobody owns.
+var noTriage = []string{`because: You were assigned, waits: true}
+        - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+`, `because: You were assigned, waits: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+`}
+
 // AN EVENT IN A UNIT'S SPACE OR PROJECT REACHES ITS LEAD, by the key in any case, and
 // nobody where no unit has it, two leads could be meant, or a person leads it.
 func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
@@ -138,7 +149,6 @@ func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
 		return &org.Unit{Name: name, Lead: lead, Space: "docs", Project: "web"}
 	}
 	page := `{"type":"page","page":{"id":"p-1","title":"Plan","space":{"key":"Docs"}},"actor":{"id":"u-x"}}`
-	noTriage := []string{"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", ""}
 	for name, tc := range map[string]struct {
 		units []*org.Unit
 		body  string
@@ -172,7 +182,7 @@ func TestALeadDoesNotFollowWhatItIsToldOf(t *testing.T) {
 	o := company()
 	o.Units = []*org.Unit{{Name: "Web", Lead: "backend-engineer", Project: "web"}}
 	m := newModuleRigIn(t, o, append(commentFollows("false"),
-		"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", "")...)
+		noTriage...)...)
 	woke, _ := m.send(t, issue(7, `[]`, `[]`))
 	wantWoken(t, "an issue nobody has", woke, "backend-engineer")
 	m.send(t, comment(7, "u-ana", "@lee, yours"))

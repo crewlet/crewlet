@@ -145,8 +145,6 @@ type App struct {
 	operate            OperateSources
 	operateStaging     string
 	operateBackupLimit int
-	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
-	objects objectsMigrator
 
 	// audit publishes the runtime audit record every backup leaves; see
 	// [operator.Audit].
@@ -738,10 +736,6 @@ type Options struct {
 	// names.
 	Backup backupTaker
 
-	// Objects moves the company's files from the fleet's object store to
-	// an S3 bucket (`crewlet objects migrate --to s3`).
-	Objects objectsMigrator
-
 	// Identity says whether anybody is enrolled, for /health. See
 	// [Identity].
 	//
@@ -991,9 +985,9 @@ func New(opts Options) (*App, error) {
 		sources.Delegated = d.DelegatedReads()
 		sources.DelegatedCode = d.DelegatedCode()
 	}
-	// And how links to its modules' apps are drawn.
+	// And how its modules' apps, and links to them, are drawn.
 	if l, ok := opts.Runtime.(linkRuntime); ok {
-		sources.ModuleLinks = l.ModuleLinks
+		sources.ModuleLinks, sources.ModuleApps = l.ModuleLinks, l.ModuleApps
 	}
 	// And what agents asked for at a module's app (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
@@ -1145,9 +1139,6 @@ func New(opts Options) (*App, error) {
 	sources.Verifiable = func(ctx context.Context) []string {
 		return opts.Runtime.Snapshot(ctx).VerifiableSources
 	}
-	sources.Held = func(ctx context.Context) map[string]string {
-		return opts.Runtime.Snapshot(ctx).IngressHolds
-	}
 	// WHAT THIS PRINCIPAL MAY DO, from the SAME catalogue the act route
 	// serves and the same authority every one of its tools is decided by:
 	// a list computed anywhere else would be a second opinion about which
@@ -1220,7 +1211,6 @@ func New(opts Options) (*App, error) {
 	queries.Register(a.queries, sources)
 	a.sources = sources
 	a.backup, a.audit = opts.Backup, opts.Audit
-	a.objects = opts.Objects
 	a.retention, a.nodes = opts.Retention, opts.Nodes
 	// WHETHER THIS NODE SERVES GIT is its Tier A roles' answer, never the
 	// company's: a node that lists its roles serves git only if it names
@@ -1325,7 +1315,7 @@ func New(opts Options) (*App, error) {
 	// The inbound edge. Exempt from the guard by prefix (see the auth
 	// package) because each route authenticates by provider credential,
 	// which is why every one of them verifies before it does anything.
-	if err := a.mountWebhooks(mux, opts.Inbound, opts.Runtime.OAuthLanding(), now); err != nil {
+	if err := a.mountWebhooks(mux, opts.Inbound, opts.Runtime.OAuthLanding(), link.base, now); err != nil {
 		return nil, err
 	}
 	// The SANDBOX TELEMETRY edge, exempt by the same prefix rule and for
@@ -1615,9 +1605,7 @@ func (o Options) missing() error {
 		{"Sources.Coord", o.Sources.Coord == nil},
 		{"Inbound.Publisher", o.Inbound.Publisher == nil},
 		{"Inbound.Claims", o.Inbound.Claims == nil},
-		{"Inbound.Secrets", o.Inbound.Secrets == nil},
 		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
-		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
 		{"Secrets", o.Secrets == nil},
 		{"Setup", o.Setup == nil},
@@ -1633,7 +1621,6 @@ func (o Options) missing() error {
 		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
-		{"Objects", o.Objects == nil},
 		{"Nodes", o.Nodes == nil},
 		{"AuthEvents", o.AuthEvents == nil},
 		{"FleetTime", o.FleetTime.IsZero()},
@@ -1688,8 +1675,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// caller-named path is not a read. No budget reset sits beside it: a
 	// window's turnover IS the reset (ADR-0019).
 	mount("POST /backup", authz.EffectCreates, a.serveBackup)
-	// The move of the company's files to an S3 bucket. See objectsmigrate.go.
-	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
+	// A store that the company's files were in and that is gone for good. See objectsgiveup.go.
+	mount(giveUpStore, authz.EffectDestroys, a.giveUpObjectStore)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
 	// A log's reanchor. See retention.go.
@@ -1719,25 +1706,23 @@ func deploymentPolicy(pattern string) authz.Policy {
 	switch method, _, _ := strings.Cut(pattern, " "); {
 	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
-	case method == http.MethodPatch, pattern == removeNode: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}
 }
 
 // Inbound is what the webhook edge needs that only the surrounding process
-// has: somewhere to republish a delivery, the epoch's verification material,
-// and the cross-process dedupe.
+// has: somewhere to republish a delivery, and the cross-process dedupe.
 //
 // The rest (whether a revision is active, the clock) comes from the app, so it
-// cannot be wired differently here than elsewhere on this node. It needs no
-// event log or live stream: a delivery's row and live envelope both come from
-// the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets and SettingsAt are required; see
-// [Options]. Mounted on every node serving the API, each of which runs the
-// queue a delivery is republished onto.
+// cannot be wired differently here than elsewhere on this node. It needs no event
+// log or live stream: a delivery's row and live envelope both come from the
+// record it PUBLISHES, through the publish listener and every node's projection.
+// Publisher, Claims and SettingsAt are required; see [Options]. Mounted on every
+// node serving the API, each of which runs the queue a delivery is republished
+// onto.
 type Inbound struct {
-	Secrets   func() webhooks.Secrets
 	Publisher queue.Publisher
 	Claims    coord.Claims
 
@@ -1749,34 +1734,24 @@ type Inbound struct {
 	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
-	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
-	// published JWKS.
-	Keys webhooks.KeySource
-
-	// CloudIDs reads a url-named Cloud site's cloud id for the Forge route:
-	// the engine's one reader, shared with the node's passes and setup.
-	CloudIDs webhooks.CloudIDSource
-
 	// Modules answers for the company's modules. See [webhooks.Options.Modules].
 	Modules webhooks.Modules
 }
 
 // mountWebhooks registers the inbound edge.
 func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OAuthSignIns,
-	now func() time.Time) error {
+	dashboard string, now func() time.Time) error {
 
 	receiver, err := webhooks.New(webhooks.Options{
-		Secrets:    in.Secrets,
 		Publisher:  in.Publisher,
 		Claims:     in.Claims,
 		Deliveries: in.Deliveries,
-		Keys:       in.Keys,
-		CloudIDs:   in.CloudIDs,
 		Configured: a.Configured,
 		SettingsAt: in.SettingsAt,
 		Now:        now,
 
 		OAuthSignIns: signIns,
+		Dashboard:    dashboard,
 		Modules:      in.Modules,
 	})
 	if err != nil {
@@ -2078,9 +2053,12 @@ func (a *App) Queries() *queries.Registry { return a.queries }
 func (a *App) answer(ctx context.Context, what string, params map[string]any) (any, error) {
 	data, err := a.queries.Answer(ctx, what, params)
 	var refusal *queries.Refusal
+	var off *queries.Off
 	switch {
 	case err == nil:
 		return data, nil
+	case errors.As(err, &off):
+		return nil, &stream.OffError{What: what, Detail: off.Detail}
 	case errors.Is(err, queries.ErrUnknown):
 		return nil, fmt.Errorf("%w: %s", stream.ErrUnknownQuery, what)
 	case errors.As(err, &refusal):
@@ -2160,7 +2138,11 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, what string, err er
 	var revision *stream.RevisionError
 	var unserved *stream.Unserved
 	var withheld *coord.FeatureWithheldError
+	var off *queries.Off
 	switch {
+	case errors.As(err, &off):
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownQuery,
+			map[string]string{"detail": off.Detail})
 	case errors.Is(err, queries.ErrUnknown):
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeUnknownQuery)
 	case errors.As(err, &withheld):

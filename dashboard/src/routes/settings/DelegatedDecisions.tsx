@@ -70,12 +70,8 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { saysSomething, SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
-import {
-  DELEGABLE_KINDS,
-  enabledPlan,
-  problemWords,
-  removeRulePlan,
-} from "~/lib/delegatedRules.ts";
+import { problemWords } from "~/lib/configRefusal.ts";
+import { DELEGABLE_KINDS, enabledPlan, removeRulePlan } from "~/lib/delegatedRules.ts";
 import { useSettingWrite, type SettingWrite } from "~/lib/useSettingWrite.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { DelegatedRuleDialog, RULES_REREAD, type RuleTarget } from "./DelegatedRuleDialog.tsx";
@@ -509,6 +505,17 @@ function RemoveRuleDialog({
           </Button>
         </>
       }
+      outcome={
+        <SettingWriteStatus
+          write={write}
+          unchanged="Already removed."
+          // THE QUESTION IS ABOUT THE RULE AS IT WAS, so a reload leaves it for the page.
+          onReload={() => {
+            onReload();
+            onClose();
+          }}
+        />
+      }
     >
       <p className="t-body" style={{ margin: 0 }}>
         {`People will decide ${kinds.toLowerCase()} again.`}
@@ -516,7 +523,6 @@ function RemoveRuleDialog({
           ? ` Rules after it move up one: rule ${rule.rule + 1} becomes rule ${rule.rule}.`
           : ""}
       </p>
-      <SettingWriteStatus write={write} unchanged="Already removed." onReload={onReload} />
     </Modal>
   );
 }

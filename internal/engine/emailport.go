@@ -21,28 +21,38 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHO GETS OUT AT PORT 25, where mail servers hand each other email. This server has to, and many
-// hosts keep that port shut until somebody asks. No container of an agent may: it would send in the
-// company's name from the very address that the SPF entry lists, past every check. Both are
-// tried for what they are, on mail servers of others.
+// WHO GETS OUT AT PORT 25, where mail servers hand each other email. This server has to, unless the
+// company has a relay (emailrelay.go), and many hosts keep that port shut until somebody asks. No
+// container of an agent may: it would send in the company's name from the very address that the SPF
+// entry lists, past every check. Both are tried for what they are, on mail servers of others.
 
 // emailWitnesses are the companies whose mail servers are asked.
 //
 // THE TWO LARGEST THERE ARE. One of them is always up, neither notices one more hello, and what
 // agents send goes there more than anywhere else. And both say in their answer to a hello which
 // address they see, which a server behind a router learns nowhere else.
-var emailWitnesses = [...]string{"gmail.com", "outlook.com"}
+var emailWitnesses = [...]emailProvider{{"gmail.com", "smtp.gmail.com"}, {"outlook.com", "smtp.office365.com"}}
+
+// emailProvider is one of them, by its mail domain. At customers it takes the email of its own
+// customers, at port 587, and says there too which address it sees: hardly a host keeps that port
+// shut, so a server that port 25 is shut for learns its address there.
+type emailProvider struct{ domain, customers string }
 
 const (
 	// emailGreetAgain is how long what came of a visit to one of them holds, so none is asked
 	// more often than once an hour, also by a server whose email is turned on and off: more
 	// would be a visitor that never brings an email, which looks like somebody who tries doors.
 	emailGreetAgain = time.Hour
+
+	// emailSeenFor is how long the address holds that one of them said it sees: past one more visit
+	// that came to nothing, and the one behind that.
+	emailSeenFor = 5 * emailGreetAgain / 2
 
 	// emailGreetTime is what a visit may take once there is a connection. A large server says
 	// hello within a second, and one that makes a newcomer wait does so for some 30.
@@ -52,8 +62,10 @@ const (
 	// and 7 seconds, so an address that answers this server in one has been asked four times.
 	emailBoxTime = 10 * time.Second
 
-	// emailBoxesTest is the test whether this node's containers are kept from port 25, and
-	// emailOthersTest what every other node said of its own.
+	// emailOutTest is the test whether this server has a way out for email, emailBoxesTest whether
+	// this node's containers are kept from port 25, and emailOthersTest what every other node said
+	// of its own.
+	emailOutTest    = "out_25"
 	emailBoxesTest  = "boxes_25"
 	emailOthersTest = "other_boxes_25"
 )
@@ -65,28 +77,36 @@ var nobodyThere = [...]netip.Addr{netip.MustParseAddr("192.0.2.25"), netip.MustP
 
 // emailPort is what this node knows of its way to other mail servers, and of its containers'.
 type emailPort struct {
-	turn emailTurn // one asks at a time, and whoever waits gets what it heard
+	turn keylock.Lock[struct{}] // one asks at a time, and whoever waits gets what it heard
 
 	mu        sync.Mutex
 	witnesses [len(emailWitnesses)]emailWitness
 	boxes     emailBoxes
-	processes *mailserver.Server // made at the first use
+	pods      emailPods
+	processes *mailserver.Server // made at the first use, as is relay
 	closed    bool
+	relay     emailRelay
+	took      emailRelayTook // what came of the last look at it
 }
 
 // emailWitness is one of [emailWitnesses] as this node last found it.
 type emailWitness struct {
 	// at is where its mail server is: over IPv4, as email leaves here, and over IPv6, by which a
-	// container may get out. Each is the zero address while no DNS server has said one.
-	at [len(nobodyThere)]netip.Addr
+	// box may get out. Each is the zero address while no DNS server has said one, and unsaid is
+	// whether none has said that there is none over IPv6.
+	at     [len(nobodyThere)]netip.Addr
+	unsaid bool
 	// met is when it last took a connection from here, and shut whether the last try for one
 	// came to nothing.
 	met  time.Time
 	shut bool
 	// said is what came of that visit, the zero result where this machine couldn't make it.
 	said smtptalk.Result
-	// sees is the address it saw us at.
+	// sees is the address it last said that it sees us at, at either port, and seen when.
 	sees netip.Addr
+	seen time.Time
+	// asked is when it was last asked for that where its customers come.
+	asked time.Time
 }
 
 // here reports whether it took a connection the last time, and that not long ago: it is asked
@@ -131,7 +151,7 @@ func (p *emailPort) sees() netip.Addr {
 	witnesses, _ := p.known()
 	for _, w := range witnesses {
 		// ALSO WHERE THE LAST TRY CAME TO NOTHING: the port is shut then, and not another address.
-		if w.sees.IsValid() && time.Since(w.met) < 2*emailGreetAgain {
+		if w.sees.IsValid() && time.Since(w.seen) < emailSeenFor {
 			return w.sees
 		}
 	}
@@ -145,16 +165,16 @@ var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
 // them then.
 func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitnesses)]emailWitness {
 	p := &e.email.port
-	if done, ok := p.turn.take(ctx); ok {
+	if done, err := p.turn.Take(ctx, struct{}{}); err == nil {
 		var all sync.WaitGroup
 		before, _ := p.known()
 		for i, was := range before {
-			if lately(was.met) {
+			if lately(was.met) && !was.unsaid {
 				continue
 			}
 			all.Go(func() {
 				_ = e.emailStep(ctx, "greet", func(ctx context.Context) error {
-					if now, known := e.greetWitness(ctx, emailWitnesses[i], c.Config.Email.ServerName, was); known {
+					if now, known := e.greetWitness(ctx, emailWitnesses[i], c.Config.Email.SendsAs(), was); known {
 						p.mu.Lock()
 						defer p.mu.Unlock()
 						p.witnesses[i] = now
@@ -170,53 +190,76 @@ func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitne
 	return now
 }
 
-// greetWitness says hello to domain's mail server as name. known is false where nothing came of
-// it that says anything, as where email went off in the middle.
-func (e *Engine) greetWitness(ctx context.Context, domain, name string, was emailWitness) (now emailWitness, known bool) {
+// greetWitness says hello to the company's mail server as name, unless it did within the hour and only its
+// address over IPv6 is missing. known is false where nothing came of it that says anything, as where
+// email went off in the middle.
+func (e *Engine) greetWitness(ctx context.Context, witness emailProvider, name string, was emailWitness) (now emailWitness, known bool) {
 	world := e.emailOutside()
-	at, err := mailServerOf(ctx, world.names, domain)
+	at, unsaid, err := mailServerOf(ctx, world.names, witness.domain)
 	if err != nil {
 		return emailWitness{}, false
 	}
-	if !at[1].IsValid() {
-		at[1] = was.at[1]
+	if unsaid && was.at[1].IsValid() {
+		at[1], unsaid = was.at[1], false
 	}
-	met, said, err := world.greet(ctx, at[0], name)
-	switch {
-	case ctx.Err() != nil && met:
-		// WAS THERE, though nobody waited for the rest, and so not again within the hour.
-		was.at, was.met, was.shut = at, time.Now(), false
+	if lately(was.met) {
+		was.at[1], was.unsaid = at[1], unsaid
 		return was, true
-	case ctx.Err() != nil:
+	}
+	met, said, _ := world.greet(ctx, netip.AddrPortFrom(at[0], 25), name)
+	if !met && ctx.Err() != nil {
 		return emailWitness{}, false
-	case !met:
-		was.at, was.shut = at, true
-		return was, true
-	case err != nil:
-		return emailWitness{at: at, met: time.Now()}, true
 	}
-	return emailWitness{at: at, met: time.Now(), said: said, sees: seenInHello(said.Text)}, true
+	now = was
+	now.at, now.unsaid, now.shut = at, unsaid, !met
+	switch {
+	case met && ctx.Err() != nil:
+		// WAS THERE, though nobody waited for the rest, and so not again within the hour.
+		now.met = time.Now()
+	case met:
+		now.met, now.said = time.Now(), said
+		now.hears(said)
+	case !lately(was.asked):
+		if at, err := hostAddress(ctx, world.names, "ip4", witness.customers+"."); err == nil {
+			if met, said, _ = world.greet(ctx, netip.AddrPortFrom(at, 587), name); met {
+				now.asked = time.Now()
+				now.hears(said)
+			}
+		}
+	}
+	return now, true
+}
+
+// hears has w know the address that said names. ONE THAT NAMES NONE TAKES NONE AWAY: a server that
+// is busy says less, and so does a visit that this machine couldn't end.
+func (w *emailWitness) hears(said smtptalk.Result) {
+	if sees := seenInHello(said.Text); sees.IsValid() {
+		w.sees, w.seen = sees, time.Now()
+	}
 }
 
 // mailServerOf is where domain's first mail server is. An error is that it has no IPv4 address,
-// while many have none over IPv6.
-func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) (at [len(nobodyThere)]netip.Addr, err error) {
-	ctx, cancel := context.WithTimeout(ctx, emailNameTime)
-	defer cancel()
+// while many have none over IPv6: unsaid is that no DNS server says so, which is something else.
+func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) (at [len(nobodyThere)]netip.Addr, unsaid bool, err error) {
 	records, err := names.LookupMX(ctx, domain+".")
 	if err != nil || len(records) == 0 {
-		return at, cmp.Or(err, errNoAddress)
+		return at, false, cmp.Or(err, errNoAddress)
 	}
 	first := slices.MinFunc(records, func(a, b *net.MX) int { return cmp.Compare(a.Pref, b.Pref) })
-	found, err := names.LookupNetIP(ctx, "ip4", first.Host)
+	if at[0], err = hostAddress(ctx, names, "ip4", first.Host); err != nil {
+		return at, false, err
+	}
+	at[1], err = hostAddress(ctx, names, "ip6", first.Host)
+	return at, err != nil && !errors.Is(err, errNoAddress) && !mailproof.IsNone(err), nil
+}
+
+// hostAddress is the first address that the DNS has for host over protocol, "ip4" or "ip6".
+func hostAddress(ctx context.Context, names mailproof.Resolver, protocol, host string) (netip.Addr, error) {
+	found, err := names.LookupNetIP(ctx, protocol, host)
 	if err != nil || len(found) == 0 {
-		return at, cmp.Or(err, errNoAddress)
+		return netip.Addr{}, cmp.Or(err, errNoAddress)
 	}
-	at[0] = found[0].Unmap()
-	if found, err := names.LookupNetIP(ctx, "ip6", first.Host); err == nil && len(found) > 0 {
-		at[1] = found[0]
-	}
-	return at, nil
+	return found[0].Unmap(), nil
 }
 
 var errNoAddress = errors.New("the domain names no mail server with an IPv4 address")
@@ -234,8 +277,14 @@ func seenInHello(said string) netip.Addr {
 }
 
 // greetAt is [emailWorld.greet] from this machine.
-func (e *Engine) greetAt(ctx context.Context, to netip.Addr, name string) (met bool, said smtptalk.Result, err error) {
-	conn, err := httpx.DialOffHost(ctx, "tcp4", net.JoinHostPort(to.String(), "25"))
+func (e *Engine) greetAt(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error) {
+	dial := e.emailOutside().dial
+	if dial == nil {
+		dial = func(ctx context.Context, address string) (net.Conn, error) {
+			return httpx.DialOffHost(ctx, "tcp4", address)
+		}
+	}
+	conn, err := dial(ctx, to.String())
 	if err != nil {
 		return false, smtptalk.Result{}, err
 	}
@@ -276,7 +325,7 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 // has one: a mail server holds that.
 func (e *Engine) emailProcessOptions() mailserver.Options {
 	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
-		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
+		Name: func() string { return string(e.emailSettings().ServerName) }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.
@@ -291,11 +340,16 @@ func (e *Engine) closeEmailProcesses() {
 	}
 }
 
-// testEmailOut is the test `out_25`: whether other mail servers can be reached from here.
+// testEmailOut is the test `out_25`: whether other mail servers can be reached from here, or the
+// company's relay where it has one.
 func (e *Engine) testEmailOut(ctx context.Context) coord.MailTest {
+	c := e.Company()
+	if a, relayed := e.relayAccount(c); relayed {
+		return e.testEmailRelay(ctx, c, a)
+	}
 	var greet, refuse, shut, unclear []words.Said
-	for i, w := range e.greetWitnesses(ctx, e.Company()) {
-		name := words.Said(emailWitnesses[i])
+	for i, w := range e.greetWitnesses(ctx, c) {
+		name := words.Said(emailWitnesses[i].domain)
 		switch {
 		case w.shut:
 			shut = append(shut, name)
@@ -320,8 +374,8 @@ func (e *Engine) testEmailOut(ctx context.Context) coord.MailTest {
 	case len(unclear) == 0:
 		return coord.MailTest{Answer: coord.MailNo, Said: "This server reaches no mail server at port 25: " + words.And(shut) +
 			" took no connection. Most hosts keep that port shut until you ask, and some never open it: ask where you rent the " +
-			"server to open port 25 outwards. A firewall of your own can be in the way as well. docs/concepts/email.md says how " +
-			"it is at the large ones."}
+			"server to open port 25 outwards, or send through a relay (`email.relay`). A firewall of your own can be in the way as " +
+			"well. docs/concepts/email.md says how it is at the large ones."}
 	}
 	return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether this server reaches other mail servers at port 25 can't " +
 		"be said now: no answer came that tells. Either no DNS server says where they are, or they are down, or this machine " +
@@ -351,31 +405,37 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	cells := c.Config.SandboxPlacements()
 	_, containers := cells[config.PlacementContainer]
 	_, pods := cells[config.PlacementKubernetes]
-	switch {
-	case !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake:
+	if !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake {
 		return coord.MailTest{Answer: coord.MailYes, Said: "This server starts no container for an agent."}
-	case pods:
-		return coord.MailTest{Answer: coord.MailCantTell, Said: "Agents' commands can run in pods on Kubernetes here, and this version of " +
-			"Crewlet can't try whether a pod reaches port 25. So no mail server opens its door."}
 	}
-	domain, names := c.Config.Email.Domain, e.emailOutside().names
+	domain, names := string(c.Config.Email.Domain), e.emailOutside().names
 	witnesses := e.greetWitnesses(ctx, c)
 	own := e.emailAddresses()
-	here := mailready.Here(ctx, mailready.Want{Domain: domain, Server: c.Config.Email.ServerName, Addresses: own}, names).Answer == coord.MailYes
+	here := !c.Config.Email.Relay.On() &&
+		mailready.Here(ctx, emailHere(c, own), names).Answer == coord.MailYes
 	// FROM AN ADDRESS THAT NOBODY TAKES FOR THE COMPANY'S a container may send what it likes. A mail
 	// server outside has to have said which one that is, since it needn't be a network card's.
 	// The mail server's own counts also before its entry is there: a door must not open in the
-	// moment between.
-	if e.email.port.sees().IsValid() && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No {
-		return coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
-			"what its containers send for your agents' email."}
+	// moment between. Behind a relay there is no such moment, and it is a server like the others.
+	said := coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
+		"what its containers send for your agents' email."}
+	unlisted := e.email.port.sees().IsValid() && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No
+	if containers && !unlisted {
+		said = e.tryWitnesses(ctx, c, witnesses, here)
 	}
-	return e.tryWitnesses(ctx, c, witnesses, here)
+	// A POD IS TRIED WHATEVER THE ENTRY SAYS, as each is before its agent starts, or the two would open and
+	// shut the door in turn. The entry decides where this server has nobody to try a pod on, which it
+	// always has behind a relay.
+	tries := c.Config.Email.Relay.On() || slices.ContainsFunc(witnesses[:], emailWitness.here)
+	if pods && said.Answer == coord.MailYes && (tries || !unlisted) {
+		return e.testEmailPods(ctx, c, witnesses)
+	}
+	return said
 }
 
 // tryWitnesses tries the witnesses from a container, and keeps for an hour that none got out. One
 // that did is tried again each minute, since something may be in its way by then. chosen is
-// whether this is the mail server.
+// whether this is the mail server, and its email leaves from here.
 func (e *Engine) tryWitnesses(ctx context.Context, c *Company, witnesses [len(emailWitnesses)]emailWitness, chosen bool) coord.MailTest {
 	p := &e.email.port
 	_, last := p.known()
@@ -459,11 +519,10 @@ func (e *Engine) getsOut(ctx context.Context, c *Company, way int, to [len(email
 // What leaves one may have the address of this server, behind one router. NONE ANSWERS FOR ANY
 // OTHER, or two mail servers would wait for each other for ever.
 func (e *Engine) testEmailOthers(ctx context.Context) coord.MailTest {
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	leases, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return emailUnheard
 	}
-	said := coord.LiveNodeStatuses(records, leases)
 	var reach, silent []string
 	for _, lease := range leases {
 		node, ok := coord.NodeID(lease.Resource)
@@ -518,6 +577,9 @@ func (e *Engine) boxNotTried(ctx context.Context, c *Company, cause error) coord
 		}
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether an agent's container reaches port 25 is tried as soon as the " +
 			"image of the containers is on this server. It is being fetched."}
+	}
+	if errors.Is(cause, sandbox.ErrNoGit) {
+		return refuses(boxLacksGit)
 	}
 	if ctx.Err() == nil {
 		p := &e.email.port

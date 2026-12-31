@@ -61,6 +61,8 @@ type cluster struct {
 	// boots is what each member was started with, and stops what takes it down.
 	boots []config.Bootstrap
 	stops []teardown
+	// outside is who its agents' email meets.
+	outside *outside
 }
 
 // startCluster stands up n nodes, each an engine and its API, on one clustered
@@ -189,7 +191,7 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 
 	t.Helper()
 	boots, stops := make([]config.Bootstrap, n), make([]teardown, n)
-	c := &cluster{relays: relays, nodes: make([]*node, n), boots: boots, stops: stops}
+	c := &cluster{relays: relays, nodes: make([]*node, n), boots: boots, stops: stops, outside: newOutside(n)}
 	// ONE KEYRING FOR THE MESH, minted once and handed to every member.
 	// Every record on every state log is signed under it, so members that
 	// did not share one would refuse each other's records — which is a
@@ -227,7 +229,7 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 			// failure is carried back rather than raised here — a
 			// FailNow from another goroutine ends that goroutine and
 			// leaves the test running with a nil member.
-			c.nodes[i], stops[i], errs[i] = buildMember(ctx, t, &boots[i], i, hook)
+			c.nodes[i], stops[i], errs[i] = buildMemberOn(ctx, t, &boots[i], i, hook, c.outside.of(i))
 		}()
 	}
 	wg.Wait()
@@ -403,9 +405,14 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 	return boot, nil
 }
 
-// buildMember brings up member i of the fleet on the bootstrap
+// buildMember is [buildMemberOn] for a member whose agents' email meets nobody.
+func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string) (*node, teardown, error) {
+	return buildMemberOn(ctx, t, boot, i, hook, nil)
+}
+
+// buildMemberOn brings up member i of the fleet on the bootstrap
 // [memberBootstrap] assembled for it, its code cache execing hook as its
-// proc-receive hook.
+// proc-receive hook, and its agents' email on the internet of mail.
 //
 // ctx is the ATTEMPT's, so the retry loop's wall-clock ceiling can interrupt a
 // bring-up rather than only refuse the next one — see [startMesh].
@@ -413,8 +420,8 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 // It runs on a member's own goroutine ([startMeshOnce]), so nothing in it may
 // fail the test: whatever could is done before, on the test's goroutine, and
 // handed in.
-func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string) (
-	*node, teardown, error) {
+func buildMemberOn(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string,
+	mail *engine.MailWorld) (*node, teardown, error) {
 
 	// THE TEARDOWN IS RETURNED, NOT REGISTERED WITH t.Cleanup, because an
 	// attempt that fails has to stop what it started BEFORE the next one
@@ -439,7 +446,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// keeps companyDoc unless it opts in with [withCode], as the restore
 	// case does: Gitlet is a git pool and a cache on every node, which
 	// a case that pushes nothing would pay for nothing.
-	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model)))
+	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model, false)))
 	if err != nil {
 		// THE SAME FILE PARSES THE SAME WAY on every attempt.
 		return fail(fmt.Errorf("%w: company config: %w", errNotRetryable, err))
@@ -523,6 +530,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 		// binary, for [startNode]'s reason — computed once, on the test's
 		// own goroutine ([startMesh]), never here.
 		GitHook: hook,
+		Mail:    mail,
 	})
 	stops.engine = append(stops.engine, engineStops...)
 	if err != nil {
@@ -701,8 +709,8 @@ func (c *cluster) whole(t *testing.T, n *node) func() bool {
 //     all that earlier claims wrote, part of it while the settings changed or that member was out;
 //   - the node that is taken out right before that one, and the SAME node as the last claim's:
 //     until the broker counts it again, minutes later, the other two have to agree without it;
-//   - code before those of the settings: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
-//     so every claim it could disturb has run, and those after it run no turn;
+//   - code and email before those of the settings: they WRITE THE COMPANY'S CONFIGURATION (PUT /config),
+//     so every claim they could disturb has run, and those after them run no turn;
 //   - the rest read only what they wrote, under their own ids and paths.
 var fleetClaims = []struct {
 	name string
@@ -717,7 +725,9 @@ var fleetClaims = []struct {
 	{"AMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees",
 		claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees},
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
+	{"AnEmailToAFleetIsAnsweredOnce", claimAnEmailToAFleetIsAnsweredOnce},
 	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
+	{"TheFilesGoToABucketAndBack", claimTheFilesGoToABucketAndBack},
 	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
 	{"ANodeIsTakenOutAndHadBack", claimANodeIsTakenOutAndHadBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},
@@ -981,7 +991,7 @@ func claimAFleetTakesAndOffersSnapshots(t *testing.T, c *cluster) {
 	var donors int
 	waitFor(t, "the fleet to publish its snapshots into the position register",
 		func() bool {
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				return false
 			}
@@ -1007,7 +1017,7 @@ func claimAFleetTakesAndOffersSnapshots(t *testing.T, c *cluster) {
 			}
 			return donors >= statelog.SnapshotDonorsRequired
 		}, func() string {
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				return "positions unreadable: " + err.Error()
 			}

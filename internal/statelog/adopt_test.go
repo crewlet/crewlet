@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -103,9 +104,18 @@ type joinHarness struct {
 	holding map[string]statelog.AskedRecord
 	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 
+	// withheld has the donor decline each ask. It still streams its artefact to who fetches it.
+	withheld bool
+
+	// empty has it hold none.
+	empty bool
+
 	// lost is the last record of each log that the joiner's rows applied and the log lost
 	// since, nil by default.
 	lost map[string]uint64
+
+	// self is the joiner's name, "joiner" by default. As the donor's, that is its own donor.
+	self string
 
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
@@ -206,8 +216,14 @@ func newJoinHarnessFrom(t *testing.T, from joinDonor) *joinHarness {
 	donor, err := statelog.NewDonor(statelog.DonorDeps{
 		NodeID: "donor",
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.Conn(), nil },
-		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
+		Newest: func() (statelog.Manifest, bool) { return h.manifest, !h.empty },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Left: func(context.Context, statelog.Manifest) []string {
+			if h.withheld {
+				return []string{"probe"}
+			}
+			return nil
+		},
 		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			if h.holds == nil {
 				return nil, nil
@@ -238,7 +254,7 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 	a, err := statelog.NewAdopter(statelog.AdoptDeps{
 		Domains:  map[string]statelog.Registered{"probe": {Domain: probeDomain{}, Spec: specOf(probeDomain{})}},
 		LivePath: h.joinPath,
-		NodeID:   "joiner",
+		NodeID:   cmp.Or(h.self, "joiner"),
 		Conn:     h.nc,
 		Donors: func(ctx context.Context) ([]string, error) {
 			if h.listDonors != nil {

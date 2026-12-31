@@ -42,7 +42,7 @@ func TestACredentialWriteAndARevealAskForARecentProof(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Fleet: fleet, Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock }, Config: &company{},
 	})
 	if err != nil {

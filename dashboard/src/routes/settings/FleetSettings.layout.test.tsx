@@ -8,7 +8,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import { InertWebSocket, LayoutClient, overflowing } from "~/test/layout.tsx";
+import { ellipsed, InertWebSocket, LayoutClient, overflowing } from "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 import { Fleet } from "./Fleet.tsx";
@@ -93,4 +93,25 @@ test.each([1158, 390])("nothing runs out of its row or out of reach at %ipx", as
   await eventually(() => expect(review.textContent).toContain("1.2 GiB"));
   await laidOut();
   expect(overflowing(review)).toEqual([]);
+});
+
+// Mutations: have the two stores stand side by side however little room there is; cut the words on how
+// the nodes sign in to one line.
+test.each([1158, 390])("the form on where the files are kept fits at %ipx", async (width) => {
+  await mount(width);
+  const pencil = screen.getByRole("button", { name: "Change Where files are kept" });
+  pencil.scrollIntoView({ block: "center" });
+  fireEvent.click(pencil);
+  const form = await screen.findByRole("dialog", { name: "Where files are kept" });
+  fireEvent.click(within(form).getByRole("radio", { name: "In an S3 bucket" }));
+  fireEvent.click(within(form).getByRole("button", { name: /^Other S3 stores/ }));
+  fireEvent.click(within(form).getByRole("button", { name: "Review change" }));
+  await within(form).findByText("Say which bucket.");
+  await laidOut();
+  expect(overflowing(form)).toEqual([]);
+  expect(ellipsed(within(form).getByRole("region", { name: "How the nodes sign in" }))).toBe(false);
+  const cards = within(form)
+    .getAllByRole("radio")
+    .map((radio) => radio.closest("label")!.getBoundingClientRect().top);
+  expect(cards[0] === cards[1]).toBe(width > 390);
 });

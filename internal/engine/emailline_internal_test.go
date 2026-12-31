@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
@@ -99,7 +98,8 @@ func (c *checking) out(t *testing.T, whose string) {
 
 // NEW WRITERS NEVER TAKE THE LAST SLOT OF A MODEL, NOR THE LAST OF THE CHECKS' TOKENS, however many
 // of them write: with two slots one is free for whoever else comes, and past half of the budget
-// only their questions are refused. A model with one slot is for everybody.
+// only their questions are refused. Past three quarters all outsiders' are, and still not an answer to
+// one of them. A model with one slot is for everybody.
 //
 // Mutation: treat a writer nobody has answered as any other, or a model with one slot as one that
 // is never free for him.
@@ -140,10 +140,11 @@ func TestNewWritersNeverTakeTheLastSlotOrToken(t *testing.T) {
 		c.ends.Wait()
 	})
 
-	big := plays(submits("fine"), submits("fine"), submits("send"))
+	big := plays(submits("fine"), submits("fine"), submits("send"), submits("fine"), submits("send"))
 	r := newCheckRig(t, cappedEmailDoc("{day: 1000000}", "{day: 100000}"), map[string]llm.Provider{"big": big, "other": plays()})
-	r.spends(t, coord.EmailChecksScope, 50000)
-	r.spends(t, coord.EmailChecksNewScope, 50000)
+	for _, scope := range []string{"email_checks", "email_checks_outsiders", "email_checks_new"} {
+		r.spends(t, scope, 50000)
+	}
 	if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, true)); noWord(t, "a new writer past half", err, noWordSpent) != nil && len(big.Seen()) != 0 {
 		t.Error("the model was asked for a new writer who had nothing left to spend")
 	}
@@ -154,6 +155,18 @@ func TestNewWritersNeverTakeTheLastSlotOrToken(t *testing.T) {
 	}
 	if _, err := r.Out(t.Context(), ofAgent()); err != nil {
 		t.Errorf("what new writers spent holds back an answer: %v", err)
+	}
+
+	for _, scope := range []string{"email_checks", "email_checks_outsiders"} {
+		r.spends(t, scope, 25000)
+	}
+	_, _, err := r.In(t.Context(), letter(email.WhoOutsider, false))
+	noWord(t, "an outsider past three quarters", err, noWordSpent)
+	if _, _, err := r.In(t.Context(), letter(email.WhoSystem, true)); err != nil {
+		t.Errorf("what outsiders spent holds back a listed system: %v", err)
+	}
+	if _, err := r.Out(t.Context(), ofAgent()); err != nil {
+		t.Errorf("what outsiders spent holds back an answer to one of them: %v", err)
 	}
 }
 

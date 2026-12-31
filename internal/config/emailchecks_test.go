@@ -145,7 +145,8 @@ func TestWhatMustNeverLeaveIsHeldToWhatACheckCanCarry(t *testing.T) {
 		t.Errorf("a text of %d characters is refused: %+v", config.MaxNeverSend, problems)
 	}
 	oneProblem(t, refused(strings.Repeat("ß", config.MaxNeverSend+1)), "email.checks.never_send", "out_of_range",
-		fmt.Sprintf("runs to %d characters; shorten it to at most %d", config.MaxNeverSend+1, config.MaxNeverSend))
+		fmt.Sprintf("runs to %d characters; shorten it to at most %d, since the check of every email that goes to somebody outside reads all of it",
+			config.MaxNeverSend+1, config.MaxNeverSend))
 
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
 	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(strings.Repeat("Ab3d", 16)+"\n", 4) + "-----END RSA PRIVATE KEY-----"
@@ -161,9 +162,10 @@ func TestWhatMustNeverLeaveIsHeldToWhatACheckCanCarry(t *testing.T) {
 		problems := refused(tc.text)
 		var at []string
 		for _, p := range problems {
-			place, _, said := strings.Cut(strings.TrimPrefix(p.Message, "email.checks.never_send: conflicting settings: "), " holds what looks like a credential; ")
-			if !said || p.Path != "email.checks.never_send" || p.Kind != "conflict" {
-				t.Errorf("%s: refused for %+v, want a credential named by its line", name, p)
+			place, why, said := strings.Cut(strings.TrimPrefix(p.Message, "email.checks.never_send: conflicting settings: "), " holds what looks like a credential; ")
+			if !said || p.Path != "email.checks.never_send" || p.Kind != "conflict" ||
+				!strings.HasSuffix(why, "since the text reaches a model with every email that goes to somebody outside") {
+				t.Errorf("%s: refused for %+v, want a credential named by its line, and who reads the text", name, p)
 			}
 			at = append(at, place)
 		}

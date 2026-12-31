@@ -83,6 +83,8 @@ func TestHowAPlatformNoticeIsSaid(t *testing.T) {
 	for name, n := range map[string]notice.Notice{
 		"a conversation the engine holds": {Class: notice.ClassConversationHeld, Title: "Held", Person: "Write on it.",
 			Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: "dev"}},
+		"an email budget that is used up": {Class: notice.ClassEmailBudgetSpent, Title: "No more emails come in today",
+			Person: "The limit is reached.", Subject: advisor.Subject{Kind: advisor.SubjectCompany, Name: "received-day-2026-12-28"}},
 		"an alarm this build has no words for": {Class: string(advisor.ClassEngineAlarm), Alarm: "newer_alarm",
 			Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "newer_alarm"}},
 	} {

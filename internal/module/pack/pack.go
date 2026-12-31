@@ -35,6 +35,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -106,7 +107,7 @@ type part struct {
 var parts = []part{
 	{name: Definition, max: maxDefinition, check: text, held: func(f *Files) *[]byte { return &f.Definition }},
 	{name: Program, max: 64 << 20, optional: true, check: program, held: func(f *Files) *[]byte { return &f.Program }},
-	{name: Logo, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Logo }},
+	{name: Logo, max: 256 << 10, check: drawing, held: func(f *Files) *[]byte { return &f.Logo }},
 	{name: Readme, max: 512 << 10, check: text, held: func(f *Files) *[]byte { return &f.Readme }},
 	{name: Licence, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Licence }},
 }
@@ -361,6 +362,28 @@ func text(body []byte) string {
 		return "is not UTF-8 text"
 	}
 	return ""
+}
+
+// drawing accepts text whose one outer element is SVG's. What is in it is for whoever
+// serves it to judge.
+func drawing(body []byte) string {
+	if wrong := text(body); wrong != "" {
+		return wrong
+	}
+	read := xml.NewDecoder(bytes.NewReader(body))
+	for {
+		switch token, err := read.RawToken(); t := token.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "svg" {
+				return ""
+			}
+			return fmt.Sprintf("is no SVG: it begins with <%s>", t.Name.Local)
+		case nil:
+			if err != nil {
+				return "is no SVG: it has no <svg>"
+			}
+		}
+	}
 }
 
 // program accepts a core WebAssembly module, version 1. A component carries

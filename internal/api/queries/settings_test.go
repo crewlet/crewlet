@@ -65,6 +65,8 @@ advisor:
   acts_alone: false
 tracker:
   backend: none
+chat:
+  backend: none
 knowledge:
   backend: doclet
   root_space: ORG
@@ -78,6 +80,7 @@ code:
 		"timezone":                   "Europe/Berlin",
 		"advisor.acts_alone":         false,
 		"tracker.backend":            "none",
+		"chat.backend":               "none",
 		"knowledge.backend":          "doclet",
 		"code.identity_domain":       "commits.example.com",
 		"knowledge.root_space":       "ORG",
@@ -120,6 +123,7 @@ func TestADocumentThatSaysNothingIsHeldToTheSettingsDefaults(t *testing.T) {
 		"timezone":                   "UTC",
 		"advisor.acts_alone":         true,
 		"tracker.backend":            "worklet",
+		"chat.backend":               "chatlet",
 		"knowledge.backend":          "doclet",
 		"code.identity_domain":       config.DefaultCodeIdentityDomain,
 		"knowledge.root_space":       config.DefaultRootSpace,
@@ -215,6 +219,7 @@ func TestEverySettingsRefusalIsSaidInAPersonsWords(t *testing.T) {
 		"knowledge.skills_container": "knowledge:\n  skills_container: \"S-K\"\n",
 		"knowledge.scope":            "knowledge:\n  scope: [\"9X\"]\n",
 		"tracker.backend":            "tracker:\n  backend: linear\n",
+		"chat.backend":               "chat:\n  backend: lounge\n",
 		"knowledge.backend":          "knowledge:\n  backend: wiki\n",
 	}
 	rows := settingsOf(t, hosted)
@@ -270,9 +275,9 @@ func TestEverySettingRowNamesAKnownGroupAndKind(t *testing.T) {
 }
 
 // A TRACKER IS CHOSEN AMONG THOSE THE COMPANY HAS: Worklet, each connection to an app that
-// keeps work by the name a person knows it by, Jira once it is connected, and none.
+// keeps work by the name a person knows it by, and none.
 //
-// Mutation: offer every connection, or Jira to a company that is not connected to it.
+// Mutation: offer every connection.
 func TestTheTrackersToChooseFromAreTheCompanysOwn(t *testing.T) {
 	t.Parallel()
 	worklet, none := queries.ChoiceOption{Value: "worklet", Title: "Worklet"}, queries.ChoiceOption{Value: "none", Title: "None"}
@@ -284,8 +289,6 @@ func TestTheTrackersToChooseFromAreTheCompanysOwn(t *testing.T) {
 		"two that keep work": {moduletest.Backlog(), "integrations: {desk: {}, desk_eu: {module: desk}}\n", []queries.ChoiceOption{worklet,
 			{Value: "desk", Title: "Acme Desk"}, {Value: "desk_eu", Title: "Acme Desk (desk_eu)"}, none}},
 		"one that does not": {moduletest.Desk, "integrations: {desk: {}}\n", []queries.ChoiceOption{worklet, none}},
-		"Jira": {moduletest.Desk, "integrations: {jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n",
-			[]queries.ChoiceOption{worklet, {Value: "jira", Title: "Jira"}, none}},
 	} {
 		got, err := askSettings(t, moduleCompany(t, tc.file, tc.rest), iam.GrantAdmin)
 		if err != nil {
@@ -317,6 +320,30 @@ func TestTheKnowledgeBasesToChooseFromAreTheCompanysOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := slices.IndexFunc(got.Settings, func(row queries.SettingRow) bool { return row.Key == "knowledge.backend" })
+		if at < 0 || !slices.Equal(got.Settings[at].Choices, tc.want) {
+			t.Errorf("%s: the choices are %+v, want %+v", name, got.Settings, tc.want)
+		}
+	}
+}
+
+// THE CHATS TO CHOOSE FROM are the company's own that people talk on, beside Chatlet and none.
+func TestTheChatsToChooseFromAreTheCompanysOwn(t *testing.T) {
+	t.Parallel()
+	chatlet, none := queries.ChoiceOption{Value: "chatlet", Title: "Chatlet"}, queries.ChoiceOption{Value: "none", Title: "None"}
+	for name, tc := range map[string]struct {
+		file, rest string
+		want       []queries.ChoiceOption
+	}{
+		"nothing connected": {moduletest.Lounge, "", []queries.ChoiceOption{chatlet, none}},
+		"two chats": {moduletest.Lounge, "integrations: {desk: {}, desk_eu: {module: desk}}\n", []queries.ChoiceOption{chatlet,
+			{Value: "desk", Title: "Acme Lounge"}, {Value: "desk_eu", Title: "Acme Lounge (desk_eu)"}, none}},
+		"one that keeps work": {moduletest.Backlog(), "integrations: {desk: {}}\n", []queries.ChoiceOption{chatlet, none}},
+	} {
+		got, err := askSettings(t, moduleCompany(t, tc.file, tc.rest), iam.GrantAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(got.Settings, func(row queries.SettingRow) bool { return row.Key == "chat.backend" })
 		if at < 0 || !slices.Equal(got.Settings[at].Choices, tc.want) {
 			t.Errorf("%s: the choices are %+v, want %+v", name, got.Settings, tc.want)
 		}

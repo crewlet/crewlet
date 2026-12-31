@@ -133,6 +133,23 @@ export type InboxRow =
 /** A row a reader marks: an update from any source. */
 export type NoticeRow = Extract<InboxRow, { kind: "notice" | "change" | "artifact" }>;
 
+/**
+ * What the run or the failed turn behind a row held of its agent's emails, by
+ * the engine's mark on it: the row's question can repeat one, so its words are
+ * drawn marked so (`emailWords`) and no announcement says them.
+ */
+export function rowEmails(row: InboxRow): string | undefined {
+  switch (row.kind) {
+    case "decision":
+      return row.subject.kind === "run" ? row.subject.run.emails : undefined;
+    case "answered":
+      return "run" in row.answered ? row.answered.run.emails : undefined;
+    case "condition":
+      return row.item.emails;
+  }
+  return undefined;
+}
+
 /** Whether a row is an update a reader marks, from any source. */
 export function isNoticeRow(row: InboxRow): row is NoticeRow {
   return row.kind === "notice" || row.kind === "change" || row.kind === "artifact";
@@ -1269,7 +1286,7 @@ export function questionOf(row: InboxRow): string | null {
     case "ask":
       return row.key;
     case "run":
-      return runQuestionKey(row.subject.run.turn_id, row.subject.run.launch_id);
+      return runQuestionKey(row.subject.run.turn_id, row.subject.run.asked_in);
     case "seat":
       return null;
   }

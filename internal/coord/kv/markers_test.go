@@ -77,7 +77,7 @@ func TestTheSweepRemovesExactlyTheMarkersOlderThanItsCutoff(t *testing.T) {
 	if err != nil || swept != 1 {
 		t.Fatalf("a sweep after both markers = (%d, %v), want (1, nil)", swept, err)
 	}
-	names, _, err := keysUnder(ctx, f.js, f.budgets, jetstream.AllKeys)
+	names, _, err := keysUnder(ctx, f.js, f.budgets, jetstream.AllKeys, false)
 	if err != nil {
 		t.Fatalf("index: %v", err)
 	}

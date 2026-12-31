@@ -240,6 +240,11 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// ([Coordinator.publishUnread]).
 		result = unreadSpend(result, types.SpendWhyBoxLost)
 		run.Launch = c.publishUnread(ctx, run, result)
+		if run.asked() && !run.askedItself() {
+			// CARRIED ON BESIDE ITS QUESTION, which the job before it put: what went
+			// with this one is the meet's, and the run waits for its person again.
+			return nil, c.park(ctx, run, result)
+		}
 	}
 	outcome := runOutcome{
 		DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,
@@ -299,12 +304,12 @@ type lostCarry struct {
 }
 
 // cutOff is what a lost job left, marked as cut off: never a success, whatever
-// it had written — it did not get to say it was done — and with why beside
-// whatever it had reported.
+// it had written — it did not get to say it was done — and with why above
+// whatever it had reported ([launchFailure]).
 func cutOff(result Result, cause LossCause) Result {
 	why := "the run was cut off before it finished, when " + cause.Why()
 	if result.Error != "" {
-		why += ". It had reported: " + result.Error
+		why += ".\nIt had reported: " + result.Error
 	}
 	result.Success, result.Error = false, redact.Secrets(why)
 	return result

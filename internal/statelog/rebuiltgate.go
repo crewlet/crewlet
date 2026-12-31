@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // onRebuilt is whether err refused req because its log was built again under this node's
@@ -62,7 +64,7 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, "", nil,
 		func(tx *sql.Tx, _ Position) (Decision, error) {
 			stamp := p.stampAt(Position{Stream: p.stream})
-			stamp.Stands = stands
+			stamp.stands = stands
 			return req.Decide(tx, stamp)
 		})
 	if err != nil {
@@ -185,11 +187,17 @@ func (p *Publisher) outlived(ctx context.Context, req Request, gates foldedGates
 	}
 	gate := gates.events[i]
 	if !gates.cameBack(gate.node, at) {
+		if gate.names == nil {
+			return nil
+		}
 		row, err := p.peers(ctx, gate.node)
+		if errors.Is(err, coord.ErrPositionsUnreadable) {
+			return nil // It shows nothing against the eviction ([unchanged]).
+		}
 		if err != nil {
 			return fmt.Errorf("statelog: read where %s stands on %s: %w", gate.node, p.stream, err)
 		}
-		if gate.names == nil || gate.names.Same(row) {
+		if gate.names.Same(row) {
 			return nil
 		}
 	}
@@ -282,11 +290,12 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 	return res, nil
 }
 
-// leftBehind is whether req is a node gate on a log a peer re-anchored past this node's rows
-// ([Publisher.checkIdentity]), and not one built again under them ([Publisher.onRebuilt]).
+// leftBehind is whether req is a node gate on a log whose records this node's rows may never come to
+// ([Publisher.checkIdentity]): a peer re-anchored past them, or this node asks what it had read ([ErrReadBefore]) and its
+// rows can end past the log. So the log judges the gate, not the rows. Not one built again under them ([Publisher.onRebuilt]).
 func (p *Publisher) leftBehind(req Request) bool {
 	err := p.identity.StreamIdentity()
-	return req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
+	return req.NodeGate && (errors.Is(err, ErrGenerationPassed) || errors.Is(err, ErrReadBefore)) && !errors.Is(err, ErrStreamRecreated)
 }
 
 // expectOnLog is the expectation of a gate this node writes behind a peer's reanchor: the last

@@ -39,15 +39,6 @@ func cutOff(t *testing.T, srv *externaltest.Server, spec statelog.StreamSpec) *j
 	return jsapitest.CopyOf(t, srv.NATS(), spec.Name, nats.Token(externaltest.Token))
 }
 
-// refused has the broker refuse a write of log's, after which it goes by no word it has heard.
-func refused(t *testing.T, log *js.DomainLog) {
-	t.Helper()
-	never := uint64(1 << 20)
-	if _, _, err := log.Append(t.Context(), probePrefix+".object.refused", "refused", &never, []byte("{}")); err == nil {
-		t.Fatal("premise: a write at a sequence that is no record's was taken")
-	}
-}
-
 // ROWS COVER A SUBJECT BY THE WORD OF A LEADER THAT STILL LEADS: one that was replaced knows
 // nothing of a peer's record since, and a write that finds nothing to publish would be answered
 // from rows without it.
@@ -73,7 +64,6 @@ func TestCoversHearsOfARecordPastAReplacedLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused(t, behind.log)
 	old.Leads(t)
 
 	covered, err := behind.pub.Covers(t.Context(), subject, statelog.NewOpID(time.Now(), "covers"), behind.pub.Reached())
@@ -159,7 +149,6 @@ func TestAStateLogIsReadToItsEndPastAReplacedLeader(t *testing.T) {
 	put("before")
 	old := cutOff(t, srv, spec)
 	put("since")
-	refused(t, log)
 	old.Leads(t)
 
 	s, err := statelog.NewStandings(t.Context(), fencedProbe{}, spec,

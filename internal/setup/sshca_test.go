@@ -24,11 +24,11 @@ func TestAMintedSSHAuthoritySignsAndShowsOnlyItsPublicLine(t *testing.T) {
 	if !shape.Multiline() {
 		t.Error("an SSH authority spans lines, and its shape does not say so")
 	}
-	first, err := shape.Mint(nil)
+	first, err := shape.Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := shape.Mint(nil)
+	second, err := shape.Mint()
 	if err != nil || first == second {
 		t.Fatalf("two mints: equal %v, %v", first == second, err)
 	}

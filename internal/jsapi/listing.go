@@ -326,21 +326,22 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 type Index struct {
 	// Last is the stream's last sequence ([Leader.SubjectsSince]).
 	Last uint64
-	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
-	// answers it leads no more, so whoever answers as the stream's leader now is this one.
-	// While one is away nobody can say so: a leader that was replaced while its disk hung
-	// goes on answering as one, for as long as that lasts.
-	//
-	// It can't see a member taken OUT of the group while it hangs, which no answer names any
-	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
-	Settled bool
-	// Direct is a stream that lets any member answer a read from its own copy (allow_direct).
-	Direct bool
+	// Newest is the subject of the stream's newest message, for a [Pass.Mark]: empty where it
+	// was not asked for ([Leader.IndexAndNewest]), did not come in time or was removed.
+	Newest string
+	// Made is which stream it is of, by its name's: one made anew counts from one again.
+	Made time.Time
+	// By is the leader that answered, empty for a server alone.
+	By string
 }
 
 // indexOf is what the leader said of itself in info.
 func indexOf(info *server.JSApiStreamInfoResponse) Index {
-	return Index{Last: info.State.LastSeq, Settled: settled(info.Cluster), Direct: info.Config.AllowDirect}
+	index := Index{Last: info.State.LastSeq, Made: madeAt(info)}
+	if info.Cluster != nil {
+		index.By = info.Cluster.Leader
+	}
+	return index
 }
 
 // Index is [Leader.SubjectsSince] with what the leader said of itself.
@@ -418,9 +419,6 @@ func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest
 	if !a.heard {
 		return nil, time.Since(start), false, err
 	}
-	if err == nil && settled(a.v.Cluster) {
-		l.proof.keep(start, time.Since(start))
-	}
 	return a.v, a.took, true, err
 }
 
@@ -461,12 +459,11 @@ func leads(cluster *server.ClusterInfo) bool {
 	return hears > (len(cluster.Replicas)+1)/2
 }
 
-// settled reports whether the leader that gave cluster had heard from every other member
-// of its group ([Index.Settled]).
-func settled(cluster *server.ClusterInfo) bool {
-	return cluster == nil || !slices.ContainsFunc(cluster.Replicas,
-		func(peer *server.PeerInfo) bool { return !heardFrom(peer) })
-}
+// madeAt is which of the streams that had one name info is of, by the instant the BROKER made it:
+// every copy of a stream says the same one, and no update moves it. Not the instant its creator
+// stamped (ADR-0083), which an update can add: a leader that was cut off before then names none,
+// so one stream would look like two.
+func madeAt(info *server.JSApiStreamInfoResponse) time.Time { return info.Created }
 
 // heardFrom reports whether the leader that gave peer had heard from it within [heardWithin]
 // and since its own election, at which it forgets what it heard before (nats-server
@@ -497,32 +494,27 @@ var errNothingStated = errors.New("it answered with neither a stream nor an erro
 // answer, which may be a member's reading of a copy that stopped, or that of a leader that was
 // replaced and hasn't heard ([led]).
 func (l *Leader) Info(ctx context.Context) (*jetstream.StreamInfo, error) {
-	start := time.Now()
 	a, err := askTimed(ctx, l.conn, l.info, nil, jsprovision.ReadTerm, l.timeout, clientsInfo)
 	if err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", l.stream, err)
 	}
-	if a.v.settled {
-		l.proof.keep(start, time.Since(start))
-	}
 	return a.v.StreamInfo, nil
 }
 
-// ledInfo is a stream's info in the client's type, with whether the leader that gave it had
-// heard from every other member ([Index.Settled]).
+// ledInfo is a stream's info in the client's type, with whether a leader gave it ([led]).
 type ledInfo struct {
 	*jetstream.StreamInfo
-	led, settled bool
+	led bool
 }
 
 // clientsInfo reads a reply to a request for the stream's info as [led] does, in the client's
 // type: what one said that doesn't lead comes beside its [ErrLeaderless].
 func clientsInfo(reply *nats.Msg) (ledInfo, error) {
-	resp, why := led(reply)
+	_, why := led(reply)
 	if why != nil && !errors.Is(why, ErrLeaderless) {
 		return ledInfo{}, why
 	}
-	info := ledInfo{led: why == nil, settled: settled(resp.Cluster)}
+	info := ledInfo{led: why == nil}
 	if err := json.Unmarshal(reply.Data, &info.StreamInfo); err != nil {
 		return ledInfo{}, fmt.Errorf("decode the answer: %w", err)
 	}

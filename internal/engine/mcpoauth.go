@@ -56,6 +56,10 @@ func (mcpGrants) revokesReplaced() bool     { return true }
 
 func (mcpGrants) title(_ *Engine, name string) string { return name }
 
+func (mcpGrants) badClient(*Engine, string) (what, where, at string) {
+	return "OAuth client it was given", "in the server's oauth block", ""
+}
+
 func (mcpGrants) at(said, issuer string) bool {
 	return strings.TrimSuffix(said, "/") == strings.TrimSuffix(issuer, "/")
 }

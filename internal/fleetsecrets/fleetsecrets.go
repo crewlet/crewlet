@@ -1,5 +1,5 @@
 // Package fleetsecrets is the company's credential store on the coordination
-// KV — the same rows every node reads, sealed with the Tier A keyring.
+// KV — the same rows every node reads, sealed under the fleet's own keys (internal/fleetkeys).
 //
 // # Why it is not internal/store's
 //
@@ -363,6 +363,17 @@ func (s *Store) seal(rec coord.SecretRecord, value string) (coord.SecretRecord, 
 // envelope: a decrypt error that echoed its input would put ciphertext into a
 // log that a keyring might later open.
 func (s *Store) Get(ctx context.Context, name string) (string, error) {
+	return s.value(ctx, name, true)
+}
+
+// Resolve unseals what `${name}` stands for now, a write-only row's value too, which resolving is what that is for: [Store.All]
+// for one name, for whoever can't wait for the next snapshot. Nobody is shown what it answers.
+func (s *Store) Resolve(ctx context.Context, name string) (string, error) {
+	return s.value(ctx, name, false)
+}
+
+// value opens the operator's row called name.
+func (s *Store) value(ctx context.Context, name string, refuseWriteOnly bool) (string, error) {
 	if s == nil || s.cipher == nil {
 		return "", secrets.ErrNoKeyring
 	}
@@ -372,7 +383,7 @@ func (s *Store) Get(ctx context.Context, name string) (string, error) {
 	if namesNoRow(name) {
 		return "", fmt.Errorf("%w: a name of %d bytes", secrets.ErrNotFound, len(name))
 	}
-	return s.get(ctx, name, true)
+	return s.get(ctx, name, refuseWriteOnly)
 }
 
 // get opens one row the caller's view may read, refusing a write-only row
@@ -415,8 +426,8 @@ type Snapshot struct {
 //
 // It FAILS CLOSED on the first row it cannot open: a partial snapshot would
 // let missing names resolve silently from the environment, the stale-.env
-// shadowing this exists to prevent. Every node runs the same Tier A keyring,
-// so an unopenable row is a key dropped from it, a boot failure to read.
+// shadowing this exists to prevent. Every node goes by the same keys, so a row
+// that doesn't open is under one that this node hasn't, a boot failure to read.
 func (s *Store) All(ctx context.Context) (Snapshot, error) {
 	if s == nil || s.cipher == nil {
 		return Snapshot{}, secrets.ErrNoKeyring
@@ -513,6 +524,9 @@ func (e *WriteOnlyError) Unwrap() error { return secrets.ErrWriteOnly }
 type Inventory struct {
 	Records []secrets.Record
 	Engine  secrets.EngineKeys
+
+	// Active names the key that a row is sealed under from now on. Empty on a store without a keyring.
+	Active string
 }
 
 // Inventory reads the store's metadata once ([Inventory]). ONE PASS for a
@@ -533,6 +547,9 @@ func (s *Store) Inventory(ctx context.Context) (Inventory, error) {
 		return Inventory{}, fmt.Errorf("fleetsecrets: list the secrets: %w", err)
 	}
 	out := Inventory{Records: make([]secrets.Record, 0, len(rows))}
+	if s.cipher != nil {
+		out.Active = s.cipher.ActiveKeyID()
+	}
 	for _, row := range rows {
 		if secrets.Reserved(row.Name) {
 			if out.Engine.ByKey == nil {
@@ -607,8 +624,49 @@ func (s *Store) unset(ctx context.Context, name string) (bool, error) {
 	return removed, nil
 }
 
+// UnsetWhile removes every value of the operator's that match names, for as
+// long as still says so, and answers its error once it doesn't: a teardown
+// deletes what a connection had sealed, and what another connection of that
+// name has sealed since is not its to delete. A nil still asks nobody.
+func (s *Store) UnsetWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	if s == nil {
+		return secrets.ErrNoKeyring
+	}
+	return s.deleteWhile(ctx, still, func(name string) bool { return !secrets.Reserved(name) && match(name) })
+}
+
+// deleteWhile deletes the rows that match names. THE VERSIONS ARE READ BEFORE
+// still IS ASKED, and each row goes only at the version read: whatever is
+// sealed once still would have said no has another. One that moved although it
+// says yes is read again, so none is left behind.
+func (s *Store) deleteWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	for {
+		rows, err := s.fleet.SecretValues(ctx)
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: read what is to be deleted: %w", err)
+		}
+		rows = slices.DeleteFunc(rows, func(row coord.SecretRecord) bool { return !match(row.Name) })
+		if still != nil {
+			if err := still(ctx); err != nil {
+				return err
+			}
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for _, row := range rows {
+			if _, err := s.fleet.DeleteSecretAt(ctx, row.Name, row.Version); err != nil {
+				return fmt.Errorf("fleetsecrets: unset %s: %w", displayName(row.Name), err)
+			}
+		}
+	}
+}
+
 // Rekeyed is what one rekey moved.
 type Rekeyed struct {
+	// Under names the key that it moved them to.
+	Under string
+
 	// Moved names the OPERATOR's rows re-sealed onto the active key.
 	Moved []string
 
@@ -617,28 +675,26 @@ type Rekeyed struct {
 	EngineKeys int
 }
 
-// Rekey re-seals every row this node can open under the active key — the
-// operator's AND the engine's, because the keyring is one: an engine row left
-// under a retired key is the blind-index key unreadable once it is dropped,
-// and every sign-in by address with it. NOT THE WHOLE ROTATION: the keyring
-// also seals the identity estate's log-derived personal values, which the node
-// re-seals beside this pass (iamdomain's `Writer.Reseal`).
+// Rekey re-seals every row under the active key — the operator's AND the
+// engine's, because the keyring is one. NOT ALL THAT IT SEALS: the identity
+// estate's log-derived personal values the node re-seals beside this pass
+// (iamdomain's `Writer.Reseal`).
 //
 // A row already under the active key is left alone, so a second run costs one
 // read. THE PROVENANCE AND WRITE-ONLY MARK ARE KEPT: stamping the rekeyer
 // would make every credential read as set by whoever rotated, the loss
 // [secrets.Author] exists to prevent.
-func (s *Store) Rekey(ctx context.Context, activeKeyID string) (Rekeyed, error) {
-	var out Rekeyed
+func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if s == nil || s.cipher == nil {
-		return out, secrets.ErrNoKeyring
+		return Rekeyed{}, secrets.ErrNoKeyring
 	}
+	out := Rekeyed{Under: s.cipher.ActiveKeyID()}
 	rows, err := s.fleet.SecretValues(ctx)
 	if err != nil {
 		return out, fmt.Errorf("fleetsecrets: read the secrets: %w", err)
 	}
 	for _, row := range rows {
-		moved, err := s.rekeyRow(ctx, row, activeKeyID)
+		moved, err := s.rekeyRow(ctx, row, out.Under)
 		if err != nil {
 			// The names moved so far come back WITH the error: a
 			// partial rekey is a fact an operator has to act on, and
@@ -687,14 +743,11 @@ func (s *Store) rekeyRow(ctx context.Context, row coord.SecretRecord,
 		}
 		value, err := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
 		if err != nil {
-			// ABORTS THE WHOLE PASS. A row
-			// this keyring cannot open is a key that was dropped from
-			// the config, and moving the others while leaving it would
-			// report a successful rekey over a secret that is now
-			// unreadable for ever — which is precisely the state the
-			// operator is about to retire the old key on the strength
-			// of. An engine row is NAMED by its owner rather than in
-			// full, for the listing's reason.
+			// ABORTS THE WHOLE PASS. A row this keyring cannot open is
+			// under a key that was lost, and moving the others while
+			// leaving it would report a successful rekey over a secret
+			// that nothing reads any more. An engine row is NAMED by its
+			// owner rather than in full, for the listing's reason.
 			return false, fmt.Errorf("fleetsecrets: open %s for rekey: %w",
 				displayName(row.Name), err)
 		}
@@ -867,43 +920,34 @@ func (e *Estate) Swap(ctx context.Context, name, value string, version uint64, b
 	return wrote, nil
 }
 
-// Delete removes one of the engine's own rows, reporting whether one was
-// there. Only the engine's view deletes an engine row: the operator's
-// [Store.Unset] refuses every reserved name.
-func (e *Estate) Delete(ctx context.Context, name string) (bool, error) {
+// DeleteAt removes one of the engine's own rows where it is still at version,
+// what [Estate.Held] read, reporting whether it was. Only the engine's view
+// deletes an engine row: the operator's [Store.Unset] refuses every reserved name.
+func (e *Estate) DeleteAt(ctx context.Context, name string, version uint64) (bool, error) {
 	if e == nil {
 		return false, secrets.ErrNoKeyring
 	}
 	if err := secrets.CheckEstateName(name); err != nil {
 		return false, err
 	}
-	removed, err := e.store.fleet.DeleteSecret(ctx, name)
+	removed, err := e.store.fleet.DeleteSecretAt(ctx, name, version)
 	if err != nil {
 		return false, fmt.Errorf("fleetsecrets: delete %s: %w", displayName(name), err)
 	}
 	return removed, nil
 }
 
-// Names is the name of each of the engine's own rows of one owner
-// ([secrets.CheckEstateName]), opened or not: for whoever deletes all that it
-// kept about something, which it knows by the names it gave.
-func (e *Estate) Names(ctx context.Context, owner string) ([]string, error) {
+// DeleteWhile is [Store.UnsetWhile] for the engine's own rows of one owner
+// ([secrets.CheckEstateName]).
+func (e *Estate) DeleteWhile(ctx context.Context, owner string, still func(context.Context) error,
+	match func(name string) bool) error {
+
 	if e == nil {
-		return nil, secrets.ErrNoKeyring
+		return secrets.ErrNoKeyring
 	}
 	under := owner + "/"
 	if !secrets.Reserved(under) {
-		return nil, fmt.Errorf("%w: %q is none of the engine's own owners", secrets.ErrInvalidName, owner)
+		return fmt.Errorf("%w: %q is none of the engine's own owners", secrets.ErrInvalidName, owner)
 	}
-	rows, err := e.store.fleet.SecretValues(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fleetsecrets: list the engine's own keys: %w", err)
-	}
-	var names []string
-	for _, row := range rows {
-		if strings.HasPrefix(row.Name, under) {
-			names = append(names, row.Name)
-		}
-	}
-	return names, nil
+	return e.store.deleteWhile(ctx, still, func(name string) bool { return strings.HasPrefix(name, under) && match(name) })
 }

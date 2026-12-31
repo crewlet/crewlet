@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -16,6 +17,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -198,6 +200,43 @@ func TestATurnWhoseRunnerCouldNotBeBuiltIsClosed(t *testing.T) {
 	}
 	if done := only[*types.TurnCompleted](t, p, "turn_completed"); done.TurnID != "run-2" {
 		t.Errorf("turn_completed names %q, want run-2", done.TurnID)
+	}
+}
+
+// SO IS ONE THAT A MEET STARTS IN ANOTHER CONVERSATION WITH NOTHING THERE TO GO ON FROM
+// ([conversationRead.goesOnFromNothing]): it is announced before its conversation is read.
+//
+// Mutation: hand its refusal back as it stands, and the turn is at work for good.
+func TestATurnWithNothingToGoOnFromIsClosed(t *testing.T) {
+	t.Parallel()
+	unread := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		log  keptSessions
+		want error
+	}{
+		"nothing is kept there": {want: errSessionApart},
+		"the log can't be read": {log: keptSessions{fails: unread}, want: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, p := starting(t, refusingModels(t))
+			e.executorHeads, e.runSteers, e.meets = tc.log, &runSteers{now: time.Now}, meet.NewStore(coordmem.NewFleet())
+			_, err := e.runTurn(t.Context(), Request{RunID: "run-3", Handle: "swe", WorkKey: "wk-3", ConversationKey: "chat:a",
+				Events: []*events.Event{events.New(types.MeetMessage{Conversation: "chat:a", Elsewhere: true}, events.TraceContext{})}})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			evs := p.published()
+			if n := len(startsOf(evs)); n != 1 {
+				t.Fatalf("published %d starts (%s), want the one this run announced", n, typesOf(evs))
+			}
+			if summary := only[*types.AgentTurnCompleted](t, p, "agent_turn_completed"); summary.TurnID != "run-3" || !summary.Failed {
+				t.Errorf("completion = %+v, want run-3 closed as failed", summary)
+			}
+			if done := only[*types.TurnCompleted](t, p, "turn_completed"); done.TurnID != "run-3" {
+				t.Errorf("turn_completed names %q, want run-3", done.TurnID)
+			}
+		})
 	}
 }
 

@@ -342,8 +342,11 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		Comment:     declared,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
-		Body:        body,
-		Metadata:    meta,
+		// THE TITLE BY WHOEVER WROTE THAT, never by who makes this change.
+		SubjectFromOutside: n.TitleFromOutside,
+
+		Body:     body,
+		Metadata: meta,
 		// AND WHO THE SENDER IS, by the record's own kind: a seat's handle
 		// and a credential's login are spelled alike, and only the kind
 		// tells a turn this wakes whether a colleague is asking

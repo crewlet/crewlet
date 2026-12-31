@@ -217,6 +217,9 @@ type ReadmissionUnjudged struct {
 	// log doesn't show either: a trim or a restore took the record.
 	Behind bool
 
+	// RowUnread is that the node's own row can't be read, which says where it stands.
+	RowUnread bool
+
 	Err error
 }
 
@@ -234,6 +237,10 @@ func (e *ReadmissionUnjudged) Unwrap() error { return e.Err }
 // what couldn't be judged, naming the log where one was being read, without
 // the read that failed, which the log keeps.
 func (e *ReadmissionUnjudged) Tell() string {
+	if e.RowUnread {
+		return fmt.Sprintf("couldn't judge whether %[1]s can be counted again, because %[1]s's row in the "+
+			"positions register can't be read, so nothing was written", e.Node)
+	}
 	if e.Log == "" {
 		return fmt.Sprintf("couldn't judge whether %s can be counted again, "+
 			"because this node couldn't read the fleet's positions or floors, so "+
@@ -253,6 +260,14 @@ func (e *ReadmissionUnjudged) Tell() string {
 // here or through another node, which reads the same inputs from its own
 // connection and its own copy.
 func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
+	if e.RowUnread {
+		return statelog.GateRemedy{
+			Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateOtherNode},
+			Detail: fmt.Sprintf("nobody can tell where %[1]s stands until its row reads again. Start %[1]s if it is "+
+				"down, which writes that row again. If it runs already, it is a newer build than this node: upgrade "+
+				"this one, or ask a node of that build. Then ask again", e.Node),
+		}
+	}
 	if e.Behind {
 		return statelog.GateRemedy{
 			Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateOtherNode},
@@ -279,6 +294,18 @@ type GateResult struct {
 	// Domains is one entry per identity-claiming log, in the register's own
 	// order — every one of them, whatever it answered.
 	Domains []DomainGate
+
+	// ReadKnown is what is known of how far an evicted node had read, which its eviction gives up beyond what the logs
+	// hold ([DomainGate.GivesUp]). Nil on a readmission, and where no log took the eviction.
+	ReadKnown *ReadKnown
+}
+
+// ReadKnown is when a node last reported how far it had read, zero where the register has no row of it, and whether that
+// row can't be read now: Report is then what this node knows the row to have last said, zero where it knows of nothing.
+// AFTER A RESTORE the register is the copy's too: a node that didn't start since has an old row or none.
+type ReadKnown struct {
+	Report time.Time
+	Unread bool
 }
 
 // Complete reports whether every log holds the gate record durably — applied
@@ -327,6 +354,14 @@ type DomainGate struct {
 	// AfterReanchor says a `pending` Outcome is on a log built again under this node's rows
 	// ([statelog.Result.AfterReanchor]), which this node applies once it is re-anchored.
 	AfterReanchor bool
+
+	// GivesUp is what the evicted node had read of this log that the log doesn't hold, which its
+	// eviction gives up. Nil where the register says nothing of the kind, and on a readmission.
+	GivesUp *statelog.HeldRecord
+
+	// WentOn is what the node's row, which can't be read now, showed of this log after an earlier eviction: what the node
+	// wrote there since is given up. Nil where this node never read that, and on a readmission.
+	WentOn *statelog.PeerShown
 
 	// Err is why this log gave no outcome: a refusal naming its reason
 	// (a [*statelog.Unavailable]), or a failure before the write could
@@ -586,10 +621,11 @@ type NodeGate struct {
 	// being counted again.
 	staysOut func(ctx context.Context, nodeID string) error
 
-	// publishing refuses a gesture on a node whose mode appends nothing
-	// ([ErrNotPublishing]) — asked FIRST, before anything is judged, since
-	// no judgement could make the write allowed.
-	publishing func(gesture string) error
+	// readPast is what a node had read of each log that the log doesn't hold ([stateLog.readPast]).
+	readPast func(ctx context.Context, nodeID string) (past map[string]statelog.HeldRecord, report time.Time, err error)
+
+	// wentOn is what a node's row showed of each log it went on in after its eviction ([stateLog.wentOn]).
+	wentOn func(nodeID string) map[string]statelog.PeerShown
 
 	// budgets are the gesture's two budgets: zero is the package's own
 	// ([GateJudgeBudget], [GateLogBudget]); a test sets shorter ones.
@@ -691,7 +727,8 @@ func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (sta
 		seen:         seen,
 		staysOut:     staysOut,
 		readmissible: s.Readmissible,
-		publishing:   s.appends,
+		readPast:     s.readPast,
+		wentOn:       s.wentOn,
 	}
 	for _, running := range s.running() {
 		if !running.domain.ClaimsIdentity() {
@@ -744,9 +781,6 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 	if err := req.valid(); err != nil {
 		return GateResult{}, err
 	}
-	if err := g.publishing("an eviction"); err != nil {
-		return GateResult{}, err
-	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
 	defer cancel()
 	seen, err := g.seen(judge, req.Node)
@@ -773,7 +807,41 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 					"forced its eviction past that")
 		}
 	}
-	return g.write(judge, req, false), nil
+	past, known := g.givesUp(judge, req.Node)
+	var went map[string]statelog.PeerShown
+	if known != nil && known.Unread && g.wentOn != nil {
+		went = g.wentOn(req.Node) // before the new eviction, which it says nothing against
+	}
+	out := g.write(judge, req, false)
+	for i := range out.Domains {
+		d := &out.Domains[i]
+		if !d.done() {
+			continue
+		}
+		out.ReadKnown = known
+		if read, gone := past[d.Domain]; gone {
+			d.GivesUp = &read
+		}
+		if shown, on := went[d.Domain]; on {
+			d.WentOn = &shown
+		}
+	}
+	return out, nil
+}
+
+// givesUp is [NodeGate.readPast] of node, for the answer alone: it decides nothing, so an eviction doesn't fail where
+// that can't be read. BEFORE THE RECORD IS WRITTEN, from which on the node may settle its row by it.
+func (g *NodeGate) givesUp(ctx context.Context, node string) (map[string]statelog.HeldRecord, *ReadKnown) {
+	if g.readPast == nil {
+		return nil, nil
+	}
+	past, report, err := g.readPast(ctx, node)
+	if err != nil {
+		log.WarnContext(ctx, "retention_eviction_gives_up_unread", "node", node, "error", err.Error(),
+			"detail", "whether the node had read more than the logs hold couldn't be read, so the answer of its "+
+				"eviction names nothing that is given up with it")
+	}
+	return past, &ReadKnown{Report: report, Unread: err != nil}
 }
 
 // Readmit is the inverse commit on every identity-claiming log.
@@ -784,9 +852,6 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 // and nothing is appended anywhere — see [stateLog.Readmissible].
 func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, error) {
 	if err := req.valid(); err != nil {
-		return GateResult{}, err
-	}
-	if err := g.publishing("a readmission"); err != nil {
 		return GateResult{}, err
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)

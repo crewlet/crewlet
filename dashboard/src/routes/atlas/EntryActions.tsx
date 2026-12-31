@@ -243,9 +243,7 @@ export function EntryActions({ answer, names }: { answer: AtlasEntryAnswer; name
       {declared && <DeclaredNote declared={declared} linked={admin} />}
       <RefusalNote write={confirm} />
       <RefusalNote write={restore} />
-      {dialog === "correct" && (
-        <CorrectDialog entry={entry} titles={answer.source_titles} onClose={close} />
-      )}
+      {dialog === "correct" && <CorrectDialog answer={answer} onClose={close} />}
       {dialog === "owner" && <OwnerDialog entry={entry} onClose={close} />}
       {dialog === "relate" && <RelateDialog entry={entry} onClose={close} />}
       {dialog === "unrelate" && (
@@ -319,18 +317,11 @@ function wordOf(fact: AtlasFact, text: string): string {
  * source that later reports another is shown beside it, and the entry waits
  * in Review.
  */
-function CorrectDialog({
-  entry,
-  titles,
-  onClose,
-}: {
-  entry: AtlasEntry;
-  titles: AtlasEntryAnswer["source_titles"];
-  onClose: () => void;
-}) {
+function CorrectDialog({ answer, onClose }: { answer: AtlasEntryAnswer; onClose: () => void }) {
+  const { entry } = answer;
   const write = useSeated(useAct("atlas_correct"));
   const now = useNow();
-  const namer = useSourceNamer(titles);
+  const namer = useSourceNamer(answer);
   const carried = useMemo(() => factsOf(entry.ref.kind), [entry.ref.kind]);
   const [fact, setFact] = useState<AtlasFact>(
     carried.includes("purpose") ? "purpose" : carried[0]!,
@@ -896,9 +887,8 @@ function RetireDialog({ entry, onClose }: { entry: AtlasEntry; onClose: () => vo
         }
         onClose();
       }}
-    >
-      <RefusalNote write={write} />
-    </ConfirmModal>
+      outcome={<RefusalNote write={write} />}
+    />
   );
 }
 

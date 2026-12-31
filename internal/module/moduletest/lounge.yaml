@@ -34,6 +34,7 @@ webhook:
     - Add the address, with the token.
   proof: {kind: token, header: X-Lounge-Token, secret: "{company.hook_token}"}
   id: id
+  at: sent_at
   events:
     - when: {direct: true}
       did: Somebody wrote to you

@@ -141,7 +141,7 @@ func TestTheWaitOfARewoundLogBeginsAtTheFirstReading(t *testing.T) {
 	own := func(h *applyHarness, last uint64) { h.runner.ObserveEnd(h.runner.Stance(), last) }
 	unloaded := func(h *applyHarness, last uint64) {
 		at := h.runner.Committed()
-		h.runner.ObserveEnd(statelog.StanceAt(statelog.Position{Stream: at.Stream, Generation: at.Generation}), last)
+		h.runner.ObserveEnd(h.runner.StanceAt(statelog.Position{Stream: at.Stream, Generation: at.Generation}), last)
 	}
 	peer := func(h *applyHarness, last uint64) {
 		h.runner.ObserveTruncation(h.runner.Stance(), &statelog.Truncation{Peer: "node-newer", Seq: 9, Last: last})

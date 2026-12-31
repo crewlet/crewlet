@@ -29,19 +29,19 @@ const MaxCodexSocketPath = maxCodexSocketPath
 // ClaudeAutoPolls is how often a run's script polls the question of its harness's mode, at most.
 const ClaudeAutoPolls = claudeAutoPolls
 
-// ClearOf is the script box's clear wrote for its shell to source
-// ([Paths.ClearScript]), failing t where none was written and sourced.
+// ClearOf is the script box's clear had its shell source ([Paths.ClearScript]), the last one
+// that removes files by name ([ClearedPaths]): a launch's later steps source theirs from the
+// same place. It fails t where none was sourced.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
 	t.Helper()
-	p := PathsFor(box)
-	sourced := slices.ContainsFunc(box.Execs(), func(e sandbox.FakeExec) bool {
-		return e.Command == ". "+shellword.Quote(p.ClearScript())
-	})
-	script, err := box.ReadFile(t.Context(), p.ClearScript())
-	if !sourced || err != nil {
-		t.Fatalf("the clear's script was sourced %v, reads %d bytes (%v)", sourced, len(script), err)
+	source := ". " + shellword.Quote(PathsFor(box).ClearScript())
+	for _, e := range slices.Backward(box.Execs()) {
+		if _, clears := ClearedPaths(e.Sourced); clears && e.Command == source {
+			return e.Sourced
+		}
 	}
-	return string(script)
+	t.Fatal("the box sourced no script of a clear")
+	return ""
 }
 
 // ClearedPaths is the quoted paths a clear removes, each whatever a run left
@@ -540,12 +540,6 @@ func CounterKept(h Harness) bool {
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
 const CodexRolloutKinds = codexRolloutKinds
 
-// CodexSubagentsFollowUp is the brief of the turn a Codex run takes once its
-// sub-agents' threads are idle.
-func CodexSubagentsFollowUp(threads ...string) string {
-	return codexFollowUpHead + strings.Join(threads, " ") + codexFollowUpTail
-}
-
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle
 
@@ -850,32 +844,14 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
-// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, AgyOverWords
-// its words, and AgyHookTimeout the seconds agy waits on the hook that gives it.
-const (
-	AgyOverAnswer  = agyOverAnswer
-	AgyOverWords   = agyOverWords
-	AgyHookTimeout = agyHookTimeout
-)
-
-// AgyOver is the parts of an Antigravity CLI run's script that end it over its
-// shells alone: the condition as its second look has it, the commands its agent's
-// rest and its next request run around take, the answer a request past the end
-// gets, and a script that runs harness under them and prints what was stopped.
-func AgyOver(p Paths, take, harness string) (over, rests, asks, answer, script string) {
-	over, stop := agyOver(p)
-	watch, after := overWatch(p, over, stop)
-	return over, agyRests(p, take), agyAsks(p, ""), agyOverAnswer, endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" +
-		agyLeft + agyShells + launchWatched(harness, watch, p) + after +
-		`echo "code $code over ${over:-no}"; ` + agySaysOver(p) + "\n"
-}
-
-// AgyRest is the parts of an Antigravity CLI run's script that say whether it is
-// over: the functions its condition calls, the condition, and the commands its
-// agent's rest, around take, and its next request run.
-func AgyRest(p Paths, take string) (functions, over, rests, asks string) {
-	over, _ = agyOver(p)
-	return agyLeft + agyShells, over, agyRests(p, take), agyAsks(p, "")
+// AgyEnds is a script that runs harness and ends it as an Antigravity CLI run's does, its
+// commands with it, once ready holds and the run's helper calls it over, and prints what the
+// watch made of it.
+func AgyEnds(p Paths, harness, ready string) string {
+	functions, over, stop := agyOver(p)
+	watch, after := overWatch(p, ready+" && "+over, stop)
+	return endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + functions + launchWatched(harness, watch, p) + after +
+		agyEnds(p) + `echo "code $code over ${over:-no}"` + "\n"
 }
 
 // ShellsStopped is the shells stream says the end of a run of h stopped.
@@ -915,15 +891,14 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 // TakeOpenings is [takeOpenings].
 func TakeOpenings(report map[string]any) map[string]any { return takeOpenings(report) }
 
-// HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
-func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)
+// HoldCopilotSettings holds Copilot's settings in box as a run's launch does ([holdHome]).
+func HoldCopilotSettings(ctx context.Context, box sandbox.Sandbox) error {
+	return holdHome(ctx, box, PathsFor(box).copilotSettings())
 }
 
-// PutBackHome puts live back from held in box as a run's end does
-// ([putBackHome]).
-func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box), "putting back "+live)
+// PutBackCopilotSettings puts them back as a run's end does ([homeSettings.putBack]).
+func PutBackCopilotSettings(ctx context.Context, box sandbox.Sandbox) error {
+	return execOK(ctx, box, PathsFor(box).copilotSettings().putBack(), "putting Copilot's settings back")
 }
 
 // AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
@@ -974,7 +949,7 @@ func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
 // by the hold every launch makes: runs in its place, written before the run's last sign of life.
 func KilledHold(t *testing.T, p Paths, live, held, runs string) {
 	t.Helper()
-	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box)).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box, "")).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
 		t.Fatalf("the killed run's hold: %v (%s)", err, out)
 	}
 	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {

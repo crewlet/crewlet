@@ -21,12 +21,12 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -59,33 +59,25 @@ func unseededBootstrap(t *testing.T, mutate func(*config.Bootstrap)) (*config.Bo
 	chosen := filepath.Join(t.TempDir(), "crewlet.db")
 	b.Store.Path = chosen
 	engine.PinGitLanes(&b)
-	// AND A KEYRING: every state-log record is signed and a node with none
-	// refuses to start. Never in [config.DefaultBootstrap]: a default key is
-	// one every deployment shares, the opposite of what signing buys.
+	// AND A KEY, which opens the fleet's own: a node with none refuses to
+	// start. Never in [config.DefaultBootstrap]: a default key is one every
+	// deployment shares.
 	b.Secrets.ActiveKeyID = "test"
-	b.Secrets.Keys = []config.SecretKey{{ID: "test", Material: testKeyMaterial(t)}}
+	b.Secrets.Keys = []config.SecretKey{{ID: "test", Material: engine.KeyMaterialOf(t)}}
 	if mutate != nil {
 		mutate(&b)
 	}
 	return &b, chosen
 }
 
-// testKeyMaterial mints one through the minter `crewlet secrets keygen` uses,
-// so size, randomness and encoding come from the production definition; per
-// call, so parallel cases share no key.
-func testKeyMaterial(t *testing.T) string {
-	t.Helper()
-	key, err := secrets.GenerateKey()
-	if err != nil {
-		t.Fatalf("no randomness for the test keyring: %v", err)
-	}
-	return secrets.EncodeKey(key)
-}
-
-// parsedCompany is the company of doc.
+// parsedCompany is the company of doc, which may install the made-up desk
+// (moduletest.Installed).
 func parsedCompany(t *testing.T, doc string) *config.Company {
 	t.Helper()
-	c, err := config.ParseCompany([]byte(doc))
+	c, err := config.ParseCompanyDocument([]byte(doc))
+	if err == nil {
+		err = c.JudgeModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}, (*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

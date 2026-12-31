@@ -2,6 +2,7 @@ package seataccess
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -38,7 +39,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (an Atlassian account id).
+	// ID is the vendor's identifier for the account.
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.
@@ -90,6 +91,12 @@ type LaneRecord struct {
 	// read its offer, nil where none has: what a turn names its level in,
 	// since a turn's dispatch asks no vendor anything.
 	Words *GrantWords `json:"words,omitempty"`
+
+	// Shown is the same of what Observed holds and Words does not name, as the
+	// last pass had it, a dry run included; nil where there is no such thing. It
+	// is what a change made at the vendor is named in once it stops answering
+	// ([NamedFrom]).
+	Shown *GrantWords `json:"shown,omitempty"`
 }
 
 // Applying is the setting the vendor is still applying on fleet, nil where none is: the last
@@ -102,26 +109,23 @@ func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
 	return lr.Applied
 }
 
-// GrantWords is one seat's grant at a lane in its vendor's names: the levels
-// its level is (one, or each of a set), and the names of its scope entries the
-// vendor names apart from their ids.
+// GrantWords is one seat's grant at a lane in its vendor's names: its level, and
+// the names of its scope entries the vendor names apart from their ids.
 type GrantWords struct {
-	Levels     []Level           `json:"levels,omitempty"`
-	ScopeNames map[string]string `json:"scope_names,omitempty"`
+	Level      *Level            `json:"level,omitempty"`
+	ScopeNames map[string]string `json:"scope_names,omitempty" untrusted:"name"`
 }
 
 // GrantWordsOf is d's words in offer, nil where offer names neither its level
 // nor any of its scope entries. Only a level's id, name and note are kept.
 func GrantWordsOf(offer Options, d Desired) *GrantWords {
 	var out GrantWords
-	found, ok := offer.LevelsOf(d.Level)
-	if !ok && d.Level != "" {
-		found, ok = Options{Levels: offer.Levels, Multiple: true}.LevelsOf(d.Level)
-	}
-	if ok {
-		for _, l := range found {
-			out.Levels = append(out.Levels, Level{ID: l.ID, Name: l.Name, Note: l.Note})
-		}
+	if l, _, ok := offer.Level(d.Level); ok {
+		out.Level = &Level{ID: l.ID, Name: l.Name, Note: l.Note}
+	} else if i := slices.IndexFunc(offer.UnlistedLevels, func(l Level) bool { return l.ID == d.Level }); i >= 0 {
+		// THE NAME IT HAD LAST, so a level taken away at the vendor keeps it.
+		last := offer.UnlistedLevels[i]
+		out.Level = &last
 	}
 	for _, entry := range d.Scope {
 		if name := offer.ScopeNames[entry]; name != "" && name != entry {
@@ -131,10 +135,26 @@ func GrantWordsOf(offer Options, d Desired) *GrantWords {
 			out.ScopeNames[entry] = name
 		}
 	}
-	if len(out.Levels) == 0 && len(out.ScopeNames) == 0 {
+	if out.Level == nil && len(out.ScopeNames) == 0 {
 		return nil
 	}
 	return &out
+}
+
+// shownWords is [LaneRecord.Shown] of lr, by offer's names.
+func shownWords(offer Options, lr LaneRecord) *GrantWords {
+	out := GrantWordsOf(offer, Desired{Level: lr.Observed.Level, Scope: lr.Observed.Scope})
+	if out == nil || lr.Words == nil {
+		return out
+	}
+	if out.Level != nil && lr.Words.Level != nil && out.Level.ID == lr.Words.Level.ID {
+		out.Level = nil
+	}
+	maps.DeleteFunc(out.ScopeNames, func(entry, _ string) bool { return lr.Words.ScopeNames[entry] != "" })
+	if out.Level == nil && len(out.ScopeNames) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Record is the ledger's record for one seat at one kind: the account, if the

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -151,15 +152,16 @@ type HarnessMemoryUnmerged struct {
 	At     time.Time             `json:"at"`
 }
 
-// HarnessMemoryLeftOut is one file a set's takes left out, by why
-// (executorkeep.LeftOutReason, a newer build's said as it came), with the last
+// HarnessMemoryLeftOut is one file a set's takes left out, or one entry of it, by
+// why (executorkeep.LeftOutReason, a newer build's said as it came), with the last
 // such take's size of it, its turn and when the log RECORDED it, which may be
 // long after the run. With no path it is the files no take could name, as many
 // as the last such take counted.
 type HarnessMemoryLeftOut struct {
-	Path string                     `json:"path" untrusted:"name"`
-	Why  executorkeep.LeftOutReason `json:"why"`
-	Size *int64                     `json:"size"` // as [HarnessLeftOutFile.Size]
+	Path  string                     `json:"path" untrusted:"name"`
+	Entry string                     `json:"entry,omitempty" untrusted:"name"` // as [HarnessLeftOutFile.Entry]
+	Why   executorkeep.LeftOutReason `json:"why"`
+	Size  *int64                     `json:"size"` // as [HarnessLeftOutFile.Size]
 	// Files is one, or how many a line with no path counts.
 	Files int `json:"files"`
 	// Takes is how many of the set's listed takes left it out.
@@ -177,7 +179,12 @@ type HarnessMemoryLeftOut struct {
 // or one the run emptied, which the log does not tell apart, so a screen draws
 // no size for it.
 type HarnessLeftOutFile struct {
-	Path string                     `json:"path" untrusted:"name"`
+	Path string `json:"path" untrusted:"name"`
+
+	// Entry is the one entry left out of a file the rest of which was taken, by the
+	// name a person knows it by ([executorkeep.EntryName]), absent for the file.
+	Entry string `json:"entry,omitempty" untrusted:"name"`
+
 	Why  executorkeep.LeftOutReason `json:"why"`
 	Size *int64                     `json:"size"`
 }
@@ -599,14 +606,14 @@ func leftOutLines(takes []executordomain.HarnessLeftOut) []HarnessMemoryLeftOut 
 		return nil
 	}
 	type line struct {
-		path string
-		why  executorkeep.LeftOutReason
+		path, entry string
+		why         executorkeep.LeftOutReason
 	}
 	lines, at := []HarnessMemoryLeftOut{}, map[line]int{}
 	for i, take := range takes {
 		said := map[line]bool{}
 		add := func(f HarnessLeftOutFile, files int) {
-			key := line{f.Path, f.Why}
+			key := line{f.Path, f.Entry, f.Why}
 			if said[key] {
 				return
 			}
@@ -616,8 +623,8 @@ func leftOutLines(takes []executordomain.HarnessLeftOut) []HarnessMemoryLeftOut 
 				return
 			}
 			at[key] = len(lines)
-			lines = append(lines, HarnessMemoryLeftOut{Path: f.Path, Why: f.Why, Size: f.Size, Files: files, Takes: 1,
-				Turn: take.Turn, At: take.At, Newest: i == 0})
+			lines = append(lines, HarnessMemoryLeftOut{Path: f.Path, Entry: f.Entry, Why: f.Why, Size: f.Size, Files: files,
+				Takes: 1, Turn: take.Turn, At: take.At, Newest: i == 0})
 		}
 		for _, f := range leftOutFiles(take.LeftOuts) {
 			add(f, 1)
@@ -640,7 +647,7 @@ func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemo
 	defer cancel()
 	listing, err := s.HarnessWaiting.ListHarnessPending(asking, handle)
 	if err != nil {
-		log.WarnContext(ctx, "harness_memory_waiting_unknown", "seat", handle, "error", err.Error(),
+		log.Log(ctx, logging.UnreadLevel(ctx), "harness_memory_waiting_unknown", "seat", handle, "error", err.Error(),
 			"detail", "the coordination store did not say whether harness memory of the seat waits to be "+
 				"applied, so its page says that is not known")
 		return nil
@@ -665,7 +672,7 @@ func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemo
 func leftOutFiles(l executorkeep.LeftOuts) []HarnessLeftOutFile {
 	files := make([]HarnessLeftOutFile, 0, len(l.Files))
 	for _, f := range l.Files {
-		row := HarnessLeftOutFile{Path: f.Path, Why: f.Why}
+		row := HarnessLeftOutFile{Path: f.Path, Entry: f.Entry, Why: f.Why}
 		if f.Size != 0 { // 0 is one not sized, or emptied
 			row.Size = &f.Size
 		}

@@ -18,7 +18,8 @@ import (
 // link that signs somebody in, and what the checks refused or held must reach no model. Its list, the
 // list that a body narrows to an address, one email and the original of one are kept out of the table
 // its general tools choose from, and a read that names one is refused in the person's words. An erase
-// it may prepare, once the route has checked it.
+// it may prepare, once the route has checked it. What a turn made of an email it read is
+// TestEveryReadOfATrailAsksTheRightToItsEmails's, over every read of an agent's trail.
 //
 // Mutation: take the right to read off authz's list of what the assistant never does.
 func TestAgentsEmailIsNeverReadThroughTheAssistant(t *testing.T) {

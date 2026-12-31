@@ -32,9 +32,7 @@ func ExpiresSoon(at, now time.Time) bool {
 // ToolSurface is one engine surface behind a tool, and the name a person
 // knows it by.
 type ToolSurface struct {
-	// Key is the surface's key on the `integrations` answer — a [Kind], or
-	// `forge` for the relay, which is a delivery path rather than a surface
-	// anything reconciles.
+	// Key is the surface's key on the `integrations` answer, a [Kind].
 	Key string
 	// Name is how a sentence about this surface names it.
 	Name string
@@ -45,11 +43,10 @@ type ToolSurface struct {
 //
 // # Why the engine groups surfaces at all
 //
-// A company thinks in tools: it connected Atlassian, not "the atlassian,
-// confluence, jira and forge surfaces". A dashboard deriving each card's state
-// with its own phase order and winner rules is a second classifier over rows
-// [Classify] already judged, and drifts. So the grouping is declared here,
-// once, and the dashboard's copy is held against it (`INTEGRATION_TOOLS`,
+// A company thinks in tools. A dashboard deriving each card's state with its own
+// phase order and winner rules is a second classifier over rows [Classify]
+// already judged, and drifts. So the grouping is declared here, once, and the
+// dashboard's copy is held against it (`INTEGRATION_TOOLS`,
 // `TestTheDashboardGroupsSurfacesAsTheEngineDoes`).
 type Tool struct {
 	Key string
@@ -61,18 +58,9 @@ type Tool struct {
 
 // Tools is every tool this build serves, in the catalogue's order.
 //
-// Every surface in [Kinds] belongs to exactly one tool, and so does the Forge
-// relay; `TestEverySurfaceBelongsToOneTool` holds both.
+// Every surface in [Kinds] belongs to exactly one tool
+// (`TestEverySurfaceBelongsToOneTool`).
 var Tools = []Tool{
-	{Key: "atlassian", Name: "Atlassian", Surfaces: []ToolSurface{
-		// THE ORGANIZATION FIRST: it is where an agent's account is
-		// created, and the two products are what that account works in.
-		{string(KindAtlassian), "Organization"},
-		{string(KindConfluence), "Confluence"},
-		{string(KindJira), "Jira"},
-		{"forge", "Forge relay"},
-	}},
-	{Key: "google_cloud", Name: "Google Cloud", Surfaces: []ToolSurface{{string(KindGoogleCloud), "Google Cloud"}}},
 	{Key: "ssh", Name: "SSH", Surfaces: []ToolSurface{{string(KindSSH), "SSH"}}},
 }
 
@@ -91,10 +79,9 @@ const (
 	ToolAttention ToolState = "attention"
 
 	// ToolNotConnected is a configured tool that does not work YET and that
-	// nobody has to act on: the engine or the vendor is mid-flight (setting
-	// up agents, applying a grant, the window before the first report, a
-	// disconnect being carried out), or this node cannot read the status at
-	// all. A card in this state offers nothing, because nothing a person
+	// nobody has to act on: the engine is mid-flight (a pass it repeats, the
+	// window before the first report, a disconnect being carried out), or this
+	// node cannot read the status at all. A card in this state offers nothing, because nothing a person
 	// does moves it.
 	ToolNotConnected ToolState = "not_connected"
 
@@ -132,7 +119,9 @@ const (
 	labelExpiring          = "Credential expiring"
 	labelPaused            = "Paused"
 	labelConnecting        = "Connecting"
+	labelUnreached         = "Can't be reached"
 	labelStatusUnavailable = "Status unavailable"
+	labelUnused            = "No agent on it"
 	labelNotInUse          = "Not in use"
 )
 
@@ -152,16 +141,13 @@ type SurfaceStatus struct {
 	Known bool
 	// State is the fleet's row for this surface, nil where there is none.
 	State *State
-	// Converges is whether a reconcile pass converges this surface: every
-	// one but the Forge relay. Nil when this node cannot say.
-	Converges *bool
+	// Unused is whether nobody signs in there yet, so that a pass had nothing
+	// to ask it.
+	Unused bool
 	// SecretUsable, Routes and EndpointCurrent are the row's ingress facts.
 	SecretUsable    *bool
 	Routes          *bool
 	EndpointCurrent *bool
-	// Held is why the route refuses every delivery although its material
-	// resolved, in the route's words; empty where nothing is held.
-	Held string
 }
 
 // ToolRollup is one tool's answer: its state, the words for it, and why.
@@ -177,6 +163,10 @@ type ToolRollup struct {
 	// Reason is one sentence saying why, about [ToolRollup.Surface]. Empty
 	// for a tool that works or is not in use.
 	Reason string `json:"reason"`
+	// Unused is whether nobody signs in at a connected tool yet. NOTHING IS
+	// WRONG THERE, so it is no state of its own, which whoever reads one would
+	// take for a fault, but nothing says that it works either.
+	Unused bool `json:"unused"`
 	// Surface is the key of the surface the state was taken from, empty for
 	// a tool with nothing configured.
 	Surface string `json:"surface,omitempty"`
@@ -191,6 +181,7 @@ type verdict struct {
 	// that is not a phase, which ranks as ready.
 	phase   Phase
 	tearing bool
+	unused  bool
 }
 
 // Rollup is one tool's state, from the rows of its configured surfaces.
@@ -202,9 +193,9 @@ type verdict struct {
 // is bringing up); within a state the least ready phase ([Phases]) wins, then
 // catalogue order. A surface is judged by its reported phase through
 // [Report.Outcome] (who has to act); over READY, a delivery path that cannot
-// work and an expiring credential also need action. With no report: paused if
-// its block is off, judged on those ingress facts where no pass converges it,
-// unavailable if unreadable, else connecting.
+// work and an expiring credential also need action, and one that nobody signs
+// in at yet says so. With no report: paused if
+// its block is off, unavailable if unreadable, else connecting.
 func Rollup(tool Tool, present []SurfaceStatus) ToolRollup {
 	out := ToolRollup{Key: tool.Key, Surfaces: make([]string, 0, len(tool.Surfaces))}
 	names := map[string]string{}
@@ -238,6 +229,7 @@ func Rollup(tool Tool, present []SurfaceStatus) ToolRollup {
 		}
 	}
 	out.State, out.Label, out.Reason, out.Surface = best.state, best.label, best.reason, best.surface
+	out.Unused = best.unused
 	return out
 }
 
@@ -278,15 +270,9 @@ func judge(s SurfaceStatus, name string) verdict {
 			ToolNotConnected, r.Phase.Label(), r.Detail, r.Phase, true
 		return v
 	}
-	if s.Enabled && s.Held != "" {
-		// A HOLD IS A FACT whatever the loop reports or cannot read: the
-		// route refuses every delivery until a person changes the config.
-		v.state, v.label, v.reason = ToolAttention, labelActionNeeded, s.Held
-		return v
-	}
 	if s.Known && s.State != nil && s.State.Observed() {
 		r := s.State.Reported()
-		v.phase, v.label, v.reason = r.Phase, r.Phase.Label(), r.Detail
+		v.phase, v.label, v.reason = r.Phase, s.State.Label(), r.Detail
 		switch r.Outcome() {
 		case OutcomeSettled:
 			v.state = ToolConnected
@@ -305,6 +291,10 @@ func judge(s SurfaceStatus, name string) verdict {
 				return v
 			}
 		}
+		if v.state == ToolConnected && s.Unused {
+			v.unused, v.label = true, labelUnused
+			v.reason = "nothing is asked of " + name + " until an agent is turned on there"
+		}
 		if v.state != ToolAttention {
 			// AN EXPIRING CREDENTIAL IS A PERSON'S DEADLINE whatever the
 			// engine is doing meanwhile: it lapses on its date whether or
@@ -313,13 +303,13 @@ func judge(s SurfaceStatus, name string) verdict {
 			// Judged from the status's count, which every read holds: the
 			// findings may be unread or cut, and neither means no deadline.
 			if f, ok := expiring(s.State.Findings); ok {
-				v.state, v.label = ToolAttention, labelExpiring
+				v.state, v.label, v.unused = ToolAttention, labelExpiring, false
 				v.reason = f.Detail
 				if v.reason == "" {
 					v.reason = f.Kind.sentence(f.Subject)
 				}
 			} else if s.State.FindingsRecord.Expiring > 0 {
-				v.state, v.label = ToolAttention, labelExpiring
+				v.state, v.label, v.unused = ToolAttention, labelExpiring, false
 				v.reason = FindingCredentialExpiring.sentence("")
 			}
 		}
@@ -329,15 +319,6 @@ func judge(s SurfaceStatus, name string) verdict {
 	case !s.Enabled:
 		v.state, v.label = ToolNotInUse, labelPaused
 		v.reason = name + " is switched off in the company configuration"
-	case s.Converges != nil && !*s.Converges:
-		// A SURFACE NO PASS CONVERGES (the Forge relay) NEVER REPORTS, so "the
-		// loop has not got to it yet" would be a permanent claim about it. Judged
-		// from what CAN be seen instead: the same ingress facts as above.
-		if fault := ingressFault(s, name); fault != "" {
-			v.state, v.label, v.reason = ToolAttention, labelActionNeeded, fault
-		} else {
-			v.state, v.label = ToolConnected, PhaseReady.Label()
-		}
 	case !s.Known:
 		// NOT "connecting": nothing here knows whether the loop has
 		// reported, and a coordination store that did not answer is not

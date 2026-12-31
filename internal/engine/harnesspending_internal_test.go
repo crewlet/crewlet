@@ -17,6 +17,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -49,7 +50,7 @@ func newPendingRig(t *testing.T) *pendingRig {
 	writes.rebases = func() rebaseStore { return fleet }
 	r.harnessPending = &harnessPending{store: fleet, runs: sandbox.NewCoordStore(fleet, unmeasuredFleet),
 		cipher: func() secrets.Cipher { return valueRing(t, "k1") }, writes: writes, seats: func() int { return 1 },
-		filing:  &ctxGate{},
+		filing:  &keylock.Lock[struct{}]{},
 		swept:   &harnessSweepTurn{},
 		nodes:   func(context.Context) (map[string]*coord.HarnessReads, error) { return nil, nil },
 		orphans: &harnessOrphans{}, turned: &harnessSweepTurn{}}
@@ -491,7 +492,7 @@ func TestAnEntryFiledUnseenSettlesItsRun(t *testing.T) {
 func TestAFilingWaitsNoLongerThanItsTake(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
-	leave, err := r.filing.enter(t.Context())
+	leave, err := r.filing.Take(t.Context(), struct{}{})
 	if err != nil {
 		t.Fatal(err)
 	}

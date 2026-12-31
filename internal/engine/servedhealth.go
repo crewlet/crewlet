@@ -146,23 +146,9 @@ var errUnusableRead = errors.New("engine: the value read does not describe this 
 	"node's current position — its log moved generation while it was read")
 
 // errUnverified is a log whose rows here were held against no record of it yet: this node started
-// while nobody led the log, and its leader hasn't answered since. As unread as with no leader.
+// while nobody led the log, and no heartbeat has asked its leader since. As unread as with no leader.
 var errUnverified = errors.New("engine: this node started while the log had no leader, and whether " +
-	"its rows are of this log could not be read since")
-
-// verified is whether the rows were held against the log, which is done here where a start that found
-// nobody who leads it left it undone ([stateLog.start]). NOBODY CAN BE ASKED IS NOT NOTHING IS WRONG: the
-// broker may have come back from an older copy, and rows it never held would be served as the log's.
-func (r *runningLog) verified(ctx context.Context) bool {
-	if !r.unverified.Load() {
-		return true
-	}
-	if !r.verify(ctx) {
-		return false
-	}
-	r.unverified.Store(false)
-	return true
-}
+	"its rows are of this log has not been read since")
 
 // refresh makes the one read in flight and stores its answer stamped when it
 // LANDED: stamped when it began, a read slower than [servingRecheck] would be
@@ -203,10 +189,10 @@ func (e streamEnds) of(at statelog.Position) bool {
 // first, the one its health describes ([stateLog.observeWith]): every record
 // through it is on the log, so ends read after it are at or past it.
 //
-// NOT BEFORE THE ROWS WERE HELD AGAINST THE LOG where the start found nobody who led it ([runningLog.verified]):
+// NOT BEFORE THE ROWS WERE HELD AGAINST THE LOG where the start found nobody who led it ([runningLog.unverified]):
 // with its ends a log is one that reads are served of.
 func readEnds(ctx context.Context, running *runningLog) (streamEnds, error) {
-	if !running.verified(ctx) {
+	if running.unverified.Load() {
 		return streamEnds{}, errUnverified
 	}
 	before := running.runner.Reached()

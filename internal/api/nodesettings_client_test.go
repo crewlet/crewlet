@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
@@ -27,11 +28,17 @@ func TestTheDashboardReadsExactlyANodesSettings(t *testing.T) {
 	heldBothWays(t, "NodeSettingsChanged", reflect.TypeFor[api.NodeSettingsChanged](), 7)
 	heldBothWays(t, "NodeSettingMove", reflect.TypeFor[config.SettingMove](), 5)
 	heldBothWays(t, "NodeSettingsByHand", reflect.TypeFor[config.HandChange](), 2)
-	heldBothWays(t, "FleetSettings", reflect.TypeFor[api.FleetSettings](), 3)
+	heldBothWays(t, "FleetSettings", reflect.TypeFor[api.FleetSettings](), 4)
+	heldBothWays(t, "FilesSaid", reflect.TypeFor[engine.FilesSaid](), 11)
+	heldBothWays(t, "FilesCounted", reflect.TypeFor[engine.FilesCounted](), 3)
+	heldBothWays(t, "FilesAmount", reflect.TypeFor[coord.FilesAmount](), 2)
+	heldBothWays(t, "FilesPassSaid", reflect.TypeFor[engine.FilesPassSaid](), 6)
+	heldBothWays(t, "FilesEmptyingSaid", reflect.TypeFor[engine.FilesEmptyingSaid](), 3)
+	heldBothWays(t, "FilesFoundSaid", reflect.TypeFor[engine.FilesFoundSaid](), 2)
 	heldBothWays(t, "FleetSetting", reflect.TypeFor[api.FleetSetting](), 12)
 	heldBothWays(t, "FleetSettingSaid", reflect.TypeFor[engine.FleetSettingSaid](), 9)
 	heldBothWays(t, "FleetSettingsSet", reflect.TypeFor[api.FleetSettingsSet](), 3)
-	heldBothWays(t, "FleetSettingsChanged", reflect.TypeFor[api.FleetSettingsChanged](), 5)
+	heldBothWays(t, "FleetSettingsChanged", reflect.TypeFor[api.FleetSettingsChanged](), 6)
 
 	tree := clientsource.Tree(t)
 	holdStrings(t, tree, "SETTING_CLASSES", backendNames(config.SettingClasses()), "class of a setting")

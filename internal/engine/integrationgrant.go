@@ -56,7 +56,7 @@ func (moduleGrants) family() coord.GrantFamily { return coord.IntegrationGrantFa
 func (moduleGrants) source() secrets.Source    { return secrets.SourceIntegrationSignIn }
 func (moduleGrants) key(name string) string    { return integrationKeyPrefix + name }
 func (moduleGrants) page() string {
-	return "the integration's page in Settings, Integrations"
+	return "its page under " + words.IntegrationsPage
 }
 
 // revokesReplaced is false: a revocation may end every grant that the person
@@ -186,7 +186,7 @@ func (e *Engine) GiveUpIntegrationGrant(ctx context.Context, before *config.Comp
 	if integration.Kind(kind).Valid() {
 		return "", "", false, nil
 	}
-	left := e.dropRenewed(ctx, kind)
+	left := e.dropRenewed(ctx, kind, nil)
 	if left != nil {
 		left = fmt.Errorf("deleting the tokens it renews: %w", left)
 	}

@@ -1,0 +1,15 @@
+{
+ "release": "2.1.358",
+ "how": "What Claude Code keeps for itself in the .claude of the directory it works in: the patterns its program holds together, under the comment `# claude-code-runtime`, to have git ignore them, and the one it holds beside them for a subagent's local memory. Read from the program: a headless run writes none of them to a repository's .git/info/exclude, but a schedule it made to last and a worktree it entered were left at two of them (measured).",
+ "ignored": [
+  "**/.claude/routines/.state/",
+  "**/.claude/worktrees/",
+  "**/.claude/agent-registry.json",
+  "**/.claude/checkpoints/",
+  "**/.claude/scheduled_tasks.json",
+  "**/.claude/first-run",
+  "**/.claude/scheduled_tasks.lock",
+  "**/.claude/mailbox/",
+  "**/.claude/agent-memory-local"
+ ]
+}

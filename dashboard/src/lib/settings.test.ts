@@ -8,6 +8,7 @@ import { expect, test } from "vitest";
 import type { SettingRow } from "~/contract/settings.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import {
+  choiceDraft,
   draftTarget,
   openDraft,
   settingPatch,
@@ -84,14 +85,44 @@ test("a change is worked out against the document as it is now", () => {
   expect(plan({} as CompanyDocument)).toEqual({
     patch: { knowledge: { root_space: "ORG" } },
     summary: "Doclet: Company pages set to ORG (knowledge.root_space)",
+    done: "Company pages set to ORG",
   });
   const back = settingPlan(ROOT, "Company pages", null, "Doclet", String);
   expect(back({} as CompanyDocument)).toBeNull();
   expect(back({ knowledge: { root_space: "ORG" } } as unknown as CompanyDocument)).toEqual({
     patch: { knowledge: { root_space: null } },
     summary: "Doclet: Company pages back to the default (knowledge.root_space)",
+    done: "Company pages back to the default",
   });
   // AN OFF ALREADY WRITTEN is the empty value, and a write of it is nothing.
   const off = settingPlan(ROOT, "Company pages", "", "Doclet", String);
   expect(off({ knowledge: { root_space: "" } } as unknown as CompanyDocument)).toBeNull();
+});
+
+// A CHOICE'S DEFAULT IS ONE OF ITS CHOICES: picked, it leaves the key out and is said by its
+// name; where the document writes it already, picking it again is no change. Mutation: write
+// the default's value, or say "back to the default".
+test("the default of a choice is picked by its name and saved as no key", () => {
+  const chat: SettingRow = {
+    ...ROOT,
+    key: "chat.backend",
+    group: "chat",
+    kind: "choice",
+    has_off: false,
+    value: "none",
+    default: "chatlet",
+    set: true,
+  };
+  expect(choiceDraft(chat, "chatlet")).toEqual({ mode: "default" });
+  expect(choiceDraft(chat, "none")).toEqual({ mode: "value", value: "none" });
+  const written = { ...chat, value: "chatlet" };
+  expect(settingUnchanged(written, draftTarget(written, choiceDraft(written, "chatlet")))).toBe(
+    true,
+  );
+  const back = settingPlan(chat, "Company chat", null, "Chatlet", () => "Chatlet");
+  expect(back({ chat: { backend: "none" } } as unknown as CompanyDocument)).toEqual({
+    patch: { chat: { backend: null } },
+    summary: "Chatlet: Company chat set to Chatlet (chat.backend)",
+    done: "Company chat set to Chatlet",
+  });
 });

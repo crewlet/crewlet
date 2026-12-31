@@ -84,9 +84,10 @@ func statelogInstruments() []Instrument {
 				"undid it) — both answered by a NEW operation under a fresh " +
 				"id, never by a retry. A record that landed and a gate dropped " +
 				"is counted under the gate that dropped it — `evicted`, " +
-				"`deleted`, `abandoned` (written in a generation a reanchor abandoned) or " +
+				"`deleted`, `abandoned` (written in a generation a reanchor abandoned), " +
 				"`overtaken` (written after a restored reanchor, below its " +
-				"generation) — and is never re-decided, because republishing " +
+				"generation) or `row_lost` (it builds on a record that a reanchor " +
+				"gave up) — and is never re-decided, because republishing " +
 				"makes another record nothing applies. Such a record holds its " +
 				"operation id for the log's duplicate window, so the same id sent " +
 				"inside it, by any node, is collapsed onto the record and refused " +
@@ -247,7 +248,7 @@ func statelogInstruments() []Instrument {
 			Attributes: []string{"gate", "subject_kind"},
 			Shows: "Records an apply gate dropped, by the gate that dropped " +
 				"each — the domain's own (`evicted`, `deleted`) or " +
-				"the framework's (`abandoned`, `overtaken`). " +
+				"the framework's (`abandoned`, `overtaken`, `row_lost`). " +
 				"Each node counts a record once, where its own applier drops it, " +
 				"when the transaction that drops it commits — never once per " +
 				"attempt at that transaction. A write refused because its " +
@@ -282,9 +283,9 @@ func statelogInstruments() []Instrument {
 			Name: StatelogRecordsUnverifiable, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"domain"},
 			Shows: "Records signed under a key this node does not hold, " +
-				"retained until it does. Expected and transient during a " +
-				"keyring rotation; sustained, it means a key reached one " +
-				"node's secrets.keys and not this one's.",
+				"retained until it does. Expected and transient as a new key " +
+				"comes into use; sustained, it means that this node's " +
+				"secrets.keys lacks what opens one of the fleet's.",
 		},
 		{
 			Name: StatelogDrainRowsPerSecond, Kind: KindGauge, Unit: UnitCount,

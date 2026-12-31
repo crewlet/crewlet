@@ -140,33 +140,38 @@ func TestALateApplyNeverUndoesWhatWasDoneSince(t *testing.T) {
 // TEXT A LATE TURN COULD NOT KEEP HOLDS WHAT THE TURN REMOVED, as a whole file's
 // does: the turn may have moved a note's text into the entry that a person
 // deleted since, so the note it removed stands and is named. An entry removed,
-// not rewritten, held no text, and holds nothing.
+// not rewritten, held no text, and holds nothing; nor does one of a file of the
+// harness's configuration, which holds no note's text.
 //
 // Mutations, each red: name the file and let the removal land; hold it for a
-// removal alone.
+// removal alone, or for configuration.
 func TestATextALateTurnLostHoldsItsRemovals(t *testing.T) {
 	t.Parallel()
 	line := func(key, said string) string { return "- [" + key + "](" + key + ".md) — " + said + "\n" }
-	index := func(base, captured string) executorkeep.FileChange {
-		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, &base, &captured)
-	}
 	given := line("a", "given") + line("b", "given")
+	deleted, reworded := line("b", "given"), line("a", "with the note's text")+line("b", "given")
 	for name, c := range map[string]struct {
 		since, mine string
+		kind        executorkeep.FileKind
 		stands      bool
 	}{
-		"a rewrite of what was deleted":   {line("b", "given"), line("a", "with the note's text") + line("b", "given"), true},
-		"a removal of what was rewritten": {line("a", "theirs") + line("b", "given"), line("b", "given"), false},
+		"a rewrite of what was deleted":   {deleted, reworded, executorkeep.FileMemory, true},
+		"a removal of what was rewritten": {line("a", "theirs") + line("b", "given"), deleted, executorkeep.FileMemory, false},
+		"a rewrite in its configuration":  {deleted, reworded, executorkeep.FileConfig, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n := newWriteNode(t, openExecutorLog(t), "node-a")
 			objects, _ := sessionStore(t, "k1")
 			w := harnessWriter(t, n, objects)
-			applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, &given),
-				memory("note.md", nil, some("the note"))))
-			applyTurn(t, w, turnOf(newTurnID(), index(given, c.since)))
-			res := applyTurn(t, w, late(turnOf(newTurnID(), index(given, c.mine), memory("note.md", some("the note"), nil))))
+			index := func(base *string, captured string) executorkeep.FileChange {
+				f := change("MEMORY.md", executorkeep.ClaudeMemoryIndex, base, &captured)
+				f.Kind = c.kind
+				return f
+			}
+			applyTurn(t, w, turnOf(newTurnID(), index(nil, given), memory("note.md", nil, some("the note"))))
+			applyTurn(t, w, turnOf(newTurnID(), index(&given, c.since)))
+			res := applyTurn(t, w, late(turnOf(newTurnID(), index(&given, c.mine), memory("note.md", some("the note"), nil))))
 			set := harnessSet(t, n)
 			if f, _ := fileIn(set, "MEMORY.md"); f.Content != c.since {
 				t.Errorf("the index holds %q; want %q as it was changed since", f.Content, c.since)
