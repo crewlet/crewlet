@@ -30,13 +30,32 @@ func (p Paths) MCPServers() string { return p.WorkDir() + "/mcp-servers" }
 // NAME=value a line (internal/notehelper's readNetwork).
 func (p Paths) mcpNetwork() string { return p.MCPServers() + "/network" }
 
-// mcpMissing is the servers the harness said it started without, a name a line.
+// mcpMissing is the servers the harness said it started without, a name a line,
+// and behind a tab the seconds it gave the server, where they are known. OF THE
+// RUN'S START ALONE: a server the run had and lost is none it went without.
 func (p Paths) mcpMissing() string { return p.MCPServers() + "/missing" }
 
 // mcpServerFile is the run's own file for the server name.
 func (p Paths) mcpServerFile(name string) string {
 	return p.MCPServers() + "/mcp-" + url.PathEscape(name)
 }
+
+// mcpServerPid is where [pidScript] leaves the process id of the server name.
+func (p Paths) mcpServerPid(name string) string { return p.mcpServerFile(name) + ".pid" }
+
+// mcpStart is where a run keeps [pidScript].
+func (p Paths) mcpStart() string { return p.MCPServers() + "/start" }
+
+// pidScript starts a server's command, its second argument on, leaving its
+// process id in the file its first names, for a harness that does not say when a
+// command is over. IN ITS PLACE (exec), so the id is the command's own and a stop
+// reaches it.
+//
+// NO VARIABLE OF ITS OWN, which would replace the server's of that name.
+const pidScript = `{ printf '%s\n' $$ > "$1.next" && mv -f "$1.next" "$1"; } 2> /dev/null
+shift
+exec "$@"
+`
 
 // mcpNotStarted is what a server's script leaves for a command the box cannot run.
 const mcpNotStarted = "could not be started"
@@ -178,8 +197,8 @@ func companyServers(servers map[string]sandbox.MCPServer) []string {
 // serversSaid is the part of a run's script that names on its error stream,
 // once its harness has stopped, each of the company's servers the run went
 // without: as its own file says ([mcpNotStarted], [mcphttp.Outcome]), else as
-// the harness said it ([Paths.mcpMissing]), and never one that was reached once:
-// a harness says the same of a server it lost later. BY THESE WORDS ALONE, never the
+// the harness said it of the run's start ([Paths.mcpMissing]), which a server that
+// answered may miss too, never listing its tools. BY THESE WORDS ALONE, never the
 // harness's own reason: it may quote what the server printed, and a value in it.
 func serversSaid(paths Paths, servers map[string]sandbox.MCPServer) string {
 	names := companyServers(servers)
@@ -193,9 +212,10 @@ func serversSaid(paths Paths, servers map[string]sandbox.MCPServer) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `crwithout() { cw=; [ ! -f "$2" ] || cw=$(head -c 64 "$2" 2> /dev/null)
-case "$cw" in %s) ;; %[3]s) cw= ;; *) cw=; [ ! -f %[2]s ] || ! grep -qxF -e "$1" %[2]s 2> /dev/null || cw='did not start' ;; esac
+cg=; ct=; [ ! -f %[2]s ] || while IFS='	' read -r cn cs; do [ "$cn" != "$1" ] || { cg=1; ct=${cs:+ in ${cs}s}; break; }; done < %[2]s
+case "$cw" in %[3]s) cw=$cw$ct ;; %[1]s) ;; *) cw=; [ -z "$cg" ] || cw="did not start$ct" ;; esac
 [ -z "$cw" ] || printf 'crewlet: the MCP server %%s %%s, so the run went without its tools\n' "$1" "$cw" >&2; }
-`, strings.Join(known, "|"), q(paths.mcpMissing()), q(string(mcphttp.Reached)))
+`, strings.Join(known, "|"), q(paths.mcpMissing()), q(string(mcphttp.Unanswered)))
 	for _, name := range names {
 		fmt.Fprintf(&b, "crwithout %s %s\n", q(name), q(paths.mcpServerFile(name)+".outcome"))
 	}
