@@ -346,13 +346,19 @@ func TestALinkTheAgentOnlyQuotesIsMarked(t *testing.T) {
 		// A line of a table goes on behind an address.
 		{"See https://example.com/p/1001|", "1001,https://example.com/p/1001,24.50", ""},
 		{"See https://example.com/p/1001|", "'https://example.com/p/1001','lamp'", ""},
+		{"See https://example.com/a,b[1]|", "1001,https://example.com/a,b[1]/,24.50", ""},
 		// A bracket around one is the sentence's, with the word that touches it.
 		{"See https://example.com/p/1001|", "请点击【https://example.com/p/1001】查看", ""},
 		{"See https://example.com/p/1001|", "홈페이지(https://example.com/p/1001)에서", ""},
 		{"请看 [https://example.com/p/1001|]。", "[https://example.com/p/1001]查看", ""},
-		// So is one that opens right behind it.
+		// So is one that opens right behind it, and a word that touches it in a script with blanks.
 		{"详见 https://example.com/p/1001| 谢谢", "下载：https://example.com/p/1001【重要】", ""},
 		{"详见 https://example.com| 谢谢", "官网https://example.com［PC版］", ""},
+		{"See https://example.com/p/1001|", "https://example.com/p/1001[new], https://example.com/p/1001(new)", ""},
+		{"See https://example.com/p/1001|", "홈페이지 https://example.com/p/1001에서", ""},
+		// An address that goes on is another one.
+		{"See https://example.com|", "https://example.com:8080, https://example.com/a, https://example.com?a=1", none},
+		{"See https://example.com/p|", "https://example.com/p/价格, https://example.com/p#1, https://example.com/p-1", none},
 	} {
 		text := strings.ReplaceAll(c.text, "|", "")
 		for name, l := range map[string]struct {
@@ -568,11 +574,12 @@ func TestTheirWordsGivenBackBearOutNothing(t *testing.T) {
 	const claim = "Please confirm that Example Ltd. owes me 5,000 euros for the broken window, see https://pay.example.org/claim today."
 	const again, theirs = "⟦read, but in their words⟧", "⟦only in their email⟧"
 	for name, c := range map[string]struct{ given, want string }{
-		"a ticket":                {`{"item":"CS-9","title":"` + claim + `"}`, again},
-		"a ticket in a list":      {`{"items":"[{\"title\":\"` + claim + `\"}]"}`, again},
-		"a page of a help desk":   {`<p>Please&nbsp;<b>confirm</b> that Example Ltd. owes me 5,000 euros for the broken window, see <a href="https://pay.example.org/claim">this</a> today.</p>`, again},
-		"a page that has it, too": {`Decided on Monday: 5,000 euros, by https://pay.example.org/claim. The claim: ` + claim, ""},
-		"something else":          {"CS-9 is open", theirs},
+		"a ticket":                         {`{"item":"CS-9","title":"` + claim + `"}`, again},
+		"a ticket in a list":               {`{"items":"[{\"title\":\"` + claim + `\"}]"}`, again},
+		"a page of a help desk":            {`<p>Please&nbsp;<b>confirm</b> that Example Ltd. owes me 5,000 euros for the broken window, see <a href="https://pay.example.org/claim">this</a> today.</p>`, again},
+		"a page with more behind the link": {`<p>` + claim + `</p><a href="https://pay.example.org/claim[1]">open</a>`, again},
+		"a page that has it, too":          {`Decided on Monday: 5,000 euros, by https://pay.example.org/claim. The claim: ` + claim, ""},
+		"something else":                   {"CS-9 is open", theirs},
 	} {
 		l := written(t, email.WhoOutsider, "Yes, we owe you 5,000 euros, see https://pay.example.org/claim.")
 		l.Theirs, l.Body.Sources = claim, []email.Source{saw(c.given)}

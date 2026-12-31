@@ -1,6 +1,7 @@
 package mailcheck
 
 import (
+	"hash/maphash"
 	"iter"
 	"slices"
 	"strings"
@@ -178,12 +179,13 @@ type known struct {
 	// among are the only ones that are kept, where it is set: those of the email, which is
 	// short, and not all that somebody wrote for months.
 	among map[string]bool
-	to    mailtext.Address // [known.and]
+	links map[uint64]string // the keys of the links that are looked for, by their digests
+	to    mailtext.Address  // [known.and]
 }
 
 // knownIn are the numbers and links of some texts.
 func knownIn(texts ...string) known {
-	k := known{keys: map[string]bool{}}
+	k := known{keys: map[string]bool{}, links: map[uint64]string{}}
 	for _, text := range texts {
 		k.add(text)
 	}
@@ -199,7 +201,9 @@ func (k known) and(to mailtext.Address) known {
 }
 
 // within is a set that is empty yet, and takes up no others than those of k.
-func (k known) within() known { return known{keys: map[string]bool{}, among: k.keys, to: k.to} }
+func (k known) within() known {
+	return known{keys: map[string]bool{}, among: k.keys, links: k.links, to: k.to}
+}
 
 func (k known) put(key string) {
 	if k.among == nil || k.among[key] {
@@ -233,15 +237,31 @@ func (k known) addTo(text string) {
 	}
 }
 
+// addLinks takes up links, and with each of them those that it begins with ([beginnings]).
 func (k known) addLinks(links []mailtext.Link) {
 	for _, l := range links {
-		k.put(l.Key)
 		k.addTo(l.Key)
-		// A line of a table goes on behind an address and the comma or quote after it.
-		if end := strings.IndexAny(l.Key, ",;'"); end > 0 {
-			k.put(l.Key[:end])
+		if k.among == nil {
+			k.put(l.Key)
+			k.links[maphash.String(digests, l.Key)] = l.Key
+			continue
+		}
+		for digest := range beginnings(l.Key) {
+			if key, asked := k.links[digest]; asked {
+				k.put(key)
+			}
 		}
 	}
+}
+
+// hasLink is whether a link is among those that were taken up, or begins with one of them.
+func (k known) hasLink(l mailtext.Link) bool {
+	for digest := range beginnings(l.Key) {
+		if key, asked := k.links[digest]; asked && k.keys[key] {
+			return true
+		}
+	}
+	return false
 }
 
 // addNumber takes up each way to read a number, with the letters that touch it and without

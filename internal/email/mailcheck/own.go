@@ -1,6 +1,7 @@
 package mailcheck
 
 import (
+	"hash/maphash"
 	"iter"
 	"maps"
 	"slices"
@@ -20,7 +21,8 @@ import (
 // A text comes back as its own where all its words do, one behind the other, and are enough for
 // a passage ([inARow]). A shorter one is most often what the agent asked about, and a part of a
 // longer one stands in other texts too. A LINK DOES HOWEVER SHORT IT IS, or one that it made up
-// would count as read once any tool has repeated it.
+// would count as read once any tool has repeated it, and WHATEVER THE TOOL PUT BEHIND IT ([beginnings]).
+// So does a longer address that begins with one that the agent guessed: to count, it has to be quoted.
 type Own struct {
 	// To is whom the agent writes to, whose address may be of its own choice. IT IS LOOKED FOR AS THE RULE
 	// ABOUT IT DOES ([mailtext.Address.StandsIn]) and not as a link, which is less than an address may be:
@@ -33,10 +35,10 @@ type Own struct {
 	kept  said            // what it gave to tools that may show it to others again
 }
 
-// said are texts by their words, and links, and whether [Own].To is among them.
+// said are texts by their words, links by the digest of their keys, and whether [Own].To is among them.
 type said struct {
 	texts []string
-	links map[string]bool
+	links map[uint64]bool
 	to    bool
 }
 
@@ -61,7 +63,7 @@ func (o *Own) note(s spelled) {
 // one before it to a tool that may keep what it is given, as this one does where keeps says so.
 // Where there is something of that in it, it comes back as a person reads it.
 func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
-	now := said{links: map[string]bool{}}
+	now := said{links: map[uint64]bool{}}
 	for text := range given {
 		s := spell(text)
 		now.to = now.to || !o.hasTo && (o.To.StandsIn(text) || o.To.StandsIn(s.text))
@@ -70,7 +72,7 @@ func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
 		}
 		for _, l := range slices.Concat(s.links, s.tagged, withoutScheme(s.text)) {
 			if !o.links[l.Key] {
-				now.links[l.Key] = true
+				now.links[maphash.String(digests, l.Key)] = true
 			}
 		}
 	}
@@ -98,7 +100,7 @@ func (s *said) add(more said) {
 		}
 	}
 	if s.links == nil {
-		s.links = map[string]bool{}
+		s.links = map[uint64]bool{}
 	}
 	maps.Copy(s.links, more.links)
 }
@@ -178,10 +180,16 @@ func (s *spelled) wordAt(key int) int {
 
 // without is the text with a mark in the place of what the agent said in it, and whether there
 // was anything of that. A link that isn't the agent's stays, also in the middle of its words, and
-// one of a tag stands behind the text.
+// so does what a tool put right behind one that is. A link of a tag stands behind the text.
 func (s *spelled) without(own ...said) (text string, some bool) {
-	isOwn := func(l mailtext.Link) bool {
-		return slices.ContainsFunc(own, func(o said) bool { return o.links[l.Key] })
+	// ownPart is how much of a link the agent said: the longest one of its own that it begins with.
+	ownPart := func(l mailtext.Link) (end int) {
+		for digest, to := range beginnings(l.Key) {
+			if slices.ContainsFunc(own, func(o said) bool { return o.links[digest] }) {
+				end = to
+			}
+		}
+		return end
 	}
 	mine := make([]bool, len(s.at))
 	for _, o := range own {
@@ -206,7 +214,7 @@ func (s *spelled) without(own ...said) (text string, some bool) {
 		}
 		part := s.at[i].span
 		for ; i+1 < len(mine) && mine[i+1]; i++ {
-			if between := s.links[s.at[i].links:s.at[i+1].links]; slices.ContainsFunc(between, func(l mailtext.Link) bool { return !isOwn(l) }) {
+			if between := s.links[s.at[i].links:s.at[i+1].links]; slices.ContainsFunc(between, func(l mailtext.Link) bool { return ownPart(l) < len(l.Key) }) {
 				break
 			}
 			part.to = s.at[i+1].to
@@ -218,13 +226,19 @@ func (s *spelled) without(own ...said) (text string, some bool) {
 		for within < len(edits) && edits[within].to <= l.From {
 			within++
 		}
-		if isOwn(l) && (within == len(edits) || edits[within].from > l.From) {
-			edits = slices.Insert(edits, within, edit{span{l.From, l.To}, ownMark})
+		if end := ownPart(l); end > 0 && (within == len(edits) || edits[within].from > l.From) {
+			behind := l.Key[end:]
+			if slices.ContainsFunc(mailtext.Links(behind), func(l mailtext.Link) bool { return ownPart(l) > 0 }) {
+				behind = "" // where another of its own stands
+			}
+			edits = slices.Insert(edits, within, edit{span{l.From, l.To}, ownMark + behind})
 		}
 	}
 	text = apply(s.text, edits)
 	for _, l := range s.tagged {
-		if some = some || isOwn(l); !isOwn(l) {
+		if ownPart(l) > 0 {
+			some = true
+		} else {
 			text += "\nhttps://" + l.Key
 		}
 	}

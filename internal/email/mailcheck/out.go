@@ -275,7 +275,7 @@ func borneOut(asked known, order, proposed, theirEmail string, given []answer) *
 		from.again.add(a.text)
 		from.again.addLinks(a.linked)
 		// A link in a tag stands in no passage, so one that their email has counts as theirs.
-		from.seen.addLinks(slices.DeleteFunc(a.linked, func(l mailtext.Link) bool { return from.theirs.keys[l.Key] }))
+		from.seen.addLinks(slices.DeleteFunc(a.linked, from.theirs.hasLink))
 	}
 	return from
 }
