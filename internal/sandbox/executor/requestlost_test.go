@@ -789,6 +789,8 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 				codexRecord("codex_mcp::rmcp_client", "failed to initialize MCP client during shutdown: placeholder-token"),
 				codexRecord("codex_mcp_startup", "MCP server unavailable", "server_name", `"docs"`, "reason", "placeholder-token"),
 				codexRecord("codex_rmcp_client::rmcp_client", "placeholder-token"),
+				codexRecord("codex_core::session", "Failed to create session: required MCP servers failed to initialize: crewlet: placeholder-token"),
+				codexRecord("codex_core::anew", "handshaking with MCP server failed: placeholder-token"),
 				codexRecord("rmcp::transport::worker", "worker quit with fatal: http://placeholder-token.example"),
 				codexRecord("rmcp::transport::worker", "one line\nand placeholder-token\nand a third placeholder-token"),
 			}, "\n") + "\nLINE\n" + c.end

@@ -562,6 +562,9 @@ const (
 	codexServerLog     = "codex_mcp::rmcp_client=warn,codex_mcp_startup=warn"
 	codexServerFailed  = `"message":"MCP server \(startup failed\|unavailable\)"`
 	codexServerTargets = `codex_mcp[^"]*\|codex_rmcp_client[^"]*\|rmcp[^"]*`
+	// codexServerRequired is in every record on a server the thread needs, whatever
+	// its target: the core's of a session not created is one.
+	codexServerRequired = `required MCP servers failed to initialize\|handshaking with MCP server`
 )
 
 // codexThreadStarts keeps when the run's thread starts (mf) and how many lines
@@ -690,7 +693,7 @@ const codexFrameLog = "tungstenite=error"
 //
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
 // opens a record; codexRetryRecord matches any above and any of a tool
-// server's ([codexServerTargets]), which never leave the box;
+// server's ([codexServerTargets], [codexServerRequired]), which never leave the box;
 // codexLostLine one lost, the client's only where it had connected; and
 // codexRefusedLine the core's of one refused, which bills nothing ([codexCoreRetry]).
 const (
@@ -699,7 +702,7 @@ const (
 	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
 	codexLogUnformed = "the server's log was not in the expected form"
 	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\|` +
-		codexServerTargets + `\)"\|` + codexStepOpens
+		codexServerTargets + `\)"\|` + codexServerRequired + `\|` + codexStepOpens
 	codexStepOpens = `"message":"post sampling token estimate"`
 	codexLostLine  = `"message":"\(` + codexResentWords + `\).*` + codexCoreRetry +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
