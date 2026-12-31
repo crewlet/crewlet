@@ -22,6 +22,10 @@ import (
 // expectation, so a stale snapshot is refused rather than committed, and only
 // while the expectation travels with its decision, as Snapshot enforces.
 type Rows interface {
+	// Opened says which file the answers below are of, for a caller that
+	// waited for a position first ([OnOneFile]).
+	Opened
+
 	// Snapshot opens ONE read transaction, lets the domain decide from rows in
 	// it, and returns the framework's inputs read in the SAME transaction,
 	// closed before it returns; nothing that can block (a broker call, a

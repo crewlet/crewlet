@@ -661,20 +661,28 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
 		return nil
 	}
-	if err := openEstate(ctx, db); err != nil {
+	if err := openEstate(ctx, db, nil); err != nil {
 		return fmt.Errorf("engine: open the replicated estate this node holds: %w", err)
 	}
 	return nil
 }
 
-// openEstate opens the replicated estate and names a file the migrations just made
-// ([statelog.NameEstate]), before an applier writes to it or an index reads it. The
-// one way the engine opens it.
-func openEstate(ctx context.Context, db *store.DB) error {
-	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
-		return err
-	}
-	return statelog.NameEstate(ctx, db.Replicated(), time.Now())
+// openEstate opens the replicated estate, the one way the engine does. Before anybody
+// else can read the file it names one the migrations just made ([statelog.NameEstate]) and
+// has each of logs, whose loops are stopped, stand where the file does
+// ([statelog.TakePlaces]): it may be a snapshot's, with rows older than a log had reached.
+func openEstate(ctx context.Context, db *store.DB, logs []*runningLog) error {
+	_, err := db.OpenReplicated(ctx, estateLogs(), func(ctx context.Context, opened *store.DB) error {
+		if err := statelog.NameEstate(ctx, opened, time.Now()); err != nil {
+			return err
+		}
+		runners := make([]*statelog.Runner, len(logs))
+		for i, running := range logs {
+			runners[i] = running.runner
+		}
+		return statelog.TakePlaces(ctx, opened, runners)
+	})
+	return err
 }
 
 // domainEstate is the replicated estate as domain-level consumers read it; a
@@ -700,7 +708,7 @@ func (s *stateLog) reopenEstate(ctx context.Context) error {
 	if s.estateOpen() {
 		return nil
 	}
-	if err := openEstate(ctx, s.db); err != nil {
+	if err := openEstate(ctx, s.db, s.running()); err != nil {
 		return fmt.Errorf("engine: open the replicated estate: %w", err)
 	}
 	return nil
@@ -2605,7 +2613,7 @@ func (e *Engine) adoptDeps(s *stateLog, conn *nats.Conn, want statelog.OfferRequ
 		},
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
-			return openEstate(ctx, e.backends.Store)
+			return openEstate(ctx, e.backends.Store, s.running())
 		},
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {
@@ -3029,8 +3037,9 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 }
 
 // resetConsumers re-keys every domain's runner to the checkpoint the
-// replicated file now keeps ([statelog.Runner.Rejoined], against the instant
-// live names) and moves its consumer there: a runner keyed to the replaced
+// replicated file now keeps, where it stands since that opened ([openEstate]),
+// against the instant live names ([statelog.Runner.Rejoined]), and moves its
+// consumer there, the half that needs the broker: a runner keyed to the replaced
 // history stops again on it, and a consumer left behind would deliver every
 // record between. A failure is a line, not a failed call: the relaunched loop
 // puts its reader at the checkpoint before it fetches ([statelog.Fetcher]), and

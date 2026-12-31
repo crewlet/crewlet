@@ -726,10 +726,31 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 		Unvouched: true}, nil
 }
 
-// snapshot takes one round's snapshot, handing the decision its [Stamp]:
-// this node's id and the generation of the checkpoint the same transaction
-// read.
-func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
+// snapshot takes one round's snapshot, of rows the caller's own last write is in
+// ([Publisher.waitSession], which costs nothing where the file is the one it waited on).
+func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err error) {
+	err = wholeOnOneFile(p.rows, func() (err error) {
+		if err = p.waitSession(ctx, req); err != nil {
+			return err
+		}
+		snap, err = p.snapshotOnce(ctx, req)
+		return err
+	})
+	if errors.Is(err, ErrFileReplaced) {
+		return Snap{}, &Unavailable{
+			Reason: ReasonBehind,
+			Detail: "this node's rows were replaced by a snapshot's twice while this write was " +
+				"being decided from them, and may end before this caller's own last write",
+			Position: req.Session,
+			OpID:     req.OpID,
+		}
+	}
+	return snap, err
+}
+
+// snapshotOnce is the snapshot, handing the decision its [Stamp]: this node's id
+// and the generation of the checkpoint the same transaction read.
+func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error) {
 	stands := p.standsNow(ctx, req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
@@ -1362,7 +1383,24 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 		env.Writer, last.seq), nil
 }
 
-// resolve answers what a durable record at `at` actually produced, for the
+// resolve is [Publisher.resolveOnce] on one file: what it concludes from a missing row is
+// true only of the rows its wait was for. Over two swaps no row is asked: this call's own
+// append is pending, and anything else unknown ([Publisher.unresolved]).
+func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (res Result, err error) {
+	err = wholeOnOneFile(p.rows, func() (err error) {
+		res, err = p.resolveOnce(ctx, req, at, landed, gen, body)
+		return err
+	})
+	if errors.Is(err, ErrFileReplaced) {
+		if landed != landedOwn {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: true}, nil
+		}
+		return p.gateStands(ctx, req, Result{Outcome: OutcomePending, Position: at, OpID: req.OpID, Waited: true})
+	}
+	return res, err
+}
+
+// resolveOnce answers what a durable record at `at` actually produced, for the
 // ambiguous path and for every acknowledged write, a successful wait included:
 // an evicted node's applier drops its own record well inside the budget, and
 // the wait alone would answer applied.
@@ -1374,7 +1412,7 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 // own, but for [landedCopy], which has no body. Past the acknowledgement only a conclusion the reads
 // reached is a failure; anything unfinished answers what is known of the
 // record ([Publisher.unresolved]) (package doc, "Resolving a durable record").
-func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (Result, error) {
+func (p *Publisher) resolveOnce(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (Result, error) {
 	payload := body // body becomes the record's below
 	if req.NoWait && landed != landedFound {
 		// THE ANSWER THE ACKNOWLEDGEMENT ESTABLISHES ([Request.NoWait]): the

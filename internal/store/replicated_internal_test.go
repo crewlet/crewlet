@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -241,5 +242,53 @@ func TestANodeThatHasBeenClosedChangesItsSlotNoMore(t *testing.T) {
 
 	if err := node.CloseReplicated(); !errors.Is(err, ErrNoEstate) {
 		t.Errorf("a close on a closed node = %v, want ErrNoEstate", err)
+	}
+}
+
+// WHAT IS TO HAPPEN BEFORE ANYBODY READS THE FILE HAPPENS BEFORE: while it does, the node has
+// no estate open and has not counted the opening; and where it fails, the file is closed again
+// with its claim given back, so the next open starts anew.
+func TestAnOpenedEstateIsPreparedBeforeAnybodyCanReadIt(t *testing.T) {
+	t.Parallel()
+	node, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = node.Close() }()
+	estate, ran, refused := node.Replicated().Reader(), 0, errors.New("not yet")
+	prepare := func(fails error) func(context.Context, *DB) error {
+		return func(ctx context.Context, opened *DB) error {
+			ran++
+			if _, err := node.ReplicatedDB(); !errors.Is(err, ErrNoEstate) {
+				t.Errorf("the file is open to others while it is prepared (%v)", err)
+			}
+			if got := estate.Opening(); got != 0 {
+				t.Errorf("the opening is counted as %d while the file is prepared", got)
+			}
+			if err := opened.Read(ctx, func(*sql.Tx) error { return nil }); err != nil {
+				t.Errorf("the file can't be read by what prepares it: %v", err)
+			}
+			return fails
+		}
+	}
+	if _, err := node.OpenReplicated(t.Context(), 1, prepare(refused)); !errors.Is(err, refused) {
+		t.Fatalf("an open whose preparation failed = %v", err)
+	}
+	locksHeld.mu.Lock()
+	leaked := locksHeld.by[node.ReplicatedFile()]
+	locksHeld.mu.Unlock()
+	if _, err := node.ReplicatedDB(); !errors.Is(err, ErrNoEstate) || leaked != nil || estate.Opening() != 0 {
+		t.Fatalf("after it the estate is %v, claimed %v, opened %d times", err, leaked != nil, estate.Opening())
+	}
+	for range 2 { // The second finds it open: nothing to prepare, and nothing counted.
+		if _, err := node.OpenReplicated(t.Context(), 1, prepare(nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ran != 2 || estate.Opening() != 1 {
+		t.Fatalf("it was prepared %d times and counted as opening %d, want 2 and 1", ran, estate.Opening())
+	}
+	if err := node.CloseReplicated(); err != nil || estate.Opening() != 1 {
+		t.Fatalf("closed (%v), it counts %d", err, estate.Opening())
 	}
 }

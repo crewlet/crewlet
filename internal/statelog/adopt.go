@@ -95,6 +95,8 @@ type AdoptDeps struct {
 	// A failed close is unwound by a Reopen too, since a close may take the
 	// database out of service before reporting failure (the engine's does):
 	// so Reopen must do nothing to a database that is still open.
+	// Every runner stands where the rows Reopen opens do before anybody else
+	// can read them ([TakePlaces]).
 	Close  func(ctx context.Context) error
 	Reopen func(ctx context.Context) error
 

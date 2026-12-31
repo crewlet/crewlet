@@ -44,6 +44,8 @@ func newStubStore(t *testing.T) *stubStore {
 // whether one reader opened a transaction after another already had.
 func (s *stubStore) again() *stubStore { return &stubStore{inner: s.inner} }
 
+func (s *stubStore) Opening() uint64 { return 0 }
+
 func (s *stubStore) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.reads.Add(1)
 	if s.err != nil {
@@ -88,6 +90,7 @@ func healthy() statelog.Health {
 }
 
 func newReader(t *testing.T, db interface {
+	statelog.Opened
 	Read(context.Context, func(*sql.Tx) error) error
 }, h func() statelog.Health, waiter statelog.Waiter, index *statelog.ReadIndex) *statelog.Reader {
 	t.Helper()
@@ -654,6 +657,8 @@ func (blockingAppender) LastSeq(context.Context, string) (uint64, bool, error) {
 // ctxStore is a store whose every read fails the way a real one does under a
 // context that is done: with that context's error.
 type ctxStore struct{}
+
+func (ctxStore) Opening() uint64 { return 0 }
 
 func (ctxStore) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := ctx.Err(); err != nil {
@@ -1481,6 +1486,8 @@ type landsBetween struct {
 	land  func()
 	calls atomic.Int64
 }
+
+func (l *landsBetween) Opening() uint64 { return 0 }
 
 func (l *landsBetween) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	err := l.inner.Read(ctx, fn)
