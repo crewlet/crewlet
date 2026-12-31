@@ -153,8 +153,8 @@ func (k *Keys) Renew(ctx context.Context, clock fleettime.Clock, age time.Durati
 }
 
 // SignOut is [Keys.Renew] for the operation called op, which signs everybody out. ONCE IT IS OVER NOTHING COUNTS THAT WAS SIGNED FOR A PERSON
-// UNDER A KEY THAT WAS ANYWHERE BEFORE ([Keys.SignIns]), on no node that runs: it waits for each to go by the new use, too. A next key that was
-// there gives way, whatever it was made for: whoever has the others may have that one as well.
+// UNDER A KEY THAT WAS ANYWHERE BEFORE ([Keys.SignIns]), on no node that runs: it waits for each to go by the new use, too. One that starts reads
+// it before it lets anybody in. A next key that was there gives way, whatever it was made for: whoever has the others may have that one as well.
 //
 // AN OPERATION DOES SO ONCE. Asked for again, however much later, it signs nobody out who has signed in since.
 func (k *Keys) SignOut(ctx context.Context, clock fleettime.Clock, age time.Duration, op string,

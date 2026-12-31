@@ -71,7 +71,8 @@
 // A NODE THAT CAN'T OPEN THE ONE IN USE LETS NOBODY IN BY ONE THAT WAS ENDED EITHER: it signs people in under a key that no other has.
 //
 // Where the store took the place of a lost one, a node that was away since before may be the first to bring a key into use there. What
-// was ended counts again then, until a key that came after the sign-out is back in use.
+// was ended counts again then, until a key that came after the sign-out is back in use. What somebody made with it that outlasts a session, as a
+// machine token, ends once everybody is signed out again.
 //
 // What a run in a box, a check or another node shows still counts under every key. A box's token counts for its own run alone, and a
 // node is heard over the broker, which the key in the files lets in and none of the fleet's does.
