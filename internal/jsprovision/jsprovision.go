@@ -912,6 +912,16 @@ func Unplaceable(err error) bool {
 	return ok && (apiErr.ErrorCode == errCodeNoPeers || apiErr.ErrorCode == errCodeNoConsumerPeers)
 }
 
+// errCodeUnclustered is JetStream's "replicas > 1 not supported in non-clustered mode", a NUMBER for [errCodeNoPeers]'s reason.
+const errCodeUnclustered jetstream.ErrorCode = 10074
+
+// Unclustered reports a stream that a server in no cluster refused, since it asks for more than one copy. TERMINAL, unlike
+// [Unplaceable]: whichever server starts later, it is none of that one's peers.
+func Unclustered(err error) bool {
+	apiErr, ok := apiError(err)
+	return ok && apiErr.ErrorCode == errCodeUnclustered
+}
+
 // ConsumerClosing reports a consumer create answered "consumer does not exist":
 // the broker still holds a consumer of that name that is being deleted, and a
 // create meeting it updates it, which a closing consumer refuses

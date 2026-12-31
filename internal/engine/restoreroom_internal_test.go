@@ -315,7 +315,7 @@ func TestFilesOutOfABucketAreRestoredOntoTheBroker(t *testing.T) {
 		t.Fatalf("the premise: the backup has the files as %+v, and the broker's bucket: %t", o, backupNames(manifest, natsobj.Stream))
 	}
 
-	_, takes, err := manifest.StreamsRoom(1, false)
+	_, takes, err := manifest.StreamsRoom()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -364,9 +364,9 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 }
 
 // A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
-// broker's bucket onto `s3`, and onto the node's own broker, one server by
-// itself, a backup without streams or with streams of several copies. Another's
-// broker decides that itself, and files in a directory go wherever the node says.
+// broker's bucket onto `s3`, and a backup without streams onto the node's own
+// broker, which has them from nowhere else. IN HOW MANY COPIES THE STREAMS WERE
+// KEPT refuses none, and files in a directory go wherever the node says.
 func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 	t.Parallel()
 	nats, s3, external := testBootstrap(t), testBootstrap(t), testBootstrap(t)
@@ -388,7 +388,7 @@ func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 		"an s3 directory onto nats":                {&nats, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
 		"no streams onto an embedded broker":       {&nats, backup.Manifest{}, ErrRestoreTarget},
 		"no streams onto an external one":          {&external, backup.Manifest{}, nil},
-		"three copies onto an embedded broker":     {&nats, backup.Manifest{Streams: streams(3)}, ErrRestoreTarget},
+		"three copies onto one server":             {&nats, backup.Manifest{Streams: streams(3)}, nil},
 		"three copies onto an external one":        {&external, backup.Manifest{Streams: streams(3)}, nil},
 		"an s3 directory onto an external cluster": {&external, backup.Manifest{Objects: apart}, nil},
 	} {
@@ -527,13 +527,6 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
-	// THE BACKUP HOLDS WHAT ITS NODE SAID OF ITSELF as it was taken, that it was starting, which
-	// stands for less than a minute.
-	record, err := kv.FindPositions(ctx, js, coordinationStoresOf(target).fleet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	offTheRecord(ctx, t, record, coverageNodeID)
 	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "CREWLET_LATER", Subjects: []string{"crewlet.later.>"}}); err != nil {
 		t.Fatalf("create a later timeline's stream: %v", err)
 	}
@@ -629,11 +622,12 @@ func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
 
 // A STREAM THAT THE NODE'S OWN BROKER CAN'T OPEN IS SEEN AND REPLACED TOO, with what it kept of one beside its streams: a server that was in a
 // cluster opens none of those kept in several copies there once it is alone, and one restored under such a name would begin with the messages
-// that are there still. No server starts there for the look, which would mark the directory as one that its cluster takes back no more. NOTHING
-// GOES BEFORE THE MARKER IS THERE: a node on which it can't be written has all that it held.
+// that are there still. No server starts there for the look, which would mark the directory as one that its cluster takes back no more, and no
+// other from then on. NOTHING GOES BEFORE THE MARKER IS THERE: who interrupts the restore by then, or whose marker can't be written, has all that
+// the node held.
 //
-// Mutations: ask the broker what it holds; start it for the look; leave the directory to the broker, or what was kept beside; empty it before the
-// marker is there.
+// Mutations: ask the broker what it holds; start it for the look; leave the directory to the broker, or what was kept beside; look without a
+// claim; empty it before the marker is there, or for somebody who went away.
 func TestAForcedRestoreReplacesAStreamThatTheNodesBrokerCantOpen(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -667,15 +661,52 @@ func TestAForcedRestoreReplacesAStreamThatTheNodesBrokerCantOpen(t *testing.T) {
 		}
 	}
 
+	// IN THREE COPIES, which it says last before it writes.
+	three := copyBackup(t, dir)
+	editManifest(t, three, func(m map[string]any) {
+		for _, stream := range m["streams"].([]any) {
+			stream.(map[string]any)["config"].(map[string]any)["num_replicas"] = 3
+		}
+	})
+	gone, leave := context.WithCancel(ctx)
+	defer leave()
+	own, err := brokerOf(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	nowhere, link := *target, filepath.Join(t.TempDir(), "link")
 	nowhere.Store.Path = filepath.Join(link, "crewlet.db") // In a directory that isn't there and can't be made.
 	if err = os.Symlink(filepath.Join(t.TempDir(), "gone"), link); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Restore(ctx, &nowhere, RestoreOptions{From: dir, Force: true})
-	held, unread := jetstream.StreamsKept(target.Stream.StoreDir)
-	if err == nil || errors.Is(err, ErrPartlyRestored) || unread != nil || len(held) != len(manifest.Streams) {
-		t.Errorf("a forced restore without a marker = %v, with %q there (%v), want it to end with all %d streams there", err, held, unread, len(manifest.Streams))
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		onto *config.Bootstrap
+		said func(line string)
+	}{
+		"interrupted": {gone, target, func(line string) {
+			if !strings.HasPrefix(line, "each stream is to be kept in 1 copy") {
+				return
+			}
+			if claim, err := jetstream.ClaimStore(own); !errors.Is(err, jetstream.ErrStoreDirHeld) {
+				claim.Release()
+				t.Errorf("a broker could start on the directory after the restore looked at it (%v)", err)
+			}
+			leave()
+		}},
+		"without a marker": {ctx, &nowhere, func(string) {}},
+	} {
+		_, err := Restore(tc.ctx, tc.onto, RestoreOptions{From: three, Force: true, Progress: tc.said})
+		held, unread := jetstream.StreamsKept(target.Stream.StoreDir)
+		if err == nil || errors.Is(err, ErrPartlyRestored) || unread != nil || len(held) != len(manifest.Streams) {
+			t.Errorf("a forced restore, %s = %v, with %q there (%v), want it to end with all %d streams there", name, err, held, unread, len(manifest.Streams))
+		}
+		if _, err = os.Stat(RestoreMarker(target)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a forced restore, %s, left the marker (%v)", name, err)
+		}
+	}
+	if gone.Err() == nil {
+		t.Error("the premise: the restore ended before somebody interrupted it")
 	}
 	if _, err = os.Stat(alone); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a server was started on the directory before the restore began (%v)", err)

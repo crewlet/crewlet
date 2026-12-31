@@ -13,7 +13,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/words"
@@ -133,6 +132,9 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 				fmt.Fprintf(stdout, "  the stream %s is not this engine's; left untouched\n", l.Name)
 			}
 		}
+		if len(report.LeftOut) > 0 {
+			fmt.Fprintf(stdout, "  leaving out of the company's servers, since the restore isn't onto them: %s\n", words.And(report.LeftOut))
+		}
 		return nil
 	}
 	if report.Already {
@@ -148,13 +150,14 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	fmt.Fprint(stdout, unreadUnchecked(report.Unlisted))
+	fmt.Fprint(stdout, notToStart(report.LeftOut))
 	if len(m.Streams) == 0 && !report.Already {
 		// Said plainly: the stream half of such a backup is the cluster's.
 		fmt.Fprintln(stdout, "The backup holds no streams: restore the stream estate at the "+
 			"external NATS cluster from the same moment (`nats account restore`).")
 	}
 	if boot.Stream.URL != "" {
-		fmt.Fprint(stdout, copiesElsewhere(m))
+		fmt.Fprint(stdout, copiesElsewhere(report.Copies))
 	}
 	fmt.Fprintln(stdout, "Start the node, then run `crewlet iam invalidate-all` before anybody "+
 		"is told the restore is finished: every session and token issued since the backup "+
@@ -185,6 +188,16 @@ func afterOnCluster(silent []string) (next string, start bool) {
 		"and the same command with -force here. Every server starts empty for that, the backup is untouched, and nothing was written since.\n", false
 }
 
+// notToStart is what to know of the servers that the restored company no longer has, empty for none: they still hold the company as it was,
+// and what is a majority of them runs it, beside the restored one and as the same agents.
+func notToStart(gone []string) string {
+	if len(gone) == 0 {
+		return ""
+	}
+	return "Left out of the company's servers, since the restore wasn't onto them: " + words.And(gone) + ". Don't start any of these on what it " +
+		"holds now: enough of them together would run the company as it was, beside this one. Empty its directories before you use it again.\n"
+}
+
 // unreadUnchecked is what a restore couldn't tell of streams, whose messages the backup doesn't list, empty for none.
 func unreadUnchecked(streams []string) string {
 	if len(streams) == 0 {
@@ -194,9 +207,10 @@ func unreadUnchecked(streams []string) string {
 		"2.15, doesn't list its messages.\n", words.And(streams))
 }
 
-// copiesElsewhere is what a restore of m onto a broker that somebody else runs doesn't know, empty where nothing in it is kept twice.
-func copiesElsewhere(m backup.Manifest) string {
-	if copies, err := m.StreamsCopies(); err != nil || copies < 2 {
+// copiesElsewhere is what a restore onto a broker that somebody else runs doesn't know of streams that it made in so many copies each, empty
+// where nothing is kept twice there.
+func copiesElsewhere(copies int) string {
+	if copies < 2 {
 		return ""
 	}
 	return "Whether every copy of the streams is whole isn't known: the restore knows what each stream's leader holds. Before a server of " +

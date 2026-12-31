@@ -2026,7 +2026,8 @@ draining, and rolling upgrades. The two things that bite hardest:
 > **On a fleet that already ran, raise it for the whole fleet** once three members
 > run, without restarting any: `crewlet fleet set stream.replicas=3 -wait`
 > ([Settings of the whole fleet](node-settings.md#settings-of-the-whole-fleet)).
-> A node's file says only what a new company's streams are made with. One whose
+> A node's file says only what the streams of a new or a
+> [restored](backup.md#restoring) company are made with. One whose
 > file asks for more copies than the streams have starts all the same, and
 > raises `fleet_setting_not_set`.
 

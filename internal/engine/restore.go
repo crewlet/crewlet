@@ -39,9 +39,9 @@ import (
 var ErrNoRestoreHere = errors.New("engine: a backup cannot be restored onto this node")
 
 // ErrRestoreTarget refuses a restore whose backup does not fit the node's
-// configuration: files that only the broker's bucket can take back, a stream
-// estate where the node has none to put it, streams in more copies than its
-// broker has servers, more than its broker has room for, or an id that the backup's logs evicted.
+// configuration: files that only the broker's bucket can take back, a backup
+// without the streams that the node's broker lacks, more copies of each than that
+// broker can keep, more than it has room for, or an id that the backup's logs evicted.
 var ErrRestoreTarget = errors.New("engine: the backup does not fit this node's configuration")
 
 // ErrNotEmpty refuses a restore onto a node that already holds a company: a
@@ -119,9 +119,11 @@ type RestoreReport struct {
 	// UntoldObjectStore is the one that the restored settings of the whole fleet had the files be in, another than this node's: the restore
 	// took that out of them ([untellObjectStore]).
 	UntoldObjectStore string
-	// UntoldCopies is how many copies the restored settings of the whole fleet had each stream kept in, another number than the
-	// cluster's servers say: the restore took that out of them. 0 for nothing.
-	UntoldCopies int
+	// Copies is in how many copies each stream went in, 0 where the backup has none ([restoredCopies]). UntoldCopies is the number that the
+	// restore took out of the restored settings of the whole fleet for that, and ToldCopies the one that it set there, 0 for neither.
+	Copies, UntoldCopies, ToldCopies int
+	// LeftOut is every node of the backup's fleet that the restored company doesn't have, since it can't be there ([restoredNodes]).
+	LeftOut []string
 	// Already is a restore onto a cluster that was over before: nothing was restored, and this server ended it where it was stopped in the
 	// middle of that.
 	Already bool
@@ -178,8 +180,8 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 // Restore puts the backup in opts.From back onto the node configured as b,
 // whose engine is stopped: it checks what the backup asks of the node (node
 // id, keyring), verifies the whole backup and that it fits, refuses a node
-// already holding a company unless forced and a broker without the room
-// for it, reaches the object store and an external broker, and only then
+// already holding a company unless forced and a broker without the room or the
+// servers for it, reaches the object store and an external broker, and only then
 // writes: the marker, the objects and the streams, the object store's record, the
 // usage totals' epoch, the store files and, where they hold emails, the stop of
 // email. docs/guides/backup.md, "Restoring", is the procedure.
@@ -231,6 +233,10 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	m = v.Manifest()
 	report.Manifest = m
 	if err = fits(b, m); err != nil {
+		return report, err
+	}
+	into := restoreInto{}
+	if into.copies, err = copiesFor(b, m); err != nil {
 		return report, err
 	}
 
@@ -304,10 +310,25 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if (len(report.Held) > 0 || len(replace) > 0) && !opts.Force {
 		return report, notEmpty(report, broker)
 	}
-	into := restoreInto{broker: broker}
-	if broker != nil {
+	var there []string
+	if cluster != nil {
+		there = cluster.there
+	}
+	if into.broker = broker; broker != nil {
 		into.replace = replace
 	}
+	if into.nodes, err = nodesRestored(b, m, there); err != nil {
+		return report, err
+	}
+	report.LeftOut = into.nodes.leftOut(m)
+	// ONCE NOTHING ELSE SPEAKS AGAINST IT, since a broker that somebody else runs is asked by making a stream there.
+	if broker != nil {
+		if into.copies, err = into.copies.on(ctx, broker, opts.DryRun, opts.Progress); err != nil {
+			return report, err
+		}
+	}
+	into.copies.says(opts.Progress)
+	b = into.copies.over(b)
 	if err = into.hasRoom(ctx, b, m); err != nil || opts.DryRun {
 		return report, err
 	}
@@ -387,8 +408,8 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		opts.Progress.Say("stopped the company's email: the backup holds emails, and what they did since is in none of them")
 	}
 	if cluster != nil {
-		if err = everyCopyWhole(ctx, cluster.copies, append([]string{cluster.self}, cluster.there...),
-			shortOf(broker, &in, cluster.copies, cluster.others+1),
+		if err = everyCopyWhole(ctx, report.Copies, append([]string{cluster.self}, cluster.there...),
+			shortOf(broker, &in, report.Copies, cluster.others+1),
 			func(ctx context.Context) map[string]uint64 { return cluster.stored(ctx, broker) }, opts.Progress); err != nil {
 			return report, leftHalfway(ctx, cluster, broker, opts.Progress, err)
 		}
@@ -524,6 +545,8 @@ type restoreInto struct {
 	broker  *jetstream.Coordination
 	replace []string // the streams on an external one that go first
 	onto    backup.Onto
+	copies  restoredCopies
+	nodes   restoredNodes
 
 	// objects is the S3 store that the backup's files go into, and bucket how much the
 	// broker's own may hold where they go into that one instead: nil and 0 for neither.
@@ -560,19 +583,27 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 			}
 			progress.Say(deletedStream, name)
 		}
-		copies := 0 // As the backup has it.
-		if ontoCluster(b) {
-			copies = copiesOnCluster(b)
-		}
-		if in, err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), copies, into.onto, progress); err != nil {
+		if in, err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), into.copies.kept, into.onto, progress); err != nil {
 			return nil, err
 		}
+		report.Copies = into.copies.kept
 		// ONLY WHERE THIS RESTORE BROUGHT THE REGISTER BACK: one that a cluster kept, or got
 		// back with its own restore, knows more of what its nodes read than the backup does.
-		if err = restorePositions(ctx, b, broker, v.Manifest()); err != nil {
+		if err = restoreNodes(ctx, b, broker, v.Manifest(), into.nodes); err != nil {
 			return nil, err
 		}
 		progress.Say("put back where every node stood before the backup's first copy")
+		// ONLY OF STREAMS THAT THIS RESTORE MADE: a cluster that somebody else restored has them in as many copies as it has.
+		if report.UntoldCopies, report.ToldCopies, err = into.copies.settle(ctx, b, broker); err != nil {
+			return nil, err
+		}
+		if report.UntoldCopies > 0 {
+			progress.Say("took stream.replicas=%d out of the settings of the whole fleet: here it is to be %d", report.UntoldCopies, into.copies.want)
+		}
+		if report.ToldCopies > 0 {
+			progress.Say("set stream.replicas=%d for the whole fleet, which nobody had: a node whose file says %d would make its later streams in as many",
+				report.ToldCopies, into.copies.file)
+		}
 	}
 	// ONCE THE STREAMS ARE IN, beside which its room was judged, and any bucket that they
 	// replace is gone.
@@ -600,14 +631,6 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		progress.Say("took %s out of the settings of the whole fleet, which had the files be there: a company that still keeps its files there would "+
 			"lose some to this one. Where none does, say it again once a node runs, with `crewlet fleet set`", report.UntoldObjectStore)
 	}
-	if ontoCluster(b) {
-		if report.UntoldCopies, err = untellCopies(ctx, b, broker); err != nil {
-			return nil, err
-		}
-		if report.UntoldCopies > 0 {
-			progress.Say("took stream.replicas=%d out of the settings of the whole fleet: this cluster's servers say %d", report.UntoldCopies, copiesOnCluster(b))
-		}
-	}
 	if report.UsageTotalsEpoch, report.BackupUsageTotalsEpoch, err = renewUsageTotalsEpoch(ctx, b,
 		broker); err != nil {
 		return nil, err
@@ -625,18 +648,6 @@ func openRestoredFleet(ctx context.Context, b *config.Bootstrap, broker *jetstre
 		return nil, fmt.Errorf("engine: open the restored fleet store: %w", err)
 	}
 	return fleet, nil
-}
-
-// restorePositions makes the restored register say what m does ([backup.Manifest.Positions]).
-func restorePositions(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) error {
-	fleet, err := openRestoredFleet(ctx, b, broker)
-	if err != nil {
-		return err
-	}
-	if _, err = fleet.RestorePositions(ctx, m.Positions, m.PositionsUnread); err != nil {
-		return fmt.Errorf("engine: put back where every node stood: %w", err)
-	}
-	return nil
 }
 
 // renewUsageTotalsEpoch mints the usage totals a new epoch, since a restore
@@ -813,21 +824,10 @@ func fits(b *config.Bootstrap, m backup.Manifest) error {
 			"store.objects.backend is %s. Restore onto store.objects.backend: nats, and once a node "+
 			"runs have the files moved (`crewlet fleet set store.objects.backend=%s …`)", ErrRestoreTarget, o.Stream, backend, backend)
 	}
-	if b.Stream.URL != "" {
-		return nil
-	}
-	// ITS OWN BROKER.
-	switch copies, err := m.StreamsCopies(); {
-	case err != nil:
-		return err
-	case copies == 0:
+	if b.Stream.URL == "" && len(m.Streams) == 0 {
 		return fmt.Errorf("%w: the backup holds no stream snapshots, since it was taken on a "+
 			"node of an external NATS cluster, whose streams are backed up at the cluster. "+
 			"Restore those there and set stream.url to that cluster", ErrRestoreTarget)
-	case copies > 1 && !ontoCluster(b):
-		return fmt.Errorf("%w: its streams were kept in %d copies, and this node's broker is one "+
-			"server, which refuses a stream of more than one. Restore it onto a cluster of as many servers "+
-			"(docs/guides/backup.md, \"Restoring onto a cluster\")", ErrRestoreTarget, copies)
 	}
 	return nil
 }
@@ -971,15 +971,18 @@ func streamsToReplace(streams []string, broker *jetstream.Coordination, m backup
 	return replace, leftover
 }
 
-// streamsOn names the streams that broker holds, sorted: by the metadata leader's list,
-// each page asked again while nobody answers it, as a backup lists them
+// streamsOn names the streams that broker holds, sorted, but for one that a killed
+// restore asked it with ([jetstream.CopiesTrial]): by the metadata leader's list, each
+// page asked again while nobody answers it, as a backup lists them
 // ([jsapi.Meta.StreamNames]).
 func streamsOn(ctx context.Context, broker *jetstream.Coordination) ([]string, error) {
 	var names []string
 	meta, err := jsapi.NewMeta(broker.JetStream())
 	if err == nil {
 		err = meta.StreamNames(ctx, func(name string) error {
-			names = append(names, name)
+			if name != jetstream.CopiesTrial {
+				names = append(names, name)
+			}
 			return nil
 		})
 	}
@@ -1167,40 +1170,14 @@ func untellObjectStore(ctx context.Context, fleet coord.Fleet, own config.StoreO
 		return "", err
 	}
 	// Its bucket goes with it.
-	if err = untell(ctx, fleet, set, given, map[string]any{"store": map[string]any{"objects": map[string]any{"backend": nil}}}); err != nil {
+	if err = changeSettings(ctx, fleet, set, given, map[string]any{"store": map[string]any{"objects": map[string]any{"backend": nil}}}); err != nil {
 		return "", err
 	}
 	return to.Identity(), nil
 }
 
-// untellCopies takes the number of each stream's copies out of the restored settings of the whole fleet, unless that is this cluster's,
-// and answers what it was, 0 for nothing. The engine would else give the streams that number as soon as it runs, which another
-// broker had the servers for.
-func untellCopies(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (int, error) {
-	fleet, err := openRestoredFleet(ctx, b, broker)
-	if err != nil {
-		return 0, err
-	}
-	set, _, err := fleet.FleetSettings(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("engine: read the restored settings of the whole fleet: %w", err)
-	}
-	given, err := config.ReadFleetSettings(set.Settings)
-	if err != nil {
-		return 0, err
-	}
-	over, err := given.Over(b)
-	if err != nil || over.Stream.Replicas == b.Stream.Replicas {
-		return 0, err
-	}
-	if err = untell(ctx, fleet, set, given, map[string]any{"stream": map[string]any{"replicas": nil}}); err != nil {
-		return 0, fmt.Errorf("engine: take the number of copies out of the restored settings of the whole fleet: %w", err)
-	}
-	return over.Stream.Replicas, nil
-}
-
-// untell makes change to set, the restored settings of the whole fleet, which are given.
-func untell(ctx context.Context, fleet coord.Fleet, set coord.FleetSettings, given config.FleetSettings, change map[string]any) error {
+// changeSettings makes change to set, the restored settings of the whole fleet, which are given.
+func changeSettings(ctx context.Context, fleet coord.Fleet, set coord.FleetSettings, given config.FleetSettings, change map[string]any) error {
 	to, err := given.Change(change)
 	if err != nil {
 		return err

@@ -132,7 +132,7 @@ func intoBroker(b *config.Bootstrap, m backup.Manifest) bool {
 // coordination records their room ([objectsCoordinationFloor]) for as long as the files
 // themselves have theirs.
 func bucketFor(b *config.Bootstrap, m backup.Manifest, room restoreRoom) (int64, error) {
-	needs, takes, err := m.StreamsRoom(max(b.Stream.Replicas, 1), ontoCluster(b))
+	needs, takes, err := m.StreamsRoom()
 	if err != nil {
 		return 0, err
 	}

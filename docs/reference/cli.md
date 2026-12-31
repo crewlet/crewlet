@@ -1511,6 +1511,12 @@ and the node id must be the backed-up node's,
 unless `-rename-node`, and none that the backup's logs have evicted. A refusal exits non-zero and says which file, field or
 setting.
 
+**The backup may be of any number of servers.** Each stream is made in as many copies as
+the node's `stream.replicas` says, or where that says no more than one, as the backup had and
+there are servers for. The data nodes that the restore isn't onto are left out of
+the company's records, except beside an external broker, where they may start again. See
+[Restoring a fleet onto one server](../guides/backup.md#restoring-a-fleet-onto-one-server).
+
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
 and listing every stream the backup does not name. `-force` replaces them: on

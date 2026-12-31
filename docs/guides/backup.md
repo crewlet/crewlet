@@ -115,7 +115,7 @@ The store carries a **position**: the replicated rows are derived from an ordere
 
 The manifest records the position **read from the copy itself**, not the live database: the checkpoint commits with the rows, so the position inside a file is the only one describing that file, and the applier ran throughout the copy. The hold and the assertion cover every registered domain, a domain at position zero included.
 
-It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup fails if the register doesn't answer. A row that can't be read fails nothing: the manifest names its node (`positions_unread`), the command says so, and a restore leaves the row to its node, which writes it again when it starts.
+It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup fails if the register doesn't answer. A row that can't be read fails nothing: the manifest names its node (`positions_unread`), the command says so, and a restore leaves the row to its node, which writes it again when it starts, unless it leaves that node out.
 
 It names every node id that a log had [evicted](retention.md#eviction) as the backup began or ended (`evicted`), under which nothing is restored.
 
@@ -356,20 +356,22 @@ that does not verify:
   The files that the backup has in `objects/` go wherever the node's own
   `store.objects` says, into its S3 bucket or the one on its broker; those that
   ride the `OBJ_crewlet_files` snapshot go back onto `nats` alone. The broker must
-  have [room](#how-much-room-the-broker-needs) for the streams and that bucket. One
-  that is a single server refuses a stream that was kept in several copies: a
-  cluster's backup goes [onto a cluster](#restoring-onto-a-cluster).
+  have [room](#how-much-room-the-broker-needs) for the streams and that bucket.
 
-**Restoring under another node id** takes `-rename-node`. On a node whose broker
-is its own and solo, nothing in the streams is placed by the server's name, so
-the restored node runs under its new id. The fleet's records still name the old
-id (its positions and backup point in the register), so the trim counts it as a
-node that stopped: [remove it](fleet.md#removing-a-node) once the restored node
-runs. On a cluster each stream is placed anew, whatever the servers are called.
-The usage it published under the old id stays there and counts once: what the node does
-from then on counts under the new one. **An id that the backup's logs have
-[evicted](retention.md#eviction) is refused**, as that of a server which was
-[removed](fleet.md#removing-a-node): they would drop everything the node writes.
+**How many servers the backup is of doesn't matter.** Each stream is made in as many
+copies as `stream.replicas` in the node's file says, or where that says no more than one,
+as the backup had, as far as there are servers for them. So a fleet's backup comes back
+[onto one server](#restoring-a-fleet-onto-one-server) too. The restore says which number it
+is where the backup had another.
+
+**Restoring under another node id** takes `-rename-node`. The node runs under its new id,
+and the fleet's records of the old one (its positions, its newest backup) are left out. They
+stay only where the backup holds no streams, in what the cluster restored itself:
+[remove the old id](fleet.md#removing-a-node) there once the restored node runs. The usage
+published under it stays and counts once: what the node does from then on counts under the
+new one. **An id that the backup's logs have [evicted](retention.md#eviction) is refused**, as
+that of a server which was [removed](fleet.md#removing-a-node): they would drop everything
+the node writes.
 
 **It refuses a node that already holds a company**, naming what it holds: a
 store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)
@@ -398,6 +400,12 @@ holds a presence lease there or is [away](fleet.md#restarting-or-draining-a-node
 naming it. One that [somebody stopped](fleet.md#stopping-a-node-and-starting-it-again)
 is in nobody's way. A backup without streams (taken on such a broker) is refused until the
 cluster holds every state log the manifest places, restored there first.
+**How many copies it keeps, the broker is asked** with an empty stream,
+`CREWLET_COPIES_TRIAL`, made there and deleted again before anything else changes. Servers
+that are only starting are waited for, two minutes at most. If it keeps fewer than the
+backup had, each stream gets those, and a node makes the others once there are servers for
+them. If it keeps fewer than the node's file asks for, the restore is refused and names the
+number to set. A dry run makes no stream, so it says that it didn't check this.
 **It doesn't say there that every copy is whole**: the restore knows what each stream's
 leader holds, and another server may still be fetching its copy. Before one of them stops,
 compare what each server counts itself, with the system account:
@@ -435,8 +443,12 @@ It restores, a line of progress for each step:
 3. **The streams**: with `-force`, those named above are deleted on an external
    broker first; then every snapshot goes into the node's broker (its own on
    `stream.store_dir`, or the external cluster `stream.url` dials), each with
-   the configuration it recorded, so every log keeps its identity, and each
-   checked to end where its snapshot ended. The node's own broker stores them
+   the configuration it recorded but for the number of copies, so every log keeps
+   its identity, and each checked to end where its snapshot ended. The number of copies
+   that [the whole fleet was set to](node-settings.md#settings-of-the-whole-fleet) stands,
+   except on one server and beside a file that says another. If it was set to none and the
+   streams have more than the file says, the restore sets it to theirs, since a node makes
+   later streams by it. The node's own broker stores the streams
    without an fsync per write, whatever `stream.sync` says, and the whole
    `stream.store_dir` is synced once they are in, before the marker goes.
    nats-server ends a stream restore whose next chunk it has not taken within
@@ -444,7 +456,14 @@ It restores, a line of progress for each step:
    fsync per message would end any stream of more than a few megabytes. An
    external cluster whose servers set `sync_always` can end a restore the
    same way.
-4. **The object store's record**: a backup restored into another bucket than
+4. **Which data nodes there are**: each stands where it stood as the backup began. On
+   the company's own broker the ones that the restore isn't onto are left out, since the
+   [trim](retention.md) would wait for them for good: the restore names them, and [they
+   must not start again](#restoring-a-fleet-onto-one-server) as they are. Beside an
+   external broker they stay, since they may. None is
+   [away](fleet.md#restarting-or-draining-a-node), whatever it was doing as the backup
+   was taken.
+5. **The object store's record**: a backup restored into another bucket than
    it was taken from carries the old one's record of where the files are, and
    every node would refuse to boot against the new one. The restore points the
    record at the configured store, and at no other that the backup's may name,
@@ -453,16 +472,16 @@ It restores, a line of progress for each step:
    to keep its files in another store, the restore takes that out of its
    settings too, and names it: a company that still keeps its files there would
    lose some to this one. Where none does, set it again once a node runs.
-5. **What the coordination store counts of the logs**: a wake feed's mark, a
+6. **What the coordination store counts of the logs**: a wake feed's mark, a
    node's backup point or a person's read cursor past a log's end goes back to
    that end ([why](#what-crewlet-backup-produces)), also after a cluster's own
    restore.
-6. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
+7. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
    are the backup's, older than any reported since, so the restore mints them
    a new epoch in the coordination store and says so. Their source stays.
-7. **The store files**: each copied beside its destination, checked, opened,
+8. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it.
-8. **The stop of the agents' [email](../concepts/email.md)**, where the backup
+9. **The stop of the agents' [email](../concepts/email.md)**, where the backup
    holds any ([why](../concepts/email.md#stopping-it-at-once)). No node takes,
    checks or sends an email until an administrator has [looked at
    them](#before-email-goes-on) and run `crewlet email resume`. `crewlet email
@@ -508,6 +527,27 @@ sets the limit; one onto a limit that the broker doesn't state is tried.
 
 [`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 
+### Restoring a fleet onto one server
+
+One server takes the backup of several, and the company goes on there. If one of the
+fleet's servers still has its disk, that holds more than the backup:
+[go on with it](fleet.md#from-one-node-to-several) instead.
+
+1. **See that none of the others starts again on what it holds.** Two of three would run
+   the company as it was, beside the restored one and as the same agents. Empty their
+   directories before you use the machines again.
+2. Give the one server its Tier A: no `stream.cluster` and no `stream.replicas`, no
+   `node.roles` either, so that it has every [role](fleet.md#node-roles), a new, empty
+   `stream.store_dir` and `store.path`, `secrets.keys` with one of the keys that the
+   backed-up node had, and that node's `node.id`.
+3. [Restore the backup](#restoring) there. It names the servers that it leaves out.
+   One of the fleet's own servers can keep its `stream.store_dir` and `store.path`:
+   `-force` replaces what they hold.
+
+An agent that is [pinned to one of those](fleet.md#placement) waits until you change its
+placement. To have several servers again, back this one up and restore that [onto all of
+them](#restoring-onto-a-cluster).
+
 ### Restoring onto a cluster
 
 **A backup goes onto a cluster of embedded members on all of its servers at once**,
@@ -533,7 +573,8 @@ majority, so one server has the backup and every other one runs its broker for i
 
    It says which servers it waits for and writes nothing until all are there. The others
    say that they wait, and once they are ready for the restore. Each
-   stream goes in with `stream.replicas` copies from the start, whatever the backup has.
+   stream goes in with all of its copies from the start: as many as `stream.replicas` says,
+   or where that says no more than one, as the backup had, one a server at most.
    Streams with readers, such as the agents' mailboxes, go in last, and not before the
    servers have run for 35 seconds. The restore says so while it waits, and how many of a
    stream's readers are there.
@@ -580,10 +621,11 @@ again, whatever goes down:
   until every other server holds all of them, and says which one still lacks what. Until
   the server has everything again, keep the others running: with one of them away as well,
   the company stands still until that one is back. **Keep its `store.path`**: on the first
-  server that holds the company's only databases. **With one copy of each stream**
-  (`stream.replicas: 1`) no other server has that server's streams, and it waits for good.
-  End it, give every server a new, empty `stream.store_dir` and `store.path`, keep the old
-  ones, and restore the backup, which gives up what was written since.
+  server that holds the company's only databases. **With one copy of each stream** (the
+  backup had no more, and `stream.replicas` doesn't say more) no other server has that
+  server's streams, and it waits for good. End it, give every server a new, empty
+  `stream.store_dir` and `store.path`, keep the old ones, and restore the backup, which
+  gives up what was written since.
 - **Two or more servers didn't hear it or went down:** start no engine, on any server,
   before each of them has said that it is done there. Without them a stream may have no
   leader: no engine comes up then, and those that wait for the others wait for good. Where
@@ -809,10 +851,11 @@ files of every member. Then:
     | held("CREWLET_CHAT_LOG") | .[0] * 1099511627776 + .[1];
     (.cursors[]?, .thread_cursors[]?) |= cursor'
   ```
-- **Keep node identity.** An embedded member's replicas are placed by server
-  name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
-  restored under a fresh name is a new peer, its old replicas are orphaned, and
-  the stream waits for a server that never returns, short of quorum.
+- **Keep the node's identity with its `stream.store_dir`.** An embedded member's
+  replicas are placed by server name, the node's resolved id (`node.id`, else
+  `CREWLET_NODE_ID`). A directory that starts under a fresh name is a new peer, its
+  old replicas are orphaned, and the stream waits for a server that never returns,
+  short of quorum. `crewlet restore` makes every copy anew.
 - **Keep each stream's configuration as its snapshot recorded it.** A node's
   rows are keyed to each log's creation instant as stamped in the stream's
   configuration (`crewlet.created_at`), not the broker's creation time. The
@@ -891,7 +934,7 @@ files of every member. Then:
 
 ### Restoring into a new bucket
 
-`crewlet restore` does this itself (step 4 above). By hand, where
+`crewlet restore` does this itself (step 5 above). By hand, where
 `store.objects.s3` names another store than the backed-up fleet's (another
 endpoint, bucket or prefix), or the backup was taken while its files were being
 moved, delete the fleet's record of where the files are once the streams are

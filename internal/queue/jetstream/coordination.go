@@ -135,6 +135,13 @@ func (c *Coordination) Conn() *nats.Conn { return c.conn }
 // than starting this node's own.
 func (c *Coordination) External() bool { return c.owned == nil }
 
+// OneServer reports whether the broker says that it is a server in no cluster, which keeps one copy of a stream: one that is in a cluster names
+// that to whoever connects. A server alone that was given such a name does too, which [Coordination.KeepsCopies] finds out. False without a
+// connection, over which nobody says anything.
+func (c *Coordination) OneServer() bool {
+	return c.conn.IsConnected() && c.conn.ConnectedClusterName() == ""
+}
+
 // API is the JetStream API this addresses the broker's by.
 func (c *Coordination) API() jsapi.API { return c.api }
 
